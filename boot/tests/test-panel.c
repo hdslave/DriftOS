@@ -209,6 +209,76 @@ static void test_mute_and_set_up(void) {
     puts("PASS the mute, and a link that is busy at first");
 }
 
+static void write_text(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    assert(f && fputs(text, f) >= 0 && fclose(f) == 0);
+}
+static void calibration(char *text, size_t size, const int v[8]) { /* as the unit writes it */
+    size_t n = (size_t)snprintf(text, size, "<?xml version=\"1.0\"?>\n<CALIBRATION");
+    for (int i = 0; i < 8; i++)
+        n += (size_t)snprintf(text + n, size - n, " CALIB_VALUE_TOUCH_%c%d=\"%d\"", i % 2 ? 'Y' : 'X', i / 2, v[i]);
+    snprintf(text + n, size - n, "/>\n");
+}
+static void pressed(int rx, int ry, int x, int y) { /* a finger there is one touch at x, y. x < 0: it is none */
+    InputEvent e[16];
+    int downs = 0, ups = 0;
+    for (int i = 0; i < 6; i++) {
+        uint8_t f[FRAME] = {1, [5] = 0x10, [TOUCH_X] = (uint8_t)(rx >> 8), (uint8_t)rx, (uint8_t)(ry >> 8), (uint8_t)ry};
+        if (i > 3) memset(f + TOUCH_X, 0, 4);
+        seal(f);
+        assert(write(link_fds[1], f, FRAME) == FRAME);
+    }
+    for (int i = 0, n = panel_poll(e, 16); i < n; i++) {
+        if (e[i].kind == IN_TOUCH_DOWN) downs++, assert(e[i].x == x && e[i].y == y);
+        ups += e[i].kind == IN_TOUCH_UP;
+    }
+    assert(downs == (x >= 0) && ups == downs);
+}
+static void corners(int left, int right, int top, int bottom) {
+    pressed(left, top, 40, 29), pressed(right, top, 760, 29);
+    pressed(left, bottom, 40, 434), pressed(right, bottom, 760, 434);
+}
+
+/* The menu is touched where the unit's own software would be, and what it cannot use changes nothing */
+static void test_touch(void) {
+    static const int good[8] = {960, 60, 60, 70, 950, 880, 70, 870}, others[8] = {900, 120, 110, 120, 900, 800, 110, 800};
+    char folder[] = "/tmp/panel-touch-XXXXXX", user[64], factory[64], text[1024], shorter[1024];
+    assert(mkdtemp(folder));
+    snprintf(user, sizeof user, "%s/userTouchCalibration.xml", folder);
+    snprintf(factory, sizeof factory, "%s/touchcalibration.xml", folder);
+    menu(NULL);
+    panel_calibrate(folder); /* there is none */
+    corners(940, 72, 87, 866);
+    pressed(506, 476, 400, 231), pressed(967, 45, 18, 7), pressed(45, 908, 782, 456);
+    pressed(968, 300, -1, 0), pressed(44, 300, -1, 0), pressed(300, 44, -1, 0), pressed(300, 909, -1, 0), pressed(0, 0, -1, 0);
+
+    calibration(text, sizeof text, others), write_text(factory, text);
+    panel_calibrate(folder);
+    corners(900, 110, 120, 800);
+    calibration(text, sizeof text, good), write_text(user, text);
+    panel_calibrate(folder); /* the user's own comes first */
+    corners(955, 65, 65, 875);
+
+    for (int broken = 0; broken < 11; broken++) {
+        int v[8];
+        memcpy(v, good, sizeof v);
+        if (broken < 8) v[broken] = 0x200; /* neither one side nor the other */
+        else if (broken == 8) v[0] = 1024;
+        else if (broken == 9) v[1] = -5;
+        calibration(text, sizeof text, v);
+        snprintf(shorter, sizeof shorter, "%.*s", broken == 10 ? 120 : (int)sizeof shorter - 1, text);
+        write_text(user, shorter);
+        panel_calibrate(folder); /* the factory's then */
+        corners(900, 110, 120, 800);
+    }
+    write_text(factory, ""), write_text(user, "<CALIBRATION/>");
+    panel_calibrate(folder);
+    corners(940, 72, 87, 866);
+    unlink(user), unlink(factory), rmdir(folder);
+    panel_close();
+    puts("PASS touch: the usual numbers, the unit's own calibration, a damaged one");
+}
+
 /* The menu hangs on a stick that does not answer, and POWER goes off */
 static void test_hung(const char *mark) {
     char hung[300];
@@ -240,6 +310,7 @@ int main(void) {
     test_standby(file, path);
     test_power(mark);
     test_mute_and_set_up();
+    test_touch();
     test_hung(mark);
     close(file);
     unlink(path);

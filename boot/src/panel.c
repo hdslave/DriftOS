@@ -8,7 +8,8 @@
  * (panel_map.py, hardware_stub.c), never from firmware code:
  *   - SELECT encoder: cumulative big-endian 16-bit counter at 0x3c (+ = clockwise); knob 1 at 0x30;
  *   - LCD touch: raw big-endian X at 0x2c, Y at 0x2e, contact inside X 45..967 / Y 45..908, (0, 0) = released;
- *     screen = round((940 - rawX) * 720 / 868) + 40, round((rawY - 87) * 405 / 779) + 29;
+ *     screen = round((940 - rawX) * 720 / 868) + 40, round((rawY - 87) * 405 / 779) + 29. A unit that was calibrated
+ *     has its own numbers in place of these (panel_calibrate);
  *   - byte 5 bit 4 = POWER, active low: 0 is off. The menu ends when it goes to 0, and the launcher does the standby. A
  *     switch that is off from the first frame on counts when it was seen on earlier in the session (the mark of
  *     panel_power_mark) and stays off for POWER_OFF_FRAMES, or when it stays off for a second (panel_power_off), so a
@@ -64,6 +65,45 @@ static struct {
     double polled;          /* boot_now() at the last panel_poll; 0: nobody polls */
 } P = {.fd = -1};
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* P, between the menu's loop and power_watch */
+
+/* What the touch panel reads at x = 40 and 760 and at y = 29 and 434 */
+static const struct touch { double left, right, top, bottom; } usual = {940, 72, 87, 866};
+static struct touch touch = {940, 72, 87, 866};
+
+/* The numbers from the unit's own calibration, in the folder of its settings. They are only read: X and Y at the top left,
+ * the top right, the bottom left and the bottom right. The user's own come before those from the factory. The files and
+ * the check are those of EMBER16's start menu (labestiaroot/newkernel, bootmenu/, AGPL-3.0). */
+void panel_calibrate(const char *folder) {
+    static const char *const names[] = {"userTouchCalibration.xml", "touchcalibration.xml"};
+    touch = usual;
+    for (int k = 0; k < 2; k++) {
+        char path[PATH_LEN], text[2048], key[40];
+        int v[8], good = 0;
+        snprintf(path, sizeof path, "%s/%s", folder, names[k]);
+        FILE *in = fopen(path, "r");
+        if (!in) continue;
+        text[fread(text, 1, sizeof text - 1, in)] = 0;
+        fclose(in);
+        for (int i = 0; i < 8; i++) {
+            const int high = i == 0 || i == 4 || i == 5 || i == 7; /* X falls to the right, Y rises to the bottom */
+            snprintf(key, sizeof key, "CALIB_VALUE_TOUCH_%c%d=\"", i % 2 ? 'Y' : 'X', i / 2);
+            const char *at = strstr(text, key);
+            v[i] = at ? atoi(at + strlen(key)) : -1;
+            good += high ? v[i] > 0x200 && v[i] < 0x400 : v[i] >= 0 && v[i] < 0x200;
+        }
+        if (good == 8) {
+            touch = (struct touch){(v[0] + v[4]) / 2.0, (v[2] + v[6]) / 2.0, (v[1] + v[3]) / 2.0, (v[5] + v[7]) / 2.0};
+            boot_log("touch: the unit's calibration, %s", names[k]);
+            return;
+        }
+        boot_log("touch: %s is not used, it has no complete calibration", names[k]);
+    }
+}
+
+static int on_screen(double at, int size) { /* the nearest pixel */
+    const int n = (int)(at < 0 ? at - 0.5 : at + 0.5);
+    return n < 0 ? 0 : n >= size ? size - 1 : n;
+}
 
 static uint16_t crc_x25(const uint8_t *d, int n) {
     uint16_t crc = 0xffff;
@@ -191,7 +231,7 @@ static int decode(const uint8_t *f, InputEvent *out, int n, int max) {
     P.have = 1;
 
     int rx = word(f + TOUCH_X), ry = word(f + TOUCH_Y);
-    int inside = rx >= 45 && rx <= 967 && ry >= 45 && ry <= 908;
+    int inside = rx >= touch.right - 27 && rx <= touch.left + 27 && ry >= touch.top - 42 && ry <= touch.bottom + 42;
     if (!inside) {
         if (P.touch_down) n = add(out, n, max, IN_TOUCH_UP, 0, P.tx, P.ty);
         P.touch_down = P.touch_good = 0;
@@ -200,8 +240,8 @@ static int decode(const uint8_t *f, InputEvent *out, int n, int max) {
     if (P.touch_good && (abs(rx - P.last_rx) > 48 || abs(ry - P.last_ry) > 48) && !P.touch_down) P.touch_good = 0;
     P.touch_good++;
     P.last_rx = rx, P.last_ry = ry;
-    int x = (int)((940 - rx) * 720.0 / 868.0 + (rx <= 940 ? 0.5 : -0.5)) + 40;
-    int y = (int)((ry - 87) * 405.0 / 779.0 + (ry >= 87 ? 0.5 : -0.5)) + 29;
+    int x = on_screen(40 + (rx - touch.left) * 720.0 / (touch.right - touch.left), SCREEN_W);
+    int y = on_screen(29 + (ry - touch.top) * 405.0 / (touch.bottom - touch.top), SCREEN_H);
     P.tx = x, P.ty = y;
     if (!P.touch_down && P.touch_good >= 3) {
         P.touch_down = 1;

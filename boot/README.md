@@ -7,8 +7,9 @@ the unit's own Linux or on Linux 6.12), other programs for the TORAIZ SP-16 and 
 It is EMBER16's boot launcher ([spember16/ember16](https://github.com/spember16/ember16), `boot/`) with the parts of
 DriftOS's former menu, a patched [freesp16 boot menu](https://github.com/freesp16/bootmenu), that EMBER16's lacks: icons,
 programs that are a single file, a loading screen that waits for the first picture, settings on the screen, and a
-power-off that unmounts the stick first. It keeps to EMBER16's boot contract 0.4. [Credits and
-licenses](#credits-and-licenses) are below.
+power-off that unmounts the stick first. It is level with EMBER16's start menu of 2026-12-24
+([labestiaroot/newkernel `8a6311e64b3e`](https://github.com/labestiaroot/newkernel/tree/8a6311e64b3ebc2527f31b215a373fdbfa312afb/bootmenu),
+version 0.4.2) and keeps to its boot contract, draft 0.4. [Credits and licenses](#credits-and-licenses) are below.
 
 ## The stick
 
@@ -91,6 +92,25 @@ With the stick in at power-on, the unit reads it before it has started its own s
 `/dev/bootmenu` then, because `/tmp` is still in the unit's flash, and waits until that software runs, as it would
 otherwise come up over the menu. When the stick is pulled, the unit's own software starts, once.
 
+The menu is touched where the unit's own software would be: it reads the calibration that was made in the unit's own
+settings, or the factory's, or takes the usual numbers when there is none or it makes no sense.
+
+## Beside EMBER16's start menu
+
+A stick has one start menu, the `autoexec.bin` at its top, and either one starts the programs of the other. An update that
+comes in through `updates/` never replaces a start menu with one that is not this launcher.
+
+- `bootmenu.last` is what EMBER16's menu started last. The menu opens there, once, and then goes by `data/bootmenu/last`
+  again.
+- `bootmenu.stay`, which that menu leaves for its next start, is deleted, and so is `bootmenu.version`, because that number
+  belongs to another `autoexec.bin`.
+- EMBER16's menu does not know `animation=`, so DriftOS brings a `splash.png` for it.
+
+EMBER16's menu can also be installed inside the unit. This launcher installs nothing there and starts nothing from there. With
+the stick in at power-on, the stick's menu comes up and the one inside the unit stays away: a link in `/tmp/bootmenu`, where
+that one looks for a session, is there before it looks. With the stick plugged in later, that menu has the session already,
+and the stick is only read for its programs.
+
 ## A program for this launcher
 
 A folder in `apps/` with the program and an optional `app.ini`. The folder's name is the program's id: up to 32 of `a` to
@@ -121,7 +141,8 @@ Every program has a start screen of its own, with a loading bar over it. The lau
 in the program's folder, or the program's icon and name:
 
 1. `animation.gif`, which moves
-2. the picture that `splash=` names, or `splash.bmp`, or `splash.png`: up to 800 x 480 pixels, a BMP with 24 bits or a PNG
+2. the picture that `splash=` names, or `splash.bmp`, or `splash.png`: up to 800 x 480 pixels, a
+   BMP with 24 or 32 bits that is not compressed, or a PNG. EMBER16's start menu only shows one of exactly 800 x 480
 
 So two programs that are the same one, like EMBER16 on both kinds of Linux, can look different while they start. The bar
 shows real progress: how much of the program has been copied from the stick to RAM. Then it is full and says "Starting",
@@ -167,13 +188,21 @@ because `/root/data` is the unit's own again from then on. `/tmp/bootmenu/runner
 
 A program with `kernel=6.12` runs on a Linux of its own, which the unit's own Linux loads from the stick. Nothing in the
 unit is changed: the next start has the unit's Linux again. The stick needs `kernel/zImage-sp16-dtb` and
-`kernel/kexec_ram.ko`, each with its `.sha256`. `image=` names another image in the program's folder, and `cmdline=` adds
-words for the kernel.
+`kernel/kexec_ram.ko`, each with its `.sha256`. A program with a `zImage-sp16-dtb` and its `.sha256` in its own folder gets
+that one, and `image=` names one with another name. `cmdline=` adds words for the kernel. All of them together may have 960
+characters, because the kernel cuts off what is longer.
 
 [`src/linux.c`](src/linux.c) checks both files, copies the image to RAM, mutes the outputs, writes the log out, makes the
 stick and the internal storage read-only, switches the other processor cores and the network off, and loads the kernel. If a
 step fails, it takes back what it did, and the menu says why. The new Linux finds its program with `sp16_app`,
 `sp16_source`, `sp16_folder` and `sp16_splash`, as in the boot contract.
+
+A program with a picture keeps it on the screen until its Linux draws the same one, when the kernel and `kexec_ram.ko` can do
+that. An older `kexec_ram.ko` is not asked to, because it would refuse to load.
+
+EMBER16's start menu inside the unit counts each power-on as a bad one until half a minute after the unit has come up, and
+stays away after three. So a start of Linux 6.12 waits until that count is back at 0, for 45 seconds at most and only in the
+first two and a half minutes after power-on. The count itself is never written.
 
 `k612.boots` at the top of the stick counts the starts that nobody chose by hand. Linux 6.12 sets it back to 0 when it has
 come up. After three in a row that did not, the menu waits, so that a kernel that hangs cannot restart the unit for ever.
@@ -249,7 +278,8 @@ stick, and copy the old one back to return.
 ## Credits and licenses
 
 - **EMBER16's launcher**: `autoexec.sh`, `runner.sh`, `ctl.sh`, and in `src/` the search for programs and `app.ini`, the
-  order of a start, the stop of the unit's software and the PNG reader. Copyright (C) 2026 the EMBER16 authors, AGPL-3.0.
+  order of a start, the stop of the unit's software, the touch calibration, the start of Linux 6.12 and the PNG reader.
+  Copyright (C) 2026 the EMBER16 authors, AGPL-3.0.
 - **The freesp16 boot menu** v1.3.0: the panel driver, POWER, the standby handoff, the settings, the start with the stick in
   at power-on and the app-info note. GPL-3.0-or-later
   ([license](../licenses/BOOTMENU-LICENSE.txt)).

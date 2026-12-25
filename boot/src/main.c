@@ -614,6 +614,7 @@ static int menu(const char* stick, const char* out, const char* start)
         boot_log("the unit's own software did not stop");
     (void) backlight_wake(SETTINGS_FILE, info, sizeof info);
     boot_log("%s", info);
+    panel_calibrate("/root/data");
     if (panel_open(info, sizeof info) != 0)
         boot_log("no controls yet, trying again");
     boot_log("%s", info);

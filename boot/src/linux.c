@@ -2,7 +2,9 @@
  * and jumps into it; nothing is written inside the unit, and switching it off and on brings its own Linux back.
  *
  * The files, the order of the steps and the words for the kernel are those of the boot contract that EMBER16 and the 6.12
- * kernel share (BOOT-CONTRACT.md 0.4, sections 2 and 6, (C) 2026 the EMBER16 authors, MIT). DriftOS, AGPL-3.0-only. */
+ * kernel share (BOOT-CONTRACT.md 0.4, sections 2 and 6, (C) 2026 the EMBER16 authors, MIT), as of labestiaroot/newkernel
+ * 8a6311e64b3e. How the picture is kept through the change is from its bootmenu/boot/launch612.sh (AGPL-3.0-only).
+ * DriftOS, AGPL-3.0-only. */
 #include "animation/animation.h"
 #include "install/install.h"
 
@@ -25,7 +27,7 @@
 #define UNITS_LINUX "3.0.101" /* what the loader is made for */
 #define MOST_IMAGE (64 << 20)
 #define MOST_LOADER (4 << 20)
-#define MOST_WORDS 1023 /* the loader takes no more */
+#define MOST_WORDS 960 /* the loader takes 1023 and adds some of its own */
 
 /* On a PC nothing of the computer's is touched: /sys is below $BOOTMENU_ROOT, and the loader's parameters go to a file. */
 #ifdef BM_HOST
@@ -46,6 +48,7 @@ static int fails(const char* what)
 #endif
 
 static const Animation* animation;
+static int keeps_picture; /* the new kernel shows the program's splash as it comes up */
 static Moment moment = {0, -1, 0, "Loading"};
 static double begun;
 
@@ -187,7 +190,11 @@ static int make_words(const Program* p, const char* stick)
     add_word("nohz_full=3 rcu_nocbs=3 panic=10 sp16_app=%s sp16_source=%s sp16_folder=%s sp16_contract=0.2", p->id, source, folder);
     snprintf(splash, sizeof splash, "%s/%s", strncmp(p->dir, stick, n) ? "" : p->dir + n + 1, p->splash);
     if (*p->splash && ends_with(p->splash, ".bmp") && plain(splash) && *splash != '/')
-        add_word(" sp16_splash=%s", splash);
+    {
+        /* The display and its light stay as they are until the program draws, for 4 s at most, and only errors are printed */
+        add_word(" sp16_splash=%s imx_ipu_v3.boot_display_hold_ms=4000 pwm_bl.keep_running=1 loglevel=5", splash);
+        keeps_picture = 1;
+    }
     if (*p->cmdline)
         add_word(" %s", p->cmdline);
     boot_log("linux: %s", words);
@@ -319,17 +326,48 @@ static void wake_everything(void)
     panel_close(); /* the sound comes back with it */
 }
 
+/* EMBER16's start menu can also be inside the unit. Its starter there adds one to a number at each power-on and sets it
+ * back to 0 half a minute after the unit's own software is up. After three power-ons without that it never starts again,
+ * and a jump to the other Linux comes before it. So the number gets the time to go back. Nothing is written there. */
+#define LONGEST_COUNT 45
+static void wait_for_counter(void)
+{
+    Path path;
+    const double from = boot_now();
+    for (int first = 1;; first = 0)
+    {
+        snprintf(path, sizeof path, "%s/proc/uptime", sys_root());
+        char* text = read_text(path, 200, NULL);
+        const double up = text ? atof(text) : 1e9;
+        free(text);
+        snprintf(path, sizeof path, "%s/mnt/emmc/sp16boot/bootfail", sys_root());
+        text = read_text(path, 200, NULL);
+        const int count = text ? atoi(text) : 0;
+        free(text);
+        if (count == 0 || up > 150 || boot_now() - from > LONGEST_COUNT)
+        {
+            if (count != 0 || ! first)
+                boot_log("linux: the start menu inside the unit counts %d, after %.0f s", count, boot_now() - from);
+            return;
+        }
+        show(1000, "Waiting for the SP-16 to finish starting");
+        usleep(200000);
+    }
+}
+
 /* Does not come back when it works. */
 static int jump(const uint8_t* loader, size_t size, const char* image)
 {
-    static char parameters[MOST_WORDS + PATH_LEN + 80];
-    snprintf(parameters, sizeof parameters, "image_path=%s atags_addr=0 cmdline=\"%s\" wdt_timeout_sec=60", image, words);
+    static char parameters[MOST_WORDS + PATH_LEN + 100];
+    static const char takes_over[] = "parm=fb_handover"; /* in a loader that puts our picture where the new kernel shows it */
+    snprintf(parameters, sizeof parameters, "image_path=%s atags_addr=0 cmdline=\"%s\" wdt_timeout_sec=60%s", image, words,
+             keeps_picture && memmem(loader, size, takes_over, sizeof takes_over - 1) ? " fb_handover=1" : "");
 #ifdef BM_HOST
     char path[PATH_LEN];
     snprintf(path, sizeof path, "%s/loaded", sys_root());
     FILE* f = fopen(path, "w");
     if (f)
-        fprintf(f, "%zu\n%s\n", size + (size_t) (*loader * 0), parameters), fclose(f);
+        fprintf(f, "%zu\n%s\n", size, parameters), fclose(f);
     while (! fails("load")) /* the unit's own Linux is gone now */
         pause();
     errno = ENOEXEC;
@@ -392,6 +430,7 @@ int linux_start(int argc, char** argv)
     if (rc == 0)
     {
         boot_log("linux: %s, %zu bytes, and its loader, %zu bytes, are good", image, image_size, loader_size);
+        wait_for_counter(); /* the runner watches POWER until "ready" */
         show(1000, "Starting Linux 6.12");
 #ifndef BM_HOST
         if (panel_mute() != 0) /* or the outputs would crack */
@@ -411,8 +450,6 @@ int linux_start(int argc, char** argv)
     }
     if (rc == 0)
     {
-        /* The picture goes under, where the unit's own Linux would show it: the overlay is not the new one's. */
-        screen_paint_under(), screen_close(1);
         sync();
         const int still_open = close_drives(1);
         if (still_open != 0 || close_drives(0) != 0)
@@ -431,10 +468,8 @@ int linux_start(int argc, char** argv)
         wake_everything();
     }
     else
-    {
         panel_close();
-        screen_close(0); /* the menu draws over it */
-    }
+    screen_close(0); /* our picture stays up through the jump. When it did not come to that, the menu draws over it */
     animation->close();
     free(loader);
     unlink(in_ram);

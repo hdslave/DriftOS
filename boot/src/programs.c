@@ -348,6 +348,12 @@ static int read_program(const char* path, const char* id, int folder, Program* a
             if (join(own, path, names[i]) == 0 && is_file(own))
                 COPY(a->splash, names[i]);
     }
+    if (folder && a->kernel == KERNEL_612 && ! *a->image) /* one in its own folder comes before the shared one */
+    {
+        Path own;
+        if (join(own, path, KERNEL_NAME) == 0 && is_file(own))
+            COPY(a->image, KERNEL_NAME);
+    }
     return 1;
 }
 
@@ -532,7 +538,8 @@ int programs_resolve(const char* spec)
 
 int programs_first(const char* stick, int* alone, int* missing)
 {
-    static const char* const files[] = {LAUNCHER_FOLDER "/last", "bootmenu.last"}; /* the second: EMBER16's menu */
+    /* The first is EMBER16's menu. Every choice here deletes it, so one that is there is the later one. */
+    static const char* const files[] = {"bootmenu.last", LAUNCHER_FOLDER "/last"};
     const int last = ! *settings.start || ! strcmp(settings.start, "last") || ! strcmp(settings.start, "default");
     int i = -1, own = 0;
     *missing = *alone = 0;

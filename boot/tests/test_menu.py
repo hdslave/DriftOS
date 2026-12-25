@@ -59,7 +59,7 @@ RED, GREEN, BLUE = (255, 0, 0), (0, 255, 0), (0, 0, 255)
 
 
 def bmp(colour, width=800, height=480, upside_down=False, bits=24):
-    row = (bytes(reversed(colour)) * width).ljust((width * 3 + 3) // 4 * 4, b"\0")
+    row = ((bytes(reversed(colour)) + b"\0" * (bits == 32)) * width).ljust((width * (3 + (bits == 32)) + 3) // 4 * 4, b"\0")
     return (b"BM" + struct.pack("<IHHI", 54 + len(row) * height, 0, 0, 54) +
             struct.pack("<IiiHHIIiiII", 40, width, height if upside_down else -height, 1, bits, 0, 0, 0, 0, 0, 0) + row * height)
 
@@ -184,6 +184,14 @@ class Menu(Case):
         write(self.stick / "bootmenu.last", "beta@stick\n")  # EMBER16's menu
         self.assertEqual(self.menu("p")["BM_ID"], "beta")
         self.assertFalse((self.stick / "bootmenu.last").exists())
+        write(self.stick / "bootmenu.last", "alpha@embedded\n")  # it was used after this one
+        self.assertEqual(self.menu("p")["BM_ID"], "alpha")
+        self.assertEqual((self.stick / "data/bootmenu/last").read_text(), "alpha@stick\n")
+        write(self.stick / "bootmenu.last", "official@official\n")
+        self.assertEqual(self.menu("p")["BM_KIND"], "official")
+        write(self.stick / "bootmenu.last", "gone@stick\n")  # that says nothing here
+        self.assertEqual(self.menu("dup")["BM_KIND"], "official")
+        write(self.stick / "data/bootmenu/last", "beta@stick\n")
         (self.stick / "apps/alpha/alpha").unlink()
         (self.stick / "data/bootmenu/last").unlink()
         self.menu("p")
@@ -387,6 +395,13 @@ class Menu(Case):
             write(self.stick / "apps/ember612/own" / name, "x")
         got = self.menu("p")
         self.assertEqual((got["BM_IMAGE"], got["BM_CMDLINE"]), ("own/zImage", ""))
+        # Its own kernel, without a line about it, comes before the shared one
+        self.add("Ember612", "kernel=6.12\n")
+        self.assertEqual(self.menu("p")["BM_IMAGE"], "")
+        write(self.stick / "apps/ember612/zImage-sp16-dtb", "x")
+        self.assertEqual(self.menu("pdp")["BM_KIND"], "official")  # and without its check sum there is none
+        write(self.stick / "apps/ember612/zImage-sp16-dtb.sha256", "x")
+        self.assertEqual(self.menu("p")["BM_IMAGE"], "zImage-sp16-dtb")
 
     # ---- updates ----
     def test_an_update_is_installed_before_the_menu_and_started(self):
@@ -490,7 +505,9 @@ class Load(Case):
         for name, content, wanted in (("a.bmp", bmp(RED), {RED}), ("b.bmp", bmp(RED, upside_down=True), {RED}),
                                       ("c.png", png(BLUE, 400, 240), {BLUE}), ("d.bmp", bmp(RED, bits=8), set()), ("e.bmp", bmp(RED)[:1000], set()),
                                       ("f.bmp", b"", set()), ("g.png", png(RED)[:200], set()), ("h.bmp", bmp(RED, 801, 480), set()),
-                                      ("i.bmp", bmp(RED, 0, 0), set()), ("j.bmp", bmp(RED)[:18] + b"\xff" * 8 + bmp(RED)[26:], set())):
+                                      ("i.bmp", bmp(RED, 0, 0), set()), ("j.bmp", bmp(RED)[:18] + b"\xff" * 8 + bmp(RED)[26:], set()),
+                                      ("k.bmp", bmp(RED, bits=32), {RED}), ("l.bmp", bmp(RED, 333, 201, True, 32), {RED}),
+                                      ("m.bmp", bmp(RED, bits=32)[:-1], set())):
             with self.subTest(name):
                 write(self.folder / name, content)
                 self.assertEqual(self.shown(BM_SPLASH=name), wanted)

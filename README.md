@@ -1239,9 +1239,10 @@ USB stick/
 └── PIONEER DJ SAMPLER/        what you make: projects, samples, scenes, renders and MIDI files
 ```
 
-You only ever need `updates/`. A folder that isn't needed yet isn't there. The launcher also keeps `kernel/` free for
-EMBER16's shared Linux 6.12, which this launcher can't start yet. Two files can be added at the top: `bootmenu.conf` with
-settings for the [launcher](boot/README.md#what-starts) and `driftos.conf` with launch settings for DriftOS.
+You only ever need `updates/`. A folder that isn't needed yet isn't there. `kernel/` is for programs that bring
+[Linux 6.12](boot/README.md#linux-612), as EMBER16 can. DriftOS runs on the SP-16's own Linux and doesn't need it. Two files
+can be added at the top: `bootmenu.conf` with settings for the [launcher](boot/README.md#what-starts) and `driftos.conf` with
+launch settings for DriftOS.
 
 **`PIONEER DJ SAMPLER` is the stock software's folder.** DriftOS and EMBER16 save there too, so all three find the same
 projects folder and samples. Leave it to the SP-16. No download contains it and no step here needs it. If you copy a folder

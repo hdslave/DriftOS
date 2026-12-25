@@ -3,9 +3,9 @@
 The application source, documentation, and project-owned artwork and design files are licensed under the
 GNU Affero General Public License, version 3 only (AGPL-3.0-only). See [LICENSE](LICENSE) for the license text.
 
-The [app icon](resources/icons/app-icon.png) and [DRIFTOS backdrop](resources/theme/driftos-flare.png) are
-available under AGPL-3.0-only. The backdrop is copyright © 2026 hdslave. The PNGs in this repository are the
-artwork used by the build.
+The [app icon](resources/icons/app-icon.png), the [start picture](resources/boot/splash.png) made from it, and the
+[DRIFTOS backdrop](resources/theme/driftos-flare.png) are available under AGPL-3.0-only. The backdrop is
+copyright © 2026 hdslave. The PNGs in this repository are the artwork used by the build.
 
 The project started from the v2 line of [freesp16](https://github.com/freesp16/freesp16) under its AGPL option.
 Earlier upstream releases keep the licenses under which they were published. See the license in the matching

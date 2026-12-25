@@ -175,6 +175,9 @@ wait_for_stock() {
     rm -f "$STAGE/unit-starting"
     stock_running || { say "it did not start within $WAITED s"; return 0; }
   fi
+  # EMBER16's start menu can also be inside the unit. It comes up 3 s after the unit's own software has the panel, unless
+  # it finds a session here.
+  link_tmp
   i=0; while [ $i -lt 150 ] && stock_running && ! stock_has "$PANEL"; do nap; [ ! -f "$STAGE/gone" ] || return 0; i=$((i + 1)); done
   i=0; while [ $i -lt 10 ] && stock_running && ! stock_has '/dev/snd/pcm*p'; do nap; i=$((i + 1)); done
   say "the menu takes over $(cut -d' ' -f1 /proc/uptime) s after power-on"
@@ -228,7 +231,8 @@ restore_stock() { # the lock: the watcher and the session can both end up here
   rm -f "$STAGE/stock.asked"
   rmdir "$STAGE/restore.lock" 2>/dev/null
 }
-# The session's files where programs look for them (EMBER16's USB STOP). Not before /tmp is in RAM: see autoexec.sh.
+# The session's files where programs (EMBER16's USB STOP) and other launchers look for them. Not before /tmp is in RAM: see
+# autoexec.sh.
 link_tmp() {
   [ "$STAGE" != /tmp/bootmenu ] && grep -q ' /tmp tmpfs ' /proc/mounts 2>/dev/null || return 0
   if [ -d /tmp/bootmenu ] && [ ! -L /tmp/bootmenu ]; then # another launcher's session, which has ended
@@ -312,6 +316,16 @@ free_stick() {
   return 0
 }
 unmount_stick() { umount "$USB_RUN" > "$STAGE/unmount-error" 2>&1; }
+# The unit mounts autoexec.bin to run it. That can stay behind (seen by EMBER16's authors on 2026-12-18), and its loop
+# device has the file open for writing: the stick could then neither be unmounted nor made read-only.
+release_image() {
+  local device
+  device=$(awk '$2 == "/mnt/iso" { d=$1 } END { print d }' /proc/mounts)
+  [ -n "$device" ] || return 0
+  umount /mnt/iso 2>/dev/null || umount -l /mnt/iso
+  case "$device" in /dev/loop*) losetup -d "$device" 2>/dev/null ;; esac
+  echo "runner: the launcher's image was still mounted ($device): released"
+}
 
 # ---- power-off ----
 # Asks the panel to cut the power, as often as it takes. MODE as for `bootmenu --standby`. Returns 2 when POWER is back
@@ -355,6 +369,7 @@ standby() {
     # The kernel shows the codepage as cp437 and takes 437.
     options=$(awk -v m="$USB_RUN" '$2 == m && $3 == "vfat" { o=$4 } END { print o }' /proc/mounts | sed 's/codepage=cp/codepage=/')
     within 10 after_app standby || { within 20 free_stick; within 10 after_app standby; } || held="the app's storage is still in use"
+    within 5 release_image
     stop_flush
     within 10 flush_log
     write_out || held="the stick does not answer"
@@ -682,6 +697,7 @@ run_linux() {
   release_storage || return
   stop_stock
   power_seen
+  within 5 release_image
   run_ramdisk
   dir=$(mktemp -d "$STAGE/linux.XXXXXX") && mkfifo "$dir/out" || { MSG="$BM_NAME cannot start: no room in RAM"; return; }
   say "start $BM_ID with Linux 6.12"
@@ -729,6 +745,8 @@ take_request() { # from ctl.sh
 # first. One that cannot be deleted would count at every start, so it does not count at all.
 follow_next() {
   local next=""
+  # EMBER16 leaves this one beside it when the user went back to the menu on purpose: no countdown. Here there is none then.
+  rm -f "$USB_RUN/bootmenu.stay"
   [ -f "$USB_RUN/bootmenu.next" ] || return 0
   read -r next < "$USB_RUN/bootmenu.next"
   next=$(printf '%s' "$next" | tr -d '\r' | cut -c1-64)

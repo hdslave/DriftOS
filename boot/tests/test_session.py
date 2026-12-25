@@ -7,6 +7,7 @@ mounts and a /dev of its own, so they run side by side. Needs root (sudo in CI),
 """
 import concurrent.futures
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -215,7 +216,9 @@ class Session(unittest.TestCase):
         before = flash()
         write(STICK / "bootmenu.conf", "timeout=0\npower_on_timeout=1\n")
         self.program("tuner")
-        self.write_stock(f"while [ ! -e {TEST}/go ]; do sleep 0.1; done\nexec 7<{PANEL_DEVICE}\nsleep 1\nexec 8<{SOUND}\n{LOOP}\n")
+        # A start menu inside the unit comes up soon after the panel is open, unless it finds a session at its own place
+        self.write_stock(f"while [ ! -e {TEST}/go ]; do sleep 0.1; done\nexec 7<{PANEL_DEVICE}\n"
+                         f"cat /tmp/bootmenu/runner.pid > {TEST}/session-found\nsleep 1\nexec 8<{SOUND}\n{LOOP}\n")
         write(UNIT / "pdj/apl_start", f"#!/bin/sh\nsleep 2\nexec {STOCK}\n")
         self.stock = subprocess.Popen(["sh", UNIT / "pdj/apl_start"])
         self.start()
@@ -228,6 +231,7 @@ class Session(unittest.TestCase):
         self.until(lambda: (STICK / "tuner.env").exists())
         self.assertIn("--start power-on", text(TEST / "menus"))
         self.assertIn("the menu takes over", self.log())
+        self.assertEqual(text(TEST / "session-found"), text(STAGE / "runner.pid"))
         self.assertEqual(self.stocks(), [])
         self.assertEqual(os.readlink("/tmp/bootmenu"), str(STAGE))
 
@@ -428,14 +432,49 @@ class Session(unittest.TestCase):
         for asked, runs in (("two\r\n", "two"), ("../../bin/sh", ""), ("nothing-like-it", ""), ("menu", "")):
             with self.subTest(asked):
                 write(STICK / "bootmenu.next", asked)
+                write(STICK / "bootmenu.stay", "")
+                write(STICK / "bootmenu.version", "5\n")  # of another start menu that this stick had
                 (TEST / "menus").unlink(missing_ok=True)
                 (STICK / "two.env").unlink(missing_ok=True)
                 self.start()
                 self.until(lambda r=runs: (STICK / "two.env").exists() if r else "--start again" in text(TEST / "menus"))
-                self.assertFalse((STICK / "bootmenu.next").exists())
+                for name in ("next", "stay", "version"):
+                    self.assertFalse((STICK / f"bootmenu.{name}").exists(), name)
                 self.pull()
                 self.until(self.ended)
                 self.plug_in()
+
+    def test_what_is_inside_the_unit_stays_as_it_is(self):
+        self.start()
+        self.until(lambda: text(TEST / "menus"))
+        own = Path("/mnt/emmc/sp16boot")
+        write(own / "bootmenu.version", "5\n")
+        subprocess.run(["./autoexec.sh", own], cwd=self.image, check=True)
+        self.assertEqual(text(own / "bootmenu.version"), "5\n")
+
+    def leave_image_mounted(self):
+        """The unit mounts autoexec.bin to run it. Sometimes it stays, on a loop device that has the file open for writing."""
+        write(STICK / "autoexec.bin", bytes(2 << 20))
+        subprocess.run(["mkfs.vfat", STICK / "autoexec.bin", "1024"], check=True, stdout=subprocess.DEVNULL)
+        run("mknod", "/dev/loop-control", "c", 10, 237)
+        for i in range(128):
+            if not Path(f"/dev/loop{i}").exists():
+                run("mknod", f"/dev/loop{i}", "b", 7, i)
+        size = (1 << 20) + 512 * random.randrange(1, 2048)  # the tests beside this one take devices, too: this says which is ours
+        device = subprocess.run(["losetup", "-f", "--show", "--sizelimit", str(size), STICK / "autoexec.bin"], check=True,
+                                capture_output=True, text=True).stdout.strip()
+        limit = f"/sys/block/{device.removeprefix('/dev/')}/loop/sizelimit"
+        self.addCleanup(sh, f"umount -l /mnt/iso; [ \"$(cat {limit})\" != {size} ] || losetup -d {device}")
+        Path("/mnt/iso").mkdir()
+        run("mount", "-t", "vfat", device, "/mnt/iso")
+
+    def test_the_image_that_the_unit_left_mounted(self):
+        self.leave_image_mounted()
+        write(TEST / "menu-power", "")
+        self.start()
+        self.until(self.asked, 30)
+        self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
+        self.assertIn("the launcher's image was still mounted", self.log())
 
     def test_usb_stop_leaves_no_open_file_on_the_stick(self):
         self.program("sp16app", f"touch /tmp/bootmenu/release_log\n{LOOP}")
@@ -692,13 +731,15 @@ class Session(unittest.TestCase):
 
     def test_a_program_that_brings_linux_612(self):
         root, env = self.ember612()
+        self.leave_image_mounted()
         self.start("p", **env)
         self.until(lambda: (root / "loaded").exists())
         size, parameters = text(root / "loaded").splitlines()
         self.assertEqual(size, "8")
         self.assertRegex(parameters, r'^image_path=/dev/bootmenu/run/linux.img atags_addr=0 cmdline="nohz_full=3 rcu_nocbs=3 panic=10 '
                                      r'sp16_app=sp16app612 sp16_source=usb sp16_folder= sp16_contract=0.2 '
-                                     r'sp16_splash=apps/sp16app612/splash.bmp quiet loglevel=3( sp16_ip=\d+\.\d+\.\d+\.\d+/\d+)? '
+                                     r'sp16_splash=apps/sp16app612/splash.bmp imx_ipu_v3.boot_display_hold_ms=4000 '
+                                     r'pwm_bl.keep_running=1 loglevel=5 quiet loglevel=3( sp16_ip=\d+\.\d+\.\d+\.\d+/\d+)? '
                                      r'fec.macaddr=0x00,0x11,0x22,0x33,0x44,0x55" wdt_timeout_sec=60$')
         self.assertFalse(self.writable())
         self.assertEqual([text(root / f"sys/devices/system/cpu/cpu{i}/online")[0] for i in (1, 2, 3)], ["0"] * 3)
@@ -707,6 +748,47 @@ class Session(unittest.TestCase):
         self.assertNotIn("0x44", log)  # nothing that names this unit
         self.assertNotIn("sp16_ip", log)
         self.assertEqual(self.stocks(), [])
+
+    def test_linux_612_waits_for_a_start_menu_inside_the_unit(self):
+        """That one counts a start as a bad one until half a minute after the unit is up. After three it never starts again."""
+        root, env = self.ember612()
+        count = root / "mnt/emmc/sp16boot/bootfail"
+        content = b"a loader, parm=fb_handover:take over the picture"
+        write(STICK / "kernel/kexec_ram.ko", content)
+        write(STICK / "kernel/kexec_ram.ko.sha256", f"{sha256(content).hexdigest()}  kexec_ram.ko\n")
+        write(root / "proc/uptime", "31.20 9.10\n")
+        write(count, "1\n")
+        self.start("p", **env)
+        self.until_log("start sp16app612 with Linux 6.12")
+        time.sleep(3)
+        self.assertFalse((root / "loaded").exists())
+        self.assertTrue(self.writable())
+        write(count, "0\n")
+        self.until(lambda: (root / "loaded").exists())
+        self.assertRegex(text(root / "loaded"), r'" wdt_timeout_sec=60 fb_handover=1\n$')
+        self.assertRegex(text(LOG), r"the start menu inside the unit counts 0, after [3-6] s")
+
+    def test_linux_612_does_not_wait_for_a_count_that_stays(self):
+        root, env = self.ember612()
+        write(root / "proc/uptime", "151.00 9.10\n")
+        write(root / "mnt/emmc/sp16boot/bootfail", "3\n")
+        self.start("p", **env)
+        self.until(lambda: (root / "loaded").exists(), 10)
+        self.assertEqual(text(root / "mnt/emmc/sp16boot/bootfail"), "3\n")
+        self.assertIn("counts 3", text(LOG))
+
+    def test_power_goes_off_while_linux_612_waits(self):
+        root, env = self.ember612()
+        write(root / "proc/uptime", "31.20 9.10\n")
+        write(root / "mnt/emmc/sp16boot/bootfail", "1\n")
+        write(TEST / "power", "2")
+        self.start("p", **env)
+        self.until_log("start sp16app612 with Linux 6.12")
+        time.sleep(1)
+        write(TEST / "power", "0")
+        self.until(self.asked, 15)
+        self.assertEqual(self.asked()[0], "unmounted --standby --check-power")
+        self.assertFalse((root / "loaded").exists())
 
     def test_linux_612_does_not_start(self):
         root, env = self.ember612()
@@ -740,7 +822,7 @@ def inside(program, name, loop):
     global PROGRAM, LOOP_DEVICE
     PROGRAM, LOOP_DEVICE = program.read_bytes(), loop
     run("mount", "-t", "proc", "proc", "/proc")
-    for folder in ("/run", "/root", "/tmp", "/media"):
+    for folder in ("/run", "/root", "/tmp", "/media", "/mnt"):
         Path(folder).mkdir(exist_ok=True)
         run("mount", "-t", "tmpfs", "tmpfs", folder)
     TEST.mkdir()

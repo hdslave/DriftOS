@@ -103,7 +103,7 @@ int program_in(const char* folder, const char* id, Program* p); /* a program's f
 
 /* ---- install/: the stick's `updates` folder ---- */
 #define LAUNCHER "driftos"
-#define LAUNCHER_VERSION 2 /* one more with every change to the launcher: an update never puts an older one in its place */
+#define LAUNCHER_VERSION 3 /* one more with every change to the launcher: an update never puts an older one in its place */
 #define LAUNCHER_FOLDER "data/bootmenu"
 typedef void (*Progress)(const char* what, int permille);
 typedef struct
@@ -120,7 +120,8 @@ int load_program(int argc, char** argv);
 
 /* ---- linux.c: programs that bring Linux 6.12 (kernel=6.12) ---- */
 #define KERNEL_FOLDER "kernel" /* on the stick: shared by every program */
-#define KERNEL_IMAGE KERNEL_FOLDER "/zImage-sp16-dtb"
+#define KERNEL_NAME "zImage-sp16-dtb"
+#define KERNEL_IMAGE KERNEL_FOLDER "/" KERNEL_NAME
 #define KERNEL_LOADER KERNEL_FOLDER "/kexec_ram.ko"
 int linux_start(int argc, char** argv);
 
@@ -146,6 +147,7 @@ int panel_poll(InputEvent* out, int max);
 int panel_frames(void); /* good frames since panel_open */
 /* A file that is there once POWER was seen on in this session: from then on a switch that is off was switched off. */
 void panel_power_mark(const char* path);
+void panel_calibrate(const char* folder); /* the unit's settings: its touch calibration, which is only read */
 int panel_power_off(void); /* POWER has been off in every frame since panel_open */
 void panel_close(void);
 int panel_power_state(void); /* 0 off, 2 on, 1 unreadable */

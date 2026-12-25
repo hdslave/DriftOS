@@ -29,6 +29,10 @@ trap 'rm -rf "$S.lock"' EXIT
 LOG="$F/data/bootmenu/log.txt"
 mkdir -p "${LOG%/*}"
 if [ -f "$F/bootmenu.log" ]; then mv -f "$F/bootmenu.log" "${LOG%.txt}-before.txt"; fi # where earlier menus had it
+# EMBER16's start menu, which can also be inside the unit, reads this number on a stick and copies the autoexec.bin beside
+# it into the unit when it is a newer one. On a stick with this launcher it is left from another. Nothing is to be written
+# inside the unit.
+case "$F" in /mnt/emmc|/mnt/emmc/*) ;; *) rm -f "$F/bootmenu.version" ;; esac
 # About 8 MB of log at most: this one and the one before
 if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 4194304 ]; then mv -f "$LOG" "${LOG%.txt}-before.txt"; fi
 {
