@@ -987,6 +987,7 @@ TEST_CASE("GlowPicture: a screen that takes only the parts that changed shows th
     }
     Screen screen;
     std::mt19937 rng(static_cast<std::uint32_t>(side));
+    // Two random numbers never stand in one call: compilers differ in which argument comes first, and so in the run.
     const auto at = [&] { return static_cast<float>(rng() % 4096) / 4096.0f * static_cast<float>(side - 1); };
     std::size_t most = 0;
     long partly = 0;
@@ -997,7 +998,10 @@ TEST_CASE("GlowPicture: a screen that takes only the parts that changed shows th
         if (what == 0)
             p.clear();
         else if (what == 1)
-            p.mirror(rng() % 2 != 0, rng() % 2 != 0);
+        {
+            const bool across = rng() % 2 != 0, down = rng() % 2 != 0;
+            p.mirror(across, down);
+        }
         else if (what == 2) // other colours
         {
             const auto face = 0xFF000000u | (rng() % 3) * 0x080808u;
@@ -1015,9 +1019,14 @@ TEST_CASE("GlowPicture: a screen that takes only the parts that changed shows th
         {
             const float x = at(), y = at();
             for (auto n = rng() % 4; n > 0; --n)
-                p.strokeLine(x, y, at(), at());
-            p.add(at(), at(), static_cast<float>(rng() % 60000));
-            p.dot(at(), at());
+            {
+                const float toX = at(), toY = at();
+                p.strokeLine(x, y, toX, toY);
+            }
+            const float addX = at(), addY = at(), light = static_cast<float>(rng() % 60000);
+            p.add(addX, addY, light);
+            const float dotX = at(), dotY = at();
+            p.dot(dotX, dotY);
         }
         p.fade(1.0f / 60, rng() % 20 == 0 ? 1e-4f : 0.05f);
         p.render();
