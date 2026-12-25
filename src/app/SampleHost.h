@@ -76,6 +76,7 @@ public:
 
     services::library::TrackSamples& tracks() noexcept { return *tracks_; }
     services::library::SamplePool& pool() noexcept { return *pool_; }
+    const base::threads::ThreadMap& threads() const noexcept { return threadMap_; }
     // A long offline render must leave the decode and preview workers available.
     services::library::Workers& edits();
     services::library::Workers& workers() noexcept { return *workers_; }

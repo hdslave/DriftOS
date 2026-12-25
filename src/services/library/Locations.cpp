@@ -219,7 +219,7 @@ std::string safeFileName(std::string_view name)
     return s.empty() ? std::string("sample") : s;
 }
 
-base::Result<std::string> contentIdOfFile(const fs::path& file)
+base::Result<std::string> contentIdOfFile(const fs::path& file, const std::function<bool()>& cancelled)
 {
     std::ifstream in(file, std::ios::binary);
     if (! in)
@@ -228,6 +228,8 @@ base::Result<std::string> contentIdOfFile(const fs::path& file)
     std::vector<char> buf(256 * 1024);
     while (in)
     {
+        if (cancelled && cancelled())
+            return base::Error {"Cancelled", file.string()};
         in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
         const auto got = in.gcount();
         if (got > 0)

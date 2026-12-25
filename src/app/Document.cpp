@@ -459,7 +459,7 @@ void Document::frame(double nowMs, bool playing)
         if (job_->finished.load(std::memory_order_acquire))
             (void) finishSave(true);
     }
-    if (recoveryDone_)
+    if (recoveryDone_ || recoveryNext_)
         autosave_.hurry(! playing);
     bus_.flush();
     if (request_ && (! playing || (autosave_.standAside() && autosave_.snapshot().step())))
@@ -468,6 +468,8 @@ void Document::frame(double nowMs, bool playing)
     // name's copy is discarded when it finishes). The edits wait for the next tick after it.
     if (! fileEditInProgress_ && ! saving())
         autosave_.tick(nowMs, playing);
+    if (recoveryNext_ && ! autosave_.writing() && ! fileEditInProgress_ && ! saving())
+        writeRecovery(std::exchange(recoveryNext_, nullptr));
     if (! settled_ && ! saving() && nowMs - startedMs_ >= store::Resume::kSettleMs)
     {
         resume_.settle();
@@ -840,7 +842,17 @@ void Document::writeRecovery(std::function<void(const base::Result<void>&)> done
         resume_.settle(); // whoever asks works with the project: it did not stop the program as it opened
         settled_ = true;
     }
-    autosave_.waitForWrite(); // an older copy: what changed since goes into the next
+    if (autosave_.writing()) // an older copy, slow on purpose while music plays: what changed since goes into the next
+    {
+        if (recoveryNext_)
+            done = [first = std::move(recoveryNext_), second = std::move(done)](const base::Result<void>& r) {
+                first(r);
+                second(r);
+            };
+        recoveryNext_ = std::move(done);
+        return;
+    }
+    autosave_.waitForWrite(); // none runs: a snapshot that was being taken for one goes
     if (beforeSave_)
         if (auto states = beforeSave_(bundle_); ! states) // the rest is still worth its copy
             done = [done = std::move(done), states](const base::Result<void>&) { done(states); };

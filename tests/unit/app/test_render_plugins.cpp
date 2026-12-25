@@ -53,6 +53,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -60,6 +61,7 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -646,7 +648,10 @@ TEST_CASE("Render with plug-ins: RENDER AUDIO through the router hosts the PLUGI
     req.mix = true;
     REQUIRE(host.start(req));
     for (int frame = 0; frame < 10000 && host.status().busy; ++frame)
+    {
         router.frame(frame);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1)); // the file is completed on another thread
+    }
     REQUIRE_FALSE(host.status().failed);
     CHECK(host.status().written == 1);
     CHECK(host.status().peakDb > -30.0); // the synth (a silent file: −120)

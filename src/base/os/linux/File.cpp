@@ -335,6 +335,98 @@ std::size_t InputFile::read(std::int64_t offset, void* dst, std::size_t bytes) c
     return done;
 }
 
+OutputFile::~OutputFile()
+{
+    if (fd_ >= 0)
+        ::close(fd_);
+}
+
+OutputFile::OutputFile(OutputFile&& other) noexcept
+    : fd_(std::exchange(other.fd_, -1)), path_(std::move(other.path_)), begun_(other.begun_)
+{
+}
+
+OutputFile& OutputFile::operator= (OutputFile&& other) noexcept
+{
+    std::swap(fd_, other.fd_);
+    std::swap(path_, other.path_);
+    std::swap(begun_, other.begun_);
+    return *this;
+}
+
+Result<OutputFile> OutputFile::create(const std::string& path)
+{
+    OutputFile file;
+    file.fd_ = ::open64(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (file.fd_ < 0)
+        return ioError("Could not write a file", path);
+    file.path_ = path;
+    return file;
+}
+
+Result<void> OutputFile::write(std::int64_t offset, std::span<const std::byte> bytes)
+{
+    while (! bytes.empty())
+    {
+        const auto n = ::pwrite64(fd_, bytes.data(), bytes.size(), offset);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return ioError("Could not write a file", path_);
+        offset += n;
+        bytes = bytes.subspan(static_cast<std::size_t>(n));
+    }
+    return {};
+}
+
+Result<void> OutputFile::read(std::int64_t offset, std::span<std::byte> into) const
+{
+    while (! into.empty())
+    {
+        const auto n = ::pread64(fd_, into.data(), into.size(), offset);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return ioError("Could not read a file", path_);
+        if (n == 0)
+            return Result<void>::failure("Could not read a file", path_ + ": it is shorter than what was written");
+        offset += n;
+        into = into.subspan(static_cast<std::size_t>(n));
+    }
+    return {};
+}
+
+Result<void> OutputFile::truncate(std::int64_t size)
+{
+    if (::ftruncate64(fd_, size) != 0)
+        return ioError("Could not write a file", path_);
+    return {};
+}
+
+Result<void> OutputFile::writeAlong(std::int64_t end)
+{
+    constexpr std::int64_t kPiece = 1 << 20;
+    // The kernel tells of a write error once: what is not reported here, sync() may not see any more. A file system that
+    // does not have this call takes the data later, as it would without us.
+    const auto failed = [](int result) { return result != 0 && (errno == EIO || errno == ENOSPC || errno == EDQUOT); };
+    if (end < begun_)
+        begun_ = 0;
+    for (; end - begun_ >= kPiece; begun_ += kPiece)
+        if (failed(::sync_file_range(fd_, begun_, kPiece, SYNC_FILE_RANGE_WRITE)) ||
+            (begun_ >= kPiece &&
+             failed(::sync_file_range(fd_, begun_ - kPiece, kPiece,
+                                      SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER))))
+            return ioError("Could not write a file", path_);
+    return {};
+}
+
+Result<void> OutputFile::sync()
+{
+    if (::fdatasync(fd_) != 0)
+        return ioError("Could not write a file", path_);
+    return {};
+}
+
 Result<std::uint64_t> volumeId(const std::string& path)
 {
     struct stat64 info{};

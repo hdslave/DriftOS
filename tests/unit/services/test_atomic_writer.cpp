@@ -13,14 +13,18 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <span>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 
 using namespace services::store;
@@ -361,6 +365,44 @@ TEST_CASE("store: single files are replaced atomically and leftovers are recover
     CHECK(fs::is_regular_file(dir / "user.bak"));
     CHECK(fs::is_regular_file(dir / "notes.tmp-12-xyz"));
     CHECK(readText(target) == "{\"format\":2}");
+}
+
+TEST_CASE("store: a file written in pieces has its name once it is whole", "[services][store]")
+{
+    const auto dir = scratch("staged-file");
+    const auto count = [&] { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };
+    const auto bytes = [](std::string_view s) { return std::as_bytes(std::span(s.data(), s.size())); };
+    {
+        auto staged = StagedFile::create(dir / "a.wav");
+        REQUIRE(staged);
+        REQUIRE(staged.value().file().write(6, bytes("world")));
+        REQUIRE(staged.value().file().write(0, bytes("hello ")));
+        std::array<std::byte, 5> back {};
+        REQUIRE(staged.value().file().read(6, back));
+        CHECK(std::memcmp(back.data(), "world", 5) == 0);
+        CHECK_FALSE(staged.value().file().read(8, back)); // past the end
+        CHECK_FALSE(fs::exists(dir / "a.wav"));
+        CHECK(count() == 1);
+        REQUIRE(staged.value().file().truncate(5));
+        REQUIRE(staged.value().commit(dir / "b.wav"));
+    }
+    CHECK(count() == 1);
+    CHECK(fs::file_size(dir / "b.wav") == 5);
+    {
+        auto gone = StagedFile::create(dir / "c.wav");
+        REQUIRE(gone);
+        CHECK(count() == 2);
+    }
+    CHECK(count() == 1);
+    CHECK_FALSE(StagedFile::create(dir / "nowhere" / "d.wav"));
+
+    // What a power cut left goes, and nothing else.
+    for (const char* name : {"song.wav.tmp-12-0123abcd", "song.wav.tmp-12", "x.tmp-12-0123abcd", "notes.txt.tmp-12-0123abcd"})
+        std::ofstream(dir / name) << "x";
+    fs::create_directories(dir / "folder.wav.tmp-12-0123abcd");
+    StagedFile::removeLeftovers(dir, ".wav");
+    CHECK_FALSE(fs::exists(dir / "song.wav.tmp-12-0123abcd"));
+    CHECK(count() == 5);
 }
 
 TEST_CASE("store: recovery finishes a save killed between move-old and install", "[services][store]")
