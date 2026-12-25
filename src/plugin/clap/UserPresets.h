@@ -1,7 +1,7 @@
 // The user presets of plug-ins, in the shared standard (folders named after no app; the same files in every app that
 // hosts the plug-in, freesp16 PR #16's format):
 //
-//   <root>/<sha256 hex of the plug-in id>/p-<name>.preset      root = <shared>/Presets/Plugins
+//   <root>/<sha256 hex of the plug-in id>/p-<name>.preset      root = app::presetsRoot(…, "Plugins")
 //
 // A preset is a JSON object, written byte for byte as PR #16 (JUCE's JSON::toString of the object: CR LF line ends,
 // two-space indent, no newline at the end) and read as PR #16 read it, so a preset saved by either host loads in the
@@ -52,7 +52,7 @@ public:
         std::vector<std::byte> bytes;
     };
 
-    explicit UserPresets(std::string root) : files_(std::move(root), std::string(kIdMember)) {}
+    explicit UserPresets(presets::Root root) : files_(std::move(root), std::string(kIdMember)) {}
     const std::string& root() const noexcept { return files_.root(); }
     const presets::PresetFiles& files() const noexcept { return files_; }
 

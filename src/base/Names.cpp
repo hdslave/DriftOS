@@ -1,5 +1,6 @@
 #include "base/Names.h"
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 
@@ -78,5 +79,11 @@ std::optional<std::string_view> validateName(std::string_view name) noexcept
     if (last == U' ' || last == U'.')
         return "A name cannot end with a space or \".\"";
     return std::nullopt;
+}
+
+bool sameName(std::string_view a, std::string_view b) noexcept
+{
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+    return std::ranges::equal(a, b, {}, lower, lower);
 }
 } // namespace base

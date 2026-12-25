@@ -2,7 +2,7 @@
 // between the model and the engine. domain::EngineSync's sample hook asks for a (scene, track) whenever the model's
 // choice may have changed (a project open, a track's sample, a scene copy); TrackSamples loads it on a worker and, on
 // the message thread, the new buffer goes to EngineBridge::installSample (the engine takes its own reference; the old
-// buffer plays until then). Roots: $Lib = the data root (its Samples/, Recordings/, RenderedAudio/), $Bundle = the open project's bundle (asked for per sync).
+// buffer plays until then). Roots: $Lib = the data root (its Samples/, Recordings/, RenderedAudio/) with the earlier ones, $Bundle = the open project's bundle (asked for per sync).
 //
 // The engine's slice maps follow too (SLC-003/004/010): a track's slice table is built from its slice settings
 // (cached at each sync) and the frame count of the buffer it plays, and installed when either changes.
@@ -36,14 +36,15 @@ class SampleHost
 {
 public:
     SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
-               std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot = {});
+               std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot = {},
+               std::vector<std::filesystem::path> olderLibraries = {});
     ~SampleHost();
-    std::filesystem::path samplesDirectory() const;
+    const std::filesystem::path& samplesDirectory() const noexcept { return samplesFolder_; }
     std::filesystem::path recordingsDirectory() const;
-    std::filesystem::path rendersDirectory() const; // RENDER AUDIO
-    // On the unit the data root is the boot stick's driftos-data/driftos under another name, for as long as this app
-    // runs. A path that something else keeps (a plug-in's file) is the stick's own; here it is the library's again.
-    // Any other path stays as it is.
+    const std::filesystem::path& rendersDirectory() const noexcept { return rendersFolder_; } // RENDER AUDIO
+    // On the unit the data root is the boot stick's data/driftos (an older menu's: driftos-data/driftos) under another
+    // name, for as long as this app runs. A path that something else keeps (a plug-in's file) is the stick's own; here
+    // it is the library's again. Any other path stays as it is.
     std::filesystem::path pathOnStick(const std::filesystem::path& file) const;
     std::filesystem::path pathInLibrary(const std::filesystem::path& file) const;
     SampleHost(const SampleHost&) = delete;
@@ -95,6 +96,7 @@ private:
 
     std::filesystem::path library_;
     std::filesystem::path bootUsbRoot_;
+    std::filesystem::path samplesFolder_, rendersFolder_; // the boot stick's, else the library's
     std::filesystem::path stickLibrary_; // the data root by its place on the boot stick; empty: it is not there
     std::function<std::filesystem::path()> bundle_;
     base::threads::ThreadMap threadMap_;

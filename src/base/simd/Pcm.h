@@ -180,6 +180,7 @@ APP_ALWAYS_INLINE int readS16(const std::int16_t* src, int count, float* dst) no
     int i = 0;
     for (; i <= count - 8; i += 8)
     {
+        APP_PREFETCH_AHEAD(src + i, 128);
         const auto v = vld1q_s16(src + i);
         vst1q_f32(dst + i, vcvtq_n_f32_s32(vmovl_s16(vget_low_s16(v)), 15));
         vst1q_f32(dst + i + 4, vcvtq_n_f32_s32(vmovl_s16(vget_high_s16(v)), 15));

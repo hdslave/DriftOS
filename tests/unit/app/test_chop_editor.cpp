@@ -20,6 +20,7 @@
 #include "services/library/Workers.h"
 
 #include "../services/LibraryTestAudio.h"
+#include "unit/app/StickPlatform.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -46,16 +47,21 @@ constexpr int kQuarter = kFrames / 4;
 
 struct Bench
 {
+    bool booted = false; // from a stick
     libtest::TempDir folder {"chop-editor"};
+    fs::path stick = booted ? folder / "stick" : fs::path {};
+    fs::path data = booted ? stick / "data" / "driftos" : folder.dir();
     fs::path input = folder / "Take.wav";
     fs::path written = write();
-    app::Document document {{.dataDir = folder.dir(), .resume = false, .autosave = false}};
-    app::SampleHost samples {base::threads::ThreadMap {}, folder.dir(), [this] { return document.bundle(); }};
+    std::unique_ptr<hal::Platform> platform = booted ? usb() : nullptr;
+    app::Document document {{.dataDir = data, .resume = false, .autosave = false, .bootUsbRoot = stick}};
+    app::SampleHost samples {base::threads::ThreadMap {}, data, [this] { return document.bundle(); }, stick};
     app::EngineHost engine {2, 0, 44100};
     app::AppContext context = [this] {
         app::AppContext c;
         c.document = &document;
         c.samples = &samples;
+        c.platform = platform.get();
         return c;
     }();
     app::GuiHost host {document.bus(), &engine, "", {}, context};
@@ -67,7 +73,7 @@ struct Bench
     int previews = 0;
     bool sounding = false;
 
-    Bench()
+    explicit Bench(bool fromStick = false) : booted(fromStick)
     {
         samples.attach(engine);
         document.bus().setApplyHook([this](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
@@ -90,6 +96,14 @@ struct Bench
         document.bus().setApplyHook({});
         samples.preview().onPlay = {};
         samples.detach();
+    }
+
+    std::unique_ptr<hal::Platform> usb() const
+    {
+        fs::create_directories(stick);
+        auto headless = hal::createPlatform({{"data_root", folder.dir().string()}});
+        REQUIRE(headless.ok());
+        return std::make_unique<StickPlatform>(std::move(headless.value()), std::vector {stick}, false);
     }
 
     // Four rising ramps of a quarter each: slice n of 4 starts at 0, and at its peak when it is reversed.
@@ -497,6 +511,21 @@ TEST_CASE("CHOP opened from BROWSE or FILES sends a slice to a pad and goes back
     CHECK(b.row().starts_with("EDIT SLICES"));
     CHECK(b.find("AFTER EXPORT").starts_with("AFTER EXPORT LOAD TO TRACK")); // as it was set in the editor
     CHECK(b.find("EQUAL PARTS").starts_with("EQUAL PARTS 4"));
+}
+
+TEST_CASE("CHOP's export on the boot stick opens as a folder that can be changed", "[chop][files-ui]")
+{
+    Bench b {true};
+    REQUIRE(b.host.context().openChop(b.input));
+    b.choose("EXPORT TO SAMPLES");
+    b.push(); // the name as it is
+    REQUIRE(b.wait([&] { return b.shows("PARENT FOLDER"); }));
+    const auto chops = b.stick / "PIONEER DJ SAMPLER" / "Samples" / "Take chops";
+    REQUIRE(fs::exists(chops / "Take 001.wav"));
+    b.choose("NEW FOLDER");
+    b.type("Kept");
+    CHECK(b.wait([&] { return fs::is_directory(chops / "Kept"); }));
+    CHECK_FALSE(b.says("protected"));
 }
 
 TEST_CASE("CHOP starts from the tempo the track plays its sample at, so TIME STRETCH can follow the project", "[chop][editor]")

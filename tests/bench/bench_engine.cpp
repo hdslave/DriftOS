@@ -3,6 +3,7 @@
 // block; the unit measures them (HIL), host / qemu runs rank and guard regressions only.
 //
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
+//   engine_stopped_project     16 loaded samples, played, stopped and rung out: what a waiting unit runs
 //   plugin_scale_roll          16 held plug-in SCALE pads at 1/64 and 300 BPM through the touch strip and router
 //   sample_retrigger_tail      one stereo track over a retrigger, its release tail and steady playback
 //   sampling_input_meter      stereo line input metering before the capture ring is allocated
@@ -474,6 +475,33 @@ BENCH(engine_empty, 15000)
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
     });
+}
+
+// What the unit runs most of the time: 16 samples loaded, played and stopped, everything rung out. The screens' data
+// goes out every fourth block, as EngineHost asks on the unit.
+BENCH(engine_stopped_project, 30000)
+{
+    auto e = std::make_unique<Engine>();
+    engine::EngineConfig config;
+    config.fxSleep = true;
+    config.feedFrames = 4 * engine::kBlockFrames;
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(stereoSine16());
+    e->prepare(config);
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        voices(*e, b, sample.get(), 1, io);
+        b.transport(engine::TransportCmd::Stop);
+        e->process(io.io);
+        b.transport(engine::TransportCmd::Stop); // the second one ends the looping voices
+        for (int i = 0; i < 4000; ++i)
+            e->process(io.io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
 }
 
 // Alternate scene levels every block so the scene switch always retargets the master gain ramp.

@@ -49,7 +49,8 @@ void readoutWell(DrawList& dl, const tk::Palette& p, RectF r)
 {
     if (flatFaces(p))
         return;
-    dl.fill({r.x + tk::radiusXs, r.bottom(), r.w - 2 * tk::radiusXs, 1.6f}, p.border, 0.8f);
+    if (p.driftos)
+        dl.fill({r.x + tk::radiusXs, r.bottom(), r.w - 2 * tk::radiusXs, 1.6f}, p.border, 0.8f);
     dl.fill(r, p.driftos ? p.surface1 : p.bg, tk::radiusXs);
 }
 

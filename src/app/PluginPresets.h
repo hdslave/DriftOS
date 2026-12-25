@@ -2,7 +2,7 @@
 // for any slot that holds a live CLAP plug-in — a PLUGIN track's instrument (PluginHost::presetSlot) or an FX slot's
 // plug-in (the slot's owner implements PresetSlot).
 //
-//   entries  the plug-in's user presets (A→Z; plugin/clap/UserPresets under <shared>/Presets/Plugins: one library for
+//   entries  the plug-in's user presets (A→Z; plugin/clap/UserPresets under app::presetsRoot: one library for
 //            every project, track and FX slot, and for every app on the stick), then its bundled presets
 //            (preset-discovery, loadable through preset-load), or INIT (parameter defaults) when it has parameters
 //            but no bundled preset. The list shows SAVE PRESET… before them (gui/screens/plugin/PluginPresets.h).
@@ -91,7 +91,7 @@ public:
     };
     static constexpr std::string_view kInitName = "INIT (parameter defaults)";
 
-    explicit PluginPresets(std::string userRoot) : users_(std::move(userRoot)) {}
+    explicit PluginPresets(presets::Root userRoot) : users_(std::move(userRoot)) {}
     const plugin::clap::UserPresets& users() const noexcept { return users_; }
 
     std::vector<Entry> entries(PresetSlot& slot) const;

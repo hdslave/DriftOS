@@ -223,6 +223,45 @@ Result<void> replaceFile(const std::string& from, const std::string& to)
     return {};
 }
 
+DiskTraffic parseDiskTraffic(std::string_view diskstats) noexcept
+{
+    // Per line: major, minor, name, reads, merged, sectors, ms, writes, merged, sectors, …
+    DiskTraffic total;
+    std::uint64_t value = 0;
+    int field = 0;
+    bool inField = false;
+    for (const char c : diskstats)
+    {
+        const bool blank = c == ' ' || c == '\n';
+        if (! blank)
+        {
+            field += inField ? 0 : 1;
+            value = (inField ? value * 10 : 0) + static_cast<unsigned char>(c - '0');
+        }
+        else if (inField && field == 6)
+            total.read += value;
+        else if (inField && field == 10)
+            total.written += value;
+        inField = ! blank;
+        if (c == '\n')
+            field = 0;
+    }
+    return total;
+}
+
+DiskTraffic diskTraffic() noexcept
+{
+    char text[16 * 1024];
+    std::size_t length = 0;
+    const int fd = ::open("/proc/diskstats", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return {};
+    for (ssize_t n; length < sizeof text && (n = ::read(fd, text + length, sizeof text - length)) > 0;)
+        length += static_cast<std::size_t>(n);
+    ::close(fd);
+    return parseDiskTraffic({text, length});
+}
+
 InputFile::~InputFile()
 {
     close();

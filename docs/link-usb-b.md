@@ -33,7 +33,7 @@ see it.** Or avoid networking entirely (Route B).
 ## Step 1: collect facts from the unit (do this first)
 
 Run PR 14's build, set `log_file=1` in `driftos.conf`, and select **UTILITY › SYNC › SYNC SOURCE ›
-ABLETON LINK**. Look for `ABLETON LINK: USB network drivers (` in `driftos-data/driftos/logs/driftos.log`.
+ABLETON LINK**. Look for `ABLETON LINK: USB network drivers (` in `data/driftos/logs/driftos.log`.
 An empty list only means the known names were absent from the available module indexes and sysfs. A listed
 module still needs a compatible controller and driver. To check further from a shell on the unit, run
 
@@ -67,7 +67,7 @@ What decides the route:
    The unit's firmware may be newer than v1.30; if vermagic differs, find the matching source drop or stop here.
    Note: Pioneer's composite gadgets may hard-code one function per UDC, so MIDI and network at once may need a
    `g_multi`-style composite. Start with network alone.
-2. **Ship it.** Put the `.ko` in the stick package (see `tools/stick-package.py`) and load it with `insmod`, not by
+2. **Ship it.** Put the `.ko` in the release ZIP (see `tools/stick-package.py`) and load it with `insmod`, not by
    changing system files. Do not edit `/root/pdj/usb_gadget.sh`; add a third DriftOS mode instead.
 3. **Add a USB-B NETWORK mode in DriftOS.** Extend `hal::UsbDeviceMode` with `Network`, teach `usbGadgetCommand` to
    remove `g_midi2` / `g_mass_storage2` and load the network gadget, and keep the existing rule of never switching while

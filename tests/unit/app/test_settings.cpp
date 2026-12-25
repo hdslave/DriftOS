@@ -1,9 +1,11 @@
 #include "app/Settings.h"
+#include "gui/screens/utility/SettingsColumns.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <array>
 #include <cstdlib>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -101,4 +103,23 @@ TEST_CASE("dev console dispatches commands")
     REQUIRE(help.find("echo") != std::string::npos);
     REQUIRE(help.find("say it back") != std::string::npos);
     REQUIRE(c.poll() == 0);
+}
+
+TEST_CASE("BUFFER SIZE: the setting's labels are the sizes the codecs are asked for")
+{
+    const auto* setting = gui::screens::utility::findSetting("audio_buffer");
+    REQUIRE(setting != nullptr);
+    CHECK(setting->defaultValue == 0.0f);
+    for (std::size_t i = 0; i < std::size(app::kCodecBuffers); ++i)
+    {
+        const auto size = app::codecBuffer(static_cast<float>(i));
+        char text[16];
+        setting->column.format(setting->column.ctx, static_cast<float>(i), text, sizeof text);
+        CHECK(std::string(text) == std::to_string(size.frames) + " x " + std::to_string(size.periods));
+    }
+    for (const float unknown : {-1.0f, static_cast<float>(std::size(app::kCodecBuffers)), 1.0e9f})
+    {
+        CHECK(app::codecBuffer(unknown).frames == 64);
+        CHECK(app::codecBuffer(unknown).periods == 2);
+    }
 }

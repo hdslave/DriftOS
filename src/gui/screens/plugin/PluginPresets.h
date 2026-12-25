@@ -1,6 +1,6 @@
 // PRESETS of a plug-in slot (freesp16 PR #16's PRESETS; v1 ui/screens/plugin/PluginScreen.cpp), now the generic
 // preset system's (gui/core/Presets.h): the PRESETS browser (gui/widgets/PresetBrowser.h) over a PresetSource the app
-// implements (app/PluginPresets: user presets in <shared>/Presets/Plugins, shared by every project, track and FX
+// implements (app/PluginPresets: user presets on the data drive, shared by every project, track and FX
 // slot; the plug-in's bundled presets; INIT). The PLUGIN page's PRESET card in the context bar, its SHIFT + push menu
 // and a PLUGIN track's TRACK MENU open the popup "plugin.presets", over the source the app hands out in the view
 // "plugin.presets" (the selected track's instrument in the current scene; no view: no plug-in host). An FX slot's

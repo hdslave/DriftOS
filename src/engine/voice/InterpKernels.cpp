@@ -194,11 +194,14 @@ void exactBlock(const float* const* src, Fixed pos, Fixed step, float* const* ds
     float* d0 = dst[0];
     float* d1 = dst[1];
     const auto* end = d0 + 64;
+    APP_PREFETCH_AHEAD(right, 0);
     while (d0 != end)
     {
         const auto p1 = p + increment, p2 = p1 + increment, p3 = p2 + increment;
         const auto tap = [](std::uint32_t at) { return static_cast<std::ptrdiff_t>(at >> 24); };
         const std::ptrdiff_t i[4] = {tap(p), tap(p1), tap(p2), tap(p3)};
+        APP_PREFETCH_AHEAD(left + i[0], 64);
+        APP_PREFETCH_AHEAD(right + i[0], 64);
         const auto w = exactWeights(phase, bias);
         phase = vaddq_u32(phase, stride);
         p = p3 + increment;
@@ -261,6 +264,11 @@ void hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* d
             return F32x4::set(fraction(p), fraction(p1), fraction(p2), fraction(p3));
         });
         const std::ptrdiff_t i[4] = {first(p), first(p1), first(p2), first(p3)};
+        if constexpr (Channels == 2)
+        {
+            APP_PREFETCH_AHEAD(s0 + i[0], 64);
+            APP_PREFETCH_AHEAD(s1 + i[0], 64);
+        }
         p = p3 + increment;
         const auto w = [&] {
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64

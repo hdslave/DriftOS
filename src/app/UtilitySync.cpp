@@ -8,6 +8,8 @@
 #include "model/RibbonLaw.h"
 #include "params/Params.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace app
@@ -66,11 +68,14 @@ UtilitySync::Config UtilitySync::wanted() const
     c.followSceneBpm = sceneBpmPolicy(&settings_) == SceneBpmPolicy::Apply;
     c.clickMonitor = static_cast<int>(std::lround(settings_.get("transport.metronomeMonitor", 0)));
     c.inputLatency = static_cast<int>(std::lround(settings_.get("live.inputLatency", 0)));
+    c.fxRest = std::clamp(static_cast<int>(std::lround(settings_.get("dsp.fxRest", 0))), 0, 3);
     return c;
 }
 
 void UtilitySync::frame()
 {
+    if (! gate_.due({bus_ != nullptr ? bus_->changes() : 0, settings_.revision()}))
+        return;
     const auto c = wanted();
     if (applied_ && *applied_ == c)
         return;
@@ -159,6 +164,11 @@ void UtilitySync::frame()
         post(ControlId::MetronomeMonitor, static_cast<float>(c.clickMonitor));
     if (all || c.inputLatency != old.inputLatency)
         post(ControlId::SamplingLatency, static_cast<float>(c.inputLatency));
+    if (all || c.fxRest != old.fxRest)
+    {
+        constexpr std::array kLevels {0.0f, 1.0e-5f, 3.1622777e-5f, 1.0e-4f};
+        post(ControlId::FxRestLevel, kLevels[static_cast<std::size_t>(c.fxRest)]);
+    }
     if (all || c.atAttackMs != old.atAttackMs)
         post(ControlId::AftertouchAttack, static_cast<float>(c.atAttackMs));
     if (all || c.atReleaseMs != old.atReleaseMs)
@@ -170,6 +180,9 @@ void UtilitySync::frame()
     if (ok)
         applied_ = c;
     else
+    {
         applied_.reset(); // the bridge was full: everything again next frame
+        gate_.again();
+    }
 }
 } // namespace app

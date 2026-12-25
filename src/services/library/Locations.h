@@ -12,7 +12,7 @@
 // so a project can never make the app read outside its roots. A stock URL that the importer could not find stays in
 // the pool as "$Int0/…" (id "sp16:<url>"): not absolute, so it resolves to nothing (a missing sample, never an error).
 //
-// Pure string work plus contentIdOfFile (reads the file): any thread.
+// String work, but for contentIdOfFile (reads the file) and roots with older folders (look for it): any thread.
 #pragma once
 
 #include "base/Result.h"
@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace services::library
 {
@@ -61,8 +62,13 @@ std::string joinLocation(const SampleLocation&);
 struct SampleRoots
 {
     std::filesystem::path library;                          // $Lib
+    // The library's folders of earlier versions, read when `library` has no such file (platform/shared/system/OlderData.h)
+    std::vector<std::filesystem::path> olderLibraries {};
     std::filesystem::path bundle;                           // the open project's bundle ($Bundle = bundle/samples)
     std::map<std::string, std::filesystem::path> externals; // $Ext:<name>
+    // Further folders of the same volume that $Ext:<name> stood for before, read when externals[name] has no such file:
+    // a volume's root follows the sampler's folder on it, which can appear after a project was saved.
+    std::map<std::string, std::vector<std::filesystem::path>> olderExternals;
 };
 
 // True for a '/'-separated relative path without empty, "." or ".." components or backslashes.

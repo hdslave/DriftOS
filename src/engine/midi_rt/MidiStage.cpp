@@ -168,9 +168,10 @@ void MidiStage::setTrack(int scene, int track, const TxTrack& t) noexcept
 
 bool MidiStage::setTrackParam(int scene, int track, params::ParamId id, float value) noexcept
 {
-    return applyTxParam(
-        tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(track & kTracksMask)], id,
-        value);
+    auto& tx = tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(track & kTracksMask)];
+    if (id == params::ParamId::TrackType && value == static_cast<float>(model::TrackType::Midi))
+        tx.as1Profile = false; // Generic MIDI, as its scene image has it: a preset picked later brings its own profile
+    return applyTxParam(tx, id, value);
 }
 
 const TxTrack& MidiStage::track(int scene, int t) const noexcept

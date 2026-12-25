@@ -152,7 +152,7 @@ public:
         const auto& p = ctx.palette;
         if (! v->takes)
         {
-            dl.text(744, 380, Align::Centre, TextStyleId::Body, p.text3, "MIDI FX ARE FOR MIDI, AS-1 AND PLUGIN TRACKS");
+            dl.text(744, 380, Align::Centre, TextStyleId::Body, p.text3, "MIDI FX ARE FOR EXTERNAL MIDI AND PLUGIN TRACKS");
             return;
         }
         const auto colour = padInk(*host_, host_->state().selectedTrack);
@@ -370,7 +370,7 @@ private:
         }
         else if (! v.freezable)
             dl.text(kStatus.x, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3,
-                    "FREEZE TO PATTERN: MIDI AND AS-1 TRACKS");
+                    "FREEZE TO PATTERN: EXTERNAL MIDI TRACKS");
     }
 
     ScreenHost* host_;

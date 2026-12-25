@@ -890,7 +890,8 @@ private:
                                 loading->set(fraction, "Preparing audio...");
                             }
                         },
-                        [&shell, loading, cancelled](bool ok, std::string why, std::vector<std::string> missing)
+                        [&shell, loading, cancelled, imported = entry.foreign || entry.v1](
+                            bool ok, std::string why, std::vector<std::string> missing)
                         {
                             if (*cancelled)
                                 return;
@@ -919,8 +920,10 @@ private:
                                 if (missing.size() > limit)
                                     names.push_back("and " + std::to_string(missing.size() - limit) + " more");
                                 const auto* title = "MISSING SAMPLES";
-                                if (damaged)
-                                    title = projectSource(&shell).hasFile() ? "PROJECT RECOVERY" : "PROJECT NOT SAVED";
+                                if (damaged && ! projectSource(&shell).hasFile())
+                                    title = "PROJECT NOT SAVED";
+                                else if (damaged)
+                                    title = imported ? "PROJECT IMPORTED" : "PROJECT RECOVERY";
                                 message(shell, glyph::Kind::Caution, title, std::move(names),
                                         {{"OK", ButtonStyle::Primary}}, -1, {});
                             }

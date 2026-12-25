@@ -27,6 +27,7 @@ using model::EffectType;
 using Bytes = std::vector<std::byte>;
 
 constexpr std::string_view kFormat = "hdslaveOS-SP16/stock-extras/1"; // on-disk format shared with prior releases
+constexpr std::string_view kPackagedTree = "base", kBesideStock = "beside"; // newer parts, which earlier releases ignore
 
 template <typename S, typename T>
 constexpr int tagOf(T S::* member)
@@ -188,6 +189,15 @@ bool stockDropsSteps(const model::Pattern& p)
            });
 }
 
+// Stock drops the steps of a pattern that looks unused. If they are there, it did not look so any more.
+void keepUsedSteps(const model::Project& packed, model::Project& before, const model::Project& now)
+{
+    for (std::size_t s = 0; s < packed.scenes.size(); ++s)
+        for (std::size_t p = 0; p < packed.scenes[s].patterns.size(); ++p)
+            if (stockStepsEmpty(before.scenes[s].patterns[p]) && ! stockStepsEmpty(now.scenes[s].patterns[p]))
+                copyStockSteps(packed.scenes[s].patterns[p], before.scenes[s].patterns[p]);
+}
+
 // Whether `stock`, the project as read from a stock file, has stock firmware's replacement for a value of `project`.
 bool replacedByStock(const model::Project& project, const model::Project& stock)
 {
@@ -258,7 +268,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     }
     to.insertOrder = base::validInsertOrder(from.insertOrder);
     to.sendB = from.sendB;
-    to.synthInput = from.synthInput; // External Synth AUDIO IN: the stock format has no place for it
+    to.synthInput = from.synthInput; // EXTERNAL MIDI AUDIO IN: the stock format has no place for it
     if (! from.name.empty())
         to.name = from.name;
     if (from.send.postFader)
@@ -467,6 +477,28 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
     }
 }
 
+// Stock settings that EMBER16 keeps a second value of: the mutes and solos of each pattern, and which buses effects use.
+// They are only stored when the project does not play what the stock file says.
+void copyBesideStock(const model::Project& from, model::Project& to)
+{
+    for (std::size_t s = 0; s < from.scenes.size(); ++s)
+    {
+        const auto& a = from.scenes[s];
+        auto& b = to.scenes[s];
+        b.routing.fxMode = a.routing.fxMode;
+        for (std::size_t t = 0; t < a.tracks.size(); ++t)
+        {
+            b.tracks[t].mute = a.tracks[t].mute;
+            b.tracks[t].solo = a.tracks[t].solo;
+        }
+        for (std::size_t p = 0; p < a.patterns.size(); ++p)
+        {
+            b.patterns[p].trackMutes = a.patterns[p].trackMutes;
+            b.patterns[p].trackSolos = a.patterns[p].trackSolos;
+        }
+    }
+}
+
 bool validPatterns(const model::Project& extras)
 {
     for (const auto& scene : extras.scenes)
@@ -522,11 +554,13 @@ int restoreUneditedSteps(std::span<const std::byte> bytes, model::Project& proje
 }
 } // namespace
 
-// Besides the settings above, stock keeps effect knobs in single precision and moves a package's samples from the
-// temporary folder to one of their own. The selected scene and pattern are no edit either.
-void asStockSaves(model::Project& project)
+// What differs between two saves of one project without an edit, in whichever app: a package's samples move from the
+// temporary folder to one of their own, a knob may be kept in single precision, and the selected scene and pattern are
+// no edit either.
+namespace
 {
-    forEachStockRewrite(project, project, [](auto& value, auto&, const auto& stock) { value = stock(value); });
+void asComparable(model::Project& project)
+{
     const auto single = [](EffectSlot& slot) {
         for (auto& v : slot.params)
             v = static_cast<double>(static_cast<float>(v));
@@ -543,9 +577,6 @@ void asStockSaves(model::Project& project)
     }
     for (auto& scene : project.scenes)
     {
-        for (auto& pattern : scene.patterns)
-            if (stockDropsSteps(pattern))
-                clearStockSteps(pattern);
         single(scene.sendFx);
         single(scene.masterFx);
         if (scene.afs) // earlier exports say OFF: stock changes it in scenes selected in the first project after power-on
@@ -558,16 +589,140 @@ void asStockSaves(model::Project& project)
         }
     }
 }
+} // namespace
+
+void asStockSaves(model::Project& project)
+{
+    forEachStockRewrite(project, project, [](auto& value, auto&, const auto& stock) { value = stock(value); });
+    for (auto& scene : project.scenes)
+        for (auto& pattern : scene.patterns)
+            if (stockDropsSteps(pattern))
+                clearStockSteps(pattern);
+    asComparable(project);
+}
 
 bool isDriftSidecar(std::span<const std::byte> bytes)
 {
     return sidecarKind(bytes) != SidecarKind::Foreign;
 }
 
-ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
-                                   MigrationReport& report, bool sameProject)
+namespace
+{
+constexpr double kSameProject = 0.25; // less than this left of a project: another one was saved over it
+
+// The stock project that a package's settings were made for (withPackagedTree).
+std::optional<Node> packagedTree(std::span<const std::byte> settings)
+{
+    const auto decoded = cbor::decode(settings);
+    const auto* base = decoded ? decoded->find(kPackagedTree) : nullptr;
+    if (base == nullptr || ! base->isBytes())
+        return {};
+    auto tree = readContainer(base->asBytes());
+    return tree ? std::optional(std::move(tree.value())) : std::nullopt;
+}
+
+// Whether a project is still as it was packaged, apart from what every save changes.
+bool unchanged(const Node& package, const Node& saved, bool root = true)
+{
+    const auto free = [root](std::string_view name) {
+        return root && (name == kInlineExtras || name == "sceneIndex" || name == "patternIndex" || name == "projectFilePath");
+    };
+    const auto covers = [&](const Node& a, const Node& b) {
+        return std::ranges::all_of(a.props, [&](const auto& p) {
+            const auto* there = free(p.first) ? &p.second : b.prop(p.first);
+            return there != nullptr && *there == p.second;
+        });
+    };
+    return package.type == saved.type && covers(package, saved) && covers(saved, package) &&
+           std::ranges::equal(package.children, saved.children,
+                              [](const Node& a, const Node& b) { return unchanged(a, b, false); });
+}
+
+// Whether stock firmware saved `now`: it replaces each of these values in every scene, and no other app does.
+bool savedByStock(const model::Project& before, const model::Project& now)
+{
+    std::size_t had = 0, left = 0;
+    forEachStockRewrite(before, now, [&](const auto& a, const auto& b, const auto& stock) {
+        had += stock(a) != a;
+        left += stock(b) != b;
+    });
+    return had > 1 && left == 0;
+}
+
+struct Edited // a project that another app saved from a DriftOS package
+{
+    const Node& package; // as it was packaged
+    const Node& saved;   // the saved stock project
+    const Node& read;    // the same with EMBER16's settings, wherever they were kept
+    bool byStock = false; // stock firmware saved it last
+};
+
+// The settings of a DriftOS package as they apply to the project EMBER16 saved from it. What was not edited there stays,
+// what was edited has the newest value: EMBER16's own settings and the stock ones alike.
+Result<Bytes> mergedSettings(std::span<const std::byte> settings, const Edited& e)
+{
+    auto full = importTree(e.package), before = importTree(e.package), now = importTree(e.read);
+    for (const auto* read : {&full, &before, &now})
+        if (! *read)
+            return read->error();
+    const auto layout = restoreProjectSidecar(settings, e.package, *full->project);
+    if (! layout)
+        return layout.error();
+    const bool stock = e.byStock || savedByStock(*before->project, *now->project);
+    if (stock) // what stock removed from an edited track or pattern is not something the user switched off
+    {
+        auto given = e.package;
+        dropMissingExtras(given, e.read);
+        restoreTristanInline(given, *before->project);
+    }
+    else
+        restoreTristanInline(e.package, *before->project);
+    restoreTristanInline(e.read, *now->project);
+    if (stock)
+    {
+        const auto packed = std::make_unique<const model::Project>(*before->project);
+        asStockSaves(*before->project);
+        asStockSaves(*now->project);
+        keepUsedSteps(*packed, *before->project, *now->project);
+        // Only a share: a project with four steps in it is worth as much. The settings came with this very project.
+        if (contentOf(*before->project) > 0 && inCommon(*before->project, *now->project).share < kSameProject)
+            return Result<Bytes>::failure("The project has too little in common with its package");
+    }
+    else
+    {
+        asComparable(*before->project);
+        asComparable(*now->project);
+    }
+    takeStockEdits(*full->project, *before->project, *now->project);
+    return makeProjectSidecar(*full->project, e.saved, -1, layout.value(), true);
+}
+} // namespace
+
+Bytes withPackagedTree(Bytes settings, const Node& package)
+{
+    auto decoded = cbor::decode(settings);
+    if (! decoded || ! decoded->isMap())
+        return settings;
+    auto tree = package;
+    std::erase_if(tree.props, [](const auto& prop) { return prop.first == kInlineExtras; });
+    decoded->set(kPackagedTree, cbor::Value(writeContainer(tree)));
+    auto bytes = cbor::encode(decoded.value());
+    return bytes.size() > kMaxProjectSidecarBytes ? settings : bytes;
+}
+
+bool hasPackagedTree(std::span<const std::byte> settings)
+{
+    const auto decoded = cbor::decode(settings);
+    return decoded && decoded->find(kPackagedTree) != nullptr;
+}
+
+namespace
+{
+ProjectExtras restoreExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
+                            MigrationReport& report, bool sameProject)
 {
     ProjectExtras result;
+    noteTristanSettings(stock, project, report); // also of a project whose DriftOS settings are used below
     const auto apply = [&](std::span<const std::byte> bytes, const char* where) {
         const auto applied = restoreSettings(bytes, stock, project, &report, where);
         report.add(Severity::Info, where, "extra settings", applied ? "restored" : "ignored",
@@ -578,6 +733,29 @@ ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte>
             result.restored = true;
         }
         return applied.ok();
+    };
+    // Merged with what was changed since, the settings apply again. Without the packaged project, or when it is still
+    // the same, they apply as they are or not at all.
+    const auto merge = [&](std::span<const std::byte> settings, const Node& read, bool byStock, const char* where) {
+        const auto package = packagedTree(settings);
+        if (! package || (! byStock && unchanged(*package, stock)))
+            return false;
+        const auto merged = mergedSettings(settings, {*package, stock, read, byStock});
+        if (! merged)
+        {
+            report.add(Severity::Info, where, "extra settings", "not merged", merged.error().message, Evidence::Observed);
+            return false;
+        }
+        if (! apply(merged.value(), where))
+            return false;
+        report.add(Severity::Info, where, "changes made in another app", "merged", "compared with the project as it was packaged",
+                   Evidence::Observed);
+        return true;
+    };
+    const auto left = [&](const char* where) { // nothing of them could be used
+        report.add(Severity::Lost, where, "DriftOS settings", "—", "they belong to an earlier state of the project",
+                   Evidence::Observed);
+        report.notice("DriftOS settings could not be matched with the changes made in the other app. They were left out.");
     };
     const auto keepSteps = [&](std::span<const std::byte> bytes, const char* where) {
         result.noteSteps = restoreUneditedSteps(bytes, project);
@@ -593,24 +771,52 @@ ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte>
     const auto kind = sidecarKind(sidecar);
     result.keepSidecar = ! sidecar.empty() && kind == SidecarKind::Foreign;
     const bool nativeFirst = kind == SidecarKind::Repacked || (kind == SidecarKind::Native && extra != nullptr);
+    constexpr auto kInline = "DriftOS inline settings";
+    const bool usable = extra != nullptr && extra->t == Var::T::Binary && ! hasContainerMagic(extra->bin);
+    if (usable && merge(extra->bin, stock, false, kInline))
+        return result;
     if (nativeFirst && apply(sidecar, "Project sidecar"))
         return result;
     if (extra != nullptr)
     {
-        if (extra->t == Var::T::Binary && ! hasContainerMagic(extra->bin))
+        if (usable)
         {
-            if (apply(extra->bin, "DriftOS inline settings"))
+            if (apply(extra->bin, kInline))
                 return result;
+            left(kInline);
         }
         else
-            report.add(Severity::Info, "DriftOS inline settings", "extra settings", "ignored",
-                       "invalid inline settings", Evidence::Observed);
+            report.add(Severity::Info, kInline, "extra settings", "ignored", "invalid inline settings", Evidence::Observed);
     }
+    else if (kind == SidecarKind::Foreign && ! sidecar.empty())
+        // EMBER16 saved a DriftOS project, then stock firmware removed what it does not know. EMBER16's sidecar still has both.
+        if (const auto read = withTristanExtras(sidecar, stock, project); read)
+            if (const auto* kept = read->prop(kInlineExtras); kept != nullptr && kept->t == Var::T::Binary && isDriftSidecar(kept->bin))
+            {
+                constexpr auto kKept = "DriftOS settings in the EMBER16 sidecar";
+                if (merge(kept->bin, read.value(), true, kKept))
+                    return result;
+                left(kKept);
+            }
     result.restored = restoreTristanInline(stock, project, &report) > 0;
     if (! sidecar.empty() && ! nativeFirst && apply(sidecar, "Project sidecar"))
         return result;
     if (! (sameProject && keepSteps(sidecar, "Project sidecar")) && extra != nullptr && extra->t == Var::T::Binary)
         keepSteps(extra->bin, "DriftOS inline settings");
+    return result;
+}
+} // namespace
+
+ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
+                                   MigrationReport& report, bool sameProject)
+{
+    // EMBER16's sidecar belongs to the project as it was read, so it is compared before any setting is restored.
+    std::optional<Node> kept;
+    if (! sidecar.empty() && sidecarKind(sidecar) == SidecarKind::Foreign)
+        if (auto read = withTristanExtras(sidecar, stock, project); read)
+            kept = std::move(read.value());
+    auto result = restoreExtras(stock, sidecar, project, report, sameProject);
+    restoreTristanPlugins(kept ? *kept : stock, project, &report);
     return result;
 }
 
@@ -666,7 +872,11 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         alone->scenes.front() = project.scenes[static_cast<std::size_t>(sourceScene)];
     }
     const auto& ours = alone ? *alone : project;
-    if (! repacked && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
+    auto beside = std::make_unique<model::Project>(), said = std::make_unique<model::Project>();
+    copyBesideStock(ours, *beside);
+    copyBesideStock(*read->project, *said);
+    const bool differs = ! oneScene && *beside != *said;
+    if (! repacked && ! differs && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
         layout.mixer == StockMixerLockLayout::Stock && layout.offsets == StockOffsetLayout::Stock &&
         layout.transport == StockTransportLayout::Stock && stockTiming && data.asMap().empty() &&
         ! replacedByStock(ours, *read->project))
@@ -686,6 +896,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("stock", fingerprintOf(hashed.value()));
     value.set("stockSaved", stockSavedFingerprint(*read.value().project));
     value.set("own", store::toCbor(*own));
+    if (differs)
+        value.set(kBesideStock, store::toCbor(*beside));
     if (project.origin.format.empty() || ! project.origin.contentId.empty())
         value.set("from", project.origin.contentId);
     value.set("extras", std::move(data));
@@ -701,6 +913,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("grainWave", cbor::Value(true));
     value.set("plateReverb", cbor::Value(true));
     value.set("loopVelocity", cbor::Value(true));
+    value.set("laterSteps", cbor::Value(true));
     value.set("allRetrigRates", cbor::Value(true));
     value.set("compressorOptions", cbor::Value(! layout.legacyCompressorOptions));
     if (layout.lfo == StockLfoLayout::Stock)
@@ -775,17 +988,14 @@ Result<Bytes> editedSidecar(std::span<const std::byte> bytes, const Node& packag
     const auto packed = std::make_unique<const model::Project>(*before->project);
     asStockSaves(*before->project);
     asStockSaves(*now->project);
-    // Stock drops the steps of a pattern that looks unused. If they are there, it did not look so any more.
-    for (std::size_t s = 0; s < packed->scenes.size(); ++s)
-        for (std::size_t p = 0; p < packed->scenes[s].patterns.size(); ++p)
-            if (stockStepsEmpty(before->project->scenes[s].patterns[p]) && ! stockStepsEmpty(now->project->scenes[s].patterns[p]))
-                copyStockSteps(packed->scenes[s].patterns[p], before->project->scenes[s].patterns[p]);
+    keepUsedSteps(*packed, *before->project, *now->project);
     const auto common = inCommon(*before->project, *now->project);
     if (found != nullptr)
         *found = common;
     if (! common.atLeast(least))
         return Result<Bytes>::failure("The project has too little in common with its package");
     takeStockEdits(*full->project, *before->project, *now->project);
+    copyBesideStock(*now->project, *full->project);
     return makeProjectSidecar(*full->project, saved);
 }
 
@@ -905,6 +1115,12 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         own = std::make_unique<model::Project>();
         store::fromCbor(*kept, *own, report);
     }
+    std::unique_ptr<model::Project> beside;
+    if (const auto* kept = decoded->find(kBesideStock); kept != nullptr)
+    {
+        beside = std::make_unique<model::Project>();
+        store::fromCbor(*kept, *beside, report);
+    }
     // A newer enum value can fall back without rejecting the other, verified settings.
     if (report.damaged > 0 || ! validPatterns(*extras) || (own && ! validPatterns(*own)))
         return Outcome::failure("The stock project sidecar has invalid settings");
@@ -925,6 +1141,8 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
                     stockStepsEmpty(pattern) && ! stockStepsEmpty(own->scenes[s].patterns[p]))
                     copyStockSteps(own->scenes[s].patterns[p], pattern);
     }
+    if (beside)
+        copyBesideStock(*beside, project);
     // A sidecar written before 13 is checked against that importer's halved OFF SET, but the project keeps 1/48 step,
     // as a new import reads it (an earlier release's 1/24-step export values doubled); a rebased sidecar says Stock.
     if (layout.lfo == StockLfoLayout::Legacy || layout.sequencer == StockSequencerLayout::Legacy)
@@ -992,6 +1210,8 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
             copyFollow(extras->scenes[i], project.scenes[i]);
         project.scenes[i].stockEnvelopeTiming = extras->scenes[i].stockEnvelopeTiming;
     }
+    if (! flag("laterSteps")) // written before EMBER16's patterns of more than 64 steps were read
+        restoreTristanSequence(stock, project);
     if (! flag("plateReverb"))
     {
         // Written before a track insert's "Reverb" was read as the SP-16 APP plate: such an insert in the stock file

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# After scripts/unit-build.sh, create the app executable, stick ZIP and SHA-256 file.
+# After scripts/unit-build.sh, create the release ZIPs, the app executable and the SHA-256 file.
 # Optionally pass a unit build other than the default. PACKAGE_DIR overrides deliverables/package/.
 set -euo pipefail
 job_hook="${SP16_JOB_HOOK:-${HOME:-}/Library/Application Support/hdslave-development/test-job.sh}"

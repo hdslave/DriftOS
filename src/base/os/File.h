@@ -45,6 +45,15 @@ bool syncStdioFile(std::FILE* f) noexcept;
 // The file-system type holding `path` ("vfat", "ext4", "tmpfs", …), from the mount table.
 std::string fileSystemType(const std::string& path);
 
+// The sectors all disks have read and written so far, from /proc/diskstats: no heap, and no wait for a disk.
+struct DiskTraffic
+{
+    std::uint64_t read = 0, written = 0;
+    friend bool operator== (const DiskTraffic&, const DiskTraffic&) = default;
+};
+DiskTraffic parseDiskTraffic(std::string_view diskstats) noexcept;
+DiskTraffic diskTraffic() noexcept;
+
 // An open directory keeps I/O relative to that directory even if its original mount point is detached.
 class OpenDirectory
 {

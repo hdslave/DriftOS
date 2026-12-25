@@ -388,21 +388,33 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
     fs::create_directories(library / "Samples");
     fs::create_directories(stick / "Music");
     const auto usb = [&](const fs::path& name, const fs::path& source = {}) {
-        return files::driveProtection(stick, files::DriveKind::Usb, stick / name, source).lock;
+        return files::driveProtection(stick, files::DriveKind::BootUsb, stick / name, source).lock;
+    };
+    const auto plain = [&](const fs::path& name) {
+        return files::driveProtection(stick, files::DriveKind::Usb, stick / name).lock;
     };
     const auto internal = [&](const fs::path& name) {
         return files::driveProtection(library, files::DriveKind::Library, library / name).lock;
     };
     for (const auto* name : {"apps/sampler/main", "AUTOEXEC.bin", "BootMenu.ini", "sampler.CONF",
-                             "other-DATA/prefs", "skin-gui", "driftos-system", "DriftOS-System/Plugins/new.wav",
-                             "sp16app-system/Plugins", "System Volume Information", ".hdslave-trash",
-                             "PIONEER DJ SAMPLER/sYstem/resume"})
+                             "other-DATA/prefs", "skin-gui", "driftos-app", "DriftOS-App/plug-ins-to-install/new.wav",
+                             "sp16app-system/Plugins", "Data/driftos/System", "updates/driftos.zip", "kernel",
+                             "System Volume Information", ".hdslave-trash", "PIONEER DJ SAMPLER/sYstem/resume"})
         CHECK(usb(name) == Tree);
+    for (const auto* name : {"data/Kit 1/kick.wav", "updates", "kernel/loop.wav", "apps", "drums-app", "live-system",
+                             "tour-data", "Plugins", "notes.conf"}) // without a start menu these are the user's own
+        CHECK(plain(name) == None);
+    for (const auto* name : {"System Volume Information", ".hdslave-trash", "PIONEER DJ SAMPLER/sYstem/resume"})
+        CHECK(plain(name) == Tree);
+    CHECK(usb("Plugins") == Item); // the user's own plug-ins go in and out
+    CHECK(usb("Plugins/Reverb.clap") == None);
     CHECK(usb("Music/private.conf") == None);
+    CHECK(usb("Music/data") == None);
     CHECK(usb("Music/skin-gui") == None);
     CHECK(usb("Music/kit-system") == None);
+    CHECK(usb("Music/kit-app") == None);
     CHECK(usb("PIONEER DJ SAMPLER") == Item);
-    for (const auto* name : {"Samples", "Projects", "Midi", "SCENES"})
+    for (const auto* name : {"Samples", "Projects", "Midi", "SCENES", "RenderedAudio"})
         CHECK(internal(name) == Item);
     CHECK(internal("System/settings") == Tree);
     CHECK(internal("Samples/kit/kick.wav") == None);

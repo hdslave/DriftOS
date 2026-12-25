@@ -97,5 +97,8 @@ public:
     // Puts the screen back the way the next program expects it (the unit: frame buffer pan to 0,0). [any, also from a
     // crash path: must be async-signal-safe in practice]
     virtual void restore() noexcept {}
+    // The unit switches off next: restore() then leaves the last picture up until the power goes, as the unit's own
+    // software does. [message thread]
+    virtual void keepPicture() noexcept {}
 };
 } // namespace hal

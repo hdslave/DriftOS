@@ -19,6 +19,7 @@
 
 #include "gui/core/ScreenHost.h"
 #include "model/Track.h"
+#include "presets/PresetFiles.h"
 
 #include <filesystem>
 #include <functional>
@@ -83,7 +84,7 @@ struct AppContext
     const StripLive* strip = nullptr;      // the touch strip's live contact (null: not observed)
     PowerHost* power = nullptr;            // SCREEN SAVER / AUTO STANDBY / LCD BRIGHTNESS (null: tests)
     PluginHost* plugins = nullptr;         // PLUGIN tracks' CLAP host (null: plugins=0, tests)
-    std::string fxPresetsFolder;           // the built-in effects' user presets (<shared>/Presets/FX; "" = none)
+    presets::Root fxPresetsFolder;         // the built-in effects' user presets (app/PresetsRoot.h, "FX")
     hal::AnalogLoop* analogLoop = nullptr; // the unit's analog filter board (null: a computer, tests)
     AnalogFilterCv* analogCv = nullptr;    // owns the DAC when its worker started
     std::filesystem::path synthPresetFile;

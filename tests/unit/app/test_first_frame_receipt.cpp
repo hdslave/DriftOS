@@ -1,4 +1,4 @@
-// app::FirstFrameReceipt (tools/launch-transition/README.md): the BOOTMENU_FRAME_READY file appears only when asked
+// app::FirstFrameReceipt (boot/README.md): the BOOTMENU_FRAME_READY file appears only when asked
 // for, after the first frame, once — and an absolute path is the only way to ask.
 #include "app/FirstFrameReceipt.h"
 

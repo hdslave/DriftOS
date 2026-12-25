@@ -32,8 +32,8 @@ public:
     const std::vector<Device>& devices() const noexcept { return devices_; }
     static std::vector<PresetControl> controls(const Device& device);
 
-    // Item indices in browse order, with the best match first for a nonempty query.
-    // The two built-ins precede the catalog's devices in browse order.
+    // Item indices in browse order, with the best match first for a nonempty query. The two built-ins precede the
+    // catalog's devices in browse order, and the TORAIZ AS-1 is the best of the devices that match equally well.
     static constexpr int kAs1Item = 0, kGenericItem = 1, kFirstDeviceItem = 2;
     void prepareSearch();
     void search(std::string_view query, std::vector<int>& matches);

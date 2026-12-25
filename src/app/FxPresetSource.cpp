@@ -56,7 +56,7 @@ model::PresetOrigin originOf(Kind k) noexcept
 }
 } // namespace
 
-FxPresetSource::FxPresetSource(edit::CommandBus& bus, std::string folder, int slot, WhereFn where,
+FxPresetSource::FxPresetSource(edit::CommandBus& bus, presets::Root folder, int slot, WhereFn where,
                                gui::PresetSource* plugin)
     : bus_(bus), files_(std::move(folder), std::string(domain::kFxPresetIdMember), presets::PresetFiles::Folder::Plain),
       slot_(slot), where_(std::move(where)), plugin_(plugin)

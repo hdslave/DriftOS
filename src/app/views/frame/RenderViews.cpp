@@ -1,8 +1,8 @@
 // RENDER AUDIO (REN-001…021): the screen's RenderHost over domain::render. A batch is one job per target (MIX first,
 // then the tracks in number order), each rendered on its own offline engine from a copy of the project and the
 // document's decoded samples, a few milliseconds of blocks per UI frame (the frame hook), and written as WAV while it is
-// made (a song's length takes no memory) into <library>/RenderedAudio, or with EXTERNAL (REN-003) into
-// Samples/RenderedAudio on the USB stick chosen. The batch holds that stick's folder open: no other stick can take its
+// made (a song's length takes no memory) into SampleHost::rendersDirectory, or with EXTERNAL (REN-003) into the player's
+// RenderedAudio folder on the USB stick chosen. The batch holds that stick's folder open: no other stick can take its
 // device number, so one swapped in meanwhile is always told apart, and nothing is written to it. All that waits for the
 // drive is done by RenderFiles on its own thread: however slow the drive, the screen goes on.
 // A batch writes only with room for all of its files on the disk, and a job starts only with memory for it: Linux ends a
@@ -24,6 +24,7 @@
 #include "app/views/frame/FrameParts.h"
 #include "app/views/frame/RenderFiles.h"
 #include "base/Log.h"
+#include "base/StickFolders.h"
 #include "base/os/File.h"
 #include "base/os/Memory.h"
 #include "domain/Render.h"
@@ -56,8 +57,6 @@ namespace
 {
 namespace rd = domain::render;
 namespace fs = std::filesystem;
-
-constexpr const char* kFolder = "RenderedAudio";
 
 // Left free by a render: on the disk for the project's saves, in memory for the rest of the program.
 constexpr std::uint64_t kKeepOnDisk = 32u << 20;
@@ -109,8 +108,8 @@ public:
                 return refuse("The USB stick is read-only");
             stick.emplace(RenderFiles::Stick {*choice_, std::move(there.value())});
         }
-        const auto dir = stick ? choice_->root / RenderFiles::kStickFolder : folder();
-        if (dir.empty())
+        const auto dir = stick ? fs::path {} : folder(); // the one on a stick is looked for on it, by RenderFiles
+        if (! stick && dir.empty())
             return refuse("The library is not available");
         const auto& p = c_.bus->project();
         rd::Job proto;
@@ -186,9 +185,9 @@ public:
     std::string_view destinationName(bool external) const override
     {
         if (external)
-            return "USB / Samples / RenderedAudio";
+            return "USB / RenderedAudio";
         const bool stick = c_.document != nullptr && ! c_.document->bootUsbRoot().empty();
-        return stick ? "Samples / RenderedAudio" : "Library / RenderedAudio";
+        return stick ? "This stick / RenderedAudio" : "Library / RenderedAudio";
     }
     std::vector<std::string> usbTargets(std::string& why) override
     {
@@ -465,7 +464,7 @@ private:
         if (c_.samples != nullptr && ! c_.samples->rendersDirectory().empty())
             return c_.samples->rendersDirectory();
         if (c_.document != nullptr)
-            return c_.document->dataDir() / kFolder;
+            return c_.document->dataDir() / base::stick::kRenders;
         return {};
     }
     std::string projectName() const { return c_.document != nullptr ? c_.document->name() : std::string("Untitled"); }

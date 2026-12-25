@@ -147,6 +147,7 @@ struct Node : FileOrderKey
 {
     std::string alias;
     fs::path file;
+    std::vector<fs::path> older; // Entry::older
     int level = 0;
     bool open = false, message = false, removable = false, readable = true;
     float seconds = 0;
@@ -169,7 +170,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             return counts.label(node.count, node.file, mode, host()->workers(), [weak = weak_from_this()] {
                 if (const auto part = weak.lock(); part && part->sh.ctx.host != nullptr)
                     part->sh.ctx.host->requestRedraw();
-            });
+            }, {}, node.older);
         };
         if (sh.ctx.settings != nullptr && host() != nullptr)
             for (const int k : {kPreview, kPreviewVolume, kPreviewMonitor}) // as saved: after a power-off too
@@ -231,6 +232,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         n.name = e.name;
         n.alias = e.aliasPath;
         n.file = e.file;
+        n.older = e.older;
         n.level = level;
         n.folder = e.folder;
         n.removable = e.removable;

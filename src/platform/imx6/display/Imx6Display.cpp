@@ -22,6 +22,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace platform::imx6
@@ -295,17 +296,23 @@ void Imx6Display::restore() noexcept
     if (fb_ < 0 || ! framebufferUsed_)
         return;
     fb_fix_screeninfo fix {};
+    fb_var_screeninfo var {};
+    const bool varOk = ::ioctl(fb_, FBIOGET_VSCREENINFO, &var) == 0;
     if (::ioctl(fb_, FBIOGET_FSCREENINFO, &fix) == 0 && fix.smem_len > 0)
     {
         void* map = ::mmap(nullptr, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb_, 0);
         if (map != MAP_FAILED)
         {
-            std::memset(map, 0, fix.smem_len);
+            const std::span memory(static_cast<std::byte*>(map), fix.smem_len);
+            if (! keepPicture_)
+                std::memset(map, 0, fix.smem_len);
+            else if (varOk) // page 0 shows the same picture before it is panned to: what draws next draws there
+                io::copyPageToFront(memory, std::size_t{var.yoffset} * fix.line_length,
+                                    std::size_t{var.yres} * fix.line_length);
             ::munmap(map, fix.smem_len);
         }
     }
-    fb_var_screeninfo var {};
-    if (::ioctl(fb_, FBIOGET_VSCREENINFO, &var) == 0)
+    if (varOk)
     {
         var.xoffset = 0;
         var.yoffset = 0;

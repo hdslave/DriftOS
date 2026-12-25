@@ -608,7 +608,6 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
     fx.shell->state().skin = Skin::Classic;
     auto& tracks = fx.shell->state().tracks;
     tracks[1].stretchBadge = "RSMPL";
-    tracks[14].typeBadge = "AS-1";
     tracks[15].typeBadge = "PLUG";
     const auto image = snapshot::render(fx.settle(), 800, 480);
     const auto pixel = [&](int x, int y) { return image.px[static_cast<std::size_t>(y * image.w + x)]; };
@@ -917,10 +916,9 @@ TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MID
 {
     snapshot::ShellFixture fx;
     fx.shell->state().skin = Skin::Classic;
-    fx.shell->state().tracks[14].typeBadge = "AS-1";
     fx.shell->state().tracks[15].typeBadge = "PLUG";
     const auto& dl = fx.settle();
-    for (const auto label : {"SMPL", "MIDI", "THRU", "AS-1", "PLUG"})
+    for (const auto label : {"SMPL", "MIDI", "THRU", "PLUG"})
     {
         CAPTURE(label);
         const auto* badge = textCmd(dl, label);

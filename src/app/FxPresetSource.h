@@ -3,8 +3,7 @@
 // handed in as `plugin`). One source per slot kind; it names the slot of the selected track in the current scene at the
 // moment it lists, and a later load or save acts on that slot only while it still holds the same effect.
 //
-//   USER     the effect's presets on the data drive: presets::PresetFiles under <shared>/Presets/FX/<family>/ (id
-//   member
+//   USER     the effect's presets on the data drive: presets::PresetFiles under app::presetsRoot/<family>/ (id member
 //            "effect"; the insert and bus DELAY share "delay"), A→Z; the same library in every project.
 //   FACTORY  the effect's bundled presets (domain::fxFactoryPresets), then INIT (the slot kind's defaults).
 //   mark     the slot's EffectSettings::preset (model::PresetMark: name, origin, the payload it had); the card shows
@@ -34,7 +33,7 @@ class FxPresetSource final : public gui::PresetSource
 public:
     using WhereFn = std::function<void(int& scene, int& track)>; // the selection now (0-based)
     // `plugin`: the slot's plug-in presets (null: none); `slot`: the base::FxSlot index.
-    FxPresetSource(edit::CommandBus& bus, std::string folder, int slot, WhereFn where,
+    FxPresetSource(edit::CommandBus& bus, presets::Root folder, int slot, WhereFn where,
                    gui::PresetSource* plugin = nullptr);
 
     bool info(gui::PresetInfo& out) const override;

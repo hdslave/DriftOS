@@ -1,14 +1,11 @@
 #include "app/ModelParamSource.h"
 #include "domain/NoteSteps.h"
 
-#include "app/MidiPresetDefaults.h"
-
 #include "base/Log.h"
+#include "domain/ExternalMidi.h"
 #include "domain/FrameOps.h"
-#include "domain/ModelSlots.h"
 #include "domain/MuteMemory.h"
 #include "domain/PluginState.h"
-#include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
@@ -42,6 +39,15 @@ base::Scope scopeOf(const params::ParamSpec& p, std::uint16_t gui) noexcept
         break;
     }
     return base::Scope::ofTrack(scene, base::TrackIndex {gui & (base::kTracks - 1)});
+}
+
+// The track `s` names, if it is an EXTERNAL MIDI track.
+const model::Track* externalMidiTrack(const model::Project& p, base::Scope s) noexcept
+{
+    if (! s.isTrack())
+        return nullptr;
+    const auto& t = p.scenes[static_cast<std::size_t>(s.scene.value())].tracks[static_cast<std::size_t>(s.track.value())];
+    return model::isExternalMidi(t.type) ? &t : nullptr;
 }
 
 int model::PatternMidiProgram::* programMember(params::ParamId id) noexcept
@@ -152,6 +158,14 @@ float ModelParamSource::get(std::string_view key, std::uint16_t scope) const
     if (p->id == params::ParamId::ProjectMasterVolume)
         return static_cast<float>(project.masterVolumeForScene(scope >> 4));
     const auto target = scopeOf(*p, scope);
+    // The screens know one EXTERNAL MIDI type (domain/ExternalMidi.h), and AUDIO IN as it plays.
+    if (const auto* t = externalMidiTrack(project, target))
+    {
+        if (p->id == params::ParamId::TrackType)
+            return static_cast<float>(model::TrackType::Midi);
+        if (p->id == params::ParamId::TrackSynthInput)
+            return static_cast<float>(domain::externalMidi::audioIn(*t));
+    }
     const auto v = params::get(project, p->id, target).value_or(p->defaultValue);
     if (p->id == params::ParamId::SeqGenRoll && v == 0.0)
         return static_cast<float>(params::get(project, params::ParamId::SeqGenBurst, target).value_or(0.0));
@@ -241,6 +255,12 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
             }
     if (isKitWide(p->id) && s.isTrack())
         return setKit(*p, s, v);
+    if (p->id == params::ParamId::TrackSynthInput && externalMidiTrack(project, s) != nullptr)
+    {
+        if (auto edit = domain::externalMidi::setAudioIn(project, s.scene.value(), s.track.value(), static_cast<int>(v)))
+            bus_.execute(std::move(edit));
+        return;
+    }
     if (now && *now == v)
         return; // no command for no change (an encoder at its end stop)
     if (const auto edits = generateEdits(project, *p, s, v); ! edits.empty())
@@ -291,33 +311,15 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
     {
         // A new TRACK TYPE drops the track's MOTION RECORD lanes in the scene (they hold the old type's parameters):
         // one undo step with the type, logged.
-        const int scene = s.scene.value(), track = s.track.value();
-        const auto& current = bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
         int dropped = 0;
-        auto typeEdit = domain::scenes::changeTrackType(bus_.project(), scene, track, v, dropped);
+        auto change = domain::externalMidi::changeType(project, s.scene.value(), s.track.value(),
+                                                       static_cast<model::TrackType>(static_cast<int>(v)), dropped);
         if (dropped > 0)
-            APP_LOG_INFO("motion", "TRACK TYPE change: %d motion lane(s) of track %d dropped", dropped, track + 1);
-        if (current.midi.synthPreset.empty() &&
-            (current.usesAs1() || v == static_cast<double>(model::TrackType::As1)))
-        {
-            if (! typeEdit)
-                typeEdit = std::make_unique<edit::SetParam>(p->id, s, v, edit::Coalesce::No);
-            auto next = current.midi;
-            next.synthPreset = model::kAs1SynthPreset;
-            // A stock AS-1 track already has its saved assignments.
-            if (! current.usesAs1())
-                applyCcDefaults(next, midi::toraizAs1());
-            auto change = std::make_unique<edit::CommandGroup>("TRACK TYPE");
-            change->add(std::move(typeEdit));
-            change->add(edit::makeSetValue("SYNTH PRESET", domain::midiControlsValue(scene, track),
-                                          std::move(next), edit::Coalesce::No));
-            typeEdit = std::move(change);
-        }
-        if (typeEdit)
-        {
-            bus_.execute(std::move(typeEdit));
-            return;
-        }
+            APP_LOG_INFO("motion", "TRACK TYPE change: %d motion lane(s) of track %d dropped", dropped,
+                         s.track.value() + 1);
+        if (change)
+            bus_.execute(std::move(change));
+        return;
     }
     if (p->id == params::ParamId::PlaybackLoop && s.isTrack() &&
         bus_.project().scenes[static_cast<std::size_t>(s.scene.value())]
@@ -377,7 +379,8 @@ void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit>
         }
         anyCatalogue = true;
         if (p->id == params::ParamId::TrackMute || p->id == params::ParamId::TrackSolo ||
-            p->id == params::ParamId::TrackType || p->id == params::ParamId::PlaybackLoop ||
+            p->id == params::ParamId::TrackType || p->id == params::ParamId::TrackSynthInput ||
+            p->id == params::ParamId::PlaybackLoop ||
             p->id == params::ParamId::ProjectMasterKey || p->id == params::ParamId::TrackMasterKeyFollow ||
             isKitWide(p->id) ||
             ((project.midi.output.programPerPattern || (scope >> 8) != 0) && programMember(p->id) != nullptr))

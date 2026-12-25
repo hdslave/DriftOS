@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <utility>
 
 namespace engine::mix
 {
@@ -120,11 +121,11 @@ void TrackSlots::job(void* self, std::uint32_t mask) noexcept
         bool shared = false;
         if (s->sources_ != nullptr && (rest != 0 || layer.buffer != nullptr))
         {
-            const auto& voice = s->sources_->sample(t).voice();
+            const auto& voice = std::as_const(*s->sources_).sample(t).voice();
             const auto* buf = voice.sample();
             shared = buf != nullptr &&
                      (buf == layer.buffer ||
-                      (rest != 0 && voice.mayShareRead(s->sources_->sample(__builtin_ctz(rest)).voice())));
+                      (rest != 0 && voice.mayShareRead(std::as_const(*s->sources_).sample(__builtin_ctz(rest)).voice())));
         }
         s->renderTrack(t, shared ? &layer : nullptr);
     }
@@ -220,7 +221,7 @@ bool TrackSlots::startsNeedHelper() const noexcept
         return false;
     std::uint32_t starting = 0;
     for (int t = 0; t < kTracks; ++t)
-        if (sources_->sample(t).hasPendingStarts())
+        if (std::as_const(*sources_).sample(t).hasPendingStarts())
             starting |= 1u << t;
     return worthFork(starting);
 }
@@ -386,10 +387,10 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
         const int n = pluginKeys(track, host, own, plugins);
         // pluginKeys already counted the current instrument and every fading one.
         const bool isBusy = host || (keepAlive_ & bit) != 0 ||
-                            (sources_ != nullptr && (sources_->sample(track).sounding() ||
-                                                     sources_->thru(track).sounding() ||
-                                                     sources_->sample(track).voice().hasPendingEvents() ||
-                                                     sources_->sample(track).hasPendingStarts())) ||
+                            (sources_ != nullptr && (std::as_const(*sources_).sample(track).sounding() ||
+                                                     std::as_const(*sources_).thru(track).sounding() ||
+                                                     std::as_const(*sources_).sample(track).voice().hasPendingEvents() ||
+                                                     std::as_const(*sources_).sample(track).hasPendingStarts())) ||
                             (fx_ != nullptr && hooks_->insert[i] != nullptr && fx_->insertRings(track));
         if (! isBusy)
             continue;
@@ -414,7 +415,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
             continue;
         }
         unsigned noteUs = (started_ & bit) != 0 ? kNoteFadeUs : 0u;
-        if (sources_ != nullptr && sources_->sample(track).hasPendingStarts())
+        if (sources_ != nullptr && std::as_const(*sources_).sample(track).hasPendingStarts())
         {
             starting |= bit;
             noteUs += kNoteStartUs;

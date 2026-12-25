@@ -54,7 +54,7 @@ contents = [[]]
 used = 0
 for chapter, entries in chapters.items():
     size = len(entries) + 2
-    if used + size > 34:
+    if used + size > 35:
         contents.append([])
         used = 0
     contents[-1].append(chapter)

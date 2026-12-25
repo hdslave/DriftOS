@@ -450,7 +450,7 @@ TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign 
     CHECK_FALSE(presets.read(kSynthId, "Nothing"));
 
     // A library without a folder saves nothing.
-    const UserPresets none("");
+    const UserPresets none(std::string {});
     CHECK_FALSE(none.save(kSynthId, "Bass", synthState(1.0), true));
     CHECK(none.names(kSynthId).empty());
 }

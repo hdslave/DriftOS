@@ -92,6 +92,7 @@ public:
 
     // Test access (state after the last block).
     float gain() const noexcept { return gain_; }
+    bool needsQuietInput(float, const ProcessContext&) const noexcept override { return gain_ < 0.99f; }
     float targetGain() const noexcept { return target_; }
     float levelDb() const noexcept { return levelDb_; }
     float makeup() const noexcept { return makeup_; }

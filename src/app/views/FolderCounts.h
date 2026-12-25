@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -19,8 +20,10 @@ public:
     enum class View { Files, Browse, LibraryRoot };
     using Cell = std::shared_ptr<std::string>;
 
+    // `older`: the other places of a library folder (SampleLibrary's Entry::older).
     std::string_view label(Cell&, const std::filesystem::path&, View, services::library::Workers&,
-                           std::function<void()> redraw, std::string_view prefix = {});
+                           std::function<void()> redraw, std::string_view prefix = {},
+                           std::span<const std::filesystem::path> older = {});
 
 private:
     std::shared_ptr<bool> busy_ = std::make_shared<bool>(false); // message thread only

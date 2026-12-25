@@ -16,6 +16,7 @@ public:
     struct Options
     {
         bool powerActiveLow = true;
+        bool powerReleasedBefore = false; // see Deck's DecoderConfig
         DjsAudioState* djsAudio = nullptr;
         std::function<void()> afterStart;
         std::function<void()> inputReady;
@@ -24,10 +25,12 @@ public:
     DeckPanel(const base::threads::ThreadMap& map, Options options);
     ~DeckPanel() override;
 
-    hal::PanelCaps caps() const noexcept override { return {true, true, true, true}; }
+    hal::PanelCaps caps() const noexcept override;
     base::Result<void> start(hal::TriggerSink* triggers) override;
     void stop() override;
     bool powerHeld() const noexcept override;
+    void setPowerHook(std::function<void(bool off)> hook) override;
+    bool switchOff() override;
     std::vector<std::uint8_t> releaseForStandby() override;
     bool pop(hal::ControlEvent& out) noexcept override;
     void setLamp(hal::Control control, hal::Rgb rgb, std::uint8_t level) noexcept override;
