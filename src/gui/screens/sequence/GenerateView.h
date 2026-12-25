@@ -58,6 +58,17 @@ struct GenerateControls
     std::string_view section{};       // the part of the kit THIS PART changes
     bool phraseReact = false;         // the phrase was edited where REACT can play it (seq.gen.phraseReact)
     bool single = false;              // GROOVE keeps this voice's hits single: FUNKY ROLL does nothing on it
+    // DRUM MACHINE: the track plays its whole kit, each drum on a note of its own. The ring, the steps and the rhythm
+    // are the selected drum's.
+    static constexpr int kDrums = 8, kPerc = 6; // PERC is the drum MY RHYTHM gives the library's rhythm to
+    bool drumsFit = false;                      // the track can: it sends its notes to one instrument
+    bool drums = false;
+    int drum = 0;      // the selected one
+    int drumsOff = 0;  // bit d: drum d rests
+    int drumNote = -1; // the selected drum's note, -1 = the instrument has none
+    std::string_view drumName{};
+    bool drumRests() const noexcept { return drums && (drumNote < 0 || (drumsOff >> drum & 1) != 0); }
+    bool roled() const noexcept { return kit != 0 || drums; } // the rhythm comes from a part in the kit
     int kit = 0; // saved role selector, 1 follows the sample
     std::string_view roleName{}; // resolved role, empty for the manual cell
     int linked = 0;
@@ -113,7 +124,23 @@ struct GenerateKitView
     std::array<std::uint16_t, base::kTracks> notes{}, rolls{};
     std::array<std::string_view, base::kTracks> names{};
     std::array<bool, base::kTracks> muted{}, enabled{}, keeps{};
+    std::array<bool, base::kTracks> drums{}; // DRUM MACHINE: the row is a whole kit
     std::array<int, base::kTracks> chance{};
+};
+
+// "generate.drums": KIT's tiles on a DRUM MACHINE track, over the bar on show.
+struct GenerateDrumsView
+{
+    struct Drum
+    {
+        std::string_view name;  // static text
+        std::string_view sound; // what the instrument calls the note
+        int note = -1;
+        std::uint16_t notes = 0, rolls = 0; // bit i = step i of the bar
+    };
+    std::array<Drum, GenerateControls::kDrums> drums{};
+    std::string_view plugin{}; // the instrument, empty = MIDI on `channel`
+    int channel = 1;
 };
 
 struct GenerateView : GenerateControls

@@ -86,6 +86,20 @@ static const engine::seq::PatternData* playbackPattern(const model::Scene& scene
     return engine::seq::buildPattern(playback, maxSteps, frozen, prints);
 }
 
+// DRUM MACHINE's own parameters reach the engine as a kit (sendDrumKit), and the kit's notes follow these others.
+static bool isDrumKit(params::ParamId id) noexcept
+{
+    using Id = params::ParamId;
+    return id == Id::SeqGenDrums || id == Id::SeqGenDrumsOff ||
+           (id >= Id::SeqGenDrumNote1 && id <= Id::SeqGenDrumNote8);
+}
+static bool movesDrumKit(params::ParamId id) noexcept
+{
+    using Id = params::ParamId;
+    return id == Id::SeqGenStyle || id == Id::TrackType || id == Id::MidiScaleType || id == Id::SeqTranspose ||
+           (id >= Id::DrumNote1 && id <= Id::DrumNote16);
+}
+
 EngineSync::EngineSync(engine::bridge::EngineBridge& bridge, const engine::fxbank::FxSlotBank& fx) noexcept
     : bridge_(bridge), fx_(fx)
 {
@@ -99,6 +113,11 @@ void EngineSync::sendParam(const model::Project& project, const edit::ParamChang
     const auto v = params::get(project, c.id, c.scope);
     if (! v)
         return; // a scope that does not fit the parameter
+    if (isDrumKit(c.id))
+    {
+        sendDrumKit(project, c.scope.scene.value(), c.scope.track.value(), c.id == params::ParamId::SeqGenDrums);
+        return;
+    }
     auto value = static_cast<float>(*v);
     if (c.scope.isTrack())
     {
@@ -113,6 +132,35 @@ void EngineSync::sendParam(const model::Project& project, const edit::ParamChang
         ++stats_.params;
     else
         ++stats_.failed;
+    if (c.scope.isTrack() && movesDrumKit(c.id))
+        sendDrumKit(project, c.scope.scene.value(), c.scope.track.value());
+}
+
+void EngineSync::sendDrumKit(const model::Project& project, int scene, int track, bool switched)
+{
+    const auto& t = project.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    if (! t.seq.gen.drums && ! switched)
+        return;
+    const auto kit = engine::scene::drumKitOf(t);
+    if (kit.on)
+        bridge_.makeDrumMachines(static_cast<std::uint16_t>(1u << track));
+    if (bridge_.post(engine::bridge::DrumKitMsg{scene, track, kit}))
+        ++stats_.controls;
+    else
+        ++stats_.failed;
+}
+
+void EngineSync::makeDrumMachines(const engine::scene::SceneImage& image, int a, int b)
+{
+    unsigned tracks = 0;
+    for (std::size_t t = 0; t < image.tracks.size(); ++t)
+        if (image.tracks[t].drumKit.on)
+            tracks |= 1u << t;
+    // What a kit's track sounds with moves to the other track, which then needs a player to give back. A kit that was
+    // just switched off can still sound.
+    if (const auto both = 1u << a | 1u << b; a != b && ((tracks | bridge_.drumMachines()) & both) != 0)
+        tracks |= both;
+    bridge_.makeDrumMachines(static_cast<std::uint16_t>(tracks));
 }
 
 void EngineSync::sendMasks(const model::Project& project, int scene, int pattern)
@@ -171,6 +219,7 @@ void EngineSync::installScene(const model::Project& project, int scene)
     if (! image)
         return;
     bridge_.prefetchFxScene(image->fx); // D7: the instances the scene's slots need, ahead of the image
+    makeDrumMachines(*image);
     if (bridge_.install(InstallKind::Scene, scene, 0, std::move(image)))
         ++stats_.scenes;
     else
@@ -223,6 +272,7 @@ void EngineSync::installPrintScene(const model::Project& project, int scene, int
     strip.mute = false;
     strip.solo = std::any_of(image->tracks.begin(), image->tracks.end(), [](const auto& t) { return t.strip.solo; });
     strip.send = 0;
+    makeDrumMachines(*image);
     const auto p = static_cast<std::size_t>(pattern);
     const auto bit = static_cast<std::uint16_t>(1u << track);
     image->patternMute[p] &= ~bit;
@@ -303,6 +353,7 @@ bool EngineSync::installExchange(const model::Project& project, const edit::Trac
         bundle->patterns[static_cast<std::size_t>(p)] = playbackPattern(sc, p, maxSteps_);
         bundle->motion[static_cast<std::size_t>(p)] = engine::mod::buildMotion(sc, p, maxSteps_);
     }
+    makeDrumMachines(*image, x.a.value(), x.b.value());
     bridge_.prefetchFxScene(image->fx); // D7, as for a scene image (the current scene's inserts move with their tracks)
     const bool posted = bridge_.installTrackExchange(std::move(bundle));
     if (posted)
@@ -622,6 +673,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                         sent(bridge_.post(engine::bridge::InsertOrderMsg {s, t, track.insertOrder}));
                     if (change.plugin & bit)
                         sent(bridge_.post(engine::bridge::PluginKeyMsg {s, t, engine::scene::pluginKeyOf(track)}));
+                    if ((change.midi | change.plugin) & bit)
+                        sendDrumKit(project, s, t); // another DRUM MAP or instrument can move AUTO's notes
                 }
             }
             const auto index = static_cast<std::size_t>(s);

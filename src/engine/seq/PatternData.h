@@ -50,6 +50,7 @@ struct StepCell // velocity 0 = empty step (SEQ-010)
     std::uint8_t rollShape() const noexcept { return flags >> 2; }
     bool ownOffset() const noexcept { return (flags & kOwnOffset) != 0; }
     bool zeroVelocity() const noexcept { return (flags & kZeroVelocity) != 0; }
+    friend bool operator==(const StepCell&, const StepCell&) = default;
 };
 static_assert(sizeof(StepCell) == 8, "a step cell is 8 bytes");
 
