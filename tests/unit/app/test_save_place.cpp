@@ -515,11 +515,18 @@ TEST_CASE("SAVE TO: another stick with the same numbers is known by what is on i
     }
     SECTION("REPLACE for a package and a scene")
     {
-        rig.doc->bus().checkpoint();
         for (const bool scene : {false, true})
         {
             CAPTURE(scene);
-            const auto file = rig.stick / kPlayer / (scene ? "Scenes/Beat.scn" : "Projects/Beat.tpkg");
+            const auto folder = rig.stick / kPlayer / (scene ? "Scenes" : "Projects");
+            const auto file = folder / (scene ? "Beat.scn" : "Beat.tpkg"), other = folder / (scene ? "Other.scn" : "Other.tpkg");
+            const auto make = [&](const char* name, double tempo) {
+                rig.tempo(tempo);
+                rig.doc->bus().checkpoint(); // nothing unsaved: an export's answer waits for no copy
+                scene ? rig.scene(name) : rig.package(name);
+                INFO(rig.why);
+                REQUIRE(rig.ok);
+            };
             using gui::screens::PackageTarget;
             const auto replace = [&] {
                 scene ? rig.src->exportScene("Beat", rig.result(), -1, true)
@@ -530,20 +537,23 @@ TEST_CASE("SAVE TO: another stick with the same numbers is known by what is on i
                 return scene ? rig.src->wouldReplaceScene("Beat")
                              : rig.src->wouldReplacePackage(PackageTarget::Projects, "Beat");
             };
-            scene ? rig.scene("Beat") : rig.package("Beat");
-            REQUIRE(rig.ok);
+            make("Other", 77);
+            make("Beat", 90);
             REQUIRE(asked());
             fs::remove(file);
-            std::ofstream(file) << "another stick's";
+            fs::copy_file(other, file); // another stick's of that name
+            const auto time = fs::last_write_time(file) - std::chrono::hours(1);
+            fs::last_write_time(file, time);
+            const auto still = [&] { return fs::last_write_time(file) - time < std::chrono::minutes(1); };
             replace();
             CHECK_FALSE(rig.ok);
             CHECK(rig.why == (scene ? "The scene to replace changed. Try again." : "The package to replace changed. Try again."));
-            CHECK(fs::file_size(file) == 15);
+            CHECK(still());
             REQUIRE(asked());
             replace();
             INFO(rig.why);
             CHECK(rig.ok);
-            CHECK(fs::file_size(file) > 15);
+            CHECK_FALSE(still());
         }
     }
 }

@@ -2562,10 +2562,10 @@ TEST_CASE("live take: a take whose file is gone is not reported as saved, and SA
     r.sampleTake(0, 1);
     const auto file = t.stick / "PIONEER DJ SAMPLER" / "Samples" / "Recordings" / "REC S01 T02 001.wav";
     REQUIRE(fs::is_regular_file(file));
-    REQUIRE(r.view().unsaved == 1);
+    REQUIRE(r.view().unsaved == 1u << 1); // track 2's
     fs::remove(file); // it never reached the stick
     (void) r.cmd("sampling.keep", 1, 0);
-    CHECK(r.view().unsaved == 1); // still a take that needs saving
+    CHECK(r.view().unsaved == 1u << 1); // still a take that needs saving
     REQUIRE(r.cmd("sampling.saveRecording.REC S01 T02 001", 1, 0, 1));
     t.edits();
     CHECK(t.wavs(t.stick).size() == 1);
