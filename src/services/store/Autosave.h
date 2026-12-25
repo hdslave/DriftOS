@@ -106,6 +106,7 @@ public:
     void keepRecordingsFrom(std::filesystem::path copy) { recordingsFrom_ = std::move(copy); }
 
     bool busy() const noexcept { return copying_ || job_ != nullptr; } // taking a snapshot or writing it
+    bool writing() const noexcept { return job_ != nullptr; }
     int writes() const noexcept { return writes_; }
     std::filesystem::path file() const { return fileFor(config_.folder, name_, bundle_.empty()); }
     // Where the copy of the project `name` is, `untitled` when it has no file.

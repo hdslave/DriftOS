@@ -201,7 +201,7 @@ bool EngineBridge::prefetchFx(int slot, int type, std::span<const float> initial
     // read after it already shows it (read the other way round, an adoption between the two reads looked like
     // "handled and gone" and a second instance was sent).
     const bool handled = fxHandled_[static_cast<std::size_t>(slot)].load(std::memory_order_acquire) >= sent.seq;
-    if (p.instances() != ::fx::Instances::OnDemand || type >= p.typeCount() || ((p.presentMask() >> type) & 1u) != 0)
+    if (p.instances() == ::fx::Instances::AllTypes || type >= p.typeCount() || ((p.presentMask() >> type) & 1u) != 0)
         return false;
     if (sent.type == type && ! handled && block_.load(std::memory_order_acquire) < sent.block + kFxResendBlocks)
         return false;
@@ -256,7 +256,7 @@ int EngineBridge::serviceFx() // rt-ok: message thread
     for (int s = 0; s < fxbank::kFxSlots; ++s)
     {
         const auto& p = engine_.fx().slot(s);
-        if (p.instances() != ::fx::Instances::OnDemand)
+        if (p.instances() == ::fx::Instances::AllTypes)
             return posted; // one policy for the whole bank
         const int want = p.missing();
         if (want < 0)

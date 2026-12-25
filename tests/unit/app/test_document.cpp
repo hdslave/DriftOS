@@ -16,6 +16,7 @@
 #include "services/library/Locations.h"
 #include "services/store/Bundle.h"
 #include "services/store/FreezeFiles.h"
+#include "unit/app/SlowDrive.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -1245,6 +1246,60 @@ TEST_CASE("document: writeRecovery puts the unsaved changes on the disk and then
     app::Document d(options);
     d.start(0);
     CHECK(d.bundle().empty() != saved);
+    CHECK(tempo(d) == 157);
+    CHECK(d.bus().dirty());
+}
+
+// A copy made while music plays rests between its pieces, and a drive may hold it up: whoever waited would stand still.
+TEST_CASE("document: writeRecovery does not wait for an older copy, it follows it", "[app][document][cut-off][slow-drive]")
+{
+    if (! slowdrive::Hold::works())
+        SKIP("the drive cannot be held up here");
+    const bool moving = GENERATE(false, true); // files are moved by the time the older copy is there
+    CAPTURE(moving);
+    const auto dir = scratch("write-recovery-behind");
+    const auto options = config(dir);
+    {
+        app::Document d(options);
+        d.start(0);
+        setTempo(d, 101);
+        d.frame(1000, false);
+        slowdrive::Hold drive;
+        double now = 1000 + 61'000;
+        for (int i = 0; i < 5000 && drive.waiting() == 0; ++i) // the timed copy: taken over some frames, then written
+        {
+            d.frame(now++, false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE(drive.waiting() == 1);
+        setTempo(d, 157);
+        int first = 0, second = 0;
+        d.writeRecovery([&](const base::Result<void>& r) { first += r.ok() ? 1 : 100; });
+        d.writeRecovery([&](const base::Result<void>& r) { second += r.ok() ? 1 : 100; });
+        for (int i = 0; i < 20; ++i)
+            d.frame(now++, false);
+        CHECK(first + second == 0);
+        CHECK(drive.waiting() == 1);
+        drive.release();
+        if (moving)
+        {
+            d.setFileEditInProgress(true);
+            const slowdrive::Hold during; // whoever writes among them is seen waiting
+            for (int i = 0; i < 200; ++i)
+            {
+                d.frame(now++, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            CHECK(slowdrive::Hold::waiting() == 0);
+            CHECK(first + second == 0);
+            d.setFileEditInProgress(false);
+        }
+        REQUIRE(framesUntil(d, now, [&] { return first != 0 && second != 0; }));
+        CHECK(first == 1);
+        CHECK(second == 1);
+    }
+    app::Document d(options);
+    d.start(0);
     CHECK(tempo(d) == 157);
     CHECK(d.bus().dirty());
 }

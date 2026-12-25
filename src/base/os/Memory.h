@@ -41,6 +41,12 @@ void prefault(void* address, std::size_t bytes) noexcept;
 // Touches `bytes` of the calling thread's stack (call at thread start).
 void prefaultStack(std::size_t bytes) noexcept;
 std::size_t pageSize() noexcept;
+// The memory that programs can still get without swapping, as far as the kernel tells: what is free, and the pages of
+// files that it can drop. 0 when it does not tell. For work that takes a lot at once and can be refused with a message:
+// Linux grants an allocation it cannot back and ends the program when the pages are used.
+std::uint64_t availableMemory() noexcept;
+// For tests: what availableMemory() tells from now on (0 = the kernel's again).
+void assumeAvailableMemory(std::uint64_t bytes) noexcept;
 // The calling thread's page faults since it started (getrusage RUSAGE_THREAD): minor = mapped without reading storage,
 // major = read from storage. -1 each when unavailable. A system call: for diagnostics on a real-time thread.
 struct PageFaults

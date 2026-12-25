@@ -67,7 +67,8 @@ namespace fx
 enum class Instances : std::uint8_t
 {
     AllTypes, // one instance of every type, built up front (v1)
-    OnDemand  // D7: the live, the fading/pending and one prefetched instance
+    OnDemand, // D7: the live, the fading/pending and one prefetched instance
+    Held      // none up front: the owner adopts what will play before the first block, and none is let go
 };
 
 class FxProcessor

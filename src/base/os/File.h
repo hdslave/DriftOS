@@ -113,6 +113,34 @@ private:
     std::int64_t size_ = 0;
 };
 
+// A file written piece by piece (created or truncated): each refusal comes with the disk's reason. What is written can be
+// read back and replaced.
+class OutputFile
+{
+public:
+    OutputFile() noexcept = default;
+    ~OutputFile();
+    OutputFile(const OutputFile&) = delete;
+    OutputFile& operator= (const OutputFile&) = delete;
+    OutputFile(OutputFile&& other) noexcept;
+    OutputFile& operator= (OutputFile&& other) noexcept;
+
+    static Result<OutputFile> create(const std::string& path);
+    Result<void> write(std::int64_t offset, std::span<const std::byte> bytes);
+    Result<void> read(std::int64_t offset, std::span<std::byte> into) const; // all of it, or an error
+    Result<void> truncate(std::int64_t size);
+    Result<void> sync(); // its data is on the medium
+    // For a long file, after each write that ends at `end`: has the medium take the data along the way, and waits when it is
+    // some megabytes behind. Without it the system collects a large part of the file in memory, and sync() at the end waits
+    // for all of that. No promise that anything is on the medium. Written from its beginning again: starts over.
+    Result<void> writeAlong(std::int64_t end);
+
+private:
+    int fd_ = -1;
+    std::string path_; // for the errors
+    std::int64_t begun_ = 0; // up to here the medium was told to take it
+};
+
 // A read-only memory map of a whole file (sample loading, large stock projects).
 class MappedFile
 {

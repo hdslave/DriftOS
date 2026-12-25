@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -20,7 +21,36 @@ namespace base::os
 namespace
 {
 std::atomic<bool> gCurrentLocked {false};
+std::atomic<std::uint64_t> gAssumedAvailable {0};
 } // namespace
+
+void assumeAvailableMemory(std::uint64_t bytes) noexcept { gAssumedAvailable = bytes; }
+
+std::uint64_t availableMemory() noexcept
+{
+    if (const auto assumed = gAssumedAvailable.load(); assumed != 0)
+        return assumed;
+    std::FILE* f = std::fopen("/proc/meminfo", "r");
+    if (f == nullptr)
+        return 0;
+    std::uint64_t free = 0, files = 0, available = 0;
+    char line[128];
+    while (std::fgets(line, sizeof line, f) != nullptr)
+    {
+        char name[32] {};
+        unsigned long long kib = 0;
+        if (std::sscanf(line, "%31[^:]: %llu", name, &kib) != 2)
+            continue;
+        if (std::strcmp(name, "MemAvailable") == 0) // since Linux 3.14
+            available = kib;
+        else if (std::strcmp(name, "MemFree") == 0)
+            free = kib;
+        else if (std::strcmp(name, "Active(file)") == 0 || std::strcmp(name, "Inactive(file)") == 0)
+            files += kib; // locked pages and memory files are in neither
+    }
+    std::fclose(f);
+    return (available != 0 ? available : free + files) * 1024;
+}
 
 std::size_t pageSize() noexcept
 {

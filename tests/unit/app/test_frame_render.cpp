@@ -8,6 +8,7 @@
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
+#include "base/os/Memory.h"
 #include "base/threads/ThreadMap.h"
 #include "edit/CommandBus.h"
 
@@ -15,7 +16,9 @@
 #include "edit/Commands.h"
 #include "model/Project.h"
 #include "platform/shared/audio/WavWriter.h"
+#include "unit/app/SlowDrive.h"
 #include "unit/app/StickPlatform.h"
+#include "unit/services/FileSizeLimit.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -25,12 +28,23 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <span>
 #include <string>
 #include <thread>
 
 namespace fs = std::filesystem;
+
+namespace
+{
+// The files are completed on a thread of their own: a frame with nothing else to do leaves it a moment.
+void nextFrame(app::UiRouter& router, int frame)
+{
+    router.frame(frame);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+} // namespace
 
 TEST_CASE("Frame area: RENDER AUDIO writes the batch's files")
 {
@@ -77,7 +91,7 @@ TEST_CASE("Frame area: RENDER AUDIO writes the batch's files")
     CHECK(host.status().count == 2);
     CHECK_FALSE(host.start(req)); // busy
     for (int frame = 0; frame < 10000 && host.status().busy; ++frame)
-        router.frame(frame);
+        nextFrame(router, frame);
     const auto& s = host.status();
     CHECK_FALSE(s.busy);
     CHECK_FALSE(s.failed);
@@ -131,7 +145,7 @@ TEST_CASE("Frame area: RENDER AUDIO TO TRACK")
     {
         samples.workers().drain(); // track 1's file is not there: the render waits until that is known
         samples.frame();
-        router.frame(frame);
+        nextFrame(router, frame);
     }
     REQUIRE_FALSE(host.status().failed);
     CHECK(host.status().written == 1);
@@ -242,7 +256,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     {
         samples.workers().drain();
         samples.frame();
-        router.frame(frame);
+        nextFrame(router, frame);
     }
     REQUIRE(s.written == 1);
     CHECK_FALSE(s.loading);
@@ -263,7 +277,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     REQUIRE(host.start(req));
     CHECK(s.count == 3);
     for (int frame = 0; frame < 10000 && s.busy; ++frame)
-        router.frame(frame);
+        nextFrame(router, frame);
     REQUIRE(s.written == 3);
     CHECK(s.bars == 2.0);
     const auto file = [&](const char* name) {
@@ -281,7 +295,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     REQUIRE(host.start(req));
     CHECK_FALSE(s.loading);
     for (int frame = 0; frame < 10000 && s.busy; ++frame)
-        router.frame(frame);
+        nextFrame(router, frame);
     CHECK(s.missing.empty());
 
     // The page shows WRAP as LEAVE with ARRANGEMENT, and a track's file of that batch keeps its tail at its end too.
@@ -301,7 +315,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
         {
             samples.workers().drain();
             samples.frame();
-            router.frame(frame);
+            nextFrame(router, frame);
         }
         REQUIRE(s.written == 1);
         sizes[song ? 1 : 0] = fs::file_size(s.lastFile);
@@ -327,7 +341,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     {
         samples.workers().drain();
         samples.frame();
-        router.frame(frame);
+        nextFrame(router, frame);
     }
     CHECK(s.error.empty());
     REQUIRE_FALSE(bus.project().scenes[0].tracks[1].playback.sample.empty());
@@ -395,7 +409,7 @@ struct StickRig
     void run(int files)
     {
         for (int frame = 0; frame < 10000 && host->status().busy && host->status().written < files; ++frame)
-            router.frame(frame);
+            nextFrame(router, frame);
     }
 };
 } // namespace
@@ -556,4 +570,229 @@ TEST_CASE("Frame area: a render is done once the project it came from can come b
     (void) doc.start(0);
     CHECK(doc.bus().project().settings.tempo == 133);
     CHECK(doc.bus().dirty());
+}
+
+namespace
+{
+struct MemoryLeft
+{
+    explicit MemoryLeft(std::uint64_t bytes) { base::os::assumeAvailableMemory(bytes); }
+    ~MemoryLeft() { base::os::assumeAvailableMemory(0); }
+};
+std::vector<std::string> namesIn(const fs::path& dir)
+{
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (const auto& f : fs::directory_iterator(dir, ec))
+        out.push_back(f.path().filename().string());
+    std::sort(out.begin(), out.end());
+    return out;
+}
+// An unfinished file goes in the background, after the page is free.
+bool soon(const std::function<bool()>& so)
+{
+    for (int i = 0; i < 10000 && ! so(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return so();
+}
+} // namespace
+
+// Linux ends a program that uses more memory than there is, with everything that is not saved.
+TEST_CASE("Frame area: a render that memory has no room for says so and leaves nothing", "[render][room]")
+{
+    StickRig rig("no-memory");
+    rig.request.destination = 0;
+    const auto renders = rig.dir / "data" / "RenderedAudio";
+    const auto& s = rig.host->status();
+    {
+        const MemoryLeft little(80u << 20);
+        REQUIRE(rig.host->start(rig.request));
+        rig.run(99);
+        CHECK_FALSE(s.busy);
+        CHECK(s.failed);
+        CHECK(s.finished == 1);
+        CHECK(s.written == 0);
+        CHECK(s.error == "Not enough memory: remove samples or plug-ins from the project");
+        CHECK(namesIn(renders).empty());
+    }
+    {
+        // WRAP holds the pattern until its tail is on its start: here 40 bars of 6 s, 81 MB more.
+        const MemoryLeft some(160u << 20);
+        auto p = model::newProject();
+        p->settings.tempo = 40.0;
+        p->scenes[0].patterns[0].length = 16;
+        rig.doc.bus().replaceProject(std::move(p));
+        rig.request.repeats = 40;
+        rig.request.tracks = 0;
+        rig.router.values().set("render.remainder", 0, 1);
+        REQUIRE(rig.host->start(rig.request));
+        CHECK(s.failed);
+        CHECK(s.finished == 2);
+        rig.router.values().set("render.remainder", 0, 0);
+        REQUIRE(rig.host->start(rig.request));
+        CHECK_FALSE(s.failed);
+        rig.host->cancel();
+        rig.router.frame(0);
+        CHECK(s.cancelled);
+        CHECK(soon([&] { return namesIn(renders).empty(); })); // what was written so far is gone
+    }
+}
+
+TEST_CASE("Frame area: a disk that fills up during a render keeps the files that are whole", "[render][room]")
+{
+    const bool normalize = GENERATE(false, true);
+    CAPTURE(normalize);
+    StickRig rig("disk-full");
+    rig.request.destination = 0;
+    rig.request.tracks = 0;
+    rig.router.values().set("render.normalize", 0, normalize ? 1 : 0);
+    const auto renders = rig.dir / "data" / "RenderedAudio";
+    const auto& s = rig.host->status();
+    REQUIRE(rig.host->start(rig.request));
+    rig.run(99);
+    REQUIRE(s.written == 1);
+    CHECK(namesIn(renders) == std::vector<std::string> {"Untitled_01_01_1.wav"});
+    const auto size = fs::file_size(renders / "Untitled_01_01_1.wav");
+    bool started = false;
+    {
+        const FileSizeLimit full(200'000);
+        started = rig.host->start(rig.request);
+        rig.run(99);
+    }
+    REQUIRE(started);
+    CHECK_FALSE(s.busy);
+    CHECK(s.failed);
+    CHECK(s.written == 0);
+    CHECK(s.error == "File too large"); // the system's words for this refusal; ENOSPC is "the disk is full"
+    CHECK(soon([&] { return namesIn(renders) == std::vector<std::string> {"Untitled_01_01_1.wav"}; }));
+    CHECK(fs::file_size(renders / "Untitled_01_01_1.wav") == size);
+}
+
+TEST_CASE("Frame area: a batch starts only with room for all of its files", "[render][room]")
+{
+    StickRig rig("no-room");
+    rig.request.destination = 0;
+    const auto renders = rig.dir / "data" / "RenderedAudio";
+    // What a power cut left of an earlier render goes; the user's files stay.
+    fs::create_directories(renders);
+    std::ofstream(renders / "Old_ARR_1.wav.tmp-12-0123abcd") << "x";
+    std::ofstream(renders / "mine.wav") << "x";
+    REQUIRE(rig.host->start(rig.request));
+    rig.run(99);
+    CHECK(namesIn(renders) == std::vector<std::string> {"Untitled_01_01_1.wav", "Untitled_01_01_T03_1.wav", "mine.wav"});
+
+    app::Document::Config full;
+    full.dataDir = "/proc/driftos"; // /proc has no free space
+    full.autosave = false;
+    app::Document doc(full);
+    doc.bus().replaceProject(model::newProject());
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& host = *static_cast<const gui::screens::RenderView*>(router.view("render"))->host;
+    gui::screens::RenderRequest req;
+    req.mix = true;
+    REQUIRE(host.start(req)); // a drive can take seconds to say how much is free: not asked here
+    for (int frame = 0; frame < 10000 && host.status().busy; ++frame)
+        nextFrame(router, frame);
+    CHECK_FALSE(host.status().busy);
+    CHECK(host.status().failed);
+    CHECK(host.status().written == 0);
+    CHECK(host.status().error == "Not enough space: 33 MB needed, 0 MB free");
+}
+
+// A stick can take seconds for a write, and whoever waits for it stands still.
+TEST_CASE("Frame area: a drive that does not answer holds up the render, not the screen", "[render][slow-drive]")
+{
+    if (! slowdrive::Hold::works())
+        SKIP("the drive cannot be held up here");
+    StickRig rig("slow-writes");
+    rig.request.destination = 0;
+    rig.request.tracks = 0;
+    rig.request.repeats = 10; // 20 s: more than may wait to be written
+    const auto renders = rig.dir / "data" / "RenderedAudio";
+    const auto& s = rig.host->status();
+    slowdrive::Hold drive;
+    REQUIRE(rig.host->start(rig.request));
+    int still = 0;
+    for (int frame = 0; frame < 10000 && still < 50; ++frame)
+    {
+        const auto before = s.fraction;
+        nextFrame(rig.router, frame);
+        still = s.fraction > before || drive.waiting() == 0 ? 0 : still + 1;
+    }
+    CHECK(still == 50);
+    CHECK(s.busy);
+    CHECK(s.written == 0);
+    CHECK(s.fraction > 0.5f);
+    CHECK(s.fraction < 0.75f); // it pauses: what waits takes no more memory
+
+    rig.host->cancel();
+    rig.router.frame(0);
+    CHECK_FALSE(s.busy); // at once, whatever the drive does
+    CHECK(s.cancelled);
+    CHECK(drive.waiting() == 1);
+    REQUIRE(rig.host->start(rig.request)); // the next batch follows
+    for (int frame = 0; frame < 20; ++frame)
+        nextFrame(rig.router, frame);
+    CHECK(s.busy);
+    CHECK(namesIn(renders).size() == 1); // still the cancelled one's
+
+    drive.release();
+    rig.run(99);
+    CHECK_FALSE(s.busy);
+    CHECK_FALSE(s.failed);
+    CHECK(s.written == 1);
+    CHECK(soon([&] { return namesIn(renders) == std::vector<std::string> {"Untitled_01_01_1.wav"}; }));
+    CHECK(fs::file_size(renders / "Untitled_01_01_1.wav") == 44 + 10 * 88200 * 6);
+    CHECK(drive.ownCalls() == 0); // the screen's thread asked nothing of the drive
+}
+
+TEST_CASE("Frame area: a file that takes long to complete does not hold up the screen", "[render][slow-drive]")
+{
+    if (! slowdrive::Hold::works())
+        SKIP("the drive cannot be held up here");
+    const int destination = GENERATE(0, 1);
+    const bool normalize = GENERATE(false, true);
+    CAPTURE(destination, normalize);
+    StickRig rig("slow-end");
+    rig.request.destination = destination;
+    rig.router.values().set("render.normalize", 0, normalize ? 1 : 0);
+    if (destination == 1)
+        rig.choose();
+    const auto renders = destination == 1 ? rig.stick() / "Samples" / "RenderedAudio" : rig.dir / "data" / "RenderedAudio";
+    const auto& s = rig.host->status();
+    slowdrive::Hold drive(slowdrive::What::Syncs);
+    REQUIRE(rig.host->start(rig.request));
+    for (int frame = 0; frame < 10000 && drive.waiting() == 0; ++frame)
+        nextFrame(rig.router, frame);
+    REQUIRE(drive.waiting() == 1);
+    for (int frame = 0; frame < 50; ++frame)
+        nextFrame(rig.router, frame);
+    CHECK(s.busy);
+    CHECK(s.written == 0); // not before it is on the medium
+    CHECK(s.index == 0);
+    const bool cancel = GENERATE(false, true);
+    CAPTURE(cancel);
+    if (cancel)
+    {
+        rig.host->cancel();
+        rig.router.frame(0);
+        CHECK_FALSE(s.busy);
+        drive.release();
+        CHECK(soon([&] { return namesIn(renders).empty(); })); // it does not get its name after all
+        CHECK(s.written == 0);
+    }
+    else
+    {
+        drive.release();
+        rig.run(99);
+        CHECK_FALSE(s.busy);
+        CHECK_FALSE(s.failed);
+        CHECK(s.written == 2);
+        CHECK(namesIn(renders) == std::vector<std::string> {"Untitled_01_01_1.wav", "Untitled_01_01_T03_1.wav"});
+    }
+    CHECK(drive.ownCalls() == 0);
 }
