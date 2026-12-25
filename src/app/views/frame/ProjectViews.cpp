@@ -235,8 +235,7 @@ public:
         std::error_code ec;
         if (! fs::exists(bundle, ec) || doc_.isCurrentBundle(bundle))
             return false;
-        if (place->usb)
-            replaceOn_ = Asked {bundle, *place->usb};
+        replaceOn_ = Asked {bundle, place->usb};
         return true;
     }
     std::vector<std::string> usbTargets(std::string& why) override
@@ -318,7 +317,12 @@ public:
     void frame(double nowMs)
     {
         if (! preparing_)
+        {
+            if (samples_ != nullptr && context_.host != nullptr)
+                if (auto text = samples_->differentSamples(); ! text.empty())
+                    context_.host->showToast(std::move(text));
             return;
+        }
         auto& job = *preparing_;
         if (! job.started)
             job.started = nowMs;
@@ -366,8 +370,8 @@ public:
         }
         else
             place.folder = doc_.projectsDir();
-        auto load = [entry, folders = doc_.projectFolders(), place, noPlace, disk = sampleDisk(),
-                     unsavedFolder = importFolder(), projectsDisk = projectsDisk(),
+        auto load = [entry, folders = doc_.projectFolders(), inside = doc_.place().inside(), place, noPlace,
+                     disk = sampleDisk(), unsavedFolder = importFolder(), projectsDisk = projectsDisk(),
                      volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
                      roots = sampleRoots()]() mutable
             -> base::Result<LoadedProject> {
@@ -381,7 +385,7 @@ public:
                 return path.error();
             // The temporary folder counts as a projects folder: it is not a USB volume.
             folders.push_back(unsaved.folder);
-            auto prepared = Document::readProject(path.value(), folders);
+            auto prepared = Document::readProject(path.value(), folders, inside);
             if (! prepared)
                 return prepared.error();
             if (place.usb)
@@ -489,9 +493,15 @@ public:
                 return done(false, place.error().message);
             volume = place->volume();
             bundle = pj::bundleFor(place->folder, name); // an existing one: the screen asked to replace
-            if (asked && asked->bundle == bundle)        // the one on this stick
-                if (const auto still = openStick(asked->stick); ! still)
-                    return done(false, still.error().message);
+            if (! isAsked(asked, bundle, place->usb))
+            {
+                if (asked && asked->file == bundle && asked->stick) // another stick is in its place
+                    if (const auto still = openStick(*asked->stick); ! still)
+                        return done(false, still.error().message);
+                std::error_code ec;
+                if (! doc_.isCurrentBundle(bundle) && (fs::exists(bundle, ec) || ec))
+                    return done(false, "There is a project with this name already");
+            }
         }
         if (progress)
             progress(0.0f);
@@ -519,16 +529,21 @@ public:
 
     bool wouldReplacePackage(PackageTarget target, std::string_view name) override
     {
-        auto folder = doc_.projectsDir();
+        replaceOn_.reset();
+        std::optional<UsbStick> usb;
         if (target == PackageTarget::Usb)
-        {
-            const auto usb = usbTarget();
-            if (! usb)
-                return false;
-            folder = packageFolder(usb->root);
-        }
+            usb = usbTarget();
+        else if (auto saving = savingStick(doc_.place()))
+            usb = std::move(saving).value();
+        if (target == PackageTarget::Usb && ! usb)
+            return false;
+        const auto folder = target == PackageTarget::Usb ? packageFolder(usb->root) : doc_.projectsDir();
+        const auto file = folder / (std::string(name) + std::string(sp::kPackageExtension));
         std::error_code ec;
-        return fs::exists(folder / (std::string(name) + std::string(sp::kPackageExtension)), ec);
+        if (folder.empty() || ! fs::exists(file, ec))
+            return false;
+        replaceOn_ = Asked {file, usb};
+        return true;
     }
 
     void savePackage(const std::string& name, std::function<void(bool, std::string)> done,
@@ -538,8 +553,10 @@ public:
             return done(false, std::move(why));
         if (auto why = validateName(name); ! why.empty())
             return done(false, why);
+        const auto asked = std::exchange(replaceOn_, std::nullopt);
+        const bool toUsb = target == PackageTarget::Usb || target == PackageTarget::ReplaceUsb;
         std::optional<UsbStick> usb;
-        if (target == PackageTarget::Projects || target == PackageTarget::ReplaceProjects)
+        if (! toUsb)
         {
             auto saving = savingStick(doc_.place());
             if (! saving)
@@ -555,9 +572,12 @@ public:
             if (usb->readOnly)
                 return done(false, "The USB stick is read-only");
         }
+        const auto file = (toUsb ? packageFolder(usb->root) : doc_.projectsDir()) / (name + std::string(sp::kPackageExtension));
+        const bool replace = (target == PackageTarget::ReplaceProjects || target == PackageTarget::ReplaceUsb) &&
+                             isAsked(asked, file, usb); // else the question was about another file
         if (samples_ != nullptr)
             doc_.setFileEditInProgress(true);
-        auto pack = [name, target, usb, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
+        auto pack = [name, replace, usb, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
                      roots = sampleRoots()](
                         const model::Project& project) -> base::Result<domain::packages::Saved> {
             auto output = folder;
@@ -581,7 +601,7 @@ public:
                     return acquired.error();
                 lock.emplace(std::move(acquired).value());
             }
-            if (target == PackageTarget::Usb || target == PackageTarget::Projects)
+            if (! replace)
                 if (const auto free = unusedName(output / (name + std::string(sp::kPackageExtension)), "package"); ! free)
                     return free.error();
             auto saved = domain::packages::savePackage(
@@ -630,9 +650,15 @@ public:
     }
     bool wouldReplaceScene(std::string_view name) override
     {
+        replaceOn_.reset();
+        const auto usb = savingStick(doc_.place());
         const auto scenes = scenesFolder();
+        const auto file = scenes / (std::string(name) + std::string(sp::kScenePackExtension));
         std::error_code ec;
-        return ! scenes.empty() && fs::exists(scenes / (std::string(name) + std::string(sp::kScenePackExtension)), ec);
+        if (! usb || scenes.empty() || ! fs::exists(file, ec))
+            return false;
+        replaceOn_ = Asked {file, usb.value()};
+        return true;
     }
     void exportScene(const std::string& name, std::function<void(bool, std::string)> done, int scene,
                      bool replace) override
@@ -647,6 +673,8 @@ public:
         auto scenes = scenesFolder();
         if (scenes.empty())
             return done(false, SavePlace::kNoInternal);
+        replace = isAsked(std::exchange(replaceOn_, std::nullopt), // else the question was about another file
+                          scenes / (name + std::string(sp::kScenePackExtension)), saving.value()) && replace;
         auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
         auto pack = [snapshot, scene, name, replace, roots = sampleRoots(), usb = std::move(saving).value(),
                      folder = std::move(scenes)]() -> base::Result<domain::packages::Saved> {
@@ -1411,11 +1439,16 @@ private:
     std::uint32_t revision_ = 1;
     std::vector<UsbStick> usbChoices_;
     std::optional<UsbStick> usbChoice_;
-    struct Asked // a project on a stick that wouldReplace() found: REPLACE is about that one
+    struct Asked // what the REPLACE question is about: one file, on the stick that was in
     {
-        fs::path bundle;
-        UsbStick stick;
+        fs::path file;
+        std::optional<UsbStick> stick;
     };
+    static bool isAsked(const std::optional<Asked>& asked, const fs::path& file, const std::optional<UsbStick>& stick)
+    {
+        return asked && asked->file == file && asked->stick.has_value() == stick.has_value() &&
+               (! stick || asked->stick->identity == stick->identity);
+    }
     std::optional<Asked> replaceOn_; // until the next save
 };
 

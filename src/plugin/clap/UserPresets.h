@@ -74,7 +74,7 @@ public:
     // Saves `state` (Instance::saveState's bytes) as `name`. False: a preset of that name exists (case ignored) and
     // `replace` is false, nothing was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& pluginId, const std::string& name, std::span<const std::byte> state,
-                            bool replace, bool nativeState = false) const;
+                            bool replace, bool nativeState = false, const std::string& file = {}) const;
     base::Result<void> remove(const std::string& pluginId, const std::string& name, const std::string& file = {}) const
     {
         return files_.remove(pluginId, name, file);

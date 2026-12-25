@@ -14,7 +14,9 @@
 #include "gui/screens/render/RenderHost.h"
 #include "hal/Platform.h"
 #include "model/Project.h"
+#include "platform/shared/audio/WavWriter.h"
 #include "services/interop/sp16/Exporter.h"
+#include "services/library/Locations.h"
 #include "HeldWorkers.h"
 #include "StickPlatform.h"
 
@@ -33,6 +35,14 @@ namespace
 {
 using gui::screens::SaveTarget;
 constexpr const char* kPlayer = "PIONEER DJ SAMPLER";
+
+void writeWav(const fs::path& file, std::size_t frames)
+{
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(file.string(), 44100, 1, platform::shared::WavSampleFormat::Pcm16));
+    REQUIRE(wav.write(std::vector<std::int16_t>(frames, 1000)));
+    REQUIRE(wav.close());
+}
 
 struct PlaceRig
 {
@@ -389,6 +399,59 @@ TEST_CASE("SAVE TO: REPLACE is for the stick it was asked about", "[save-to]")
     }
 }
 
+TEST_CASE("SAVE TO: REPLACE for a package or a scene is for the stick it was asked about", "[save-to]")
+{
+    PlaceRig rig("replace-export");
+    rig.start(true);
+    const bool scene = GENERATE(false, true), swapped = GENERATE(false, true);
+    CAPTURE(scene, swapped);
+    scene ? rig.scene("Beat") : rig.package("Beat");
+    REQUIRE(rig.ok);
+    const auto file = rig.stick / kPlayer / (scene ? "Scenes/Beat.scn" : "Projects/Beat.tpkg");
+    std::ofstream(file) << "first";
+    using gui::screens::PackageTarget;
+    REQUIRE((scene ? rig.src->wouldReplaceScene("Beat") : rig.src->wouldReplacePackage(PackageTarget::Projects, "Beat")));
+    if (swapped)
+    {
+        fs::rename(rig.stick, rig.dir / "first-stick");
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << "other";
+    }
+    scene ? rig.src->exportScene("Beat", rig.result(), -1, true)
+          : rig.src->savePackage("Beat", rig.result(), PackageTarget::ReplaceProjects);
+    rig.samples->workers().drain();
+    INFO(rig.why);
+    CHECK(rig.ok == ! swapped);
+    CHECK((fs::file_size(file) == 5) == swapped);
+}
+
+TEST_CASE("SAVE TO: a project is replaced only after the question about that one", "[save-to]")
+{
+    PlaceRig rig("replace-port");
+    const auto other = rig.dir / "usb2";
+    rig.start(true);
+    rig.save("One");
+    rig.save("Two");
+    REQUIRE(rig.ok);
+    fs::create_directories(other / kPlayer / "Projects");
+    fs::copy(rig.project(rig.stick, "One"), rig.project(other, "One"), fs::copy_options::recursive);
+    const auto refused = [&] {
+        rig.save("One");
+        CHECK_FALSE(rig.ok);
+        CHECK(rig.why == "There is a project with this name already");
+        CHECK(rig.doc->bundle() == rig.project(rig.stick, "Two"));
+    };
+    refused(); // no question
+    REQUIRE(rig.src->wouldReplace(SaveTarget::SaveAs, "One"));
+    rig.insert({other}); // another stick, in the other port
+    refused();
+    REQUIRE(rig.src->wouldReplace(SaveTarget::SaveAs, "One"));
+    rig.save("One");
+    INFO(rig.why);
+    CHECK(rig.ok);
+    CHECK(rig.doc->bundle() == rig.project(other, "One"));
+}
+
 TEST_CASE("SAVE TO: a scene whose stick goes out while it is imported is not imported", "[save-to]")
 {
     PlaceRig rig("import-scene");
@@ -535,6 +598,76 @@ TEST_CASE("SAVE TO: a sample whose stick is out is missing, whatever has its nam
     CHECK(rig.samples->library().resolve("$Ext:DriftOSInternalSamples/Recordings/LIVE 1.wav") == inside.front().second);
 }
 
+TEST_CASE("SAVE TO: a project that 0.0.7 made inside keeps its own samples", "[save-to]")
+{
+    // That version called <inside>/Samples "$Ext:DriftOSBootSamples", the name of the stick's folder.
+    PlaceRig rig("older-inside");
+    const auto inside = rig.inside / "Samples" / "Recordings" / "LIVE 1.wav";
+    fs::create_directories(inside.parent_path());
+    std::ofstream(inside) << "the take";
+    const auto id = services::library::contentIdOfFile(inside);
+    REQUIRE(id);
+    const bool onStick = GENERATE(false, true), same = GENERATE(true, false);
+    CAPTURE(onStick, same);
+    rig.start(true, true);
+    auto project = model::newProject();
+    const std::string older = "$Ext:DriftOSBootSamples/Recordings/LIVE 1.wav";
+    project->samples.push_back({same ? id.value() : "sha256:0", older, "LIVE 1", {}});
+    project->scenes[0].tracks[0].playback.sample = project->samples.front().id;
+    rig.doc->bus().replaceProject(std::move(project));
+    rig.save("Old", onStick ? SaveTarget::SaveAs : SaveTarget::Internal);
+    REQUIRE(rig.ok);
+    const auto check = [&] {
+        const auto& samples = rig.doc->bus().project().samples;
+        REQUIRE(samples.size() == 1);
+        const bool own = same && ! onStick;
+        CHECK(samples.front().path == (own ? "$Ext:DriftOSInternalOlder/Recordings/LIVE 1.wav" : older));
+        const auto file = rig.samples->library().resolve(samples.front().path);
+        CHECK((file == inside) == own);
+    };
+    rig.start(true);
+    rig.open("Old");
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    check();
+    rig.start(true, true); // and as the last project
+    if (! rig.doc->bundle().empty())
+        check();
+    CHECK(fs::file_size(inside) == 8);
+}
+
+TEST_CASE("SAVE TO: another stick's recording of the same name is loaded and named", "[save-to]")
+{
+    PlaceRig rig("other-stick");
+    const auto take = rig.stick / kPlayer / "Samples" / "LIVE 1.wav";
+    fs::create_directories(take.parent_path());
+    writeWav(take, 441);
+    const auto id = services::library::contentIdOfFile(take);
+    REQUIRE(id);
+    const bool different = GENERATE(false, true), onStick = GENERATE(false, true);
+    CAPTURE(different, onStick);
+    if (different)
+        writeWav(take, 882);
+    rig.start(true);
+    auto project = model::newProject();
+    project->samples.push_back({id.value() + "#2", "$Ext:DriftOSSamples/LIVE 1.wav", "LIVE 1", {}});
+    project->scenes[0].tracks[0].playback.sample = project->samples.front().id;
+    rig.doc->bus().replaceProject(std::move(project));
+    rig.save("Set", onStick ? SaveTarget::SaveAs : SaveTarget::Internal);
+    REQUIRE(rig.ok);
+    auto& tracks = rig.samples->tracks();
+    auto roots = tracks.roots();
+    roots.bundle = rig.doc->bundle(); // as the engine's sample hook sets it
+    tracks.setRoots(std::move(roots));
+    tracks.sync(rig.doc->bus().project(), base::SceneIndex(0), base::TrackIndex(0), base::kEngineRate);
+    rig.samples->workers().drain();
+    rig.samples->frame();
+    CHECK(tracks.current(base::SceneIndex(0), base::TrackIndex(0)) != nullptr);
+    CHECK(rig.samples->differentSamples() ==
+          (different && ! onStick ? "Not the recording this project used: LIVE 1" : ""));
+    CHECK(rig.samples->differentSamples().empty()); // once
+}
+
 TEST_CASE("SAVE TO: a REPLACE that was cancelled says nothing about the next save", "[save-to]")
 {
     PlaceRig rig("replace-cancelled");
@@ -648,6 +781,40 @@ TEST_CASE("SAVE TO: DELETE and RENAME touch only the preset that was listed", "[
     CHECK(files.read("reverb", "Hall").value() == "inside");
     CHECK(files.remove("reverb", "Hall", files.listed("reverb").front().file));
     CHECK(files.names("reverb") == std::vector<std::string> {"Mine"});
+}
+
+TEST_CASE("SAVE TO: SAVE asks before it writes over a preset that the sound is not from", "[save-to]")
+{
+    PlaceRig rig("preset-save");
+    rig.start(true);
+    const presets::PresetFiles files(app::presetsRoot(rig.session, rig.place, "FX"), "effect",
+                                     presets::PresetFiles::Folder::Plain);
+    presets::SaveCheck check;
+    CHECK_FALSE(check.same(files, "reverb", "Bass")); // a new one: a save without REPLACE
+    REQUIRE(files.save("reverb", "Bass", "stick", false, check.take()));
+    check.from(files, "reverb", "Bass");
+    CHECK(check.same(files, "reverb", "bass")); // the only one, and the sound is from it
+    REQUIRE(files.save("reverb", "Bass", "stick 2", true, check.take()).value());
+    check.from(files, "reverb", "Bass");
+
+    rig.platform->insert({});
+    rig.internal = true;
+    REQUIRE(files.save("reverb", "Bass", "inside", false));
+    CHECK_FALSE(check.same(files, "reverb", "Bass")); // the only one now, but another one
+    rig.platform->insert({rig.stick});
+    CHECK_FALSE(check.same(files, "reverb", "Bass")); // one in each place
+
+    check.ask(files, "reverb", "Bass"); // REPLACE PRESET: INTERNAL's
+    const auto asked = check.take();
+    rig.internal = false; // the stick's has the name now
+    CHECK_FALSE(files.save("reverb", "Bass", "new", true, asked).value());
+    CHECK(files.read("reverb", "Bass").value() == "stick 2");
+    rig.internal = true;
+    CHECK(files.read("reverb", "Bass").value() == "inside");
+    CHECK(files.save("reverb", "Bass", "new", true, asked).value());
+    CHECK(files.read("reverb", "Bass").value() == "new");
+    rig.internal = false;
+    CHECK(files.read("reverb", "Bass").value() == "stick 2");
 }
 
 TEST_CASE("SAVE TO: a preset is not reported as saved when its place went out", "[save-to]")

@@ -52,6 +52,17 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     auto roots = browser_->roots();
     roots.library = library_;
     tracks_ = std::make_unique<lib::TrackSamples>(*pool_, std::move(roots));
+    // A project that is not on the stick can meet another stick, whose takes have the same names.
+    tracks_->verify = [this](const std::string& alias)
+    {
+        if (! place_->startedInside() || ! (alias.starts_with("$Ext:DriftOSSamples/") ||
+                                            alias.starts_with("$Ext:DriftOSRenders/") ||
+                                            alias.starts_with("$Ext:DriftOSBootSamples/")))
+            return false;
+        const auto below = tracks_->roots().bundle.lexically_relative(place_->stickRoot());
+        return below.empty() || *below.begin() == "..";
+    };
+    tracks_->onDifferent = [this](const std::string& name) { different_.insert(name); };
     pool_->onReplaced = [t = tracks_.get()](const dsp::SampleBuffer* o, const dsp::SampleBuffer* n)
     { t->replace(o, n); };
     preview_ = std::make_unique<lib::PreviewService>(*pool_, *workers_, base::kEngineRate);
@@ -76,6 +87,8 @@ void SampleHost::addOwnLocations()
         {"$Ext:DriftOSInternalSamples", stick::player(inside, stick::kSamples), "INTERNAL SAMPLES", false, false});
     browser_->addLocation(
         {"$Ext:DriftOSInternalRenders", stick::player(inside, stick::kRenders), "INTERNAL RENDERS", false, false});
+    browser_->addLocation({"$Ext:DriftOSInternalOlder", stick::listed(inside, stick::kSamples), "OLDER INTERNAL SAMPLES",
+                           false, false}); // Document::samplesOfInsideStart
 }
 
 void SampleHost::followPlace()
@@ -92,6 +105,15 @@ void SampleHost::followPlace()
     saveRoot_ = root;
     samplesFolder_ = root.empty() ? root : stick::player(root, stick::kSamples);
     rendersFolder_ = root.empty() ? root : stick::player(root, stick::kRenders);
+}
+
+std::string SampleHost::differentSamples()
+{
+    if (different_.empty() || pool_->pendingCount() > 0) // the others of the project first
+        return {};
+    const auto names = std::exchange(different_, {});
+    return names.size() == 1 ? "Not the recording this project used: " + *names.begin()
+                             : std::to_string(names.size()) + " samples are not the recordings this project used";
 }
 
 std::string SampleHost::cannotSave()

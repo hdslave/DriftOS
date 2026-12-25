@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -102,10 +103,14 @@ public:
     bool exists(const std::string& family, const std::string& name) const;
     // The preset's payload (the "state" member's text).
     base::Result<std::string> read(const std::string& family, const std::string& name) const;
-    // Saves `payload` as `name`. False: a preset of that name exists (case ignored) and `replace` is false, nothing
-    // was written (the caller asks REPLACE PRESET).
+    // Saves `payload` as `name`. False: a preset of that name exists (case ignored) and `replace` is false, or it is
+    // not `file` (Listed::file, when given); nothing was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& family, const std::string& name, std::string_view payload,
-                            bool replace) const;
+                            bool replace, const std::string& file = {}) const;
+    // Which file has preset `name` now (Listed::file; empty: none), and in how many places there is one.
+    std::string whichOf(const std::string& family, const std::string& name) const;
+    int copies(const std::string& family, const std::string& name) const;
+    bool onePlace() const { return root_.now().others.empty(); }
     // Deletes preset `name` (a missing one is a failure). An older place's preset of that name then counts; the browser
     // says so. The same goes for rename(). With `file` (Listed::file) only that file: when its stick went out, another
     // place's preset of the same name is a different one.
@@ -128,6 +133,24 @@ private:
     Root root_;
     std::string idMember_;
     Folder folder_;
+};
+
+// Which file a preset's sound came from. SAVE writes over that one without a question, and REPLACE over the one it was
+// asked about: another stick, a stick that went out or SAVE TO can have put a different preset behind the name.
+class SaveCheck
+{
+public:
+    // The sound was loaded from preset `name`, or saved as it.
+    void from(const PresetFiles& files, const std::string& family, const std::string& name);
+    // SAVE as `name` needs no question.
+    bool same(const PresetFiles& files, const std::string& family, const std::string& name);
+    // The question is about the file that `name` has now.
+    void ask(const PresetFiles& files, const std::string& family, const std::string& name);
+    std::string take() { return std::exchange(file_, {}); } // the file that the save may replace; empty: any
+
+private:
+    std::map<std::pair<std::string, std::string>, std::string> from_; // (family, name in lower case) → file
+    std::string file_;
 };
 
 // RFC 4648 base64 with '=' padding (the form SPEC 8.3 asks for a plug-in's state bytes).

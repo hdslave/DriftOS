@@ -27,6 +27,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,10 @@ public:
     // When the list changed, the project's tracks whose sample was missing are loaded again. True when it changed.
     bool setVolumes(std::vector<services::library::Location> volumes, const model::Project* project);
 
+    // What to tell the player when the stick has other recordings by the names of the project's samples; once, when they
+    // are loaded. Empty: nothing.
+    std::string differentSamples();
+
     services::library::TrackSamples& tracks() noexcept { return *tracks_; }
     services::library::SamplePool& pool() noexcept { return *pool_; }
     const base::threads::ThreadMap& threads() const noexcept { return threadMap_; }
@@ -113,6 +118,7 @@ private:
     int exchangeHook_ = 0;
     int liveScene_ = -1, liveTrack_ = -1;
     std::string liveReplacement_;
+    std::set<std::string> different_; // names, until differentSamples()
     // Per scene × track (scene · kTracks + track): the slice settings of the last sync and the table last installed.
     std::vector<model::SliceSettings> sliceSettings_;
     std::vector<model::slice::SliceTable> slicesSent_;

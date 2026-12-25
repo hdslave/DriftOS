@@ -175,6 +175,14 @@ std::string FxPresetSource::validateName(std::string_view utf8) const
     return presets::PresetFiles::nameError(utf8);
 }
 
+bool FxPresetSource::savesInPlace(std::uint64_t token, const std::string& name)
+{
+    std::string message;
+    if (! bound(token, message))
+        return false;
+    return pluginList_ ? plugin_->savesInPlace(pluginToken_, name) : check_.same(files_, family_, name);
+}
+
 FxPresetSource::Saved FxPresetSource::save(std::uint64_t token, const std::string& name, bool replace,
                                            std::string& message)
 {
@@ -190,14 +198,18 @@ FxPresetSource::Saved FxPresetSource::save(std::uint64_t token, const std::strin
         return Saved::Failed;
     }
     const auto& s = domain::fxSlotOf(bus_.project(), slot_, scene_, track_);
-    auto r = files_.save(family_, name, domain::fxPresetPayload(s, slot_), replace);
+    auto r = files_.save(family_, name, domain::fxPresetPayload(s, slot_), replace, check_.take());
     if (! r)
     {
         message = r.error().message;
         return Saved::Failed;
     }
     if (! r.value())
+    {
+        check_.ask(files_, family_, name);
         return Saved::Exists;
+    }
+    check_.from(files_, family_, name);
     // The slot names the preset now, as the file keeps its name (a save over another case keeps that name).
     std::string kept = name;
     for (auto& n : files_.names(family_))
@@ -236,6 +248,7 @@ bool FxPresetSource::load(std::uint64_t token, std::size_t index, std::string& m
             return false;
         }
         domain::loadFxPreset(bus_, slot_, scene_, track_, payload.value(), e.name, model::PresetOrigin::User, &message);
+        check_.from(files_, family_, e.name);
         return message.empty();
     }
     }
@@ -285,6 +298,7 @@ FxPresetSource::Saved FxPresetSource::rename(std::uint64_t token, std::size_t in
     }
     if (! r.value())
         return Saved::Exists;
+    check_.from(files_, family_, to);
     // The selected slot follows a rename of its preset in one undo step.
     const auto& s = domain::fxSlotOf(bus_.project(), slot_, scene_, track_);
     if (s.preset.origin == model::PresetOrigin::User && presets::PresetFiles::sameName(s.preset.name, from))

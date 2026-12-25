@@ -2436,6 +2436,8 @@ private:
                 lines.push_back("Update the open project and clear its undo history");
             else if (ctx_.bus->canRedo())
                 lines.push_back("Clear redo history to avoid restoring old file links");
+            if (sticksUnseen(saved->front().source))
+                lines.push_back(kSticksUnseen);
             const auto& linked = result.value().native;
             if (linked.size() > 2)
                 lines.push_back("Update links in " + std::to_string(linked.size()) + " saved projects");

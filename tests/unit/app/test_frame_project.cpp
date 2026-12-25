@@ -169,8 +169,8 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
     REQUIRE(fs::is_regular_file(package));
     // One of that name stays until the player says REPLACE.
     using gui::screens::PackageTarget;
-    CHECK(src.wouldReplacePackage(PackageTarget::Projects, "Live Set"));
     CHECK_FALSE(src.wouldReplacePackage(PackageTarget::Projects, "Other Set"));
+    CHECK(src.wouldReplacePackage(PackageTarget::Projects, "Live Set"));
     const auto size = fs::file_size(package);
     std::ofstream(package) << "theirs";
     const auto done = [&](bool k, std::string t) { ok = k, text = std::move(t); };
@@ -178,6 +178,10 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
     CHECK_FALSE(ok);
     CHECK(text == "There is a package with this name already");
     CHECK(fs::file_size(package) == 6);
+    src.savePackage("Live Set", done, PackageTarget::ReplaceProjects); // the answer to no question
+    CHECK_FALSE(ok);
+    CHECK(fs::file_size(package) == 6);
+    CHECK(src.wouldReplacePackage(PackageTarget::Projects, "Live Set"));
     src.savePackage("Live Set", done, PackageTarget::ReplaceProjects);
     CHECK(ok);
     CHECK(fs::file_size(package) == size);
@@ -242,11 +246,11 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     REQUIRE(fs::is_regular_file(written));
     const auto size = fs::file_size(written);
     // One of that name stays until the player says REPLACE.
-    CHECK(src.wouldReplaceScene("Intro"));
     CHECK_FALSE(src.wouldReplaceScene("Outro"));
     std::ofstream(written) << "theirs";
     for (const bool replace : {false, true})
     {
+        CHECK(src.wouldReplaceScene("Intro"));
         src.exportScene("Intro", [&](bool k, std::string t) { ok = k, text = std::move(t); }, -1, replace);
         samples.workers().drain();
         CHECK(ok == replace);
@@ -791,6 +795,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
 
     rig.src->savePackage("My Set", done, PackageTarget::Usb);
     CHECK_FALSE(ok);
+    CHECK(rig.src->wouldReplacePackage(PackageTarget::Usb, "My Set"));
     rig.src->savePackage("My Set", done, PackageTarget::ReplaceUsb);
     CHECK(ok);
 }
@@ -1050,8 +1055,10 @@ TEST_CASE("Frame area: an export is done once the project it came from can come 
                 std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), tempo));
         };
         const auto exportIt = [&](std::function<void(bool, std::string)> done) {
+            using gui::screens::PackageTarget;
+            (void) (scene ? src.wouldReplaceScene("Beat") : src.wouldReplacePackage(PackageTarget::Projects, "Beat"));
             scene ? src.exportScene("Beat", std::move(done), -1, true)
-                  : src.savePackage("Beat", std::move(done), gui::screens::PackageTarget::ReplaceProjects);
+                  : src.savePackage("Beat", std::move(done), PackageTarget::ReplaceProjects);
         };
         edit(101);
         if (saved)

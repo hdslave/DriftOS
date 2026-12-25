@@ -75,7 +75,8 @@ std::vector<PluginPresets::Entry> PluginPresets::entries(PresetSlot& slot) const
     return out;
 }
 
-base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name, bool replace) const
+base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name, bool replace,
+                                       const std::string& file) const
 {
     using R = base::Result<bool>;
     if (auto why = nameError(name); ! why.empty())
@@ -88,7 +89,7 @@ base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name
     auto state = slot.captureState();
     if (! state)
         return state.error();
-    auto r = users_.save(live->info().id, name, state.value(), replace, live->hasNativeState());
+    auto r = users_.save(live->info().id, name, state.value(), replace, live->hasNativeState(), file);
     if (! r || ! r.value())
         return r;
     // The slot names the preset now (with the case the file keeps: a save over another case keeps that name).
@@ -294,18 +295,30 @@ bool PresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& token)
     return true;
 }
 
+bool PresetSource::savesInPlace(std::uint64_t token, const std::string& name)
+{
+    std::string message;
+    return bound(token, message) != nullptr && check_.same(library_.files(), pluginId_, name);
+}
+
 PresetSource::Saved PresetSource::save(std::uint64_t token, const std::string& name, bool replace, std::string& message)
 {
     auto* slot = bound(token, message);
     if (slot == nullptr)
         return Saved::Failed;
-    auto r = library_.save(*slot, name, replace);
+    auto r = library_.save(*slot, name, replace, check_.take());
     if (! r)
     {
         message = r.error().message;
         return Saved::Failed;
     }
-    return r.value() ? Saved::Done : Saved::Exists;
+    if (! r.value())
+    {
+        check_.ask(library_.files(), pluginId_, name);
+        return Saved::Exists;
+    }
+    check_.from(library_.files(), pluginId_, name);
+    return Saved::Done;
 }
 
 bool PresetSource::load(std::uint64_t token, std::size_t index, std::string& message)
@@ -321,6 +334,8 @@ bool PresetSource::load(std::uint64_t token, std::size_t index, std::string& mes
     auto r = library_.load(*slot, entries_[index]);
     if (! r)
         message = r.error().message;
+    else if (entries_[index].kind == Kind::User)
+        check_.from(library_.files(), pluginId_, entries_[index].name);
     return r.ok();
 }
 
@@ -357,6 +372,8 @@ PresetSource::Saved PresetSource::rename(std::uint64_t token, std::size_t index,
         message = r.error().message;
         return Saved::Failed;
     }
+    if (r.value())
+        check_.from(library_.files(), pluginId_, to);
     return r.value() ? Saved::Done : Saved::Exists;
 }
 } // namespace app

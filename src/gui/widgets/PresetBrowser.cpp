@@ -457,7 +457,7 @@ void PresetBrowser::act(Action a)
         loadSelected();
         break;
     case Action::Save:
-        saveNamed(info_.name, true);
+        saveNamed(info_.name, source_ != nullptr && source_->savesInPlace(token_, info_.name));
         break;
     case Action::SaveAs:
         saveAs(hasInfo_ && info_.origin == PresetKind::User ? info_.name : std::string());

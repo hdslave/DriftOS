@@ -73,7 +73,14 @@ public:
         Exists,
         Failed
     };
-    // The slot's sound as user preset `name`; `message`: why not.
+    // SAVE writes over the preset the slot names without a question: it is the file that its sound came from.
+    virtual bool savesInPlace(std::uint64_t token, const std::string& name)
+    {
+        (void)token, (void)name;
+        return true;
+    }
+    // The slot's sound as user preset `name`; `message`: why not. After Exists, `replace` is about the preset that was
+    // there then: another one behind the name is Exists again.
     virtual Saved save(std::uint64_t token, const std::string& name, bool replace, std::string& message) = 0;
     // Loads item `index` of the list `token` names; `message`: why not.
     virtual bool load(std::uint64_t token, std::size_t index, std::string& message) = 0;
