@@ -159,7 +159,7 @@ Player::Show Player::frame(double nowMs)
 
 bool Player::wantsHome() const noexcept
 {
-    return film_ && ! stop_.load(std::memory_order_acquire) && ! homeIsDue();
+    return film_ && ! stop_.load(std::memory_order_acquire) && (! homeGiven_ || ! homeIsDue());
 }
 
 bool Player::homeIsDue() const noexcept
@@ -168,13 +168,14 @@ bool Player::homeIsDue() const noexcept
            repeats_ + film_->firstView();
 }
 
-void Player::setHome(std::span<const std::uint32_t> pixels)
+void Player::setHome(std::vector<std::uint32_t>& pixels)
 {
     if (pixels.size() != static_cast<std::size_t>(kWidth) * kHeight)
         return;
+    homeGiven_ = true;
     {
         const std::lock_guard lock(mutex_);
-        homeNext_.assign(pixels.begin(), pixels.end());
+        homeNext_.swap(pixels);
         homeIsNew_ = true;
     }
     work_.notify_all();
@@ -237,17 +238,26 @@ void Player::playPictures()
     std::array<Planes, 2> planes; // each picture is told from the one before
     for (auto& p : planes)
         p.allocate(kWidth, kHeight);
+    // The still pictures, when they are repeated: read and decoded once, for the program has much to do at that time.
+    std::vector<Planes> stills(repeats_ > 0 ? static_cast<std::size_t>(film_->still()) : 0);
     std::vector<std::uint8_t> data;
     int unseen = 0; // pictures left out one after another
     for (int number = 0; number < shown(); ++number)
     {
         const int picture = number < repeats_ ? number % film_->still() : number - repeats_;
         const bool mirrored = number < repeats_ && number / film_->still() % 2 != 0;
-        auto& now = planes[static_cast<std::size_t>(number % 2)];
-        if (! film_->readPicture(picture, data) || ! decoder.decode(data, now))
+        const auto still = static_cast<std::size_t>(picture);
+        auto& now = still < stills.size() ? stills[still] : planes[static_cast<std::size_t>(number % 2)];
+        // The first round ends with the last still picture, so that is what the first one after them is told from.
+        if (still >= stills.size() || number == picture)
         {
-            fail("a picture cannot be read");
-            return;
+            if (still < stills.size())
+                now.allocate(kWidth, kHeight);
+            if (! film_->readPicture(picture, data) || ! decoder.decode(data, now))
+            {
+                fail("a picture cannot be read");
+                return;
+            }
         }
         View* view = nullptr;
         if (picture >= film_->firstView())

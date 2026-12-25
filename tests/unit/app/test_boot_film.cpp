@@ -1,6 +1,8 @@
 // The boot film in the program (app::GuiHost, gui/film/Player.h): it covers the screens and ends in the user's own
 // HOME, an operation ends it and does nothing else, and nothing that wants to be seen gets lost behind it.
+#include "app/EngineHost.h"
 #include "app/GuiHost.h"
+#include "app/SurfaceHost.h"
 
 #include "edit/CommandBus.h"
 #include "gui/core/Layout.h"
@@ -143,6 +145,28 @@ TEST_CASE("boot film: an operation ends it and does nothing else", "[app][boot-f
         s.host.control({Kind::Turn, C::Knob1, 5}, s.now += 20);
         CHECK(s.bus.canUndo()); // the next one counts
     }
+    SECTION("a finger on the strip, until it lifts")
+    {
+        const auto strip = [&](Kind kind, std::int16_t at)
+        { s.host.control({.kind = kind, .control = C::Strip, .value = at, .source = hal::kSourceStrip}, s.now += 5); };
+        auto& performer = s.host.surface().performer();
+        const auto position = performer.stripPosition();
+        for (const std::int16_t from : {std::int16_t{64}, std::int16_t{1}}) // 1 is also a touch code of the screen's
+        {
+            strip(Kind::Touch, from);
+            REQUIRE(s.host.frame(s.surface, s.now));
+            CHECK(s.host.shell().current().id == "home");
+            if (from == 64)
+            {
+                strip(Kind::Value, 90);
+                CHECK(performer.stripPosition() == position);
+            }
+            else
+                CHECK(performer.stripPosition() == 1); // the next one counts
+            strip(Kind::Release, from);
+            s.host.frame(s.surface, s.now);
+        }
+    }
     SECTION("the program itself (POWER)")
     {
         s.host.endFilm(s.now);
@@ -155,6 +179,78 @@ TEST_CASE("boot film: an operation ends it and does nothing else", "[app][boot-f
     for (int k = 0; k < 300 && ! s.host.canIdle(); ++k)
         s.host.frame(s.surface, s.now += 1000.0 / 60);
     CHECK(s.host.canIdle());
+}
+
+TEST_CASE("boot film: where the knobs stand and a key still down from the start menu do not end it", "[app][boot-film]")
+{
+    Stage s;
+    const auto value = [&](C knob, std::int16_t at) { s.host.control({Kind::Value, knob, at}, s.now); };
+    const auto drive = [&] { return s.host.shell().values().get("afs.drive", 0); };
+    // What the panel tells at its first reading, before anything is on the screen.
+    value(C::AfsDrive, 700);
+    value(C::MainVolume, 512);
+    value(C::AfsHpCutoff, 0);
+    s.host.control({Kind::Press, C::ExtMixer, 127}, s.now);
+    s.host.touch({hal::TouchEvent::Kind::Down, 400, 240}, s.now);
+    CHECK(drive() == 700);
+    REQUIRE(s.tick(true));
+    s.host.touch({hal::TouchEvent::Kind::Up, 400, 240}, s.now);
+    s.host.control({Kind::Release, C::ExtMixer}, s.now);
+    value(C::AfsDrive, 706); // nobody touches it: it trembles
+    CHECK(drive() == 706);
+    for (int k = 1; k < 20; ++k) // the film goes on, a picture every other tick
+    {
+        s.now += 1000.0 / 60;
+        REQUIRE(s.tick(k % 2 == 0) == (k % 2 == 0));
+    }
+    CHECK(s.host.shell().current().id == "home");
+    value(C::AfsDrive, 640); // turned: the film ends, and the knob counts
+    CHECK(drive() == 640);
+    s.now += 1000.0 / 60;
+    REQUIRE(s.host.frame(s.surface, s.now));
+    REQUIRE_FALSE(s.host.frame(s.surface, s.now)); // HOME, at rest
+    s.host.control({Kind::Press, C::ExtMixer, 127}, s.now += 20);
+    s.host.control({Kind::Release, C::ExtMixer}, s.now += 20);
+    s.host.frame(s.surface, s.now += 20);
+    CHECK(s.host.shell().current().id == "mixer");
+}
+
+TEST_CASE("boot film: a pad that ends it makes no sound", "[app][boot-film]")
+{
+    edit::CommandBus bus;
+    app::EngineHost engine(2, 0, 44100.0);
+    app::GuiHost host(bus, &engine, APP_SOURCE_DIR "/resources/atlas");
+    platform::shared::MemorySurface surface({800, 480});
+    host.playFilm(std::make_unique<gui::film::Player>(APP_SOURCE_DIR "/resources/film/driftos-boot.film",
+                                                      base::threads::ThreadMap{}, gui::film::Player::Options{}));
+    double now = 1e6;
+    for (int i = 0; i < 5000 && ! host.frame(surface, now); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const auto hits = [&]
+    {
+        const auto pad = base::PadIndex::fromNumber(1);
+        engine.triggers().padHit(pad, 100, 0); // the panel's own thread, straight to the engine
+        host.control({.kind = Kind::Press, .control = C::Pad1, .value = 100, .source = hal::kSourcePanel}, now += 20);
+        engine.triggers().padRelease(pad, 0);
+        host.control({.kind = Kind::Release, .control = C::Pad1, .source = hal::kSourcePanel}, now += 20);
+        host.frame(surface, now += 20);
+        return engine.triggers().hits();
+    };
+    CHECK(hits() == 0);
+    CHECK(hits() == 1); // the next one counts
+}
+
+TEST_CASE("boot film: HOME is in the splash of a machine that has no frame to spare", "[app][boot-film]")
+{
+    Stage s;
+    std::vector<std::uint32_t> last;
+    int pictures = 0;
+    for (; pictures < kPictures && s.tick(true); ++pictures, s.now += 1000.0 / 30) // a new picture each tick
+        if (pictures == kPictures - 1)
+            last = s.screen();
+    REQUIRE(pictures == kPictures);
+    REQUIRE(s.tick(true));
+    CHECK(unlike(last, s.screen()) < 1.0);
 }
 
 TEST_CASE("boot film: a release from before it goes through, and a second press is not lost", "[app][boot-film]")

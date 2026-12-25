@@ -18,6 +18,7 @@
 #include "hal/Display.h"
 #include "hal/Input.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -54,8 +55,9 @@ public:
     // Builds and, when something changed, draws and presents one frame. False: no frame was drawn.
     bool frame(hal::RenderSurface& surface, double nowMs);
     bool canIdle() const noexcept;
-    // The boot film (gui/film/Player.h) covers the screens until it is over or an operation ends it; that operation does
-    // nothing else, like the one that ends the screen saver. Everything behind it goes on. Before the first frame.
+    // The boot film (gui/film/Player.h) covers the screens until it is over or an operation ends it; that operation
+    // does nothing else, like the one that ends the screen saver, and a pad makes no sound. Everything behind it goes
+    // on. Before the first frame.
     void playFilm(std::unique_ptr<gui::film::Player> film);
     void endFilm(double nowMs);
     // Check again after draining input, before saving and leaving for the launcher.
@@ -83,6 +85,7 @@ private:
     // nowhere).
     bool admit(const hal::ControlEvent& e, double nowMs);
     bool operation(double nowMs);
+    bool filmKnobTurned(const hal::ControlEvent& e);
     void render(double nowMs, std::int64_t startNs, bool tickBeforeDrew); // dl_, on the screen
     // The film's part of a frame: whether it drew, or nothing when it is over and the screens are to be drawn.
     std::optional<bool> filmFrame(hal::RenderSurface& surface, double nowMs, std::int64_t startNs, bool tickBeforeDrew);
@@ -111,7 +114,8 @@ private:
     hal::Size surfaceSize_ {};
     bool blanked_ = false;      // the screen saver's dark frame is on screen
     bool swallowTouch_ = false; // the touch that woke the screen, until it lifts
-    hal::Control swallowControl_ = hal::Control::Count; // the press that woke the screen, until its release
+    // The press, or the finger on the strip, that woke the screen, until its release.
+    hal::Control swallowControl_ = hal::Control::Count;
     std::uint64_t drawn_ = 0, visibleFrame_ = 0;
     std::uint64_t drawnPluginScan_ = 0;
     gui::TextScrollCadence textScrollCadence_;
@@ -126,8 +130,11 @@ private:
 
     std::unique_ptr<gui::film::Player> film_; // kept until its threads have ended
     bool filmShowing_ = false;
+    bool filmDrawnOver_ = false; // the screens have been drawn since
+    std::array<std::int16_t, hal::kControlCount> filmKnobs_ {}; // where each knob with a position stood; −1: not told yet
     double filmSinceMs_ = 0, filmHomeMs_ = 0;   // the screens' clock stands still behind the film
     std::unique_ptr<gui::Renderer> filmHome_;   // draws HOME into memory, for the film's splash
     gui::DrawList filmHomeList_;
+    std::vector<std::uint32_t> filmHomePixels_;
 };
 } // namespace app

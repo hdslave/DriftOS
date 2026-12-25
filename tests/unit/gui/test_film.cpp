@@ -399,7 +399,8 @@ TEST_CASE("film: the player keeps its own time, shows HOME in the splash and end
     CHECK(player.frame(1016.7) == Player::Show::Same);
     REQUIRE(player.wantsHome());
     const std::vector<std::uint32_t> home(800 * 480, 0xFF8C5AC6u);
-    player.setHome(home);
+    auto given = home;
+    player.setHome(given);
     int shown = 1;
     auto show = Player::Show::Next;
     std::vector<std::uint32_t> last;
@@ -455,7 +456,8 @@ TEST_CASE("film: behind the clock, pictures are left out and the film still ends
     const base::threads::ThreadMap map;
     Player player(kBoot, map, {});
     REQUIRE(nextFrame(player, 0) == Player::Show::Next);
-    player.setHome(std::vector<std::uint32_t>(800 * 480, 0xFF8C5AC6u));
+    std::vector<std::uint32_t> home(800 * 480, 0xFF8C5AC6u);
+    player.setHome(home);
     int shown = 1;
     double now = 0;
     for (int due = 13; due < kPictures; due += 13) // further than what is ready ahead
@@ -534,6 +536,70 @@ TEST_CASE("film: under a launcher the static lasts, and never stands still", "[f
         CHECK(moved > 800 * 480 / 2);
         CHECK(coloured < 800 * 480 / 50); // static, no picture yet
         std::copy(now.begin(), now.end(), before.begin());
+    }
+}
+
+TEST_CASE("film: after a launcher's static it is the same film, pixel for pixel", "[film][player]")
+{
+    const base::threads::ThreadMap map;
+    Player::Options options;
+    Player plain(kBoot, map, options);
+    options.stillRepeats = 20;
+    Player repeated(kBoot, map, options);
+    const auto pixels = [](Player& player, int picture)
+    {
+        REQUIRE(nextFrame(player, picture * 1000.0 / 30) == Player::Show::Next);
+        REQUIRE(player.onScreen() == picture);
+        return std::vector<std::uint32_t>(player.image().pixels, player.image().pixels + 800 * 480);
+    };
+    std::vector<std::vector<std::uint32_t>> film, launched;
+    for (int i = 0; i < 9; ++i) // the static, and four pictures that are told from the one before them
+        film.push_back(pixels(plain, i));
+    for (int i = 0; i < 29; ++i)
+        launched.push_back(pixels(repeated, i));
+    for (std::size_t i = 0; i < 9; ++i)
+    {
+        CAPTURE(i);
+        CHECK(launched[20 + i] == film[i]);
+        if (i < 5)
+        {
+            CHECK(launched[i] == film[i]);
+            CHECK(launched[10 + i] == film[i]);
+            CHECK(launched[5 + i] != film[i]); // mirrored
+        }
+    }
+}
+
+TEST_CASE("film: HOME stays wanted until there is one", "[film][player]")
+{
+    const base::threads::ThreadMap map;
+    Player::Options options;
+    options.sixteenBit = true;
+    Player player(kBoot, map, options);
+    std::vector<std::uint32_t> home(800 * 480, 0xFF8C5AC6u);
+    double now = 0;
+    const auto until = [&](int picture)
+    {
+        for (; player.onScreen() < picture; now += 1000.0 / 30)
+            REQUIRE(nextFrame(player, now) == Player::Show::Next);
+    };
+    SECTION("late, but still in time for the splash")
+    {
+        until(140); // its views are made well ahead: they wait
+        CHECK(player.wantsHome());
+        player.setHome(home);
+        CHECK_FALSE(player.wantsHome()); // too late for another
+        until(kPictures - 1);
+        const std::span<const std::uint32_t> last(player.image().pixels, 800 * 480);
+        CHECK(std::count(last.begin(), last.end(), onSteps(0xFF8C5AC6u)) > 800 * 480 * 9 / 10);
+    }
+    SECTION("early: a newer one is welcome until the splash is near")
+    {
+        until(3);
+        player.setHome(home);
+        CHECK(player.wantsHome());
+        until(140);
+        CHECK_FALSE(player.wantsHome());
     }
 }
 

@@ -24,7 +24,6 @@
 #include <deque>
 #include <mutex>
 #include <optional>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -90,10 +89,10 @@ public:
     // Its number, the repeats counted in; −1 before the first.
     int onScreen() const noexcept { return front_ == nullptr ? -1 : front_->number; }
 
-    // Home is wanted (again): it may still change what the splash shows.
+    // Home is wanted (again): it may still change what the splash shows, or the splash still waits for the first one.
     bool wantsHome() const noexcept;
-    // width × height pixels, 0xXXRRGGBB.
-    void setHome(std::span<const std::uint32_t> pixels);
+    // width × height pixels, 0xXXRRGGBB. They are taken over, and `pixels` is left with room for the next ones.
+    void setHome(std::vector<std::uint32_t>& pixels);
 
     // Ends the film: the next frame() says Over. From any thread.
     void stop() noexcept;
@@ -171,6 +170,7 @@ private:
     Frame* front_ = nullptr;
     Image image_;
     int seen_ = 0;
+    bool homeGiven_ = false;
     std::optional<double> firstAskedMs_;
     double askedMs_ = 0, pausedMs_ = 0;
     PictureClock clock_;
