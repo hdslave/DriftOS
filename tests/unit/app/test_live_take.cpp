@@ -23,6 +23,7 @@
 #include "gui/screens/project/ProjectSource.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "services/interop/sp16/StockDisk.h"
+#include "services/library/Locations.h"
 #include "model/Project.h"
 #include "HeldWorkers.h"
 
@@ -2563,13 +2564,17 @@ TEST_CASE("live take: a take whose file is gone is not reported as saved, and SA
     const auto file = t.stick / "PIONEER DJ SAMPLER" / "Samples" / "Recordings" / "REC S01 T02 001.wav";
     REQUIRE(fs::is_regular_file(file));
     REQUIRE(r.view().unsaved == 1u << 1); // track 2's
+    const auto take = r.track(0, 1).playback.sample;
     fs::remove(file); // it never reached the stick
-    (void) r.cmd("sampling.keep", 1, 0);
+    REQUIRE(r.cmd("live.saveTrack", 0, 1));
     CHECK(r.view().unsaved == 1u << 1); // still a take that needs saving
     REQUIRE(r.cmd("sampling.saveRecording.REC S01 T02 001", 1, 0, 1));
     t.edits();
-    CHECK(t.wavs(t.stick).size() == 1);
+    CHECK(t.wavs(t.stick) == std::vector<std::string> {"REC S01 T02 001.wav"});
     CHECK(r.view().unsaved == 0);
+    CHECK(r.track(0, 1).playback.sample == take);
+    const auto written = services::library::contentIdOfFile(file); // what the project expects when it opens
+    CHECK((written && written.value() == take));
 }
 
 TEST_CASE("live take: a take on the internal storage gets its name there while the stick is out", "[save-to]")

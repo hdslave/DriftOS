@@ -1808,7 +1808,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     {
                         part->keepEditedTake(*job);
                         auto& slot = part->liveSlots[static_cast<std::size_t>(job->track)];
-                        if (job->saveRecording && slot.scene == job->scene && slot.sample == job->playback.sample)
+                        if (job->saveRecording && slot.scene == job->scene && slot.sample == job->playback.sample &&
+                            slot.sample != load.ref.id)
                         {
                             slot.versions.push_back({load.ref.id, job->result.value()});
                             part->selectLiveVersion(job->track, slot.versions.back());
@@ -1838,6 +1839,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto& r = job.render;
         if (job.saveRecording)
         {
+            if (load.ref.id == job.playback.sample) // a lost take's own file again: the track plays it already
+                return true;
             load.keepRegion = true;
             load.resetSlices = false;
             const domain::TrackSampleLoad item {job.track, load, {}};
