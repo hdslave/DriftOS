@@ -231,7 +231,7 @@ restore_stock() { # the lock: the watcher and the session can both end up here
   rm -f "$STAGE/stock.asked"
   rmdir "$STAGE/restore.lock" 2>/dev/null
 }
-# The session's files where programs (EMBER16's USB STOP) and other launchers look for them. Not before /tmp is in RAM: see
+# The session's files where programs (EMBER16's USB STOP) and other launchers look for them. Not before /tmp is in place: see
 # autoexec.sh.
 link_tmp() {
   [ "$STAGE" != /tmp/bootmenu ] && grep -q ' /tmp tmpfs ' /proc/mounts 2>/dev/null || return 0

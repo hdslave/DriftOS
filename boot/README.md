@@ -89,7 +89,7 @@ A program that ends within 10 seconds with an error leaves a line in the menu. A
 the unit's own software. What happened is in `data/bootmenu/log.txt`.
 
 With the stick in at power-on, the unit reads it before it has started its own software. The launcher keeps its files in
-`/dev/bootmenu` then, because `/tmp` is still in the unit's flash, and waits until that software runs, as it would
+`/dev/bootmenu` then, because the unit has not put its `/tmp` in place yet, and waits until that software runs, as it would
 otherwise come up over the menu. When the stick is pulled, the unit's own software starts, once.
 
 The menu is touched where the unit's own software would be: it reads the calibration that was made in the unit's own

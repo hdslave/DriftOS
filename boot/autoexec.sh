@@ -11,9 +11,9 @@ IMG=$(pwd)
 # waiting. 32 MB cover the table of every usual FAT32 stick. (From /, so that the image can be unmounted meanwhile.)
 V=$(awk -v m="$F" '$2 == m { d=$1 } END { print d }' /proc/mounts 2>/dev/null)
 if [ -b "$V" ]; then ( cd / && exec dd if="$V" of=/dev/null bs=1048576 count=32 </dev/null >/dev/null 2>&1 ) & fi
-# The session's files. With the stick in at power-on this runs before the unit has moved /tmp into RAM: what is written
-# there then lands in its internal flash and is out of sight a moment later, the launcher itself included. /dev is in RAM
-# from the start. runner.sh links /tmp/bootmenu to it, where programs look, once that is in RAM too.
+# The session's files. With the stick in at power-on this can run before the unit has put its /tmp in place: it copies what
+# is there and hides the first one, with all that is still being written in it. /dev stays where it is. runner.sh links
+# /tmp/bootmenu to it, where programs look, once /tmp is in place too.
 S=/dev/bootmenu; grep -q ' /dev tmpfs ' /proc/mounts 2>/dev/null || S=/tmp/bootmenu
 # One at a time: for a stick with two partitions the unit can run this twice at once. The other one waits here, and then
 # finds the session below. A folder that was left by one that was killed counts for nothing.

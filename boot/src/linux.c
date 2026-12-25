@@ -9,6 +9,7 @@
 #include "install/install.h"
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <net/if.h>
@@ -49,6 +50,7 @@ static int fails(const char* what)
 
 static const Animation* animation;
 static int keeps_picture; /* the new kernel shows the program's splash as it comes up */
+static int flash_drives;  /* what the unit's own Linux keeps in its internal flash: a newer loader wants to be told how many */
 static Moment moment = {0, -1, 0, "Loading"};
 static double begun;
 
@@ -408,13 +410,38 @@ static int wait_for_counter(void)
     }
 }
 
+/* A setting that the loader does not know makes the unit's Linux refuse it, so it is only given what it names itself. */
+static int loader_takes(const uint8_t* loader, size_t size, const char* setting)
+{
+    char name[40];
+    const int n = snprintf(name, sizeof name, "parm=%s:", setting);
+    return memmem(loader, size, name, (size_t) n) != NULL;
+}
+
+static int count_flash_drives(void) /* ubi7 and ubi11 on an SP-16, not what is on them (ubi7_0) */
+{
+    char path[PATH_LEN];
+    int n = 0;
+    snprintf(path, sizeof path, "%s/sys/class/ubi", sys_root());
+    DIR* folder = opendir(path);
+    for (const struct dirent* e; folder && (e = readdir(folder));)
+        n += ! strncmp(e->d_name, "ubi", 3) && e->d_name[3] && ! e->d_name[3 + strspn(e->d_name + 3, "0123456789")];
+    if (folder)
+        closedir(folder);
+    return n;
+}
+
 /* Does not come back when it works. */
 static int jump(const uint8_t* loader, size_t size, const char* image)
 {
     static char parameters[MOST_WORDS + PATH_LEN + 100];
-    static const char takes_over[] = "parm=fb_handover"; /* in a loader that puts our picture where the new kernel shows it */
-    snprintf(parameters, sizeof parameters, "image_path=%s atags_addr=0 cmdline=\"%s\" wdt_timeout_sec=60%s", image, words,
-             keeps_picture && memmem(loader, size, takes_over, sizeof takes_over - 1) ? " fb_handover=1" : "");
+    int n = snprintf(parameters, sizeof parameters, "image_path=%s atags_addr=0 cmdline=\"%s\" wdt_timeout_sec=60", image, words);
+    if (flash_drives > 0)
+        n += snprintf(parameters + n, sizeof parameters - (size_t) n, " ubi_devices=%d", flash_drives);
+    if (keeps_picture && loader_takes(loader, size, "fb_handover")) /* it puts our picture where the new kernel shows it */
+        snprintf(parameters + n, sizeof parameters - (size_t) n, " fb_handover=1");
+    else if (keeps_picture && loader_takes(loader, size, "bands")) /* or at least does not paint its colours over it */
+        snprintf(parameters + n, sizeof parameters - (size_t) n, " bands=0");
 #ifdef BM_HOST
     char path[PATH_LEN];
     snprintf(path, sizeof path, "%s/loaded", sys_root());
@@ -466,7 +493,12 @@ int linux_start(int argc, char** argv)
         failed("this unit has Linux %.60s, not " UNITS_LINUX, system.release);
     else if ((data = load_file(image, in_ram, MOST_IMAGE, &image_size)) != NULL &&
              (loader = load_file(loader_file, NULL, MOST_LOADER, &loader_size)) != NULL && make_words(&p, stick) == 0)
-        rc = 0;
+    {
+        if (! loader_takes(loader, loader_size, "ubi_devices") || (flash_drives = count_flash_drives()) > 0)
+            rc = 0;
+        else
+            failed("the unit's internal flash was not found");
+    }
     free(data);
     if (rc == 0)
     {

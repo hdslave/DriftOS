@@ -212,11 +212,11 @@ class Session(unittest.TestCase):
 
     def test_the_stick_is_in_at_power_on(self):
         self.kill_stock()
-        # /tmp is still the unit's flash, and its own software comes later
+        # The unit has not put its /tmp in place yet, and its own software comes later
         run("umount", "/tmp")
-        def flash():
+        def first_tmp():
             return sorted(p for p in Path("/tmp").rglob("*") if "launcher-stick-" not in str(p))  # of the other tests
-        before = flash()
+        before = first_tmp()
         write(STICK / "bootmenu.conf", "timeout=0\npower_on_timeout=1\n")
         self.program("tuner")
         # A start menu inside the unit comes up soon after the panel is open, unless it finds a session at its own place
@@ -225,7 +225,7 @@ class Session(unittest.TestCase):
         write(UNIT / "pdj/apl_start", f"#!/bin/sh\nsleep 2\nexec {STOCK}\n")
         self.stock = subprocess.Popen(["sh", UNIT / "pdj/apl_start"])
         self.start()
-        self.assertEqual(flash(), before)
+        self.assertEqual(first_tmp(), before)
         run("mount", "-t", "tmpfs", "tmpfs", "/tmp")
         time.sleep(4)
         self.assertEqual(text(TEST / "menus"), "")
@@ -734,12 +734,19 @@ class Session(unittest.TestCase):
         for cpu in range(1, 4):
             write(root / f"sys/devices/system/cpu/cpu{cpu}/online", "1\n")
         write(root / "sys/class/net/eth0/address", "00:11:22:33:44:55\n")
+        for name in ("ubi7", "ubi7_0", "ubi11", "ubi11_0"):
+            (root / "sys/class/ubi" / name).mkdir(parents=True)
+        write(root / "sys/class/ubi/version", "1\n")
         self.program("sp16app612", ini="kernel=6.12\ndata=data/sp16app\nsplash=splash.bmp\ncmdline=quiet loglevel=3\n")
         write(STICK / "apps/sp16app612/splash.bmp", "BM no picture")
         for name, content in (("zImage-sp16-dtb", os.urandom(300_000)), ("kexec_ram.ko", b"a loader")):
             write(STICK / "kernel" / name, content)
             write(STICK / "kernel" / f"{name}.sha256", f"{sha256(content).hexdigest()}  {name}\n")
         return root, {"BOOTMENU_ROOT": str(root)}
+
+    def loader(self, content):
+        write(STICK / "kernel/kexec_ram.ko", content)
+        write(STICK / "kernel/kexec_ram.ko.sha256", f"{sha256(content).hexdigest()}  kexec_ram.ko\n")
 
     def writable(self):
         return "rw" in sh(f"awk '$2 == \"{STICK}\" {{ print $4 }}' /proc/mounts").split(",")
@@ -768,9 +775,7 @@ class Session(unittest.TestCase):
         """That one counts a start as a bad one until half a minute after the unit is up. After three it never starts again."""
         root, env = self.ember612()
         count = root / "mnt/emmc/sp16boot/bootfail"
-        content = b"a loader, parm=fb_handover:take over the picture"
-        write(STICK / "kernel/kexec_ram.ko", content)
-        write(STICK / "kernel/kexec_ram.ko.sha256", f"{sha256(content).hexdigest()}  kexec_ram.ko\n")
+        self.loader(b"a loader, parm=fb_handover:take over the picture")
         write(root / "proc/uptime", "31.20 9.10\n")
         write(count, "1\n")
         self.start("p", **env)
@@ -782,6 +787,24 @@ class Session(unittest.TestCase):
         self.until(lambda: (root / "loaded").exists())
         self.assertRegex(text(root / "loaded"), r'" wdt_timeout_sec=60 fb_handover=1\n$')
         self.assertRegex(text(LOG), r"the start menu inside the unit counts 0, after [3-6] s")
+
+    def test_a_loader_that_wants_to_know_about_the_internal_flash(self):
+        """It refuses to start the new Linux when it is not told how many drives there are, or when the number is wrong."""
+        root, env = self.ember612()
+        self.loader(b"a loader\0parm=ubi_devices:how many\0parm=bands:its colours\0")
+        self.start("p", **env)
+        self.until(lambda: (root / "loaded").exists())
+        self.assertRegex(text(root / "loaded"), r'" wdt_timeout_sec=60 ubi_devices=2 bands=0\n$')
+
+    def test_a_loader_that_wants_to_know_and_no_internal_flash(self):
+        root, env = self.ember612()
+        shutil.rmtree(root / "sys/class/ubi")
+        self.loader(b"a loader\0parm=ubi_devices:how many\0")
+        self.start("p", **env)
+        self.until_log("the unit's internal flash was not found")
+        self.assertFalse((root / "loaded").exists())
+        self.assertTrue(self.writable())
+        self.assertEqual([text(root / f"sys/devices/system/cpu/cpu{i}/online")[0] for i in (1, 2, 3)], ["1"] * 3)
 
     def test_linux_612_does_not_wait_for_a_count_that_stays(self):
         root, env = self.ember612()
