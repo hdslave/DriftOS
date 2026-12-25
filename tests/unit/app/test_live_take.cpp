@@ -24,6 +24,7 @@
 #include "gui/screens/sampling/SamplingView.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "model/Project.h"
+#include "HeldWorkers.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -138,6 +139,10 @@ struct Rig
     void sampleTake(int scene, int t)
     {
         REQUIRE(cmd("sampling.record", t, scene));
+        endTake(scene, t);
+    }
+    void endTake(int scene, int t)
+    {
         fillRing();
         auto& st = status();
         st.takeStart = 100;
@@ -2532,8 +2537,10 @@ TEST_CASE("live take: an edit whose stick goes out is not reported as saved", "[
     const auto take = r.track(0, 1).playback.sample;
     SECTION("while it is written")
     {
+        HeldWorkers held(r.samples.edits());
         REQUIRE(r.cmd("sampling.saveRecording.COPY", 1, 0, 1));
         t.pull();
+        held.release();
         t.edits();
         CHECK(fs::is_empty(t.stick));
     }
@@ -2554,15 +2561,7 @@ TEST_CASE("live take: a take on the internal storage gets its name there while t
     auto& r = *t.rig;
     REQUIRE(r.cmd("sampling.record", 1, 0));
     t.in = false; // pulled while it is recorded
-    r.fillRing();
-    auto& st = r.status();
-    st.takeStart = 100;
-    st.takeEnd = 10100;
-    st.takeTrack = 1;
-    st.takeChannels = 1;
-    st.takeSeq = st.takeSeq + 1;
-    st.state = static_cast<std::int32_t>(cap::RecState::Done);
-    r.settle();
+    r.endTake(0, 1);
     REQUIRE(t.wavs(t.inside).size() == 1);
     REQUIRE(r.cmd("sampling.saveRecording.KICK", 1, 0, 1));
     t.edits();
@@ -2632,8 +2631,9 @@ TEST_CASE("live take: without SAVE TO's stick no recording starts, and a stick p
     const auto name = fs::path("PIONEER DJ SAMPLER") / "Samples" / "Recordings" / "REC S01 T02 001.wav";
     CHECK(fs::is_regular_file(stick / name));
     CHECK_FALSE(fs::exists(inside / "PIONEER DJ SAMPLER"));
-    in = false; // pulled while the next one is recorded
-    r.sampleTake(0, 2);
+    REQUIRE(r.cmd("sampling.record", 2, 0));
+    in = false; // pulled while it is recorded
+    r.endTake(0, 2);
     const auto kept = inside / "PIONEER DJ SAMPLER" / "Samples" / "Recordings" / "REC S01 T03 001.wav";
     CHECK(fs::is_regular_file(kept));
     const auto* ref = r.bus().project().sample(r.track(0, 2).playback.sample);

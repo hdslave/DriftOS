@@ -15,6 +15,7 @@
 #include "hal/Platform.h"
 #include "model/Project.h"
 #include "services/interop/sp16/Exporter.h"
+#include "HeldWorkers.h"
 #include "StickPlatform.h"
 
 #include <catch_amalgamated.hpp>
@@ -395,12 +396,14 @@ TEST_CASE("SAVE TO: a scene whose stick goes out while it is imported is not imp
     REQUIRE(rows.size() == 1);
     const bool swapped = GENERATE(false, true);
     CAPTURE(swapped);
+    HeldWorkers held(rig.samples->workers());
     rig.src->importScene(rows.front(), rig.result(), 1);
     if (swapped)
     {
         fs::rename(rig.stick, rig.dir / "first-stick");
         fs::create_directories(rig.stick);
     }
+    held.release();
     rig.samples->workers().drain();
     INFO(rig.why);
     CHECK(rig.ok == ! swapped);
