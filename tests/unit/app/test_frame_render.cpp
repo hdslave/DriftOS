@@ -698,7 +698,7 @@ TEST_CASE("Frame area: a batch starts only with room for all of its files", "[re
     CHECK(namesIn(renders) == std::vector<std::string> {"Untitled_01_01_1.wav", "Untitled_01_01_T03_1.wav", "mine.wav"});
 
     app::Document::Config full;
-    full.dataDir = "/proc/driftos"; // /proc has no free space
+    full.dataDir = "/proc/self/driftos"; // /proc has no free space; qemu-arm puts the sysroot's folder in place of /proc
     full.autosave = false;
     app::Document doc(full);
     doc.bus().replaceProject(model::newProject());
