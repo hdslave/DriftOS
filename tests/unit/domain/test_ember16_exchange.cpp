@@ -426,7 +426,8 @@ TEST_CASE("EMBER16 exchange: an EXTERNAL MIDI track is AS-1 there only on the AS
         {As1, "Maker/Device", in::kSynthInputOff, 0},
         {As1, "Maker/Device", in::kSynthInputIn2, 0},
         {As1, model::kGenericSynthPreset, in::kSynthInputStereo, 0}, // plays chords there too
-        {As1, "", in::kSynthInputOff, 0}, // the TORAIZ AS-1
+        {As1, model::kAs1SynthPreset, in::kSynthInputOff, 0},
+        {As1, "", in::kSynthInputOff, 1}, // the TORAIZ AS-1 as stock made it
         {As1, model::kAs1SynthPreset, in::kSynthInputIn1, 1},
     };
     constexpr std::size_t kFirst = 8;
@@ -486,15 +487,15 @@ TEST_CASE("EMBER16 exchange: an EXTERNAL MIDI track is AS-1 there only on the AS
 
     // Another type picked in EMBER16 is an edit: it counts, and the preset and AUDIO IN of the old one go.
     set(mode(kFirst + 1), "midimode", Var::ofInt(1));
-    set(mode(kFirst + 5), "midimode", Var::ofInt(0));
+    set(mode(kFirst + 6), "midimode", Var::ofInt(0));
     fs::remove_all(from.disk / "Opened.sixteen");
     const auto opened = openSaved(from, tree, ember_test::sidecar(tree));
     const auto& now = opened.project->scenes[0].tracks;
     CHECK(now[kFirst + 1].usesAs1());
     CHECK(now[kFirst + 1].synthInput == in::kSynthInputOff);
-    CHECK(now[kFirst + 5].type == Midi);
-    CHECK(now[kFirst + 5].synthInput == in::kSynthInputOff);
-    for (const std::size_t i : {0u, 2u, 3u, 4u})
+    CHECK(now[kFirst + 6].type == Midi);
+    CHECK(now[kFirst + 6].synthInput == in::kSynthInputOff);
+    for (const std::size_t i : {0u, 2u, 3u, 4u, 5u})
         same(*opened.project, i);
 }
 

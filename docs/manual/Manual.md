@@ -1021,7 +1021,7 @@ An **EXTERNAL MIDI** track can use a profile made for your instrument and bring 
 3. Play a note. Use the AUDIO knobs for volume, pan, send and OUT ASSIGN. Insert effects process the return. While AUDIO is on, the track's MIXER fader sets its level. With AUDIO OFF it sends MIDI volume.
 4. If pitch changes work and knobs do nothing, inspect the hardware synth's CC receive setting. Access Virus profiles, for example, expect controller data on LoPage or Page A according to model.
 
-A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **data/driftos/** (**driftos-data/driftos/** up to 0.0.7). Compare it with the one in **apps/driftos/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour. In 0.0.7 this was two types, MIDI and EXTERNAL SYNTH. Projects made with either open as they were. In a package, stock and EMBER16 read a track with the TORAIZ AS-1 preset and AUDIO on as TORAIZ AS-1, which plays one note at a time. They read every other one as MIDI, which plays chords.
+A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **data/driftos/** (**driftos-data/driftos/** up to 0.0.7). Compare it with the one in **apps/driftos/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour. In 0.0.7 this was two types, MIDI and EXTERNAL SYNTH. Projects made with either open as they were. In a package, stock and EMBER16 read a track with the TORAIZ AS-1 preset and AUDIO on as TORAIZ AS-1, which plays one note at a time. A track that stock made as AS-1 stays one. They read every other one as MIDI, which plays chords.
 
 ## Play from a MIDI keyboard {keyboard}
 

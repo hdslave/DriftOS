@@ -568,7 +568,7 @@ TEST_CASE("external synths export as stock MIDI and recover their preset from th
     CHECK(result[0].type == model::TrackType::Midi);
     CHECK(result[0].midi.notes[1] == 7);
     CHECK(result[0].midi.cc1[0] == tracks[0].midi.cc1[0]);
-    CHECK(result[1].type == model::TrackType::Midi); // AUDIO IN is off: MIDI, the AS-1 preset too
+    CHECK(result[1].usesAs1()); // no key: as stock and 0.0.7 made it
     CHECK(result[1].midi.bankLsb == 5);
     const auto extra = makeProjectSidecar(*source, stock.tree);
     REQUIRE(extra);
@@ -1861,7 +1861,7 @@ TEST_CASE("export: only the AS-1 preset with AUDIO IN on is AS-1 on stock, every
         {As1, kSynth, in::kSynthInputIn2, 0},
         {As1, model::kAs1SynthPreset, in::kSynthInputOff, 0},
         {As1, model::kAs1SynthPreset, in::kSynthInputIn1, 1},
-        {As1, "", in::kSynthInputOff, 0}, // EXTERNAL SYNTH of 0.0.7 on its default, the AS-1
+        {As1, "", in::kSynthInputOff, 1}, // stock's own AS-1, or EXTERNAL SYNTH of 0.0.7 on its default preset
         {As1, "", in::kSynthInputStereo, 1},
         {Sample, "", in::kSynthInputStereo, -1},
         {Thru, "", in::kSynthInputStereo, -1},
@@ -1941,6 +1941,25 @@ TEST_CASE("export: stock's own AS-1 track stays AS-1 until its synth preset or t
     };
     tracks[0].volume = 90; // another edit
     CHECK(modes(&stock) == std::pair<std::int64_t, std::int64_t>(1, 0));
+    CHECK(modes(nullptr) == std::pair<std::int64_t, std::int64_t>(1, 0)); // EXPORT SCENE has no original
+    {
+        // It goes where the track goes: a copy, and an exchange of two tracks.
+        auto moved = std::make_unique<model::Project>(*project);
+        auto& to = moved->scenes[0].tracks;
+        to[4] = to[0];
+        std::swap(to[0], to[1]);
+        const auto e = exportOf(*moved, &stock);
+        CHECK(midimodeOf(e.tree, 0) == 0);
+        CHECK(midimodeOf(e.tree, 1) == 1);
+        CHECK(midimodeOf(e.tree, 4) == 1);
+        const auto extra = makeProjectSidecar(*moved, e.tree);
+        REQUIRE(extra);
+        auto again = importOf(e.tree);
+        REQUIRE(restoreProjectSidecar(extra.value(), e.tree, *again));
+        CHECK(again->scenes[0].tracks[4].usesAs1());
+        CHECK(again->scenes[0].tracks[4].midi.synthPreset.empty()); // still stock's own the next time
+        CHECK(midimodeOf(exportOf(*again, &e.tree).tree, 4) == 1);
+    }
     tracks[0].synthInput = in::kSynthInputStereo; // AUDIO on, and off again
     CHECK(modes(&stock).first == 1);
     tracks[0].synthInput = in::kSynthInputOff;
@@ -1954,8 +1973,8 @@ TEST_CASE("export: stock's own AS-1 track stays AS-1 until its synth preset or t
     tracks[0].midi.synthPreset = model::kAs1SynthPreset;
     CHECK(modes(&stock).first == 1);
 
-    // Stock's MIDI track on the AS-1 preset with AUDIO on, saved as a package. That package is the original the next time, and says AS-1
-    // because of AUDIO: turning AUDIO off makes the track MIDI again.
+    // Stock's MIDI track on the AS-1 preset with AUDIO on, saved as a package. That package is the original the next
+    // time, and says AS-1 because of AUDIO: turning AUDIO off makes the track MIDI again.
     tracks[1].type = As1;
     tracks[1].midi.synthPreset = model::kAs1SynthPreset;
     tracks[1].synthInput = in::kSynthInputStereo;
@@ -1984,7 +2003,7 @@ TEST_CASE("an EXTERNAL MIDI track keeps its synth preset and AUDIO IN when the p
     tracks[0].midi.notes = {48, 3, 7};
     tracks[0].synthInput = in::kSynthInputStereo;
     tracks[1].midi.synthPreset = "KORG/minilogue xd"; // AUDIO off: stock's MIDI
-    tracks[2].midi.synthPreset.clear();               // the AS-1 with AUDIO off: stock's MIDI
+    tracks[2].midi.synthPreset = model::kAs1SynthPreset; // the AS-1 with AUDIO off: stock's MIDI
     tracks[3].midi.synthPreset = model::kAs1SynthPreset; // the AS-1 with AUDIO on: stock's AS-1
     tracks[3].synthInput = in::kSynthInputIn1;
     for (int t = 0; t < 6; ++t) // enough in common to know the project again
@@ -2017,6 +2036,7 @@ TEST_CASE("an EXTERNAL MIDI track keeps its synth preset and AUDIO IN when the p
     CHECK(result[2].usesAs1());
     CHECK(result[3].usesAs1());
     CHECK(midimodeOf(package.tree, 0) == 0);
+    CHECK(midimodeOf(package.tree, 2) == 0);
     CHECK(midimodeOf(package.tree, 3) == 1);
 }
 

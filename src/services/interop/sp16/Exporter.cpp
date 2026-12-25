@@ -52,12 +52,12 @@ bool isMidi(TrackType t) { return t == TrackType::Midi || t == TrackType::As1; }
 
 // Stock has two types for an EXTERNAL MIDI track, and stock and EMBER16 read them from the same field (midimode). An AS-1
 // track there plays one note at a time, so only the AS-1 preset is written as one, while its AUDIO IN is on. Generic MIDI
-// and every other preset are MIDI tracks, which play chords, with AUDIO IN on too. An AS-1 track of the stock original
-// that is still the one stock made (its key is empty; a preset picked here has one) stays as it was.
-bool stockAs1(const model::Track& t, const model::Track* baseline)
+// and every other preset are MIDI tracks, which play chords, with AUDIO IN on too. An empty key is an AS-1 track that
+// stock made, or DriftOS 0.0.7 on its default preset: it stays AS-1, also as a copy or in a scene of its own. A preset
+// or type picked since has written a key.
+bool stockAs1(const model::Track& t)
 {
-    return t.usesAs1() &&
-           (t.synthInput != 0 || (baseline != nullptr && baseline->usesAs1() && t.midi.synthPreset.empty()));
+    return t.usesAs1() && (t.synthInput != 0 || t.midi.synthPreset.empty());
 }
 
 // The original track's kind as the importer reads it (the lock slots' meanings follow it).
@@ -517,7 +517,7 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         c2.active[k] = m.cc2[k].active;
     }
     auto& o = out.midiOther ? *out.midiOther : out.midiOther.emplace();
-    const bool as1 = stockAs1(in, baseline);
+    const bool as1 = stockAs1(in);
     if (in.type == TrackType::As1 && ! in.usesAs1())
         c.lost(path + kArrow + "Synth preset", m.synthPreset, "MIDI",
                "the preset name and CC3/CC4 use the project sidecar", As);
