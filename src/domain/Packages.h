@@ -22,7 +22,8 @@ struct Saved
     std::filesystem::path file;
     int samples = 0; // packed
     int missing = 0; // used but not found: left out
-    int lost = 0;    // values the stock format cannot hold (the exporter's report)
+    int lost = 0;    // settings the stock format cannot hold, bars after four apart (of a scene: those of its tracks)
+    int foreignLost = 0;      // changes to EMBER16's own settings that it cannot hold
     bool omittedBars = false; // the stock file omits data after bar four in an exported scene
     bool inlineOnly = false;  // another app owns .sp16x, so a stock re-save can drop the DriftOS extras
 };

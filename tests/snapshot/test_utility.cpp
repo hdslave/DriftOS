@@ -225,6 +225,12 @@ TEST_CASE("snapshot.utility: SP-16 audio switches edit machine preferences", "[s
     turn(fx, 6);
     push(fx);
     REQUIRE(fx.shell->current().id == "utility.internalAudio");
+    REQUIRE(fx.values.get("audio_buffer", 0) == 0); // 64 x 2
+    push(fx);
+    turn(fx, 3);
+    push(fx);
+    CHECK(fx.values.get("audio_buffer", 0) == 3); // 128 x 3
+    turn(fx, 1);
     for (const auto key : {"audio_filter_return_headroom", "audio_aux_headroom", "dsp_threads", "dsp_adaptive"})
     {
         CAPTURE(key);
@@ -317,13 +323,14 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.audioDevice", {"AUDIO INTERFACE", "MASTER DEVICE", "RATE / BUFFER", "INPUT CHANNELS", "FILTER"}},
         {"utility.networkAudio", {"CONNECTION", "DESTINATION", "PROTOCOL", "NETWORK MASTER"}},
         {"utility.internalAudio",
-         {"FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER",
+         {"BUFFER SIZE", "FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER",
           "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"}},
         {"utility.system",
-         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "KEYBOARD MAP"}},
+         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "KEYBOARD MAP", "DEBUG"}},
+        {"utility.debug", {"EFFECTS REST BELOW"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
     };
     for (const auto& [page, labels] : pages)
@@ -691,7 +698,7 @@ TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by 
     view.files = true;
     CHECK(u::rowLabels("utility.system", values, &view) ==
           std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "FILES",
-                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP"});
+                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP", "DEBUG"});
     const auto* s = u::findSetting("files.trashAutoEmpty");
     REQUIRE(s != nullptr);
     CHECK(s->defaultValue == 0.0f);
@@ -791,4 +798,15 @@ TEST_CASE("snapshot.utility: pending USB edits cannot follow a changed device li
         CHECK(fx.values.get("audio.out.main", 7) == 1);
         CHECK(fx.values.get("audio.out.assign34", 7) == 2);
     }
+}
+
+TEST_CASE("utility: what DEBUG offers is OFF until it is chosen")
+{
+    namespace u = gui::screens::utility;
+    const auto* s = u::findSetting("dsp.fxRest");
+    REQUIRE(s != nullptr);
+    CHECK(s->defaultValue == 0.0f);
+    char text[16];
+    s->column.format(s->column.ctx, 0.0f, text, sizeof text);
+    CHECK(std::string(text) == "OFF");
 }

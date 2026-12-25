@@ -651,6 +651,68 @@ TEST_CASE("seq.record: PAD STARTS SEQ — the first hit while stopped and armed 
         CHECK(h.e.source == NoteSource::Pad); // the two live hits; no sequencer step
 }
 
+TEST_CASE("seq.record: a stop forgets the hits recorded ahead of their steps, take after take", "[seq][record][idle]")
+{
+    // On the pattern's grid and on a track's own.
+    const bool own = GENERATE(false, true);
+    Rig r;
+    auto p = pattern(16, 0, {}); // lint-ok: steps
+    if (own)
+        p.loops.length[0] = 12; // lint-ok: the loop's steps
+    auto written = p;
+    written.cells[0][4].trig = model::Trig::Full;
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    for (int take = 0; take < 3; ++take)
+    {
+        INFO("own grid " << own << " take " << take);
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(1.0 - 3 * engine::kBlockFrames * r.clock.ppqPerFrame());
+        r.events.events.clear();
+        r.step({{.pad = 0, .track = 0, .velocity = 90}}); // goes onto step 5, just ahead
+        r.step({{.pad = 0, .track = 0, .velocity = 0}});
+        const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+        REQUIRE(rec.size() == 1);
+        REQUIRE(rec[0].step == 4);
+        r.clock.stop();
+        r.run(5);
+        // The next pass is a new one: the recorded step sounds in it.
+        r.setPattern(0, 0, written);
+        r.clock.play();
+        const auto before = r.of(NoteKind::On, 0).size();
+        r.runUntilPpq(1.2);
+        CHECK(r.of(NoteKind::On, 0).size() == before + 1);
+        r.clock.stop();
+        r.run(3);
+    }
+}
+
+TEST_CASE("seq.record: a pad's start that never comes leaves step 1 to the next PLAY", "[seq][record][idle]")
+{
+    // The engine leaves the start to an external clock. On the pattern's grid and on a track's own.
+    const bool own = GENERATE(false, true);
+    INFO("own grid " << own);
+    Rig r;
+    auto p = pattern(16, 2, {}); // lint-ok: steps
+    if (own)
+        p.loops.length[2] = 12; // lint-ok: the loop's steps
+    r.setPattern(0, 0, p);
+    r.seq.setRecordArmed(true);
+    r.seq.setPadStartsSequence(true);
+    r.run(3); // stopped blocks: nothing is waiting any more
+    r.step({{.pad = 2, .track = 2, .velocity = 90}});
+    REQUIRE(r.seq.takeStartRequest());
+    p.cells[2][0].trig = model::Trig::Full; // the recorder's step
+    r.setPattern(0, 0, p);
+    r.run(3); // still stopped
+    r.clock.play();
+    r.run(4);
+    const auto ons = r.of(NoteKind::On, 2);
+    CHECK(std::count_if(ons.begin(), ons.end(),
+                        [](const auto& h) { return h.e.source == NoteSource::Sequencer; }) == 1);
+}
+
 TEST_CASE("seq.gate: a gated track pairs every On with an Off of its noteId LENGTH steps later", "[seq][gate]")
 {
     Rig r;

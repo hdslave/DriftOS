@@ -16,17 +16,18 @@ namespace
 constexpr std::array<std::string_view, 2> kDiskRootNames {"PIONEER DJ SAMPLER", "TORAIZ"}; // manual p.41
 
 // The folders a path alias stands for, tried in order. %Smp: observed (every sample of a real project). %Tmp: not
-// documented; where the unit keeps unsaved recordings is a guess (plan §17).
+// documented; where the unit keeps unsaved recordings is a guess (plan §17). EMBER16 unpacks a package's samples to
+// System/.tmp and names them by it.
 struct Alias
 {
     std::string_view alias;
-    std::array<std::string_view, 4> dirs;
+    std::array<std::string_view, 5> dirs;
     int count;
     Evidence evidence;
 };
 constexpr Alias kAliases[] = {
-    {"%Smp", {"Samples", "", "", ""}, 1, Evidence::Observed},
-    {"%Tmp", {"Samples", "Samples/Tmp", "Tmp", ""}, 4, Evidence::Assumed},
+    {"%Smp", {"Samples", "", "", "", ""}, 1, Evidence::Observed},
+    {"%Tmp", {"System/.tmp", "Samples", "Samples/Tmp", "Tmp", ""}, 5, Evidence::Assumed},
 };
 
 std::string lower(std::string_view s)
@@ -339,7 +340,8 @@ Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
                 }
                 if (it->is_directory(ec))
                 {
-                    if (name.starts_with('.') || it.depth() + 1 > kMaxProjectDepth) // its files would be deeper
+                    if (name.starts_with('.') || it.depth() + 1 > kMaxProjectDepth || // its files would be deeper
+                        iequals(it->path().extension().string(), ".sixteen")) // a bundle, with its source's copy
                         it.disable_recursion_pending();
                     continue;
                 }

@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -40,7 +41,7 @@ struct Shaded
     std::vector<std::uint8_t> rgb = std::vector<std::uint8_t>(static_cast<std::size_t>(kW * kH) * 3, 0);
     long worked = 0, drawn = 0; // pixels the shader ran for, and those that it changed anything of
 
-    void quads(const std::vector<Vertex>& vertices)
+    void quads(std::span<const Vertex> vertices)
     {
         for (std::size_t i = 0; i + 4 <= vertices.size(); i += 4)
         {
@@ -80,8 +81,8 @@ struct Shaded
         }
     }
 };
-// A GPU that does so with what GlesRenderer hands it: the vertices of one pass at a time, all of them drawn. What it
-// has drawn stays, as in the renderer's stored copy of the screen.
+// A GPU that does so with what GlesRenderer hands it, when it is told to draw: the quads of that draw, inside the
+// scissor as it is then. What it has drawn stays, as in the renderer's stored copy of the screen.
 class Gpu
 {
 public:
@@ -99,9 +100,20 @@ public:
         {
             if (target != hal::gl::kArrayBuffer)
                 return;
-            std::vector<Vertex> pass(static_cast<std::size_t>(size) / sizeof(Vertex));
-            std::memcpy(pass.data(), data, static_cast<std::size_t>(size));
-            screen().quads(pass);
+            buffer().resize(static_cast<std::size_t>(size) / sizeof(Vertex));
+            std::memcpy(buffer().data(), data, static_cast<std::size_t>(size));
+        };
+        gl.vertexAttribPointer = [](unsigned index, int, unsigned, unsigned char, int, const void* at)
+        {
+            if (index == 0)
+                firstVertex() = reinterpret_cast<std::uintptr_t>(at) / sizeof(Vertex);
+        };
+        gl.drawElements = [](unsigned, int count, unsigned, const void* indices)
+        {
+            constexpr std::size_t kIndices = 6; // a quad's, of 16 bits
+            const auto quad = reinterpret_cast<std::uintptr_t>(indices) / (kIndices * sizeof(std::uint16_t));
+            screen().quads(std::span<const Vertex>(buffer()).subspan(firstVertex() + quad * 4,
+                                                                     static_cast<std::size_t>(count) / kIndices * 4));
         };
         std::string error;
         renderer_ = gui::makeGlesRenderer(surface_, rendertest::atlas(kScale), error);
@@ -121,6 +133,17 @@ public:
     }
 
 private:
+    static std::vector<Vertex>& buffer()
+    {
+        static std::vector<Vertex> bound;
+        return bound;
+    }
+    static std::size_t& firstVertex()
+    {
+        static std::size_t first = 0;
+        return first;
+    }
+
     fakegles::Surface surface_ {{kW, kH}};
     std::unique_ptr<gui::Renderer> renderer_;
 };

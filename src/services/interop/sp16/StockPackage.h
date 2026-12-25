@@ -85,12 +85,14 @@ Result<PrjBundleImport> openPackageFile(const std::filesystem::path& tpkg, const
                                         const std::filesystem::path& bundle, const PrjBundleOptions& options = {});
 
 // IMPORT SCENE: unpacks a .scn on `diskRoot` and imports its scene: `project` holds it as scene 0 (named after the
-// folder, as the unit does), its samples in the pool. The caller puts it where the selected scene is.
+// folder, as the unit does), its samples in the pool. The caller puts it where the selected scene is. Samples that are
+// not in the file are used where uid.spid says they are; `volumes` are the disks it can mean (none: diskRoot).
 struct ImportedScene
 {
     std::unique_ptr<model::Project> project;
     std::string folder;
     MigrationReport report;
 };
-Result<ImportedScene> importScenePackageFile(const std::filesystem::path& scn, const std::filesystem::path& diskRoot);
+Result<ImportedScene> importScenePackageFile(const std::filesystem::path& scn, const std::filesystem::path& diskRoot,
+                                             const std::vector<StockVolume>& volumes = {});
 } // namespace services::interop::sp16

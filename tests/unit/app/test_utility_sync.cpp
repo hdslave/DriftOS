@@ -395,3 +395,23 @@ TEST_CASE("UtilitySync: a scale change and undo preserve the latched gesture", "
     CHECK(ribbon.gesture() == gesture);
     CHECK(ribbon.effectivePosition() == 87);
 }
+
+TEST_CASE("UtilitySync: DEBUG's setting is posted when it is chosen, and only then")
+{
+    app::EngineHost host(2, 2, 44100.0);
+    app::SettingsValues settings;
+    app::UtilitySync sync(host.bridge(), settings, nullptr);
+    const auto posted = [&] {
+        const auto before = sync.posts();
+        sync.frame();
+        host.engine().processBlock();
+        return sync.posts() - before;
+    };
+    posted();
+    CHECK(posted() == 0);
+    settings.set("dsp.fxRest", 0, 3);
+    CHECK(posted() == 1);
+    CHECK(posted() == 0);
+    settings.set("dsp.fxRest", 0, 0);
+    CHECK(posted() == 1);
+}

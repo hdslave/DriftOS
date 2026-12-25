@@ -1,7 +1,9 @@
 #include "app/SampleVolumes.h"
 
+#include "base/StickFolders.h"
 #include "services/library/Locations.h"
 
+#include <algorithm>
 #include <string>
 #include <system_error>
 
@@ -9,6 +11,7 @@ namespace app
 {
 namespace fs = std::filesystem;
 namespace lib = services::library;
+namespace stick = base::stick;
 
 namespace
 {
@@ -35,28 +38,23 @@ bool within(const fs::path& outer, const fs::path& inner)
     return true;
 }
 
-struct Found
+// The folders of a removable volume that can be its root, the first one is: a sampler's Samples folder, else the whole
+// volume. TORAIZ also counts beside a new folder without samples, which a project saved for the stock app makes.
+std::vector<fs::path> removableRoots(const fs::path& mount)
 {
-    fs::path root;
-    bool sampler = false; // a sampler's Samples folder (else the whole volume)
-};
-
-Found removableRoot(const fs::path& mount)
-{
-    const auto stock = mount / kStockFolder / "Samples";
-    if (isDir(stock))
-        return {stock, true};
-    const auto old = mount / kStockFolderOld / "Samples";
-    if (isDir(old)) // also beside a new folder without samples, which a project saved for the stock app makes
-        return {old, true};
-    return {mount, false};
+    std::vector<fs::path> roots;
+    for (const auto name : {stick::kPlayer, stick::kPlayerOld})
+        if (auto samples = mount / name / stick::kSamples; isDir(samples))
+            roots.push_back(std::move(samples));
+    roots.push_back(mount);
+    return roots;
 }
 
 fs::path internalRoot(const fs::path& mount)
 {
-    const auto stock = mount / kStockFolder;
-    if (isDir(stock / "Samples"))
-        return stock / "Samples";
+    const auto stock = mount / stick::kPlayer;
+    if (isDir(stock / stick::kSamples))
+        return stock / stick::kSamples;
     return isDir(stock) ? stock : mount;
 }
 } // namespace
@@ -89,7 +87,7 @@ fs::path filesDriveRoot(const hal::Volume& volume)
         return mount;
     if (volume.id != "internal")
         return {};
-    for (const auto& name : {kStockFolder, kStockFolderOld})
+    for (const auto name : {stick::kPlayer, stick::kPlayerOld})
     {
         const auto path = mount.filename() == name ? mount : mount / name;
         std::error_code ec;
@@ -99,7 +97,8 @@ fs::path filesDriveRoot(const hal::Volume& volume)
     return {};
 }
 
-std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes, const fs::path& dataDir)
+std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes, const fs::path& dataDir,
+                                           const fs::path& bootUsbRoot)
 {
     std::vector<lib::Location> out;
     std::vector<std::size_t> samplers; // indexes of removable volumes shown as "Samples"
@@ -109,7 +108,7 @@ std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes,
         if (v.mountPoint.empty() || v.id == "data")
             continue;
         lib::Location l;
-        bool sampler = false;
+        bool sampler = false, boot = false;
         std::string label;
         l.readOnly = true;
         l.removable = true;
@@ -124,13 +123,21 @@ std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes,
             if (! v.removable)
                 continue;
             label = v.label.empty() ? fs::path(v.mountPoint).filename().string() : v.label;
-            const auto found = removableRoot(v.mountPoint);
+            auto roots = removableRoots(v.mountPoint);
+            boot = ! bootUsbRoot.empty() && roots.back().lexically_normal() == bootUsbRoot.lexically_normal();
+            if (boot)
+            {
+                std::ranges::rotate(roots, roots.end() - 1);
+                // The programs and their settings. DriftOS's own samples there are $Lib's.
+                l.notSearched = {"apps", stick::kData, stick::kDataOld, "hdslaveos-sp16-data", "kernel", "updates"};
+            }
+            sampler = ! boot && roots.size() > 1;
             l.alias = std::string(lib::kExtPrefix) + lib::safeFileName(label);
-            l.root = found.root;
-            l.name = found.sampler ? "Samples" : volumeDisplayLabel(v);
-            sampler = found.sampler;
+            l.root = roots.front();
+            l.olderRoots.assign(roots.begin() + 1, roots.end());
+            l.name = sampler ? "Samples" : volumeDisplayLabel(v);
         }
-        if (within(l.root, dataDir))
+        if (! boot && within(l.root, dataDir))
             continue;
         bool taken = false; // two sticks with one label: the second gets its mount's name
         for (const auto& o : out)

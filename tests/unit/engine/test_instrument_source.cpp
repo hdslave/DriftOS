@@ -786,6 +786,47 @@ TEST_CASE("instrument: UNFREEZE leaves out a chord's notes whose own length is o
     CHECK(bank.pluginNotesHeld() == 2);
 }
 
+TEST_CASE("instrument: a note still held at STOP does not come back with a later UNFREEZE",
+          "[engine][plugin][pluginfreeze][idle]")
+{
+    using engine::notes::NoteKind;
+    using engine::notes::TrackType;
+    constexpr int kTrack = 3;
+    engine::sources::SourceBank bank;
+    bank.prepare(48000.0, engine::kBlockFrames);
+    engine::BlockContext ctx;
+    ctx.playing = true;
+    ctx.blockIndex = 20;
+    bank.setContext(&ctx);
+    Sent plugin;
+    bank.setInstrument(kTrack, &plugin, false);
+    const auto freeze = [&](bool frozen) {
+        bank.setType(kTrack, frozen ? TrackType::Sample : TrackType::Plugin);
+        bank.freezeState(0, kTrack, frozen, ! frozen, 1);
+        bank.chaseThaws(true);
+    };
+    freeze(false);
+    for (int b = 0; b < 3; ++b)
+        bank.chaseThaws(true); // blocks in which no track holds anything
+    engine::notes::NoteEvent on {};
+    on.track = kTrack;
+    on.noteId = 7;
+    on.velocity = 90;
+    on.source = engine::notes::NoteSource::Sequencer;
+    bank.push(on);
+    const auto starts = [&]
+    {
+        return std::count_if(plugin.events.begin(), plugin.events.end(),
+                             [](const auto& e) { return e.kind == NoteKind::On; });
+    };
+    REQUIRE(starts() == 1);
+    bank.chaseThaws(true);
+    bank.chaseThaws(false); // STOP, and no Off came
+    freeze(true);
+    freeze(false);
+    CHECK(starts() == 1);
+}
+
 TEST_CASE("instrument: a chord note's own length counts from its trigger through a second UNFREEZE",
           "[engine][plugin][pluginfreeze][chord-notes]")
 {

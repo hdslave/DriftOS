@@ -1,8 +1,10 @@
 // app/SampleVolumes: the platform's volumes as BROWSE's INTERNAL / USB sample locations (as the stock firmware).
 #include "app/SampleVolumes.h"
+#include "base/StickFolders.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 
@@ -103,6 +105,29 @@ TEST_CASE("sample volumes: no stock folder, the data folder on a stick, one labe
     CHECK(l[2].alias.starts_with("$Ext:"));
 }
 
+TEST_CASE("sample volumes: the stick DriftOS runs from is shown whole; a volume's earlier roots stay known",
+          "[app][library][usb-folders]")
+{
+    TempDir t;
+    const auto boot = t.path / "sda1", other = t.path / "sdb1";
+    for (const auto& stick : {boot, other})
+        fs::create_directories(stick / "PIONEER DJ SAMPLER" / "Samples");
+    const std::vector<hal::Volume> vols {volume("media:sda1", "sda1", boot, true),
+                                         volume("media:sdb1", "sdb1", other, true)};
+    const auto l = app::sampleLocations(vols, "/root/data/driftos", boot);
+    REQUIRE(l.size() == 2);
+    CHECK(l[0].alias == "$Ext:sda1");
+    CHECK(l[0].root == boot);
+    CHECK(l[0].name == "USB");
+    CHECK(l[0].olderRoots == std::vector<fs::path> {boot / "PIONEER DJ SAMPLER" / "Samples"});
+    for (const auto* programs : {"apps", "data", "driftos-data"}) // a search of the stick leaves the programs out
+        CHECK(std::ranges::count(l[0].notSearched, programs) == 1);
+    CHECK(l[1].notSearched.empty());
+    CHECK(l[1].root == other / "PIONEER DJ SAMPLER" / "Samples");
+    CHECK(l[1].name == "Samples");
+    CHECK(l[1].olderRoots == std::vector<fs::path> {other}); // before it had that folder
+}
+
 TEST_CASE("FILES keeps internal browsing inside the sampler folder and opens a whole USB stick", "[files-ui]")
 {
     TempDir t;
@@ -110,10 +135,10 @@ TEST_CASE("FILES keeps internal browsing inside the sampler folder and opens a w
     fs::create_directory(mount);
     const auto internal = volume("internal", "INTERNAL", mount, false);
     CHECK(app::filesDriveRoot(internal).empty());
-    fs::create_directory(mount / app::kStockFolderOld);
-    CHECK(app::filesDriveRoot(internal) == mount / app::kStockFolderOld);
-    fs::create_directory(mount / app::kStockFolder);
-    CHECK(app::filesDriveRoot(internal) == mount / app::kStockFolder);
+    fs::create_directory(mount / base::stick::kPlayerOld);
+    CHECK(app::filesDriveRoot(internal) == mount / base::stick::kPlayerOld);
+    fs::create_directory(mount / base::stick::kPlayer);
+    CHECK(app::filesDriveRoot(internal) == mount / base::stick::kPlayer);
     CHECK(app::filesDriveRoot(volume("usb", "USB", t.path, true)) == t.path);
     CHECK(app::filesDriveRoot(volume("usb", "USB", "/", true)).empty());
 }

@@ -166,6 +166,7 @@ enum class ControlId : std::uint8_t
     SignalScope,          // OSCILLOSCOPE: a = mix::ScopeField, value
     KitSampleRole,        // a = scene, b = track, value = detected instrument, flag = follow it in AUTO
     GenPerformance,       // a = gesture, roll strip, fill or catch, value = setting
+    FxRestLevel,          // value = EFFECTS REST BELOW, a linear level (0: OFF; fx::FxProcessor::setRestLevel)
     Count
 };
 

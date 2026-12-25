@@ -1,4 +1,4 @@
-# Every plug-in version that a stick ZIP has brought or that was pinned for one, and other known releases of them. When DriftOS installs the plug-ins of
+# Every plug-in version that a stick ZIP has brought or that was pinned for one, and other known releases of them. When the launcher installs the plug-ins of
 # a new ZIP, it replaces a file on the stick only when its SHA-256 is in this list: any other file is the user's own.
 # tools/stick-package.py refuses a pin that is missing here. Never remove a line.
 # plug-in	version	sha256 of the .clap

@@ -177,6 +177,18 @@ TEST_CASE("theme.skins: DARK and NOIR have flat keys, small legends and no reado
     constexpr gui::RectF key {20, 20, 120, 48};
     gui::draw::readoutWell(dl, p, key);
     CHECK(dl.commands().empty() == flat);
+    if (! flat)
+    {
+        // LIGHT and SP-16 CLASSIC set the readout in a plain box. Only DRIFTOS draws a lip below it.
+        const bool lip = skin == Skin::DriftOS;
+        REQUIRE(dl.commands().size() == (lip ? 2u : 1u));
+        const auto& box = dl.commands().back();
+        CHECK(box.rect.y == key.y);
+        CHECK(box.rect.bottom() == key.bottom());
+        CHECK(box.argb == (lip ? p.surface1 : p.bg));
+        if (lip)
+            CHECK(dl.commands().front().rect.y == key.bottom());
+    }
     dl.clear();
     gui::draw::controlFace(dl, p, key, p.surface2, tk::radiusM);
     if (p.noir)

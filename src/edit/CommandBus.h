@@ -65,6 +65,9 @@ public:
     // +1 per replaceProject(): a part that keeps what belongs to the document (the plug-in host's states) can tell it
     // is another one before observers hear it at the next flush().
     std::uint64_t generation() const noexcept { return generation_; }
+    // Moves with every change to the document (an edit, its undo and redo, another document), at once: what is worked
+    // out from the project alone stays right while this stands still.
+    std::uint64_t changes() const noexcept { return changes_; }
     // Updated synchronously, including undo and redo, so scene and pattern views can refresh before a flush.
     const auto& sceneRevisions() const noexcept { return sceneRevisions_; }
 
@@ -145,6 +148,7 @@ private:
     DirtyChunks chunks_ {};
     std::array<SceneRevision, base::kScenes> sceneRevisions_ {};
     std::uint64_t changeRevision_ = 0;
+    std::uint64_t changes_ = 0;
     std::unique_ptr<CommandGroup> group_;
     std::uint64_t groupStart_ = 0; // the state id before the open group's first edit
     std::vector<std::unique_ptr<Entry>> observers_;

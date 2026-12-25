@@ -7,7 +7,7 @@
 
 DriftOS, formerly hdslaveOS-SP16, is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16
 and Linux. The application and its artwork are AGPL-3.0-only. On the SP-16 it runs from a USB stick through
-the [bundled VHS boot menu](tools/launch-transition/README.md). It continues the v2 code from
+the [bundled launcher](boot/README.md). It continues the v2 code from
 hdslaveOS-16 and [freesp16](https://github.com/freesp16/freesp16).
 [hdslave](https://github.com/hdslave) built and maintains DriftOS, porting and combining features from freesp16,
 LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
@@ -18,8 +18,8 @@ LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 [Issues](https://github.com/hdslave/DriftOS/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md) · [DriftOS Quest](docs/quest/README.md) · [User Manual (PDF)](docs/manual/DriftOS%20User%20Manual.pdf)
 
-The i.MX6 build also has an experimental DJS-1000 profile. The boot menu selects it automatically. It uses
-stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
+The i.MX6 build also has an experimental DJS-1000 profile. The bundled launcher is for the SP-16 only, so the DJS-1000 needs
+the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which selects the profile. It uses stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
 
 ![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)
 
@@ -134,17 +134,18 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   SCENES counts scenes with a name, a loaded track or a populated pattern. A dash means the count is unavailable.
   Drag to scroll. Tap a project to select it, then tap it again to open it or use
   **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
-- **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `Projects/` at the root of the
-  chosen stick. When booted from USB, new projects go there by default and new samples go to `Samples/`. OPEN
-  still lists projects in the old library and in earlier USB export folders.
+- **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `PIONEER DJ SAMPLER/Projects/` on
+  the chosen stick. When booted from USB, new projects go there by default and new samples go to `PIONEER DJ
+  SAMPLER/Samples/`. OPEN still lists projects in `Projects/`, in the old library and in earlier USB export folders.
   **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/` on the
   stick, where the stock software saves and lists its own.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
-  **RENDER AUDIO** with DESTINATION **EXTERNAL** writes its WAV files to `Samples/RenderedAudio/` on the stick.
+  **RENDER AUDIO** with DESTINATION **EXTERNAL** writes its WAV files to `PIONEER DJ SAMPLER/RenderedAudio/` on the
+  stick.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
   Undo restores the previous scene in one step. The clipboard stays intact.
 - **Undo and redo** up to four recent edits. Hold SHIFT and tap BACK to undo or HOME to redo.
-  Release BACK promptly. Holding SHIFT + BACK for two seconds returns to the boot menu when available.
+  Release BACK promptly. Holding SHIFT + BACK for two seconds returns to the menu when available.
 - **Touch shortcuts**. On NOTE, drag the overview to change octaves. Tap a key to set and hear the root.
   Lift your finger or leave the screen to release it. In SET SCALE, drag the map to move AREA and tap a pad
   to hear its pitch. Hold SHIFT and tap an editable knob or readout to restore its displayed default.
@@ -923,9 +924,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   NRPN. Stock AS-1 tracks open with their existing mappings, monophonic notes, and bank/program behavior. Other synth
   presets support chords and standard bank/program messages. The selected preset and addresses save with the track.
 
-  **Your own profile table.** DriftOS reads `driftos-system/MIDI/presets.tsv`, which every update replaces. To edit it,
-  put a copy at `driftos-data/driftos/MIDI/presets.tsv` and edit that. DriftOS then uses yours, and an update leaves it
-  alone. If a new profile is missing after an update, compare your copy with the one in `driftos-system`.
+  **Your own profile table.** DriftOS reads `apps/driftos/MIDI/presets.tsv`, which every update replaces. To edit it,
+  put a copy at `data/driftos/MIDI/presets.tsv` and edit that. DriftOS then uses yours, and an update leaves it
+  alone. If a new profile is missing after an update, compare your copy with the one in `apps/driftos`.
 - **MIDI CC3 and CC4** each have six assignable controls for 7-bit CC, 14-bit CC, or NRPN. Press the selector with
   SHIFT or tap a focused card to configure it. INSTRUMENT GUIDE searches the bundled device profiles and assigns one
   control at a time. For custom [midi.guide](https://midi.guide) CSVs, choose LIBRARY / USB GUIDES and place the files in
@@ -1032,10 +1033,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **LiveSP16 v2 core**: labestiaroot's audio and display fixes, touch-strip REPEAT targeting, MIDI queue
   handoff, and return to the boot menu, adapted for DriftOS.
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
-- **Shutdown through the boot menu**: rear POWER saves the open project for the next start, checks the writes, and
-  lets the boot menu unmount the stick before cutting power ([below](#run-on-the-sp-16)).
-- **VHS launch transition**: the VHS boot menu plays rolling VHS tracking, static, and a fade into HOME
-  when the sampler's first frame is ready. The stick package installs it. [Set up a stick](#run-on-the-sp-16).
+- **EMBER16's boot launcher**: starts DriftOS, EMBER16 and the stock software from one stick, installs the ZIPs that you
+  drop into `updates/`, and gives each program its own start screen. [The launcher](boot/README.md)
+- **Shutdown through the launcher**: rear POWER saves the open project for the next start and lets the launcher
+  unmount the stick before cutting power. It always switches off ([below](#run-on-the-sp-16)).
+- **VHS launch transition**: DriftOS's own start animation. The launcher plays rolling VHS tracking and static, then
+  fades into HOME when the sampler's first frame is ready. [Set up a stick](#run-on-the-sp-16).
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
   unit build and its stick package.
 
@@ -1082,17 +1085,22 @@ You need a computer (Windows, Mac or Linux) and a USB flash drive formatted as *
 about 75 MB, and the rest is for your samples and projects. A drive of 32 GB or less is the easiest choice, because some
 versions of Windows don't offer FAT32 for bigger ones.
 
-Already have DriftOS on a stick? Go to [Update a stick](#update-a-stick). Your projects are on it, so don't format it.
+There is one download for everything. The same ZIP sets up a new stick and updates one that you already use:
 
-### Prepare the stick
+| Your stick | What to do with the ZIP |
+| --- | --- |
+| New or empty | [Unpack it and drag everything onto the stick](#set-up-a-new-stick) |
+| Has DriftOS, EMBER16 or another program on it | [Put it in the folder `updates`, unopened](#update-a-stick). Your projects are on this stick, so don't format it |
 
-**1. Download the stick ZIP.** Open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and get the
-file that ends in `-stick.zip`. The files named **Source code** and **source.tar.gz** are for developers and don't run
-on the SP-16.
+### Set up a new stick
+
+**1. Download the ZIP.** Open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and get
+`driftos-<version>.zip`. In 0.0.7 its name ends in `-stick.zip`. The one that ends in `-docs.zip` has the manuals, for
+reading on the computer. **Source code** and **source.tar.gz** are for developers and don't run on the SP-16.
 
 **2. Format the stick as FAT32.** Formatting **erases everything on the drive**. Copy off anything you need first, and
-check that you selected the right drive. **If the stick is already FAT32, skip this step.** DriftOS goes beside what is
-on it.
+check that you selected the right drive. If the stick is already FAT32 and has no `autoexec.bin` and no `Plugins` folder,
+you can skip this step.
 
 - **Windows:** In File Explorer open **This PC**, right-click the stick and choose **Format**. Set **File system** to
   **FAT32** (not exFAT or NTFS), leave **Quick Format** on and press **Start**.
@@ -1102,23 +1110,22 @@ on it.
   (for use with all systems). In a terminal, `sudo mkfs.vfat -F 32 /dev/sdX1` does the same. Check the device name with
   `lsblk` first.
 
-**3. Extract the ZIP on the computer.**
+**3. Unpack the ZIP on the computer.**
 
 - **Windows:** Right-click the ZIP, choose **Extract All…** and press **Extract**.
-- **Mac:** Double-click the ZIP. Safari may already have extracted it into a folder in Downloads.
+- **Mac:** Double-click the ZIP. Safari may already have unpacked it into a folder in Downloads.
 - **Linux:** Right-click the ZIP and choose **Extract**.
 
-**4. Drag everything inside the extracted folder onto the stick.** Open the extracted folder until you see `autoexec.bin`
-and `driftos`. Select everything there (**Ctrl + A**, or **Command + A** on a Mac) and drag it onto the stick. Copy the
-contents, not the folder around them. Open the stick and check that these three are at the top level:
+**4. Drag everything inside the unpacked folder onto the stick.** Open the folder until you see `autoexec.bin`. Select
+everything there (**Ctrl + A**, or **Command + A** on a Mac) and drag it onto the stick. Copy the contents, not the folder
+around them. Open the stick and check that these four are at the top:
 
 ```text
-autoexec.bin    driftos    driftos-system
+package.txt    autoexec.bin    app    plugins
 ```
 
-Windows may show `autoexec.bin` as `autoexec`. Don't rename anything. A ZIP of 0.0.7 or earlier has `driftos-data`,
-`Plugins` and `PluginDocs` instead of `driftos-system`. It works on an empty stick, but
-[don't update with it](#update-a-stick).
+Windows may show `autoexec.bin` as `autoexec`. Don't rename anything. A ZIP of 0.0.7 or earlier has other names and starts
+without a word about them.
 
 **5. Eject the stick.** Wait for the copy to finish. On Windows use **Eject** in the drive's right-click menu. On a Mac
 click the eject symbol beside the stick in Finder. On Linux choose **Eject** or **Unmount**. Then pull it out.
@@ -1126,119 +1133,160 @@ click the eject symbol beside the stick in Finder. On Linux choose **Eject** or 
 ### Boot into DriftOS
 
 1. Turn your speakers down. Switch the SP-16 on **without the stick** and wait for the stock home screen.
-2. Insert the stick into the SP-16's USB-A port. The boot menu takes over the screen.
-3. Turn the **SELECT** knob to **DriftOS** and press it. You can also touch the DriftOS row.
-4. A VHS picture plays, then the DriftOS home screen opens. The first start creates your library folders on the stick.
+2. Insert the stick into the SP-16's USB-A port. The first start after an install or update takes a little longer, because
+   the launcher checks every file and puts it in its place. Leave the stick in.
+3. DriftOS starts. If the stick has other programs too, a menu opens. Turn the **SELECT** knob to **DriftOS** and press it,
+   or touch its row.
+4. A VHS picture plays, then the DriftOS home screen opens.
 5. Open **UTILITY › INFORMATION** and check that **Version No.** matches your download.
 
-The boot menu remembers the last app you started. From the second time on it starts that app by itself after 8 seconds.
-Turn or press any control to stop the countdown. **Keep the stick in for as long as DriftOS runs.**
+With one program on the stick there is no menu. Hold **MODE** while the stick starts to see it. With more programs the menu
+remembers the last one you started and starts it by itself after 8 seconds. Turn or press any control to stop the
+countdown. **Keep the stick in for as long as DriftOS runs.**
 
 ### Shut down, or go back to the stock software
 
-- **Switch off:** Save your project. Hold the rear **POWER** switch until the unit is off, and only then take the
+- **Switch off:** Save your project. Switch the rear **POWER** off, wait until the unit is off, and only then take the
   stick out.
 - **Next time in the stock software:** Switch the unit on without the stick.
-- **Straight to the stock software:** Hold **SHIFT + BACK** for 2 seconds to return to the boot menu. Then press **BACK**
-  twice, or choose the first row.
+- **Straight to the stock software:** Hold **SHIFT + BACK** for 2 seconds to return to the menu. Then press **BACK**
+  twice, or choose **Pioneer DJ software**.
 
 ### Update a stick
 
 Your projects, samples and settings are on the stick, so **don't format it**.
 
 1. **Copy the whole stick to a folder on your computer.** This is your backup, because any stick can fail.
-2. Download the new stick ZIP and extract it on the computer, as in steps 1 and 3 above.
-3. Drag `autoexec.bin`, `driftos` and `driftos-system` onto the stick, always all three, and choose **Replace**. Windows
-   calls it **Replace the files in the destination**. **Merge** is fine too. Don't choose **Keep Both**.
-4. Eject the stick, boot into DriftOS and check **Version No.**
+2. Download the new ZIP and put it in the folder `updates` on the stick. **Do not unpack it.** If Safari has unpacked it,
+   put the folder that it made in `updates`.
+3. Eject the stick, boot into DriftOS and check **Version No.**
 
-If the copy stops halfway, drag all three again.
+**Coming from 0.0.7 or earlier, or from another boot menu?** Then there is no `updates` folder yet, and the menu on the
+stick doesn't know it. Make a folder named `updates` at the top of the stick and put the ZIP in it. Then unpack the ZIP on
+the computer and copy one file from it, `autoexec.bin`, to the top of the stick, over the old one. This is needed once.
 
-**Replacing is safe on Windows, Mac and Linux.** On a Mac, Finder's **Replace** deletes the old folder with everything in
-it. That's why the ZIP holds only one folder, `driftos-system`, and nothing of yours is ever in it. Don't put your own
-files there, because the next update deletes them. The ZIP doesn't touch the rest of the stick.
+The launcher checks the whole ZIP first and unpacks the new version beside the old one. Only then does it change over, and
+it deletes the ZIP at the end. If the ZIP is damaged or the stick is pulled out halfway, the old version still starts, or
+the next start finishes the job. What an update replaced is kept in `data/bootmenu/replaced/` until the next one.
 
-> **No `driftos-system` in the extracted folder? Stop.** The ZIP is 0.0.7 or earlier. It holds `driftos-data` and
-> `Plugins`, which a Mac would replace together with your settings, older projects and added plug-ins. Don't drag it onto
-> a stick with your files.
+An update never touches your projects, samples, settings and presets, and it leaves the plug-ins that you added as they
+are. The [plug-ins that come with DriftOS](#install-clap-plug-ins) get their new versions. One that you deleted stays
+deleted. The first start with this launcher also takes the old manuals of 0.0.7 and earlier off the stick: only the files
+that came with a DriftOS release, never one of yours.
 
-At the next start DriftOS puts the current version of [its own plug-ins](#install-clap-plug-ins) in `Plugins/`, and that
-start takes a little longer. If you use another boot menu, replacing `autoexec.bin` removes it.
+> **Don't unpack a ZIP onto a stick in use.** On a Mac, Finder's **Replace** deletes the old folder with everything in it.
+> With `plugins` from the ZIP it would delete your whole `Plugins` folder, and with a ZIP of 0.0.7 or earlier your settings
+> too. Dropping the ZIP into `updates` replaces nothing, on any computer.
 
-**Tidy an old stick, if you want to.** DriftOS never tidies up on its own. On a stick from 0.0.7 or earlier you can
-delete two folders on the computer: `driftos-data/driftos-docs/`, the old manuals, and `PluginDocs/`, the old plug-in
-manuals, if you added none yourself. Keep everything else in `driftos-data/`. It has your settings, recovery copies and
-older projects.
+### Programs, plug-ins and samples
+
+Everything new goes the same way: put it in `updates` and start the SP-16.
+
+- **EMBER16 and other programs:** the program's ZIP, unopened. It gets its own folder in `apps/`. The menu and the look stay
+  the ones you have, because a program never replaces another program's `autoexec.bin`.
+- **A plug-in:** its ZIP, unopened. You can also copy a `.clap` file into `Plugins` yourself.
+- **Your samples:** a folder or a ZIP of sounds. The launcher asks on the screen, then adds them to the SP-16's samples. It
+  never replaces a sound.
+
+What can't be installed stays in `updates`, and the menu says why.
+
+| The menu, with both on one stick | The start of a program that brings no animation of its own |
+| --- | --- |
+| ![The launcher's menu with DriftOS, EMBER16 and the Pioneer DJ software](.github/screenshots/launcher/menu.png) | ![EMBER16's icon and name over a loading bar](.github/screenshots/launcher/default-ember16.gif) |
+
+| After a plug-in's ZIP in `updates` | With a folder of sounds in `updates` |
+| --- | --- |
+| ![The menu with the line "Kerf 0.7.0 is installed"](.github/screenshots/launcher/installed.png) | ![The question whether to add "Dusty Drums" to the samples](.github/screenshots/launcher/samples.png) |
+
+*Pictures of the launcher running on a PC.*
 
 ### If DriftOS doesn't start
 
 | What you see | What to check |
 | --- | --- |
 | The stock software stays on the screen | `autoexec.bin` must be at the top level of the stick with exactly that name, and the stick must be FAT32. Windows shows the format under **Properties**, a Mac under **Get Info**. Take the stick out, wait for the stock home screen and insert it again. |
-| The boot menu opens without a DriftOS row | `driftos` must be beside `autoexec.bin`, not inside another folder. It has no file extension. Copy it again, then press **HOME** in the menu to look again. The menu that comes with EMBER16 doesn't list DriftOS: copy `autoexec.bin` from the DriftOS ZIP again, whose menu lists both. |
-| DriftOS returns to the boot menu | The bottom line says why. Copy `autoexec.bin` and `driftos` again from the same ZIP. |
-| **Version No.** shows the old version | The old `driftos` is still on the stick. Replace it and check that the copy finished. |
+| The menu opens without a DriftOS row | The bottom line says why. Put the ZIP in `updates` and start again. |
+| The ZIP is still in `updates` | The menu says why. Download it again, or make room on the stick. If the menu says nothing about it, the stick still has an older `autoexec.bin`: copy the one from the ZIP. |
+| **Version No.** shows the old version | The same: look at the line in the menu. Hold **MODE** while the stick starts to see it. |
+| DriftOS returns to the menu | The bottom line says why. |
 | The stick became read-only | Copy your files off it, then check or reformat it on the computer. |
 
-The boot menu writes `bootmenu.log` to the stick. If there is no such file after a try, the SP-16 never ran
+The launcher writes a log, `data/bootmenu/log.txt`. If there is no such file after a try, the SP-16 never ran
 `autoexec.bin`: check the format and the file, or try another stick. If there is one, attach it to an
 [issue](https://github.com/hdslave/DriftOS/issues).
+
+**To go back to an earlier version,** put its ZIP in `updates`. This works from 0.0.8 on. For 0.0.7, use your backup of the
+stick.
 
 ### Development builds
 
 Sign in to GitHub, open a successful `main` run of
 [the CI workflow](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) and download
-**stick-package**. Extract it once to find the stick ZIP inside, then follow the steps above with that ZIP. Development
-builds keep the number of the last release.
+**stick-package**. Unpack it once to find the DriftOS ZIP inside. Development builds keep the number of the last release.
+
+- `driftos-<version>.zip` is complete: follow the steps above with it.
+- `driftos-<version>-without-launcher.zip` has no `autoexec.bin`, because that file is made by hand and was missing or
+  older than the launcher's source. It [updates a stick](#update-a-stick) that already starts with this launcher, from its
+  `updates` folder. It can't set up a new stick or one from 0.0.7 or earlier. Start with a release there.
 
 ### What is on the stick
 
 ```text
 USB stick/
-├── autoexec.bin               the VHS boot menu           ┐
-├── driftos                    DriftOS                     ├ the ZIP. An update replaces these three
-├── driftos-system/            what comes with DriftOS     ┘
-│
-├── Projects/                  your projects
-├── Samples/                   your samples, recordings and renders
+├── autoexec.bin               the launcher
+├── apps/                      every program, one folder each
+│   ├── driftos/               DriftOS
+│   └── sp16app/               EMBER16, if you add it
+├── data/                      settings. Updates never touch them
+│   ├── driftos/               DriftOS's settings, recovery copies, chord sets and MIDI guides
+│   ├── sp16app/               EMBER16's
+│   └── presets/               your plug-in and effect presets
 ├── Plugins/                   all plug-ins, yours and those that came with DriftOS
-├── Presets/                   your plug-in and effect presets
-├── driftos-data/              your settings, recovery copies and older projects
-└── PIONEER DJ SAMPLER/        what the stock software saves, if you use it with this stick
+├── updates/                   drop new files here
+└── PIONEER DJ SAMPLER/        what you make: projects, samples, scenes, renders and MIDI files
 ```
 
-Everything below the gap is yours, and no ZIP contains it. The boot menu adds `bootmenu.log`, `bootmenu.last` and, if you
-change its settings, `bootmenu.conf`. You can add `driftos.conf` with launch settings. DriftOS puts nothing else at the
-top of the stick.
+You only ever need `updates/`. A folder that isn't needed yet isn't there. `kernel/` is for programs that bring
+[Linux 6.12](boot/README.md#linux-612), as EMBER16 can. DriftOS runs on the SP-16's own Linux and doesn't need it. Two files
+can be added at the top: `bootmenu.conf` with settings for the [launcher](boot/README.md#what-starts) and `driftos.conf` with
+launch settings for DriftOS.
 
-DriftOS shows the samples in `PIONEER DJ SAMPLER/` too and imports its projects. EMBER16 also works in that folder, so
-the three can share a stick. The [SP-16 stick layout](https://github.com/hdslave/sp16plugins/blob/main/STICK.md) says
-where every kind of file goes and which program opens what.
+**`PIONEER DJ SAMPLER` is the stock software's folder.** DriftOS and EMBER16 save there too, so all three find the same
+projects folder and samples. Leave it to the SP-16. No download contains it and no step here needs it. If you copy a folder
+with this name onto the stick and choose **Replace** on a Mac, everything in it is gone, and no program can prevent that.
 
-### More about the boot menu and shutdown
+**On a stick from an earlier version** your work stays where it is. DriftOS still opens the projects in `Projects/`, the
+samples in `Samples/` and the presets in `Presets/` at the top of the stick. New ones go to the folders above. Your
+settings move from the old data folder to `data/driftos/` at the first start. EMBER16's stay in `sp16app-data/`, because
+that is where its own launcher looks for them. If another start menu starts DriftOS, nothing is moved: DriftOS copies its
+settings and your own chord sets and MIDI guides to `data/driftos/` once, and opens the projects, scenes and samples in
+the old data folder where they are.
 
-Some other boot menus can launch DriftOS too, with their usual splash. The VHS transition uses the menu bundled with DriftOS, and
-rear **POWER** shutdown needs boot menu v1.3.0 or later. [Boot menu releases](https://github.com/freesp16/bootmenu/releases)
+The [SP-16 stick layout](https://github.com/hdslave/sp16plugins/blob/main/STICK.md) says where every kind of file goes and
+which program opens what. [The release ZIP](docs/release-zip.md) says how to make a ZIP for `updates/`.
 
-The boot menu uses the executable's filename as the app ID, so `freesp16` and `driftos` can sit side by
-side on one stick and open separate projects and settings. It reads `driftos.conf` as `key=value` lines
-and passes those settings as `DRIFTOS_<KEY>` environment variables. The ELF note supplies the displayed
-name, version, and icon. The boot menu documentation covers multi-app setup and per-app options.
-[Boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md)
+### More about the launcher and shutdown
+
+The launcher is EMBER16's, extended with DriftOS's loading screens and safe power-off. Each program chooses its start
+animation. A program that says nothing gets its icon with a loading bar. DriftOS chose the VHS tape. To make it the plain
+one, delete the line `animation=vhs` in `apps/driftos/app.ini` on the computer. The next update brings the VHS tape back.
+
+A program's folder name is its ID, so programs can sit side by side with their own projects and settings. The launcher reads
+`driftos.conf` as `key=value` lines and passes those settings as `DRIFTOS_<KEY>` environment variables. The
+[launcher's guide](boot/README.md) has its settings, how to add a program, and how the image is built.
 
 Use rear **POWER** to shut down. DriftOS first writes unsaved changes to its recovery copy and notes the open project,
 so with RESUME on (the default) the next start reopens it as you left it. SAVE still updates the project file.
 SAVE AS PACKAGE and EXPORT SCENE write the recovery copy too, before they finish. You can then take the stick to a
 computer, and the project is open again at the next start, even if you have never saved it.
-Leave the stick connected while DriftOS writes and the boot menu unmounts it.
-The [bundled VHS menu](tools/launch-transition/README.md#the-sp-16-standby-handoff)
-keeps the panel link running and checks POWER again before requesting standby. Releasing POWER early can
-cancel shutdown. Update both `driftos` and `autoexec.bin` together to get this behavior.
-If that write fails, DriftOS names the reason and offers CANCEL, which keeps the unit on, or SWITCH OFF, which
-shuts down without the unsaved changes. If the unmount fails, the unit stays on. The boot stick counts as a connected
-USB device, so **AUTO STANDBY** is inhibited while the stick is inserted.
+Leave the stick connected while DriftOS writes and the launcher unmounts it.
+The [launcher](boot/README.md#power-off)
+keeps the panel link running and checks POWER again before requesting standby. POWER always switches the unit off, without
+a message: a write that fails is logged, and a stick that cannot be unmounted is written out first. Only switching POWER
+back on keeps the unit on. The boot stick counts as a connected USB device, so **AUTO STANDBY** is inhibited while the
+stick is inserted.
 
-To return to the boot menu, hold **SHIFT + BACK** together for **2 seconds**. You can also choose
+To return to the menu, hold **SHIFT + BACK** together for **2 seconds**. You can also choose
 **UTILITY › SYSTEM › EXIT TO BOOTMENU** or hold **SHIFT + USB STOP** for 1.5 seconds.
 If the project has unsaved changes, choose **OK** to return with a recovery copy or **CANCEL** to stay.
 Use **SAVE** first to update the project file. A take that is armed or recording has to stop before you can leave.
@@ -1249,42 +1297,26 @@ The separate red **WAKE UP** light on the **USB STOP** key stays off while Drift
 
 Hold **USB STOP** for 2 seconds to eject other removable media. If a save or read is busy, wait for it to finish
 and try again. Wait for on-screen confirmation before removing media. **Keep the boot stick inserted until the
-SP-16 has powered off**, even after returning to the boot menu.
+SP-16 has powered off**, even after returning to the menu.
 
 ### Upgrade an hdslaveOS-SP16 stick
 
 1. Back up the stick, then follow [Update a stick](#update-a-stick). Copying `autoexec.bin` replaces the old boot menu
-   with the bundled one.
-2. Launch **DriftOS**. The bundled boot menu reuses `hdslaveos-sp16-data/hdslaveos-sp16/` as long as the
-   stick has no `driftos-data` library. It uses `hdslaveos-sp16.conf` when `driftos.conf` is absent. If you already have
-   a DriftOS library on the stick, the menu opens that library.
+   with the launcher.
+2. Start **DriftOS**. The launcher moves `hdslaveos-sp16-data/hdslaveos-sp16/` to `data/hdslaveos-sp16/` and uses
+   it as long as the stick has no DriftOS library. It uses `hdslaveos-sp16.conf` when `driftos.conf` is absent. If you already have
+   a DriftOS library on the stick, that library opens.
 3. Verify your projects and settings. Move the old `hdslaveos-sp16` executable off the stick when you no longer
-   need its separate boot menu entry. The bundled menu resolves a saved `hdslaveos-sp16` selection to `driftos`
-   once the old executable is absent. Shared plug-ins and user presets stay under `Plugins/` and `Presets/Plugins/`.
+   need its separate menu entry. Shared plug-ins stay in `Plugins/`, and presets in `Presets/Plugins/` still load.
 
 **Upgraded with the 0.0.7 ZIP and your old projects seem to be missing?** They are still on the stick, in
-`hdslaveos-sp16-data/`. A file in that ZIP made the boot menu open a new, empty library. With the unit off, open
+`hdslaveos-sp16-data/`. A file in that ZIP made the old boot menu open a new, empty library. With the unit off, open
 each folder in `hdslaveos-sp16-data/hdslaveos-sp16/` and copy what is *inside* it into the folder of the same name in
-`driftos-data/driftos/`. Don't drag the folders themselves, because a Mac would replace the ones that are there. Later
+`data/driftos/`. Don't drag the folders themselves, because a Mac would replace the ones that are there. Later
 ZIPs don't have this problem.
 
-If you keep an older boot menu, copy the old projects, samples and settings into `driftos-data/driftos/` the same way and
-copy `hdslaveos-sp16.conf` to `driftos.conf` before launching. Open the copied project again in DriftOS if
-it was set to resume from the old path. Keep externally linked samples in place, or relink them after copying.
-
-An older boot menu can also use the library and settings in place. Create `driftos.ini` alongside the `driftos`
-executable with these settings.
-
-```ini
-data=hdslaveos-sp16-data
-conf=hdslaveos-sp16.conf
-args=--data_dir=/root/data/hdslaveos-sp16
-```
-
-If your previous configuration uses a custom `data_dir`, put that path in the `args` line.
-
 Native **SAVE TO USB** copies go to
-`Projects/` on the destination drive. **OPEN** also lists earlier exports in `driftos-projects/` and `hdslaveos-sp16-projects/`.
+`PIONEER DJ SAMPLER/Projects/` on the destination drive. **OPEN** also lists earlier exports in `driftos-projects/` and `hdslaveos-sp16-projects/`.
 
 If you still use a pre-rename build, follow the upgrade steps above with a
 [current sampler release](https://github.com/hdslave/DriftOS/releases).
@@ -1292,14 +1324,14 @@ If you still use a pre-rename build, follow the upgrade steps above with a
 ### Move projects from hdslaveOS-16
 
 With the instrument off, back up the stick. Copy v2 projects and samples from `freesp16-data/freesp16/` into
-the same folders of `driftos-data/driftos/`. If a folder is already there, copy what is *inside* the old one, not the
+the same folders of `data/driftos/`. If a folder is already there, copy what is *inside* the old one, not the
 folder: a Mac would replace it. Copy any boot-menu settings you want to reuse from `freesp16.conf` into
 `driftos.conf`. Export v1 projects as SP-16 `.prj` files from the old app and import them here. If a project
 uses externally linked samples, keep those files in place or relink them after copying.
 
-Plug-ins and their presets can stay in the shared `Plugins/` and `Presets/Plugins/` at the stick root. For an
-older stick layout, copy what is inside `freesp16-data/freesp16/Plugins/` and `freesp16-data/freesp16/Presets/Plugins/`
-into those shared folders.
+Plug-ins and their presets can stay in `Plugins/` and `Presets/Plugins/` at the stick root. For an older stick layout,
+copy what is inside `freesp16-data/freesp16/Plugins/` into `Plugins/`, and what is inside
+`freesp16-data/freesp16/Presets/Plugins/` into `data/presets/Plugins/`.
 
 ### SP-16 audio optimization defaults
 
@@ -1324,6 +1356,7 @@ For a comparison, change one option at a time and repeat the same project and wo
 | `audio_filter_return_headroom=0` | Compare FILTER RETURN capture at the configured period count. Headroom is ON by default and requests at least four periods. |
 | `audio_period=128` and `audio_periods=3` | Try a 128-frame period and three periods on MAIN and LINE IN. FILTER RETURN, PHONES and FILTER SEND still request at least four periods with headroom enabled. |
 | `audio_aux_headroom=0` | Use the configured period count on PHONES and FILTER SEND (64 × 2 with the defaults) for comparison. |
+| `audio_filter_loop_rest=1` | Stop serving FILTER SEND and FILTER RETURN while the analog filter is off. Both streams keep running on silence. OFF by default: compare the period timing and listen for clicks when ACTIVE turns on. |
 | `dsp_adaptive=0` | Restore the alternating track split to check for dropouts or scheduling problems. `dsp_threads=0` also allows a one-core comparison. |
 | `dither=1` | Restore dithered playback packing to check changes in playback noise or output conversion. |
 | `-DAPP_LTO=OFF` | Rebuild without LTO to isolate a SP-16 Release build or runtime issue. Pass the option to `cmake --preset unit-armel` in the cross-toolchain container before building. |
@@ -1332,9 +1365,20 @@ On the unit, open **UTILITY → AUDIO → SP-16 AUDIO (AFTER RELAUNCH)**. FILTER
 HEADROOM, DSP HELPER and ADAPTIVE DSP SPLIT default to ON. PLAYBACK DITHER and AUDIO DIAGNOSTICS default to OFF.
 Press the selector on a row, turn it to ON or OFF, and press to save. Relaunch DriftOS to apply the selection.
 A row marked **CONFIG** shows an explicit launch setting. Remove that key from the stick configuration, command
-line or environment and relaunch to edit the row in UTILITY. Buffer sizes remain available in `driftos.conf`. If the stick
+line or environment and relaunch to edit the row in UTILITY. BUFFER SIZE offers 64 x 2 (the default), 64 x 3, 128 x 2 and
+128 x 3 frames x periods. `audio_period` or `audio_periods` in `driftos.conf` replaces it and takes other sizes. If the stick
 still uses `hdslaveos-sp16.conf`, copy it to `driftos.conf` before changing its settings.
 When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP_LTO=ON` to enable it.
+
+**UTILITY → SYSTEM → DEBUG** holds experimental features. Each one is OFF until you choose it and works at once.
+
+- EFFECTS REST BELOW: insert and SEND effects stop working once their input and their tail stay below the chosen level,
+  so the hiss of an input does not keep them awake. OFF rests them in digital silence only. MASTER effects never rest.
+  A resting insert passes its quiet input on without the effect, and a resting SEND effect leaves it out. A sound that
+  fades in through an effect with a lot of gain can step in level where the effect starts, and gain after an effect
+  raises the end of its tail. Choose the lowest level that works.
+
+The log has one `start:` line with the milliseconds each step of the start took.
 
 Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
 MAIN queue depth before writes, MAIN errors and recovery counts, and the number of tracks rendered
@@ -1350,7 +1394,7 @@ gaps, overruns and skipped frames. Use the same project and codec buffer when
 comparing DSP modes. Run `python3 tests/bench/bench_sp16_codec.py BASELINE.log CANDIDATE.log`
 to compare the MAIN period budget, worst render-to-write times, queue depth and recovery counts.
 Use logs from the physical SP-16 for timing. The [comparison guide](docs/core3-ab.md), profiles and log reader ship in
-`driftos-system/docs/audio-check/`. Use `--all-runs` for an appended log.
+`apps/driftos/docs/audio-check/`. Use `--all-runs` for an appended log.
 
 A persistent I/O failure on a previously opened PHONES, LINE IN, FILTER SEND or FILTER RETURN
 stream schedules that route for reopen. Other routes keep playing. The device worker spaces
@@ -1646,7 +1690,7 @@ Ableton Link scans running network interfaces with an IPv4 address. In
   found in the module indexes or sysfs. A running USB interface with an address shows as `(USB)`.
   Plans for Link over the USB-B cable are in [docs/link-usb-b.md](docs/link-usb-b.md).
 
-With `log_file=1` in `driftos.conf`, the log (`driftos-data/driftos/logs/driftos.log` on a fresh stick) adds a
+With `log_file=1` in `driftos.conf`, the log (`data/driftos/logs/driftos.log`) adds a
 status line whenever the peers or the interfaces change: `ABLETON LINK: 1 peer, 120.0 BPM; eth0 169.254.3.7
 (Ethernet)`. Two interfaces on the same subnet, such as two link-local cables, add a warning. The OS may route replies over
 the wrong cable. Try one cable at a time or use separate subnets.
@@ -1654,10 +1698,9 @@ the wrong cable. Try one cable at a time or use separate subnets.
 ## Install CLAP plug-ins
 
 All plug-ins are in `Plugins/` at the root of the stick. DriftOS comes with thirteen instruments and one dedicated
-effect, and puts them there when it starts. An update replaces a plug-in only when the file is an unchanged version from
-an earlier DriftOS ZIP or release, and keeps the old one in `driftos-data/driftos/System/replaced-plugins/`, which you
-can delete. Any other plug-in stays as it is. To get the one from the ZIP instead, delete yours and copy the ZIP again. A
-bundled plug-in that you delete comes back with the next update.
+effect, and the launcher puts them there. An update replaces a plug-in only when the file is an unchanged version from an
+earlier DriftOS ZIP or release, and keeps the old one in `data/bootmenu/replaced/` until the next update. Any other plug-in
+stays as it is. A bundled plug-in that you delete stays deleted. To get it back, put its own ZIP in `updates/`.
 
 The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its ARM binary.
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
@@ -1680,14 +1723,15 @@ Use the individual release links below to add or update a plug-in on an existing
 | Slink | [0.9.31](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.31) | Acid bass synth and step sequencer |
 | Zilla | [0.4.5-cf8a547](https://github.com/hdslave/Zilla/releases/tag/sp16-v0.4.5-vocalist-preview) | Vocal harmony instrument and vocoder effect |
 
-The stick ZIP puts each plug-in's documentation and licenses in its own folder under
-`driftos-system/docs/plug-ins/`.
+The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`, which lists the versions. Nothing of
+that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
 Fonic and Zilla include their own notices. The remaining eleven use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
-`driftos-system/docs/PLUGINS.txt` lists the bundled versions and license paths.
-To add a plug-in made for the SP-16, extract its ZIP on the computer. If there is a `Plugins` folder in it, open that. Drag
-what is inside into `Plugins/` on the stick. Never drag a `Plugins` folder itself onto the stick: a Mac would replace your
-whole `Plugins/` with it. On Linux, install the CLAP build for your desktop architecture.
+
+To add a plug-in made for the SP-16, put its ZIP, unopened, in `updates/`. The launcher puts it in `Plugins/` at the next
+start and leaves its manual out. Or copy its `.clap` file into `Plugins/` yourself, with the folder beside it if there is
+one. If the ZIP holds a `Plugins` folder, copy what is *inside* it. Never drag a `Plugins` folder itself onto the stick: a
+Mac would replace your whole `Plugins/` with it. On Linux, install the CLAP build for your desktop architecture.
 
 On the SP-16 and DJS-1000, DriftOS scans for CLAP and LV2 plug-ins before audio starts. Both pickers use
 the list in memory. Restart DriftOS to pick up changes to `Plugins/`. The first start after installing or
@@ -1737,10 +1781,10 @@ scene transitions, undo, presets, and offline renders use their saved plug-in as
 Open **PRESETS** on a PLUGIN track or a PLUGIN FX slot. Turning the selector through the list loads each preset as
 it lands on it, so no push is needed to audition; push or a tap loads the selected one. **SAVE PRESET…** saves the
 plug-in's sound under a name; it is listed under **USER** for the same plug-in in every project on the stick, and
-insert, send and master slots share one library. User presets are kept in `Presets/Plugins/` at the root of the
-stick, beside `Plugins/`. Neither folder is named after an app, so any app on the stick that hosts CLAP plug-ins the
-same way finds the same plug-ins and presets; copy `Presets/Plugins/` to another stick, with the matching plug-ins,
-to take the library along. A project keeps its own copy of its plug-ins' settings when it is saved, so changing a
+insert, send and master slots share one library. User presets are kept in `data/presets/Plugins/` on the stick. It is not
+named after an app, so any app on the stick that hosts CLAP plug-ins the same way can find the same presets. Copy what is in
+it to another stick, with the matching plug-ins, to take the library along. Presets in `Presets/Plugins/`, where they were up
+to 0.0.7, still load. A project keeps its own copy of its plug-ins' settings when it is saved, so changing a
 preset later leaves saved projects as they were.
 
 ## Slink's line in the piano roll
@@ -1897,8 +1941,9 @@ its GitHub remote.
 
 Build and package for the SP-16 with the cross-toolchain image described in [toolchain/Dockerfile](toolchain/Dockerfile).
 If the image is absent, build it once with `docker build -t sp16-toolchain:v2-gcc13 toolchain`.
-The [packager](tools/README.md) fetches the pinned boot menu and plug-ins and writes the stick ZIP and
-checksums to `deliverables/package/`.
+The [packager](tools/README.md) fetches the pinned plug-ins and writes the DriftOS ZIP, the manuals' ZIP and
+checksums to `deliverables/package/`. It takes the launcher from `boot/autoexec.bin`. Until that file is there, add
+`--without-launcher` for a ZIP to test with ([how to make it](boot/README.md#build-autoexecbin)).
 
 ```bash
 scripts/unit-build.sh
@@ -1911,8 +1956,8 @@ debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, a Linux Release
-build, an SDK build, and the unit package. A matching version tag creates a draft release with three files: the stick ZIP,
-the exact tagged source archive and their SHA-256 checksums. Keep both versions of the
+build, an SDK build, and the unit package. A matching version tag creates a draft release with four files: the DriftOS
+ZIP, the manuals' ZIP, the exact tagged source archive and their SHA-256 checksums. Keep both versions of the
 [Quest manual](docs/quest/README.md) current.
 Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
 the tag's version. To reproduce an alpha package locally, check out its tag and export

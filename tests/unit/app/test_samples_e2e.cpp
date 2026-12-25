@@ -207,16 +207,21 @@ struct SliceRig
 };
 } // namespace
 
-TEST_CASE("app: the USB Samples folder is writable and legacy library links still play", "[usb-folders]")
+TEST_CASE("app: samples go to the sampler's folder on the stick, and a link of every earlier version still plays",
+          "[usb-folders]")
 {
     const auto stick = fs::path(APP_ARTIFACT_DIR) / "app" / "root-samples";
     fs::remove_all(stick);
-    const auto library = stick / "app-data";
+    const auto library = stick / "data" / "driftos";
     Rig rig(library, [] { return fs::path {}; }, stick);
-    const auto usbFile = stick / "Samples" / "USB Tone.wav";
+    const auto usbFile = stick / "PIONEER DJ SAMPLER" / "Samples" / "USB Tone.wav";
+    const auto olderFile = stick / "Samples" / "Older Tone.wav";
     const auto legacyFile = library / "Samples" / "Library Tone.wav";
-    REQUIRE(fs::is_directory(usbFile.parent_path()));
-    // A new stick gets no empty copies of the folders at its root, and BROWSE no empty library.
+    // The start makes no folder for what the user may save later, and BROWSE shows none that is not there.
+    std::vector<std::string> top;
+    for (const auto& entry : fs::directory_iterator(stick))
+        top.push_back(entry.path().filename().string());
+    CHECK(top == std::vector<std::string>{"data"});
     std::vector<std::string> made;
     for (const auto& entry : fs::directory_iterator(library))
         made.push_back(entry.path().filename().string());
@@ -228,25 +233,30 @@ TEST_CASE("app: the USB Samples folder is writable and legacy library links stil
             out.push_back(entry.name);
         return out;
     };
+    CHECK(locations().empty());
+    fs::create_directories(usbFile.parent_path());
     CHECK(locations() == std::vector<std::string>{"USB SAMPLES"});
-    fs::create_directories(legacyFile.parent_path()); // filled by an earlier version
-    CHECK(locations() == std::vector<std::string>{"Library", "USB SAMPLES"});
-    writeTone(usbFile, 44100);
-    writeTone(legacyFile, 44100);
+    fs::create_directories(olderFile.parent_path()); // filled by earlier versions
+    fs::create_directories(legacyFile.parent_path());
+    CHECK(locations() == std::vector<std::string>{"Library", "USB SAMPLES", "OLDER USB SAMPLES"});
+    for (const auto& file : {usbFile, olderFile, legacyFile})
+        writeTone(file, 44100);
     REQUIRE(rig.samples.setVolumes({{"$Ext:STICK", stick, "USB", true, true}}, nullptr));
-    CHECK(rig.samples.samplesDirectory() == stick / "Samples");
-    CHECK(rig.samples.recordingsDirectory() == stick / "Samples" / "Recordings");
-    CHECK(rig.samples.rendersDirectory() == stick / "Samples" / "RenderedAudio");
+    CHECK(rig.samples.samplesDirectory() == usbFile.parent_path());
+    CHECK(rig.samples.recordingsDirectory() == usbFile.parent_path() / "Recordings");
+    CHECK(rig.samples.rendersDirectory() == stick / "PIONEER DJ SAMPLER" / "RenderedAudio");
     CHECK_FALSE(rig.samples.library().isReadOnly(usbFile));
     CHECK(rig.samples.library().isReadOnly(stick / "other.wav"));
     const auto& roots = rig.samples.tracks().roots();
     namespace lib = services::library;
     CHECK(lib::modelPathOf(legacyFile, roots) == "$Lib/Samples/Library Tone.wav");
     const auto newPath = lib::modelPathOf(usbFile, roots);
-    CHECK(newPath == "$Ext:DriftOSBootSamples/USB Tone.wav");
+    CHECK(newPath == "$Ext:DriftOSSamples/USB Tone.wav");
+    CHECK(lib::modelPathOf(olderFile, roots) == "$Ext:DriftOSBootSamples/Older Tone.wav");
     CHECK(lib::resolveSamplePath(newPath, roots) == usbFile);
     CHECK(lib::resolveSamplePath("$Lib/Samples/Library Tone.wav", roots) == legacyFile);
-    for (const auto& reference : {lib::modelPathOf(legacyFile, roots), newPath})
+    for (const auto& reference : {std::string("$Lib/Samples/Library Tone.wav"),
+                                  std::string("$Ext:DriftOSBootSamples/Older Tone.wav"), newPath})
     {
         auto song = model::newProject();
         song->samples.push_back({"tone", reference, "Tone", {}});

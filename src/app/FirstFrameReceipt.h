@@ -1,4 +1,4 @@
-// The boot menu's first-frame receipt (tools/launch-transition/README.md; the app-info note's FRM1 flag,
+// The launcher's first-frame receipt (boot/README.md; the app-info note's FRM1 flag,
 // tools/gen/gen_app_info.py): a launcher that plays a transition while the program starts passes a fresh absolute path
 // in BOOTMENU_FRAME_READY and keeps its picture over the screen until that file exists. The program creates it once,
 // when its UI loop has presented the first frame (app::Loop's first-frame hook), so the launcher never uncovers an

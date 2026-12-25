@@ -4,6 +4,7 @@
 
 #include "base/Compiler.h"
 #include "base/os/Time.h"
+#include "base/os/WaitWord.h"
 #include "base/simd/Stream.h"
 
 #include "dsp/BlockOps.h"
@@ -18,6 +19,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstring>
+#include <utility>
 
 namespace engine
 {
@@ -85,6 +87,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     peakCarry_.setSampleRate(fs); // the bars: no peak between two UI frames is lost
     otherCarry_.setSampleRate(fs);
     peaksSettled_ = true;
+    positionsIdle_ = sourcesIdle_ = false;
     std::memset(feedAcc_.peak, 0, sizeof(feedAcc_.peak));
     std::memset(feedAcc_.peakHold, 0, sizeof(feedAcc_.peakHold));
     feedFrames_ = 0;
@@ -581,7 +584,7 @@ void Engine::setStockPlayback(bool on) noexcept
 
 void Engine::refreshSoundModeOutput() noexcept
 {
-    const bool stock = stockPlayback_ && ! sources_.envelopes().mode2000();
+    const bool stock = stockPlayback_ && ! std::as_const(sources_).envelopes().mode2000();
     outputs_.setStockPlayback(stock);
     mixer_.setStockPlayback(stock);
 }
@@ -746,15 +749,66 @@ APP_NOINLINE void storeUiFeed(base::rt::SeqLock<UiFeed>& feed, const UiFeed& val
     else
         feed.storePrefix<offsetof(UiFeed, meter)>(value);
 }
+APP_NOINLINE void storeUiClock(base::rt::SeqLock<UiFeed>& feed, const UiFeed& value) noexcept
+{
+    feed.storePrefix<offsetof(UiFeed, peak)>(value);
+}
 } // namespace
+
+bool Engine::collectClock() noexcept
+{
+    auto& f = feedAcc_;
+    if (! sourcesIdle_ || ! positionsIdle_)
+    {
+        for (int t = 0; t < kTracks; ++t)
+            f.position[static_cast<std::size_t>(t)] = std::as_const(sources_).sample(t).playPosition();
+        positionsIdle_ = sourcesIdle_;
+    }
+    f.blocks = ctx_.blockIndex;
+    f.auditionFrame = preview_.auditionFrame();
+    f.ppq = transport_.ppq();
+    f.patternStartPpq = b_->timing.patternStartPpq;
+    f.phaseOriginPpq = sequencer_.phaseOrigin();
+    f.patternPass = sequencer_.patternPass();
+    f.runStartPpq = sequencer_.runStart();
+    f.bpm = static_cast<float>(transport_.bpm());
+    f.patternStep = f.ppq > 0.0 ? static_cast<std::uint8_t>(switcher_.stepAt(f.ppq)) : 0;
+    const bool playing = transport_.playing();
+    f.heardPpq = f.ppq;
+    if (playing)
+    {
+        // The playhead is what is heard: the render's position less the output latency (the MIDI clock's lead).
+        const auto& a = midi_.clock().anchor();
+        const double lead = midi_.clock().synthetic() || a.nsPerFrame <= 0.0
+                                ? 0.0
+                                : static_cast<double>(a.leadNs) / a.nsPerFrame;
+        const double ppf = transport_.bpm() / (60.0 * config_.sampleRate);
+        f.heardPpq = std::max(0.0, f.ppq - lead * ppf);
+    }
+    const auto scene = b_->timing.scene;
+    const auto pattern = b_->timing.pattern;
+    const auto& queued = switcher_.state();
+    const bool changed = playing != f.playing || scene != f.scene || pattern != f.pattern ||
+                         queued.pendingScene != f.pendingScene || queued.pendingPattern != f.pendingPattern;
+    f.playing = playing;
+    f.scene = scene;
+    f.pattern = pattern;
+    f.pendingScene = queued.pendingScene;
+    f.pendingPattern = queued.pendingPattern;
+    return changed;
+}
 
 void Engine::publishFeed() noexcept
 {
+    if (! collectClock() && feedFrames_ < config_.feedFrames)
+    {
+        storeUiClock(feed_, feedAcc_);
+        return;
+    }
     bool marksChanged = false;
     for (int t = 0; t < kTracks; ++t)
     {
-        const auto& v = sources_.sample(t).voice();
-        feedAcc_.position[static_cast<std::size_t>(t)] = sources_.sample(t).playPosition();
+        const auto& v = std::as_const(sources_).sample(t).voice();
         auto& marks = feedAcc_.resynth[static_cast<std::size_t>(t)];
         if ((v.playMode() == voice::StretchMode::Grain || v.playMode() == voice::StretchMode::Wave) && v.mainActive())
         {
@@ -767,11 +821,6 @@ void Engine::publishFeed() noexcept
             marksChanged = true; // publish the final clear before omitting the unchanged marks
         }
     }
-    feedAcc_.ppq = transport_.ppq();
-    feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
-    feedAcc_.phaseOriginPpq = sequencer_.phaseOrigin();
-    feedAcc_.patternPass = sequencer_.patternPass();
-    feedAcc_.runStartPpq = sequencer_.runStart();
     feedAcc_.genSeed = sequencer_.chanceSeed();
     feedAcc_.genPerformance = sequencer_.performanceStatus();
     feedAcc_.genPerformancesEnded = sequencer_.performancesEnded();
@@ -783,20 +832,6 @@ void Engine::publishFeed() noexcept
         feedAcc_.genRolls = bar->rolls;
     }
     feedAcc_.genStarts = sequencer_.chanceStarts();
-    {
-        // The playhead is what is heard: the render's position less the output latency (the MIDI clock's lead).
-        const auto& a = midi_.clock().anchor();
-        const double lead = midi_.clock().synthetic() || a.nsPerFrame <= 0.0
-                                ? 0.0
-                                : static_cast<double>(a.leadNs) / a.nsPerFrame;
-        const double ppf = transport_.bpm() / (60.0 * config_.sampleRate);
-        feedAcc_.heardPpq = transport_.playing() ? std::max(0.0, feedAcc_.ppq - lead * ppf) : feedAcc_.ppq;
-    }
-    feedAcc_.bpm = static_cast<float>(transport_.bpm());
-    feedAcc_.playing = transport_.playing();
-    feedAcc_.scene = b_->timing.scene;
-    feedAcc_.pattern = b_->timing.pattern;
-    feedAcc_.patternStep = feedAcc_.ppq > 0.0 ? static_cast<std::uint8_t>(switcher_.stepAt(feedAcc_.ppq)) : 0;
     std::array<seq::HeldNote, UiFeed::kMaxHeldNotes> held;
     const int numHeld = sequencer_.heldNotes(feedAcc_.scene, feedAcc_.pattern, held);
     for (std::size_t i = 0; i < static_cast<std::size_t>(numHeld); ++i)
@@ -835,16 +870,12 @@ void Engine::publishFeed() noexcept
         feedAcc_.stripValues[static_cast<std::size_t>(i)] = ribbon_.mapped(i);
     feedAcc_.scratchStripLeds =
         ribbon_.scratchActive() && ! xfader_.stripEnabled() && ! xyFx_.stripEnabled() ? ribbon_.ledMask() : 0;
-    feedAcc_.pendingScene = switcher_.state().pendingScene;
-    feedAcc_.pendingPattern = switcher_.state().pendingPattern;
     const auto row = arranger_.playing();
     feedAcc_.arrangerRow = row.row;
     feedAcc_.arrangerRemaining = row.remaining;
     feedAcc_.arrangerRepeats = row.repeats;
     feedAcc_.chainActive = chain_.active();
     feedAcc_.chainNext = static_cast<std::int8_t>(chain_.next());
-    feedAcc_.blocks = ctx_.blockIndex;
-    feedAcc_.auditionFrame = preview_.auditionFrame();
     feedAcc_.afsOver = afs_.overLevel();
     feedAcc_.afsLatency = afs_.measuredLatency();
     feedAcc_.afsPings = afs_.pingCount();
@@ -1175,7 +1206,7 @@ std::uint16_t Engine::stepProducers() noexcept
     afsOnMain12_ = outputs_.router().modeForBlock() == mix::AssignMode::EightChannel;
     // Bar-synced recordings compensate the delay of the bus they actually capture. The stock tap in 8CH takes
     // OUT 1-2 through its analog loop and bypasses MASTER FX.
-    const bool stockOut12 = afsOnMain12_ && stockPlayback_ && ! sources_.envelopes().mode2000();
+    const bool stockOut12 = afsOnMain12_ && stockPlayback_ && ! std::as_const(sources_).envelopes().mode2000();
     const int masterDelay = stockOut12 ? 0 : fx_.masterLatency();
     const int filterDelay = ! afsOnMain12_ || stockOut12 ? afs_.masterLatencyFrames() : 0;
     sampling_.setResampleLatency(masterDelay + filterDelay);
@@ -1186,12 +1217,13 @@ std::uint16_t Engine::stepProducers() noexcept
         for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
         {
             const int t = __builtin_ctz(lanes);
-            if (sources_.sample(t).needsPrintStretch(ctx_.bpm))
+            if (std::as_const(sources_).sample(t).needsPrintStretch(ctx_.bpm))
                 sequencer_.sampleArrived(tm.scene, t);
         }
     if (ctx_.playing)
         for (int t = 0; t < kTracks; ++t)
-            sources_.sample(t).chaseCarryTempo(ctx_.bpm); // UNFREEZE's print up to the top, as a frozen track's
+            if (std::as_const(sources_).sample(t).carrying())
+                sources_.sample(t).chaseCarryTempo(ctx_.bpm); // UNFREEZE's print up to the top, as a frozen track's
     stepMidiFxBegin();
     sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
     sources_.endOwnNotes(); // after the chase: a note it starts may end in this block
@@ -1207,11 +1239,11 @@ std::uint16_t Engine::stepProducers() noexcept
     liveQuant_.collect(ctx_, router_); // LIVE QNT: before PerfStage reads the presses (a choke group's RETRIG cut)
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
-    auto* scaleSample = pads.mode == notes::PadMode::Scale && sources_.type(pads.selected) == notes::TrackType::Sample
-                            ? &sources_.sample(pads.selected)
-                            : nullptr;
-    if (scaleSample != nullptr)
-        scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
+    const int scaleTrack = pads.selected;
+    const bool scalePads =
+        pads.mode == notes::PadMode::Scale && sources_.type(scaleTrack) == notes::TrackType::Sample;
+    if (scalePads)
+        sources_.beginScalePadHits(scaleTrack, router_.settings(tm.scene, scaleTrack).padSemitones);
     beginTouchArp();
     // TRANSPOSE: a plug-in that adds it itself is told the playing scene's value, any other gets transposed keys.
     const std::uint16_t ownTranspose = sources_.ownTranspose();
@@ -1225,7 +1257,7 @@ std::uint16_t Engine::stepProducers() noexcept
     ribbon_.advanceUser();
     stepMidiFx();
     perf_.afterRouter(router_);
-    return scaleSample != nullptr ? scaleSample->endScalePadHits() : 0;
+    return scalePads ? sources_.endScalePadHits(scaleTrack) : std::uint16_t {0};
 }
 
 // The strip's PITCH on PLUGIN tracks: the matrix's playback.pitch offset bends sample voices only, so each PLUGIN
@@ -1406,6 +1438,7 @@ void Engine::stepTracks() noexcept
     const bool scratchDirect = ribbon_.scratchDirect();
     // Tempo and prime grants are consumed by rendering. Refresh both before the first block that can use them.
     const bool idle = scratchTargets == 0 && sources_.renderIdle();
+    sourcesIdle_ = idle;
     for (int t = 0; ! idle && t < kTracks; ++t)
     {
         auto& src = sources_.sample(t);
@@ -1435,7 +1468,14 @@ void Engine::stepTracks() noexcept
     using model::input::kInReturnL, model::input::kInReturnR;
     const auto control = fx_.analogFilterControls();
     if (control.highpass != feedAcc_.afsFx.highpass)
+    {
         analogFxHighpass_.store(control.highpass, std::memory_order_relaxed);
+        if ((control.highpass < 0) != (feedAcc_.afsFx.highpass < 0))
+        {
+            analogFxTurns_.fetch_add(1, std::memory_order_release);
+            base::os::wakeOne(analogFxTurns_);
+        }
+    }
     feedAcc_.afsFx = control;
     const bool hasController = control.highpass >= 0;
     afs_.setFxControls(hasController ? control.drive : -1, hasController ? static_cast<int>(control.active) : -1);

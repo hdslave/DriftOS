@@ -92,6 +92,7 @@ struct StepRecord
     friend bool operator== (const StepRecord&, const StepRecord&) = default;
 };
 
+StepRecord decodeRecord(std::span<const std::byte, kRecordBytes>) noexcept; // one version 3 record, as it is
 // 1024 records in file order (index = recordIndex(step, track) = track × 64 + step).
 Result<std::vector<StepRecord>> decodeSteps(std::span<const std::byte> zlibBlob);
 Result<std::vector<StepRecord>> decodeStepsRaw(std::span<const std::byte> inflated); // the 155,648 bytes

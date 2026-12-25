@@ -1,6 +1,7 @@
 #include "app/WaveTables.h"
 
 #include "base/Limits.h"
+#include "edit/CommandBus.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "services/library/TrackSamples.h"
@@ -58,12 +59,18 @@ bool WaveTables::install(int scene, int track, const Table& table, const Key& ke
     return slot.valid;
 }
 
-void WaveTables::frame(const model::Project& project)
+void WaveTables::frame(const edit::CommandBus& bus)
 {
     for (int s = 0; s < base::kScenes; ++s)
     {
-        const auto& sc = project.scenes[static_cast<std::size_t>(s)];
-        const std::uint16_t tracks = domain::wave::tracksOf(sc);
+        const auto i = static_cast<std::size_t>(s);
+        const auto& sc = bus.project().scenes[i];
+        if (gates_[i].due({bus.sceneRevisions()[i].scene}))
+            waveTracks_[i] = domain::wave::tracksOf(sc);
+        const std::uint16_t tracks = waveTracks_[i];
+        if (tracks == 0 && settled_[i])
+            continue;
+        settled_[i] = tracks == 0;
         for (int t = 0; t < base::kTracks; ++t)
         {
             auto& slot = slots_[static_cast<std::size_t>(s * base::kTracks + t)];
@@ -73,7 +80,11 @@ void WaveTables::frame(const model::Project& project)
                                  ? domain::wave::sourceOf(sc.tracks[static_cast<std::size_t>(t)].playback, buffer)
                                  : Key {};
             if (slot.busy || (slot.valid && slot.sent == want))
+            {
+                settled_[i] = settled_[i] && ! slot.busy;
                 continue;
+            }
+            settled_[i] = false; // looked at again: an install can fail while the queue is full
             if (want.buffer == nullptr) // no WAVE (or no sample): no table
             {
                 install(s, t, {}, want);

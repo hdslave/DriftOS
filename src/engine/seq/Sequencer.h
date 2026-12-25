@@ -584,6 +584,7 @@ private:
     };
     std::array<OwnSuppress, kTracks> ownSuppress_ {};
     std::uint16_t ownFirst_ = 0;
+    bool suppressed_ = true; // something of the above may be set (or supBase_ moved): clearSuppress has work
     // FOLLOW ACTIONS: per track its source pattern + 1 (0 = its own steps) for srcScene_ / srcPattern_, where it took
     // over, the next set (from cutAt_), and a STOP's fence.
     std::array<std::uint8_t, kTracks> src_ {}, srcNext_ {};
@@ -632,6 +633,7 @@ private:
         RecordPitch pitch {};
     };
     std::array<HeldKey, notes::NoteRouter::kMaxHeldMidi> heldKeys_ {};
+    bool keysWait_ = false; // one of them may wait for the start
 
     // Keep the optional RANDOM history out of the data used on every block.
     std::array<RandomHalf, kTracks> randomHalf_{};

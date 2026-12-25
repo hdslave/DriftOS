@@ -4,6 +4,7 @@
 #include "base/Log.h"
 #include "base/os/Process.h"
 #include "platform/shared/Settings.h"
+#include "platform/shared/system/OlderData.h"
 #include "platform/shared/system/SharedFolder.h"
 
 #include <sys/mount.h>
@@ -33,18 +34,6 @@ std::string storageId()
     return *id;
 }
 
-hal::StoragePaths unitPaths(const hal::PlatformSettings& settings)
-{
-    hal::StoragePaths p;
-    p.data = shared::setting(settings, "data_dir", "/root/data/" + storageId());
-    p.config = p.data + "/config";
-    p.cache = p.data + "/cache";
-    p.logs = p.data + "/logs";
-    p.temp = "/tmp/driftos"; // tmpfs
-    p.shared = shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK"));
-    return p;
-}
-
 std::string bootMountPoint()
 {
     const auto stick = base::os::environment("BOOTMENU_STICK");
@@ -54,6 +43,26 @@ std::string bootMountPoint()
     if (path.has_relative_path() && ! path.has_filename())
         path = path.parent_path();
     return path.string();
+}
+
+hal::StoragePaths unitPaths(const hal::PlatformSettings& settings)
+{
+    hal::StoragePaths p;
+    p.data = shared::setting(settings, "data_dir", "/root/data/" + storageId());
+    p.config = p.data + "/config";
+    p.cache = p.data + "/cache";
+    p.logs = p.data + "/logs";
+    p.temp = "/tmp/driftos"; // tmpfs
+    p.shared = shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK"));
+    if (settings.contains("data_dir"))
+        return p;
+    p.older = shared::olderDataFolders(bootMountPoint(), storageId(), p.data);
+    if (const auto from = shared::takeOverData(p.data, p.older); ! from)
+        APP_LOG_WARN("storage", "the settings of an earlier version stay behind: %s (%s)", from.error().message.c_str(),
+                     from.error().detail.c_str());
+    else if (! from.value().empty())
+        APP_LOG_INFO("storage", "settings copied from %s", from.value().c_str());
+    return p;
 }
 
 std::vector<sys::MountEntry> mounts()
@@ -141,22 +150,5 @@ base::Result<void> Imx6Storage::eject(const std::string& volumeId)
 bool Imx6Storage::protectsVolume(const hal::Volume& volume) const
 {
     return holdsAppStorage(observed_, volume.mountPoint, boot_, data_);
-}
-
-base::Result<void> Imx6Storage::checkStandby()
-{
-    const auto mountPoint = bootMountPoint();
-    if (mountPoint.empty())
-        return {};
-    const auto isBootMount = [mountPoint](const auto& m) { return m.mountPoint == mountPoint; };
-    const auto current = mounts();
-    const auto boot = std::find_if(current.begin(), current.end(), isBootMount);
-    if (boot == current.end() || std::count_if(current.begin(), current.end(), isBootMount) != 1 || boot->major == 0)
-        return base::Result<void>::failure("Could not verify the boot stick mount", mountPoint);
-    for (const auto& m : current)
-        if (m.major == boot->major && m.minor == boot->minor && m.mountPoint != mountPoint &&
-            m.mountPoint != "/root/data" && m.mountPoint != "/root/gui") // the launcher owns these binds
-            return base::Result<void>::failure("The boot stick is still mounted elsewhere", m.mountPoint);
-    return {};
 }
 } // namespace platform::imx6

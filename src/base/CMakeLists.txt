@@ -9,6 +9,7 @@ app_module(base
         Log.cpp
         Names.cpp
         Sha256.cpp
+        StickFolders.cpp
         rt/RealtimeContract.cpp
         threads/ThreadMap.cpp
         threads/Spawn.cpp

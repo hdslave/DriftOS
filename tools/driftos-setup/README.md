@@ -1,9 +1,9 @@
 # DriftOS Setup
 
-> **No longer built or released.** New releases have the stick ZIP only. To install or update DriftOS, follow
+> **No longer built or released.** New releases have one ZIP for the stick. To install or update DriftOS, follow
 > [the steps in the README](../../README.md#run-on-the-sp-16). A copy of Setup you already have can
 > still install or update a stick from the ZIP and checksum of 0.0.7 or earlier, and recover an update that was
-> interrupted. It refuses later ZIPs, whose files are in `driftos-system`, before it writes anything. The rest of this page describes Setup as it was when it shipped.
+> interrupted. It refuses later ZIPs, whose files are in other places, before it writes anything. The rest of this page describes Setup as it was when it shipped.
 
 DriftOS Setup installed or updated DriftOS on a FAT32 USB stick.
 The packaged application runs without a separate Python installation.
