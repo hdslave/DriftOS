@@ -1,9 +1,12 @@
 // RENDER AUDIO (REN-001…021): the screen's RenderHost over domain::render. A batch is one job per target (MIX first,
 // then the tracks in number order), each rendered on its own offline engine from a copy of the project and the
-// document's decoded samples, a few milliseconds of blocks per UI frame (the frame hook), then written as WAV into
-// SampleHost::rendersDirectory through the store's atomic writer, or with EXTERNAL (REN-003) into the sampler's
+// document's decoded samples, a few milliseconds of blocks per UI frame (the frame hook), and written as WAV while it is
+// made (a song's length takes no memory) into SampleHost::rendersDirectory, or with EXTERNAL (REN-003) into the player's
 // RenderedAudio folder on the USB stick chosen. The batch holds that stick's folder open: no other stick can take its
-// device number, so one swapped in meanwhile is always told apart, and nothing is written to it.
+// device number, so one swapped in meanwhile is always told apart, and nothing is written to it. All that waits for the
+// drive is done by RenderFiles on its own thread: however slow the drive, the screen goes on.
+// A batch writes only with room for all of its files on the disk, and a job starts only with memory for it: Linux ends a
+// program that uses more than there is, with everything that is not saved.
 // TO TRACK (REN-004) then puts the batch's files on the current scene's free SAMPLE tracks in one undo step (the pool
 // gains them; the sample hook loads them). A batch that wrote files ends once the open project's recovery copy is
 // written too. The render.* preferences are a router value layer kept for the session.
@@ -19,9 +22,11 @@
 #include "app/WaveTables.h"
 #include "app/views/frame/Exports.h"
 #include "app/views/frame/FrameParts.h"
+#include "app/views/frame/RenderFiles.h"
 #include "base/Log.h"
 #include "base/StickFolders.h"
 #include "base/os/File.h"
+#include "base/os/Memory.h"
 #include "domain/Render.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
@@ -34,11 +39,16 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
+#include <span>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace app::frame
@@ -47,6 +57,12 @@ namespace
 {
 namespace rd = domain::render;
 namespace fs = std::filesystem;
+
+// Left free by a render: on the disk for the project's saves, in memory for the rest of the program.
+constexpr std::uint64_t kKeepOnDisk = 32u << 20;
+constexpr std::uint64_t kKeepInMemory = 48u << 20;
+constexpr std::uint64_t kEngineMemory = 96u << 20; // the engine of a job, its effects and what it allocates while it plays
+constexpr float kScalingShare = 0.1f; // of a file's progress, with NORMALIZE
 
 class RenderValues final : public gui::ParamSource
 {
@@ -80,22 +96,20 @@ public:
         const bool toTrack = req.destination == 2;
         if (toTrack && c_.samples == nullptr)
             return refuse("Samples are not available");
-        std::optional<UsbStick> stick;
-        std::optional<base::os::OpenDirectory> held;
+        std::optional<RenderFiles::Stick> stick;
         if (req.destination == 1)
         {
             if (! choice_)
                 return refuse(kNoStick);
-            auto there = openStick(*choice_);
+            auto there = openStick(*choice_); // the folder a stick is mounted on: nothing is read from it
             if (! there)
                 return refuse(there.error().message);
             if (choice_->readOnly)
                 return refuse("The USB stick is read-only");
-            stick = choice_;
-            held.emplace(std::move(there.value()));
+            stick.emplace(RenderFiles::Stick {*choice_, std::move(there.value())});
         }
-        const auto dir = stick ? base::stick::player(stick->root, base::stick::kRenders) : folder();
-        if (dir.empty())
+        const auto dir = stick ? fs::path {} : folder(); // the one on a stick is looked for on it, by RenderFiles
+        if (! stick && dir.empty())
             return refuse("The library is not available");
         const auto& p = c_.bus->project();
         rd::Job proto;
@@ -144,10 +158,11 @@ public:
         status_.finished = finished;
         status_.busy = true;
         status_.count = static_cast<int>(jobs.size());
+        external_ = stick.has_value();
+        if (! files_)
+            files_ = std::make_unique<RenderFiles>(c_.samples != nullptr ? c_.samples->threads() : base::threads::ThreadMap {});
+        files_->begin(dir, roomFor(p, jobs), std::move(stick));
         queue_ = std::move(jobs);
-        dir_ = dir;
-        stick_ = std::move(stick);
-        held_ = std::move(held);
         cancelled_ = false;
         toTrack_ = toTrack;
         scene_ = proto.scene;
@@ -192,43 +207,69 @@ public:
                       : std::nullopt;
     }
 
-    // Once per UI frame: renders for about `budgetMs`, then writes a finished job's file and starts the next one.
+    // Once per UI frame: renders for about `budgetMs`, hands a finished job's file over to be completed, and starts the
+    // next one when it is.
     void pump(double budgetMs)
     {
-        if (status_.loading)
-            begin();
-        if (! job_)
-            return;
-        const auto t0 = std::chrono::steady_clock::now();
-        while (job_->step(64)) // lint-ok: blocks per slice, not a count
+        try
         {
-            const std::chrono::duration<double, std::milli> spent = std::chrono::steady_clock::now() - t0;
-            if (spent.count() >= budgetMs)
-                break;
+            advance(budgetMs);
         }
-        status_.fraction = (static_cast<float>(status_.index) + job_->fraction()) / static_cast<float>(status_.count);
-        if (! job_->done())
-            return;
-        auto r = job_->take();
-        job_.reset();
-        if (r.cancelled || cancelled_)
+        catch (const std::bad_alloc&)
         {
+            fail({RenderFiles::kNoMemory});
+        }
+    }
+
+private:
+    static constexpr const char* kNoStick = "No USB stick: insert one to render to it";
+
+    void advance(double budgetMs)
+    {
+        if (files_)
+            files_->pump(); // a file that is complete: written()
+        if (queue_.empty())
+            return; // no batch, or only its backup is left
+        if (cancelled_)
+        {
+            status_.loading = false;
             status_.cancelled = true;
             return finish();
         }
-        const auto& job = queue_[static_cast<std::size_t>(status_.index)];
-        double peakDb = -120;
-        const auto written = write(job, r, peakDb);
-        if (! written)
-        {
-            const auto& e = written.error();
-            APP_LOG_WARN("render", "%s (%s)", e.message.c_str(), e.detail.c_str());
-            status_.failed = true;
-            status_.error =
-                e.code == 0 ? e.message : base::os::systemReason(e.code, stick_ ? "the USB stick" : "the disk");
-            return finish();
-        }
-        const auto& file = written.value();
+        if (status_.loading)
+            begin();
+        const auto progress = [&](float ofFile) {
+            status_.fraction = (static_cast<float>(status_.index) + ofFile) / static_cast<float>(status_.count);
+        };
+        if (queue_.empty() || status_.loading)
+            return;
+        const float playing = queue_[static_cast<std::size_t>(status_.index)].normalize ? 1.0f - kScalingShare : 1.0f;
+        if (! job_) // its file is being completed
+            return progress(playing + (1.0f - playing) * files_->settled());
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto late = [&] {
+            const std::chrono::duration<double, std::milli> spent = std::chrono::steady_clock::now() - t0;
+            return spent.count() >= budgetMs;
+        };
+        while (! files_->behind() && job_->step(64) && ! late()) // lint-ok: blocks per slice, not a count
+            ;
+        progress(playing * job_->fraction());
+        if (! job_->done())
+            return;
+        auto rendered = job_->take();
+        job_.reset();
+        files_->finish(rendered.sampleRate, toTrack_,
+                       [this, rendered = std::move(rendered)](const base::Result<RenderFiles::Finished>& file) {
+                           written(rendered, file);
+                       });
+    }
+
+    // The running job's file is complete, or says why not.
+    void written(const rd::Rendered& r, const base::Result<RenderFiles::Finished>& result)
+    {
+        if (! result)
+            return cancelled_ ? void() : fail(result.error());
+        const auto& [file, peakDb, contentId] = result.value();
         ++status_.written;
         status_.lastFile = file.string();
         for (const auto& what : r.missing)
@@ -236,24 +277,18 @@ public:
         if (! status_.missing.empty())
             APP_LOG_WARN("render", "%s: %zu missing so far, the first: %s", file.filename().string().c_str(),
                          status_.missing.size(), status_.missing.front().c_str());
-        const double over = job.bitDepth < 32 ? std::max(peakDb, 0.0) : 0.0; // lint-ok: a bit depth
+        const bool whole = queue_[static_cast<std::size_t>(status_.index)].bitDepth < 32; // lint-ok: a bit depth
+        const double over = whole ? std::max(peakDb, 0.0) : 0.0;
         status_.clippedDb = std::max(status_.clippedDb, over);
         status_.peakDb = std::max(status_.written > 1 ? status_.peakDb : -120.0, peakDb - over);
         status_.bars = r.sixteenths / 16.0; // lint-ok: sixteenths per bar
         status_.bpm = r.bpm;
         if (toTrack_)
-        {
-            auto id = services::library::contentIdOfFile(file);
-            if (! id)
-            {
-                status_.failed = true;
-                status_.error = id.error().message;
-                return finish();
-            }
-            placed_.push_back(model::SampleRef {id.value(),
+            placed_.push_back(model::SampleRef {contentId,
                                                 services::library::modelPathOf(file, c_.samples->tracks().roots()),
                                                 file.stem().string(), {}});
-        }
+        if (cancelled_)
+            return; // advance() ends the batch; this file was whole before
         if (++status_.index < status_.count)
             return begin();
         if (toTrack_)
@@ -261,39 +296,6 @@ public:
         finish();
     }
 
-private:
-    static constexpr const char* kNoStick = "No USB stick: insert one to render to it";
-
-    // The job's file, written: its name in dir_. On a stick it is on the medium, and that stick is still in, before the
-    // file counts as written.
-    base::Result<fs::path> write(const rd::Job& job, const rd::Rendered& r, double& peakDb) const
-    {
-        if (! stick_)
-        {
-            auto file = rd::fileFor(dir_, projectName(), job);
-            if (auto w = rd::writeWav(file, r, job.bitDepth, job.normalize, peakDb); ! w)
-                return w.error();
-            return file;
-        }
-        if (const auto there = openStick(*stick_); ! there)
-            return there.error();
-        const auto root = fs::path(held_->path());
-        std::error_code ec;
-        const auto folder = base::stick::player(root, base::stick::kRenders);
-        fs::create_directories(folder, ec);
-        if (ec)
-            return base::Error {"The USB stick has a file where the folder RenderedAudio goes", ec.message(),
-                                ec == std::errc::file_exists || ec == std::errc::not_a_directory ? 0 : ec.value()};
-        const auto file = rd::fileFor(folder, projectName(), job);
-        if (auto w = rd::writeWav(file, r, job.bitDepth, job.normalize, peakDb); ! w)
-            return w.error();
-        for (const auto& changed : {folder.parent_path(), root}) // the folders may be new
-            if (auto synced = base::os::syncDirectory(changed.string()); ! synced)
-                return synced.error();
-        if (const auto still = openStick(*stick_); ! still)
-            return still.error();
-        return dir_ / file.filename();
-    }
     // Whether the batch's files fit in memory beside what is loaded: a song's are minutes long, and there may be 16.
     // All are as long as the first; a tail kept by LEAVE comes on top.
     bool fitsOnTracks(const model::Project& p, const std::vector<rd::Job>& jobs) const
@@ -305,6 +307,34 @@ private:
         const auto each = dsp::sampleBufferBytesFor(rd::nominalFrames(p, jobs.front()), 2, format);
         return static_cast<double>(each) * static_cast<double>(jobs.size()) <=
                static_cast<double>(c_.samples->pool().availableBytes());
+    }
+    // What the disk needs for the batch's files, and for the project afterwards. A tail (LEAVE) counts as long as it can
+    // get.
+    static std::uint64_t roomFor(const model::Project& p, const std::vector<rd::Job>& jobs)
+    {
+        std::uint64_t need = kKeepOnDisk, extra = 0;
+        for (const auto& job : jobs)
+        {
+            const double tail = job.remainder == rd::Remainder::Leave ? rd::OfflineRender::kMaxTailSeconds : 0.0;
+            const auto frames = rd::nominalFrames(p, job) + static_cast<std::int64_t>(tail * base::kEngineRate);
+            const auto bytes = rd::WavStream::bytesFor(frames, job.bitDepth);
+            need += bytes;
+            extra = std::max(extra, rd::WavStream::roomFor(frames, job.bitDepth, job.normalize) - bytes);
+        }
+        return need + extra; // NORMALIZE: one file at a time is longer until it is scaled
+    }
+    // Whether there is memory for `bytes` more, and for the rest of the program. A kernel that does not tell: yes.
+    static bool memoryFor(std::uint64_t bytes) noexcept
+    {
+        const auto available = base::os::availableMemory();
+        return available == 0 || available >= bytes + kKeepInMemory;
+    }
+    void fail(const base::Error& e)
+    {
+        APP_LOG_WARN("render", "%s (%s)", e.message.c_str(), e.detail.c_str());
+        status_.failed = true;
+        status_.error = e.code == 0 ? e.message : base::os::systemReason(e.code, external_ ? "the USB stick" : "the disk");
+        finish();
     }
     bool refuse(std::string why)
     {
@@ -343,18 +373,35 @@ private:
     // The next job, or another look at whether its samples are in.
     void begin()
     {
+        try
+        {
+            open();
+        }
+        catch (const std::bad_alloc&)
+        {
+            fail({RenderFiles::kNoMemory});
+        }
+    }
+    void open()
+    {
         auto* samples = c_.samples;
         status_.loading = false;
-        if (cancelled_)
-        {
-            status_.cancelled = true;
-            return finish();
-        }
         if (samples != nullptr && ! samplesReady(queue_[static_cast<std::size_t>(status_.index)]))
         {
             status_.loading = true;
             return;
         }
+        const auto& job = queue_[static_cast<std::size_t>(status_.index)];
+        // WRAP keeps the pattern until its tail is on its start.
+        const auto held = job.remainder == rd::Remainder::Wrap
+                              ? static_cast<std::uint64_t>(rd::nominalFrames(c_.bus->project(), job)) * 2 * sizeof(float)
+                              : 0;
+        if (! memoryFor(kEngineMemory + held))
+            return fail({RenderFiles::kNoMemory});
+        files_->open(projectName(), job);
+        const auto sink = [files = files_.get()](std::vector<float> left, std::vector<float> right) {
+            return files->add(std::move(left), std::move(right));
+        };
         rd::SampleLookup lookup;
         if (samples != nullptr)
             lookup = [samples](int s, int t) {
@@ -365,15 +412,16 @@ private:
         rd::WaveLookup waves; // the tables the pads play: building one here would hold the screen up
         if (c_.waveTables != nullptr)
             waves = [live = c_.waveTables](const domain::wave::Source& source) { return live->find(source); };
-        const auto& job = queue_[static_cast<std::size_t>(status_.index)];
         if (c_.plugins == nullptr)
+            job_ = std::make_unique<rd::OfflineRender>(c_.bus->project(), job, lookup, rd::Plugins {}, waves, sink);
+        else
         {
-            job_ = std::make_unique<rd::OfflineRender>(c_.bus->project(), job, lookup, rd::Plugins {}, waves);
-            return;
+            const auto copy = std::make_unique<model::Project>(c_.bus->project()); // with the PLUGIN slots' states of now
+            const auto plugins = c_.plugins->forRender(*copy);
+            job_ = std::make_unique<rd::OfflineRender>(*copy, job, lookup, plugins, waves, sink);
         }
-        const auto copy = std::make_unique<model::Project>(c_.bus->project()); // with the PLUGIN slots' states of now
-        const auto plugins = c_.plugins->forRender(*copy);
-        job_ = std::make_unique<rd::OfflineRender>(*copy, job, lookup, plugins, waves);
+        if (! memoryFor(held)) // the plug-ins took theirs
+            fail({RenderFiles::kNoMemory});
     }
     // The whole batch onto the free tracks (a cancelled or failed batch stays in the library only).
     void place()
@@ -390,6 +438,8 @@ private:
     void finish()
     {
         status_.fraction = 1;
+        job_.reset();
+        files_->close(); // an unfinished file goes, and the stick's folder is let go
         queue_.clear();
         placed_.clear();
         cancelled_ = false;
@@ -397,7 +447,6 @@ private:
             status_.busy = false;
             ++status_.finished;
         };
-        held_.reset();
         if (status_.written == 0)
             return ended();
         if (status_.cancelled) // the page is free at once, and what was written is backed up all the same
@@ -424,14 +473,13 @@ private:
     const RenderValues& prefs_;
     gui::screens::RenderStatus status_;
     std::vector<rd::Job> queue_;
-    std::unique_ptr<rd::OfflineRender> job_;
-    fs::path dir_;
-    std::vector<UsbStick> choices_; // usbTargets()
-    std::optional<UsbStick> choice_, stick_; // the one chosen; the running batch's (EXTERNAL)
-    std::optional<base::os::OpenDirectory> held_; // stick_'s folder while the batch runs
-    std::vector<model::SampleRef> placed_; // TO TRACK: the batch's files so far
+    std::vector<UsbStick> choices_;          // usbTargets()
+    std::optional<UsbStick> choice_;         // the one chosen
+    std::unique_ptr<RenderFiles> files_;     // from the first batch on
+    std::unique_ptr<rd::OfflineRender> job_; // hands its sound to them; gone once every frame is made
+    std::vector<model::SampleRef> placed_;   // TO TRACK: the batch's files so far
     int scene_ = 0;
-    bool cancelled_ = false, toTrack_ = false;
+    bool cancelled_ = false, toTrack_ = false, external_ = false;
 };
 
 struct RenderState

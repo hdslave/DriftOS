@@ -14,6 +14,7 @@
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/fx/FxModel.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "model/BarMode.h"
 #include "model/MusicTime.h"
@@ -170,13 +171,16 @@ int wavSampleBytes(int bitDepth) noexcept
     return bitDepth >= 32 ? 4 : bitDepth == 16 ? 2 : 3; // lint-ok: bytes per sample of the bit depths
 }
 
+constexpr std::int64_t kWavHeader = 44;     // lint-ok: the canonical WAV header size
+constexpr std::int64_t kFloatFrame = 8;     // lint-ok: bytes of a stereo frame of 32-bit float
+constexpr std::int64_t kScalePiece = 16384; // frames WavStream::settle() scales a call
+
 std::vector<std::byte> wavHeader(std::size_t n, unsigned channels, double sampleRate, int bitDepth)
 {
     const bool isFloat = bitDepth >= 32; // lint-ok: bit depths
     const int bytes = wavSampleBytes(bitDepth);
     const auto dataBytes = static_cast<std::uint32_t>(n * channels * static_cast<std::size_t>(bytes));
     std::vector<std::byte> b;
-    b.reserve(44u + static_cast<std::size_t>(dataBytes)); // lint-ok: the canonical WAV header size
     tag(b, "RIFF");
     put32(b, 36 + dataBytes); // lint-ok: header bytes after the RIFF size
     tag(b, "WAVE");
@@ -193,6 +197,43 @@ std::vector<std::byte> wavHeader(std::size_t n, unsigned channels, double sample
     put32(b, dataBytes);
     return b;
 }
+
+// The samples as a file of this depth has them, left and right in turn (no right: mono), after what `b` holds.
+void appendSamples(std::vector<std::byte>& b, std::span<const float> left, std::span<const float> right, double gain,
+                   int bitDepth)
+{
+    const bool isFloat = bitDepth >= 32; // lint-ok: bit depths
+    const int bytes = wavSampleBytes(bitDepth);
+    const auto sample = [&](float v) {
+        const double x = static_cast<double>(v) * gain;
+        if (isFloat)
+        {
+            const float f = static_cast<float>(x);
+            std::uint32_t u = 0;
+            std::memcpy(&u, &f, sizeof u);
+            put32(b, u);
+            return;
+        }
+        const double full = bytes == 2 ? 32768.0 : 8388608.0; // as the readers divide: a sample at unity comes back
+        const auto q = static_cast<std::int32_t>(std::min(std::round(std::clamp(x, -1.0, 1.0) * full), full - 1));
+        const auto u = static_cast<std::uint32_t>(q);
+        b.push_back(static_cast<std::byte>(u & 0xFFu));
+        b.push_back(static_cast<std::byte>((u >> 8) & 0xFFu));
+        if (bytes == 3)
+            b.push_back(static_cast<std::byte>((u >> 16) & 0xFFu)); // lint-ok: the third byte
+    };
+    const auto n = right.empty() ? left.size() : std::min(left.size(), right.size());
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        sample(left[i]);
+        if (! right.empty())
+            sample(right[i]);
+    }
+}
+
+double normalizeGain(float peak) noexcept { return peak > 0 ? kNormalizeTarget / static_cast<double>(peak) : 1.0; }
+
+double decibels(double peak) noexcept { return peak > 0 ? 20.0 * std::log10(peak) : -120.0; }
 
 // The scenes the job plays (bit s): its own, or the arrangement's rows'.
 std::uint32_t scenesOf(const model::Project& p, const Job& job) noexcept
@@ -211,6 +252,26 @@ std::uint32_t reachedScenesOf(const model::Project& p, const Job& job) noexcept
     const bool follows = ! playsSong(job.source) && job.repeats > 1 &&
                          p.scenes[at(job.scene & (base::kScenes - 1))].follow.on();
     return follows ? UINT32_MAX : scenesOf(p, job);
+}
+
+// Every effect the job's scenes have, made before the first block: it plays as with one of every type in every slot, in a
+// fraction of the memory. The scene the engine starts in counts too, a song's first row may leave it.
+void holdEffects(Engine& engine, const model::Project& p, const Job& job)
+{
+    auto& bank = engine.fx();
+    const auto scenes = reachedScenesOf(p, job) | 1u << (job.scene & (base::kScenes - 1));
+    for (int s = 0; s < base::kScenes; ++s)
+    {
+        if (((scenes >> s) & 1u) == 0)
+            continue;
+        const auto state = engine::fxbank::sceneState(p, s, bank, 0);
+        for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
+        {
+            const auto& slot = bank.slot(e);
+            if (const int type = state.slot[at(e)].type; type >= 0 && ! slot.hasInstance(type))
+                std::unique_ptr<fx::EffectBase>(bank.adopt(e, type, slot.makeInstance(type).release())).reset();
+        }
+    }
 }
 
 // The song's length in frames, as far as a render goes. A row without a tempo of its own keeps the one before it, as
@@ -367,8 +428,8 @@ struct OfflineRender::Rig
 };
 
 OfflineRender::OfflineRender(const model::Project& project, const Job& job, const SampleLookup& samples,
-                             const Plugins& plugins, const WaveLookup& waves)
-    : rig_(std::make_unique<Rig>()), job_(job)
+                             const Plugins& plugins, const WaveLookup& waves, Sink sink)
+    : rig_(std::make_unique<Rig>()), sink_(std::move(sink)), job_(job)
 {
     auto& r = *rig_;
     const bool printing = isPrint(job);
@@ -383,14 +444,16 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     else
     {
         engine::EngineConfig config;
-        if (printing)
-            config.fxInstances = fx::Instances::OnDemand; // the capture precedes the inserts
+        config.fxInstances = printing ? fx::Instances::OnDemand // the capture precedes the inserts
+                                      : fx::Instances::Held;
         if (! isStem(job.source))
             for (const auto port : kMixPorts)
                 config.topology.outputs |= engine::bit(port);
         r.engine->stretchBank().select(job.stretchBackend);
         r.engine->stretchBank().setOffline();
         r.engine->prepare(config);
+        if (! printing)
+            holdEffects(*r.engine, *r.project, job);
     }
     r.bridge = std::make_unique<eb::EngineBridge>(*r.engine);
     r.sync = std::make_unique<EngineSync>(*r.bridge, r.engine->fx());
@@ -457,12 +520,15 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
         r.bridge->post(m);
         for (const auto& row : p.arrangement.sections)
             out_.sixteenths += static_cast<double>(arrangement::length16(p, row));
-        // At once: a vector that grows holds minutes of audio twice while it moves.
-        const double tail = job_.remainder == Remainder::Cut ? 0.0 : kMaxTailSeconds;
-        const auto frames = static_cast<std::size_t>(songFrames(p, out_.sampleRate)) +
-                            static_cast<std::size_t>(tail * out_.sampleRate) + 4 * engine::kBlockFrames;
-        out_.left.reserve(frames);
-        out_.right.reserve(frames);
+        if (! sink_)
+        {
+            // At once: a vector that grows holds minutes of audio twice while it moves.
+            const double tail = job_.remainder == Remainder::Cut ? 0.0 : kMaxTailSeconds;
+            const auto frames = static_cast<std::size_t>(songFrames(p, out_.sampleRate)) +
+                                static_cast<std::size_t>(tail * out_.sampleRate) + 4 * engine::kBlockFrames;
+            out_.left.reserve(frames);
+            out_.right.reserve(frames);
+        }
     }
     else
     {
@@ -712,15 +778,45 @@ bool OfflineRender::step(int blocks)
                 finish();
         }
     }
+    if (sink_ && ! deliver())
+        out_.cancelled = done_ = true;
     if (done_)
         rig_.reset(); // the job ended (or was cancelled): the engine and its plug-ins go now
     return ! done_;
 }
 
+// Gives sink_ the frames that nothing later changes: CUT ends at the nominal length, LEAVE at the last audible frame so
+// far, and WRAP puts its tail on the start.
+bool OfflineRender::deliver()
+{
+    auto held = static_cast<std::int64_t>(out_.left.size());
+    if (! done_)
+    {
+        const bool ended = nominal_ > 0 && frames_ >= nominal_;
+        if (job_.remainder == Remainder::Wrap || job_.printWindow)
+            held = 0;
+        else if (ended)
+            held = nominal_ + (job_.remainder == Remainder::Leave ? out_.tailFrames : 0) - sent_;
+    }
+    if (held <= 0 || out_.cancelled)
+        return true;
+    const auto n = static_cast<std::size_t>(held);
+    const auto part = [n](std::vector<float>& from) { // all of it changes hands: WRAP's is a whole pattern
+        if (n == from.size())
+            return std::exchange(from, {});
+        const auto end = from.begin() + static_cast<std::ptrdiff_t>(n);
+        std::vector<float> out(from.begin(), end);
+        from.erase(from.begin(), end);
+        return out;
+    };
+    sent_ += held;
+    return sink_(part(out_.left), part(out_.right));
+}
+
 void OfflineRender::finish()
 {
     done_ = true;
-    const auto n = static_cast<std::size_t>(nominal_);
+    const auto rest = nominal_ - sent_; // what sink_ has not had of the nominal length; below 0 in a tail it has begun
     out_.nominalFrames = nominal_;
     const double seconds = static_cast<double>(nominal_) / out_.sampleRate;
     out_.bpm = seconds > 0 ? 240.0 * (out_.sixteenths / 16.0) / seconds : 0.0; // lint-ok: sixteenths per bar
@@ -728,7 +824,8 @@ void OfflineRender::finish()
     auto& R = out_.right;
     if (job_.printWindow)
         return; // the two channels already hold exactly the requested frames
-    if (job_.remainder == Remainder::Cut || L.size() <= n)
+    const auto n = static_cast<std::size_t>(std::max<std::int64_t>(rest, 0));
+    if (job_.remainder == Remainder::Cut || static_cast<std::int64_t>(L.size()) <= rest)
     {
         L.resize(n, 0.0f);
         R.resize(n, 0.0f);
@@ -745,7 +842,7 @@ void OfflineRender::finish()
     }
     else // LEAVE: up to the last sample above −90 dBFS
     {
-        const auto end = n + static_cast<std::size_t>(out_.tailFrames);
+        const auto end = static_cast<std::size_t>(rest + out_.tailFrames);
         L.resize(end);
         R.resize(end);
     }
@@ -785,37 +882,11 @@ std::vector<std::byte> encodeWav(std::span<const float> left, std::span<const fl
         if (! right.empty())
             peak = std::max(peak, std::fabs(right[i]));
     }
-    const double gain = normalize && peak > 0 ? kNormalizeTarget / static_cast<double>(peak) : 1.0;
-    const double written = static_cast<double>(peak) * gain;
-    peakDb = written > 0 ? 20.0 * std::log10(written) : -120.0;
-
-    const bool isFloat = bitDepth >= 32; // lint-ok: bit depths
-    const int bytes = wavSampleBytes(bitDepth);
+    const double gain = normalize ? normalizeGain(peak) : 1.0;
+    peakDb = decibels(static_cast<double>(peak) * gain);
     auto b = wavHeader(n, channels, sampleRate, bitDepth);
-    const auto sample = [&](float v) {
-        const double x = static_cast<double>(v) * gain;
-        if (isFloat)
-        {
-            const float f = static_cast<float>(x);
-            std::uint32_t u = 0;
-            std::memcpy(&u, &f, sizeof u);
-            put32(b, u);
-            return;
-        }
-        const double full = bytes == 2 ? 32768.0 : 8388608.0; // as the readers divide: a sample at unity comes back
-        const auto q = static_cast<std::int32_t>(std::min(std::round(std::clamp(x, -1.0, 1.0) * full), full - 1));
-        const auto u = static_cast<std::uint32_t>(q);
-        b.push_back(static_cast<std::byte>(u & 0xFFu));
-        b.push_back(static_cast<std::byte>((u >> 8) & 0xFFu));
-        if (bytes == 3)
-            b.push_back(static_cast<std::byte>((u >> 16) & 0xFFu)); // lint-ok: the third byte
-    };
-    for (std::size_t i = 0; i < n; ++i)
-    {
-        sample(left[i]);
-        if (! right.empty())
-            sample(right[i]);
-    }
+    b.reserve(b.size() + n * channels * static_cast<std::size_t>(wavSampleBytes(bitDepth)));
+    appendSamples(b, left, right, gain, bitDepth);
     return b;
 }
 
@@ -873,12 +944,116 @@ base::Result<std::vector<std::byte>> encodePrintWav(std::vector<Rendered> passes
     return wav;
 }
 
-base::Result<void> writeWav(const std::filesystem::path& file, const Rendered& r, int bitDepth, bool normalize, double& peakDb)
+WavStream::WavStream(const std::filesystem::path& file, int bitDepth, bool normalize)
+    : bitDepth_(bitDepth), normalize_(normalize)
 {
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
-    const auto bytes = encodeWav(r, bitDepth, normalize, peakDb);
-    return services::store::AtomicWriter::writeFileAtomically(file, bytes);
+    auto staged = services::store::StagedFile::create(file);
+    if (staged)
+        staged_.emplace(std::move(staged.value()));
+    else
+        error_ = staged.error();
+}
+
+std::uint64_t WavStream::bytesFor(std::int64_t frames, int bitDepth) noexcept
+{
+    return static_cast<std::uint64_t>(kWavHeader + frames * 2 * wavSampleBytes(bitDepth));
+}
+
+std::uint64_t WavStream::roomFor(std::int64_t frames, int bitDepth, bool normalize) noexcept
+{
+    return bytesFor(frames, normalize ? 32 : bitDepth); // lint-ok: 32-bit float until it is scaled
+}
+
+bool WavStream::check(const base::Result<void>& r)
+{
+    if (! r && ! error_)
+        error_ = r.error();
+    return r.ok();
+}
+
+double WavStream::gain() const noexcept { return normalize_ ? normalizeGain(peak_) : 1.0; }
+
+bool WavStream::add(std::span<const float> left, std::span<const float> right)
+{
+    if (error_)
+        return false;
+    constexpr std::size_t kPiece = 4096; // frames a write: a job whose tail WRAPs comes in one call
+    const int depth = normalize_ ? 32 : bitDepth_; // lint-ok: 32-bit float until it is scaled
+    while (! left.empty())
+    {
+        const auto n = std::min(left.size(), kPiece);
+        for (const auto side : {left.first(n), right.first(n)})
+            for (const float v : side)
+                peak_ = std::max(peak_, std::fabs(v));
+        bytes_.clear();
+        appendSamples(bytes_, left.first(n), right.first(n), 1.0, depth);
+        if (! check(staged_->file().write(static_cast<std::int64_t>(bytesFor(frames_, depth)), bytes_)))
+            return false;
+        frames_ += static_cast<std::int64_t>(n);
+        if (! check(staged_->file().writeAlong(static_cast<std::int64_t>(bytesFor(frames_, depth)))))
+            return false;
+        left = left.subspan(n);
+        right = right.subspan(n);
+    }
+    return true;
+}
+
+bool WavStream::settle()
+{
+    if (! normalize_ || error_ || scaled_ >= frames_)
+        return false;
+    const auto n = static_cast<std::size_t>(std::min(frames_ - scaled_, kScalePiece));
+    bytes_.resize(n * static_cast<std::size_t>(kFloatFrame));
+    if (! check(staged_->file().read(kWavHeader + scaled_ * kFloatFrame, bytes_)))
+        return false;
+    std::vector<float> left(n), right(n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        std::memcpy(&left[i], bytes_.data() + i * 2 * sizeof(float), sizeof(float));
+        std::memcpy(&right[i], bytes_.data() + (i * 2 + 1) * sizeof(float), sizeof(float));
+    }
+    bytes_.clear();
+    appendSamples(bytes_, left, right, gain(), bitDepth_);
+    // A scaled frame is no longer than a float one, so this never reaches a frame that is still to be read.
+    if (! check(staged_->file().write(static_cast<std::int64_t>(bytesFor(scaled_, bitDepth_)), bytes_)))
+        return false;
+    scaled_ += static_cast<std::int64_t>(n);
+    if (! check(staged_->file().writeAlong(static_cast<std::int64_t>(bytesFor(scaled_, bitDepth_)))))
+        return false;
+    if (scaled_ < frames_)
+        return true;
+    (void) check(staged_->file().truncate(static_cast<std::int64_t>(bytesFor(frames_, bitDepth_))));
+    return false;
+}
+
+float WavStream::settled() const noexcept
+{
+    return normalize_ && frames_ > 0 ? static_cast<float>(static_cast<double>(scaled_) / static_cast<double>(frames_)) : 1.0f;
+}
+
+base::Result<void> WavStream::seal(double sampleRate)
+{
+    while (settle())
+        ;
+    if (error_ || ! check(staged_->file().write(0, wavHeader(static_cast<std::size_t>(frames_), 2, sampleRate, bitDepth_))) ||
+        ! check(staged_->file().sync()))
+        return *error_;
+    sealed_ = true;
+    return {};
+}
+
+base::Result<void> WavStream::commit(const std::filesystem::path& file, double sampleRate, double& peakDb)
+{
+    if (! sealed_)
+        if (const auto sealed = seal(sampleRate); ! sealed)
+            return sealed;
+    if (! check(staged_->commit(file)))
+        return *error_;
+    peakDb = decibels(static_cast<double>(peak_) * gain());
+    staged_.reset();
+    return {};
 }
 
 std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view project, const Job& job)
