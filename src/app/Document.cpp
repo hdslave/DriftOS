@@ -365,8 +365,8 @@ std::vector<std::string> Document::start(double nowMs)
     auto volume = externalVolume(d.identity, d.source == d.identity);
     auto manifest = volume ? store::bundleManifestId(d.source) : std::string {};
     target(d.identity, std::move(volume), std::move(manifest)); // before loading $Bundle samples
-    const auto& home = d.identity.empty() ? d.source : d.identity;
-    samplesOfInsideStart(*opened->project, home, place_->inside());
+    const auto& home = d.identity.empty() ? place_->session() : d.identity;
+    samplesOfInsideStart(*opened->project, home, disks());
     bus_.replaceProject(std::move(opened.value().project));
     APP_LOG_INFO("doc", "read in %lld ms, handed to the engine in %lld ms",
                  static_cast<long long>((openedNs - openingNs) / 1'000'000),
@@ -384,7 +384,7 @@ std::vector<std::string> Document::start(double nowMs)
         {
             // A good autosave does not remove the protection on a damaged original.
             restoredCopy = *d.newerAutosave;
-            samplesOfInsideStart(*copy->project, home, place_->inside());
+            samplesOfInsideStart(*copy->project, home, disks());
             protection_.damagedChunks |= copy->damagedChunks;
             protection_.readOnly |= copy->readOnly;
             // To save: the chunks the copy changes. A scene it holds as the bundle does is carried as it is, so one the
@@ -497,36 +497,39 @@ void Document::newProject()
 base::Result<void> Document::open(const fs::path& bundle)
 {
     waitForSave();
-    auto prepared = readProject(bundle, projectFolders(), place_->inside());
+    auto prepared = readProject(bundle, projectFolders(), disks());
     return prepared ? applyOpen(std::move(prepared).value()) : prepared.error();
 }
 
-void Document::samplesOfInsideStart(model::Project& project, const fs::path& bundle, const fs::path& inside)
+void Document::samplesOfInsideStart(model::Project& project, const fs::path& bundle, const Disks& disks)
 {
-    const auto below = inside.empty() ? fs::path {} : bundle.lexically_relative(inside);
-    if (below.empty() || *below.begin() == "..")
+    namespace stick = base::stick;
+    if (disks.inside.empty())
         return;
-    constexpr std::string_view kStick = "$Ext:DriftOSBootSamples/", kInside = "$Ext:DriftOSInternalOlder/";
+    const auto below = bundle.lexically_relative(disks.stick);
+    const bool onStick = ! below.empty() && *below.begin() != "..";
     services::library::SampleRoots roots;
-    roots.externals["DriftOSInternalOlder"] = base::stick::listed(inside, base::stick::kSamples);
-    for (auto& ref : project.samples)
-    {
-        if (! ref.path.starts_with(kStick))
-            continue;
-        auto here = std::string(kInside) + ref.path.substr(kStick.size());
-        const auto file = services::library::resolveSamplePath(here, roots);
+    roots.externals["DriftOSInternalOlder"] = stick::listed(disks.inside, stick::kSamples);
+    if (onStick)
+        roots.externals["DriftOSBootSamples"] = stick::listed(disks.stick, stick::kSamples);
+    const auto holds = [&](const std::string& path, const model::SampleRef& ref) {
+        const auto file = services::library::resolveSamplePath(path, roots);
         std::error_code ec;
         if (! file || ! fs::is_regular_file(*file, ec))
-            continue;
+            return false;
         const auto id = services::library::contentIdOfFile(*file);
-        if (id && id.value() == ref.id.substr(0, ref.id.find('#')))
-            ref.path = std::move(here);
-    }
+        return id && id.value() == ref.id.substr(0, ref.id.find('#'));
+    };
+    for (auto& ref : project.samples)
+        if (ref.path.starts_with(stick::kUsbOlder))
+            if (auto here = std::string(stick::kInsideOlder) + ref.path.substr(stick::kUsbOlder.size());
+                holds(here, ref) && ! (onStick && holds(ref.path, ref)))
+                ref.path = std::move(here);
 }
 
 base::Result<Document::PreparedOpen> Document::readProject(const fs::path& bundle,
                                                            const std::vector<fs::path>& ownFolders,
-                                                           const fs::path& inside)
+                                                           const Disks& disks)
 {
     std::optional<UsbVolume> volume;
     std::optional<base::os::OpenDirectory> directory;
@@ -544,7 +547,7 @@ base::Result<Document::PreparedOpen> Document::readProject(const fs::path& bundl
     auto opened = store::openBundle(path);
     if (! opened)
         return opened.error();
-    samplesOfInsideStart(*opened->project, bundle, inside);
+    samplesOfInsideStart(*opened->project, bundle, disks);
     auto manifest = volume ? store::bundleManifestId(path) : std::string {};
     return PreparedOpen {bundle, std::move(opened).value(), std::move(volume), std::move(manifest)};
 }

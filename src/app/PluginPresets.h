@@ -110,6 +110,8 @@ public:
     static bool modified(PresetSlot& slot);
     // Entry `e` is the preset the slot names.
     static bool current(const PresetSlot& slot, const Entry& e);
+    // User preset `name` still holds the state that the slot started from.
+    bool holds(const PresetSlot& slot, const std::string& pluginId, const std::string& name) const;
 
 private:
     plugin::clap::UserPresets users_;

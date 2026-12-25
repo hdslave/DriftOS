@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +41,9 @@ struct Catalog
     fs::path projects;
     services::library::SampleRoots roots;
     std::vector<fs::path> stockRoots, nativeRoots;
+    // The stick with DriftOS's own folders. Takes are numbered on every stick, so a project elsewhere can meet another
+    // recording by the name of its own: such a file is not the project's.
+    fs::path stick {};
 };
 
 struct Change
@@ -89,8 +93,12 @@ struct TrashItem
 base::Result<bool> recordingNameFree(const fs::path& file);
 base::Result<FileSource> inspectRecording(const fs::path& file);
 base::Result<References> references(const Catalog&, std::span<const Change>);
-bool rebind(std::vector<model::SampleRef>&, const services::library::SampleRoots&, std::span<const Change>);
-bool uses(std::span<const model::SampleRef>, const services::library::SampleRoots&, std::span<const Change>);
+// For the open project. `other`: samples whose file is known to be another recording.
+using SampleTest = std::function<bool(const model::SampleRef&)>;
+bool rebind(std::vector<model::SampleRef>&, const services::library::SampleRoots&, std::span<const Change>,
+            const SampleTest& other = {});
+bool uses(std::span<const model::SampleRef>, const services::library::SampleRoots&, std::span<const Change>,
+          const SampleTest& other = {});
 
 // PRJ-040/041: the samples a SAMPLE track plays (any scene) whose file is gone: the names OPEN shows under MISSING
 // SAMPLES, each once, in pool order. A pool entry no track plays is never listed (the pool keeps every sample the

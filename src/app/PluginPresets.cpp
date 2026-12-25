@@ -1,6 +1,7 @@
 #include "app/PluginPresets.h"
 
 #include "base/Log.h"
+#include "base/Sha256.h"
 #include "gui/core/PluginLabel.h"
 
 #include <algorithm>
@@ -129,6 +130,15 @@ base::Result<bool> PluginPresets::rename(PresetSlot& slot, const std::string& fr
         slot.rename(std::move(m), "RENAME PRESET");
     }
     return true;
+}
+
+bool PluginPresets::holds(const PresetSlot& slot, const std::string& pluginId, const std::string& name) const
+{
+    const auto m = slot.mark();
+    if (m.origin != model::PresetOrigin::User || ! presets::PresetFiles::sameName(m.name, name))
+        return false;
+    const auto state = users_.read(pluginId, name);
+    return state && base::Sha256::contentId(state.value().bytes) == m.snapshot;
 }
 
 bool PluginPresets::modified(PresetSlot& slot)
@@ -298,7 +308,9 @@ bool PresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& token)
 bool PresetSource::savesInPlace(std::uint64_t token, const std::string& name)
 {
     std::string message;
-    return bound(token, message) != nullptr && check_.same(library_.files(), pluginId_, name);
+    const auto* slot = bound(token, message);
+    return slot != nullptr &&
+           check_.same(library_.files(), pluginId_, name, [&] { return library_.holds(*slot, pluginId_, name); });
 }
 
 PresetSource::Saved PresetSource::save(std::uint64_t token, const std::string& name, bool replace, std::string& message)
@@ -317,7 +329,6 @@ PresetSource::Saved PresetSource::save(std::uint64_t token, const std::string& n
         check_.ask(library_.files(), pluginId_, name);
         return Saved::Exists;
     }
-    check_.from(library_.files(), pluginId_, name);
     return Saved::Done;
 }
 
@@ -334,8 +345,6 @@ bool PresetSource::load(std::uint64_t token, std::size_t index, std::string& mes
     auto r = library_.load(*slot, entries_[index]);
     if (! r)
         message = r.error().message;
-    else if (entries_[index].kind == Kind::User)
-        check_.from(library_.files(), pluginId_, entries_[index].name);
     return r.ok();
 }
 
@@ -372,8 +381,6 @@ PresetSource::Saved PresetSource::rename(std::uint64_t token, std::size_t index,
         message = r.error().message;
         return Saved::Failed;
     }
-    if (r.value())
-        check_.from(library_.files(), pluginId_, to);
     return r.value() ? Saved::Done : Saved::Exists;
 }
 } // namespace app

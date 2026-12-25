@@ -1,5 +1,6 @@
 #include "domain/LibraryFiles.h"
 
+#include "base/StickFolders.h"
 #include "base/os/File.h"
 #include "domain/Projects.h"
 #include "model/Project.h"
@@ -131,11 +132,120 @@ Result<void> removePair(const fs::path& p, RelinkedProject* progress = nullptr)
 }
 
 using Paths = std::set<fs::path>;
+void add(Paths& paths, const std::optional<fs::path>& file)
+{
+    if (file)
+        paths.insert(normalized(*file));
+}
+// Where 0.0.7 kept a sample that it named as the stick's when it was started from the internal storage.
+std::optional<fs::path> olderInside(const model::SampleRef& ref, const lib::SampleRoots& roots)
+{
+    using namespace base::stick;
+    return ref.path.starts_with(kUsbOlder)
+               ? lib::resolveSamplePath(std::string(kInsideOlder) + ref.path.substr(kUsbOlder.size()), roots)
+               : std::nullopt;
+}
 void add(Paths& paths, std::span<const model::SampleRef> refs, const lib::SampleRoots& roots)
 {
     for (const auto& ref : refs)
-        if (const auto path = lib::resolveSamplePath(ref.path, roots))
-            paths.insert(normalized(*path));
+    {
+        add(paths, lib::resolveSamplePath(ref.path, roots));
+        add(paths, olderInside(ref, roots));
+    }
+}
+
+using FileOf = std::function<std::optional<fs::path>(const model::SampleRef&)>;
+
+// The samples of saved projects among the files of `changes`. Which of two files a project means is decided by the
+// content id it has of its sample, as opening it does (Document::samplesOfInsideStart). That reads the file, so only for
+// a file that is to be changed. Nothing that can be a project's goes to the Trash (a change without a target).
+class SavedSamples
+{
+public:
+    SavedSamples(const Catalog& catalog, std::span<const Change> changes) : catalog_(catalog)
+    {
+        for (const auto& c : changes)
+            sources_.emplace(normalized(c.source), c.target.empty());
+    }
+
+    bool uses(std::span<const model::SampleRef> samples, const fs::path& bundle)
+    {
+        const auto file = in(bundle);
+        return std::any_of(samples.begin(), samples.end(), [&](const auto& ref) {
+            const auto at = file(ref);
+            return at && sources_.contains(normalized(*at));
+        });
+    }
+
+    FileOf in(const fs::path& bundle)
+    {
+        auto roots = catalog_.roots;
+        roots.bundle = bundle;
+        const auto below = bundle.lexically_relative(catalog_.stick);
+        const bool onStick = ! below.empty() && *below.begin() != "..";
+        return [this, roots = std::move(roots), onStick](const model::SampleRef& ref) -> std::optional<fs::path> {
+            const auto named = lib::resolveSamplePath(ref.path, roots), older = olderInside(ref, roots);
+            if (! base::stick::ofStick(ref.path) || ! ref.id.starts_with("sha256:"))
+                return named;
+            const auto first = source(named), second = source(older);
+            if (first == sources_.end() && second == sources_.end())
+                return named;
+            if (first != sources_.end() && first->second)
+                return named;
+            if (second != sources_.end() && second->second)
+                return older;
+            const bool own = holds(named, ref);
+            if (! (own && onStick) && holds(older, ref))
+                return older;
+            return own || onStick ? named : std::nullopt;
+        };
+    }
+
+private:
+    using Sources = std::map<fs::path, bool>; // to the Trash
+    Sources::const_iterator source(const std::optional<fs::path>& file) const
+    {
+        return file ? sources_.find(normalized(*file)) : sources_.end();
+    }
+    bool holds(const std::optional<fs::path>& file, const model::SampleRef& ref)
+    {
+        if (! file)
+            return false;
+        auto [it, added] = ids_.try_emplace(*file);
+        if (added)
+            if (auto id = lib::contentIdOfFile(*file))
+                it->second = std::move(id).value();
+        return ! it->second.empty() && it->second == ref.id.substr(0, ref.id.find('#'));
+    }
+
+    const Catalog& catalog_;
+    Sources sources_;
+    std::map<fs::path, std::string> ids_;
+};
+
+bool rebindTo(std::vector<model::SampleRef>& samples, const lib::SampleRoots& roots, std::span<const Change> changes,
+              const FileOf& fileOf)
+{
+    std::map<fs::path, fs::path> moves;
+    for (const auto& change : changes)
+        moves.emplace(normalized(change.source), change.target);
+    bool changed = false;
+    for (auto& sample : samples)
+    {
+        const auto file = fileOf(sample);
+        if (! file)
+            continue;
+        const auto it = moves.find(normalized(*file));
+        if (it == moves.end())
+            continue;
+        if (sample.name == it->first.filename().string())
+            sample.name = it->second.filename().string();
+        else if (sample.name == it->first.stem().string())
+            sample.name = it->second.stem().string();
+        sample.path = lib::modelPathOf(it->second, roots);
+        changed = true;
+    }
+    return changed;
 }
 
 Result<std::vector<fs::path>> nativeProjects(const fs::path& dir)
@@ -375,35 +485,22 @@ Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path&
     return {};
 }
 
-bool uses(std::span<const model::SampleRef> samples, const lib::SampleRoots& roots, std::span<const Change> changes)
+bool uses(std::span<const model::SampleRef> samples, const lib::SampleRoots& roots, std::span<const Change> changes,
+          const SampleTest& other)
 {
     Paths paths;
-    add(paths, samples, roots);
+    for (const auto& ref : samples)
+        if (! other || ! other(ref))
+            add(paths, {&ref, 1}, roots);
     return contains(paths, changes);
 }
 
-bool rebind(std::vector<model::SampleRef>& samples, const lib::SampleRoots& roots, std::span<const Change> changes)
+bool rebind(std::vector<model::SampleRef>& samples, const lib::SampleRoots& roots, std::span<const Change> changes,
+            const SampleTest& other)
 {
-    std::map<fs::path, fs::path> moves;
-    for (const auto& change : changes)
-        moves.emplace(normalized(change.source), change.target);
-    bool changed = false;
-    for (auto& sample : samples)
-    {
-        const auto file = lib::resolveSamplePath(sample.path, roots);
-        if (! file)
-            continue;
-        const auto it = moves.find(normalized(*file));
-        if (it == moves.end())
-            continue;
-        if (sample.name == it->first.filename().string())
-            sample.name = it->second.filename().string();
-        else if (sample.name == it->first.stem().string())
-            sample.name = it->second.stem().string();
-        sample.path = lib::modelPathOf(it->second, roots);
-        changed = true;
-    }
-    return changed;
+    return rebindTo(samples, roots, changes, [&](const model::SampleRef& ref) {
+        return other && other(ref) ? std::nullopt : lib::resolveSamplePath(ref.path, roots);
+    });
 }
 
 Result<FileSource> inspectRecording(const fs::path& file)
@@ -446,14 +543,13 @@ Result<References> references(const Catalog& catalog, std::span<const Change> ch
     auto paths = savedProjects(catalog);
     if (! paths)
         return paths.error();
+    SavedSamples samples(catalog, changes);
     for (const auto& path : paths.value())
     {
         auto project = openNative(path);
         if (! project)
             return project.error();
-        auto roots = catalog.roots;
-        roots.bundle = path;
-        if (uses(project.value().project->samples, roots, changes))
+        if (samples.uses(project.value().project->samples, path))
         {
             if (project.value().readOnly)
                 return Result<References>::failure(path.filename().string() + " uses the sample and is read-only");
@@ -469,11 +565,9 @@ Result<References> references(const Catalog& catalog, std::span<const Change> ch
         auto saved = openNative(copy);
         if (! saved)
             return saved.error();
-        auto roots = catalog.roots;
-        roots.bundle = original;
         // Rewriting a saved bundle also changes the stamp an unsaved recovery copy belongs to.
         if (std::find(found.native.begin(), found.native.end(), normalized(original)) != found.native.end() ||
-            uses(saved.value().project->samples, roots, changes))
+            samples.uses(saved.value().project->samples, original))
             found.recovery.push_back(copy);
     }
     auto stock = stockProjects(catalog);
@@ -561,6 +655,7 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
         copied.push_back(std::move(target).value());
     }
     const auto open = catalog.roots.bundle.empty() ? fs::path {} : normalized(catalog.roots.bundle);
+    SavedSamples samples(catalog, changes);
     for (const auto& path : confirmed.native)
     {
         auto p = openNative(path);
@@ -568,7 +663,7 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
             return Result<void>::failure("Both file copies were kept because a project could not be updated");
         auto roots = catalog.roots;
         roots.bundle = path;
-        if (! rebind(p.value().project->samples, roots, changes))
+        if (! rebindTo(p.value().project->samples, roots, changes, samples.in(path)))
             continue;
         store::SaveOptions opts;
         opts.dirty = store::Dirty::none();

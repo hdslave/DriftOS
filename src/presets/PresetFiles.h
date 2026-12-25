@@ -30,7 +30,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -107,9 +106,8 @@ public:
     // not `file` (Listed::file, when given); nothing was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& family, const std::string& name, std::string_view payload,
                             bool replace, const std::string& file = {}) const;
-    // Which file has preset `name` now (Listed::file; empty: none), and in how many places there is one.
+    // Which file has preset `name` now (Listed::file; empty: none).
     std::string whichOf(const std::string& family, const std::string& name) const;
-    int copies(const std::string& family, const std::string& name) const;
     bool onePlace() const { return root_.now().others.empty(); }
     // Deletes preset `name` (a missing one is a failure). An older place's preset of that name then counts; the browser
     // says so. The same goes for rename(). With `file` (Listed::file) only that file: when its stick went out, another
@@ -135,21 +133,19 @@ private:
     Folder folder_;
 };
 
-// Which file a preset's sound came from. SAVE writes over that one without a question, and REPLACE over the one it was
-// asked about: another stick, a stick that went out or SAVE TO can have put a different preset behind the name.
+// SAVE writes over a preset without a question when the file still holds what the sound started from, and REPLACE over the
+// file it was asked about: another stick, a stick that went out or SAVE TO can have put a different preset behind the name.
 class SaveCheck
 {
 public:
-    // The sound was loaded from preset `name`, or saved as it.
-    void from(const PresetFiles& files, const std::string& family, const std::string& name);
-    // SAVE as `name` needs no question.
-    bool same(const PresetFiles& files, const std::string& family, const std::string& name);
+    // SAVE as `name` needs no question. `holds`: the preset's file holds what the sound started from.
+    bool same(const PresetFiles& files, const std::string& family, const std::string& name,
+              const std::function<bool()>& holds);
     // The question is about the file that `name` has now.
     void ask(const PresetFiles& files, const std::string& family, const std::string& name);
     std::string take() { return std::exchange(file_, {}); } // the file that the save may replace; empty: any
 
 private:
-    std::map<std::pair<std::string, std::string>, std::string> from_; // (family, name in lower case) → file
     std::string file_;
 };
 

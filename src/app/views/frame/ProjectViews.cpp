@@ -370,7 +370,7 @@ public:
         }
         else
             place.folder = doc_.projectsDir();
-        auto load = [entry, folders = doc_.projectFolders(), inside = doc_.place().inside(), place, noPlace,
+        auto load = [entry, folders = doc_.projectFolders(), disks = doc_.disks(), place, noPlace,
                      disk = sampleDisk(), unsavedFolder = importFolder(), projectsDisk = projectsDisk(),
                      volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
                      roots = sampleRoots()]() mutable
@@ -385,7 +385,7 @@ public:
                 return path.error();
             // The temporary folder counts as a projects folder: it is not a USB volume.
             folders.push_back(unsaved.folder);
-            auto prepared = Document::readProject(path.value(), folders, inside);
+            auto prepared = Document::readProject(path.value(), folders, disks);
             if (! prepared)
                 return prepared.error();
             if (place.usb)

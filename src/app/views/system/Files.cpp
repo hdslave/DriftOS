@@ -2204,9 +2204,16 @@ private:
         });
     }
 
+    // Samples of the open project whose file is another stick's recording.
+    libfiles::SampleTest notOurs() const
+    {
+        return [samples = ctx_.samples](const model::SampleRef& ref) { return samples != nullptr && samples->different(ref); };
+    }
+
     libfiles::Catalog catalog() const
     {
         libfiles::Catalog c;
+        c.stick = ctx_.document->place().stickRoot();
         c.projects = ctx_.document->projectsDir();
         c.roots.library = ctx_.document->dataDir();
         for (const auto& own : ctx_.document->projectFolders())
@@ -2427,7 +2434,7 @@ private:
             if (! result.value().recovery.empty())
                 return info("PROJECT RECOVERY COPY IN USE", {result.value().recovery.front().stem().string(),
                                                               "Save the recovered edits before moving this file."});
-            const bool live = libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved);
+            const bool live = libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved, notOurs());
             if (live && ctx_.document->readOnly())
                 return ctx_.host->showToast("The open project uses this file and is read-only");
             std::vector<std::string> lines {current ? "Use " + saved->front().target.filename().string() + "?"
@@ -2461,7 +2468,7 @@ private:
                     mounted.roots.olderExternals != scan.roots.olderExternals)
                     return ctx_.host->showToast("Storage changed. Review the move again.");
                 if (ctx_.document->bundle() != scan.roots.bundle || (live && ctx_.document->readOnly()) ||
-                    libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved) != live)
+                    libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved, notOurs()) != live)
                     return ctx_.host->showToast("The open project changed. Review the move again.");
                 auto relinked = std::make_shared<libfiles::RelinkedProject>();
                 job<void>("UPDATE FILES AND PROJECT LINKS", [scan, saved, refs, relinked] {
@@ -2474,7 +2481,7 @@ private:
                         if (ctx_.samples)
                             ctx_.samples->tracks().moved(change.source, change.target);
                     auto pool = ctx_.bus->project().samples;
-                    if (libfiles::rebind(pool, scan.roots, completed))
+                    if (libfiles::rebind(pool, scan.roots, completed, notOurs()))
                     {
                         ctx_.bus->endGroup();
                         if (ctx_.bus->execute(edit::makeSetValue("RELINK MOVED FILES", domain::samplePoolValue(),

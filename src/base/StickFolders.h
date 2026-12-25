@@ -19,6 +19,16 @@ inline constexpr std::string_view kData = "data";
 inline constexpr std::string_view kDataOld = "driftos-data"; // before the programs shared one
 inline constexpr std::string_view kPresets = "presets";
 
+// How projects name samples in DriftOS's own folders on the stick (app/SampleHost.cpp has them all).
+inline constexpr std::string_view kUsbSamples = "$Ext:DriftOSSamples/", kUsbRenders = "$Ext:DriftOSRenders/",
+                                  kUsbOlder = "$Ext:DriftOSBootSamples/";
+// 0.0.7 called the Samples folder of the place it was started from kUsbOlder, also on the internal storage.
+inline constexpr std::string_view kInsideOlder = "$Ext:DriftOSInternalOlder/";
+inline bool ofStick(std::string_view sample) noexcept
+{
+    return sample.starts_with(kUsbSamples) || sample.starts_with(kUsbRenders) || sample.starts_with(kUsbOlder);
+}
+
 // `parent`/`name` as the stick lists it. FAT opens "Pioneer DJ Sampler" by any case, but a folder known by two names
 // would be shown twice. The name as it is given when there is no such folder yet.
 std::filesystem::path listed(const std::filesystem::path& parent, std::string_view name);

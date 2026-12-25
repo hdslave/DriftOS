@@ -78,6 +78,8 @@ public:
     // What to tell the player when the stick has other recordings by the names of the project's samples; once, when they
     // are loaded. Empty: nothing.
     std::string differentSamples();
+    // The file by this name is known to be another recording than the project's.
+    bool different(const model::SampleRef& ref) const;
 
     services::library::TrackSamples& tracks() noexcept { return *tracks_; }
     services::library::SamplePool& pool() noexcept { return *pool_; }
@@ -119,6 +121,7 @@ private:
     int liveScene_ = -1, liveTrack_ = -1;
     std::string liveReplacement_;
     std::set<std::string> different_; // names, until differentSamples()
+    std::set<std::pair<std::string, std::string>> differentRefs_; // (model path, content id)
     // Per scene × track (scene · kTracks + track): the slice settings of the last sync and the table last installed.
     std::vector<model::SliceSettings> sliceSettings_;
     std::vector<model::slice::SliceTable> slicesSent_;

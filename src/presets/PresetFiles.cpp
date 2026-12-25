@@ -606,39 +606,11 @@ std::string PresetFiles::whichOf(const std::string& family, const std::string& n
     return path.empty() ? path : whichFile(path);
 }
 
-int PresetFiles::copies(const std::string& family, const std::string& name) const
-{
-    const auto at = root_.now();
-    int n = ! at.path.empty() && ! existingFile(folderIn(at.path, family), name).empty() ? 1 : 0;
-    for (const auto& other : at.others)
-        n += existingFile(folderIn(other, family), name).empty() ? 0 : 1;
-    return n;
-}
-
-namespace
-{
-std::pair<std::string, std::string> keyOf(const std::string& family, std::string name)
-{
-    for (auto& c : name)
-        if (c >= 'A' && c <= 'Z')
-            c = static_cast<char>(c + ('a' - 'A'));
-    return {family, std::move(name)};
-}
-} // namespace
-
-void SaveCheck::from(const PresetFiles& files, const std::string& family, const std::string& name)
-{
-    from_[keyOf(family, name)] = files.whichOf(family, name);
-    file_.clear();
-}
-
-bool SaveCheck::same(const PresetFiles& files, const std::string& family, const std::string& name)
+bool SaveCheck::same(const PresetFiles& files, const std::string& family, const std::string& name,
+                     const std::function<bool()>& holds)
 {
     file_ = files.whichOf(family, name);
-    if (file_.empty() || files.copies(family, name) > 1)
-        return false; // a new file, or one of several of that name
-    const auto it = from_.find(keyOf(family, name));
-    return it == from_.end() ? files.onePlace() : it->second == file_;
+    return ! file_.empty() && (files.onePlace() || holds());
 }
 
 void SaveCheck::ask(const PresetFiles& files, const std::string& family, const std::string& name)

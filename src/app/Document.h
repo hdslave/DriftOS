@@ -109,15 +109,18 @@ public:
         std::string manifest;
         TemporaryFolder temporary {}; // holds `bundle`, a stock import that could not be saved: it opens as unsaved
     };
-    // `inside`: SavePlace::inside() (samplesOfInsideStart).
+    struct Disks
+    {
+        std::filesystem::path inside, stick; // SavePlace's
+    };
+    Disks disks() const { return {place_->inside(), place_->stickRoot()}; }
     static base::Result<PreparedOpen> readProject(const std::filesystem::path& bundle,
                                                  const std::vector<std::filesystem::path>& ownFolders,
-                                                 const std::filesystem::path& inside);
+                                                 const Disks& disks);
     // DriftOS 0.0.7 called the Samples folder of the place it was started from the stick's, also on the internal
-    // storage. A project there gets the internal storage's own name for those of its samples that are there: the same
-    // audio, by its content id. A file of that name on the stick is another one.
-    static void samplesOfInsideStart(model::Project& project, const std::filesystem::path& bundle,
-                                     const std::filesystem::path& inside);
+    // storage. A project gets the internal storage's own name for those of its samples that are there: the same audio,
+    // by its content id. On the stick, only when the stick does not have it: a file of that name can be another one.
+    static void samplesOfInsideStart(model::Project& project, const std::filesystem::path& bundle, const Disks& disks);
     base::Result<void> applyOpen(PreparedOpen prepared);
     void newProject();
     // Writes every chunk to `bundle` and makes it the document's file (SAVE AS; SAVE of a never-saved project).
