@@ -631,15 +631,21 @@ bind_data() { # sets DATA_DIR, and RECEIPT_DIR: every program may ask for the po
       patiently mkdir -p "$DATA_DIR/$STORAGE_ID" || [ -z "$POWER_WENT" ] || return 1
     fi
   fi
-  if [ "$BM_DATA" != none ] && mount --bind "$DATA_DIR" /root/data; then
-    echo /root/data >> "$STAGE/mounts"
+  [ ! -f "$STAGE/gone" ] || return 1 # the unit's own software is starting: nothing may come over its data now
+  if [ "$BM_DATA" != none ] && mount --bind "$DATA_DIR" /root/data; then :
   elif mount -t tmpfs -o size=16m tmpfs /root/data; then
-    echo /root/data >> "$STAGE/mounts"
     [ "$BM_DATA" = none ] || say "WARNING: /root/data is a 16 MB RAM disk, so what $BM_NAME saves there is lost when it ends"
   else
     MSG="$BM_NAME cannot start: its data folder could not be opened"
     say "$MSG"; return 1
   fi
+  # Not noted, it would stay there under the unit's own software
+  if ! echo /root/data >> "$STAGE/mounts"; then
+    umount /root/data
+    MSG="$BM_NAME cannot start: there is no room in RAM"
+    say "$MSG"; return 1
+  fi
+  [ ! -f "$STAGE/gone" ] || { after_app; return 1; } # pulled in between: the watcher had nothing to undo yet
 }
 
 # ---- a program ----
@@ -691,6 +697,10 @@ run_app() {
   release_storage || return
   choose_app_storage || return
   stop_stock
+  if stock_running; then # two of them, or it and a program, would share the panel, the sound and /root/data
+    MSG="$BM_NAME cannot start: the unit's own software does not stop"
+    say "$MSG"; return
+  fi
   power_seen
   bind_data || return
   start_loader
