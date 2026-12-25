@@ -35,6 +35,8 @@ if [ -f "$F/bootmenu.log" ]; then mv -f "$F/bootmenu.log" "${LOG%.txt}-before.tx
 case "$F" in /mnt/emmc|/mnt/emmc/*) ;; *) rm -f "$F/bootmenu.version" ;; esac
 # About 8 MB of log at most: this one and the one before
 if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 4194304 ]; then mv -f "$LOG" "${LOG%.txt}-before.txt"; fi
+# The menu also comes up from a stick that takes no log, because it is full or write-protected. runner.sh says so there.
+( echo >> "$LOG" ) 2>/dev/null || LOG=/dev/null
 {
   echo "==== DriftOS $(cat "$IMG/version" 2>/dev/null), $(date '+%Y-%m-%d %H:%M:%S'), $F, $(cut -d' ' -f1 /proc/uptime) s after power-on"
   # A running session keeps the unit. One whose stick was pulled is only finishing: wait for it, or a stick that is put
@@ -67,7 +69,7 @@ if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 4194304 ]; then mv -f "$LOG" "${LO
     echo "autoexec: no room in RAM for the launcher"; exit 0
   fi
   chmod 755 "$S/bin/bootmenu" "$S/runner.sh" "$S/ctl.sh"
-  echo "$LOG" > "$S/log.path"
+  if [ "$LOG" = /dev/null ]; then echo "$S/run.log"; else echo "$LOG"; fi > "$S/log.path"
   echo "$F" > "$S/usb.path"
 } >> "$LOG" 2>&1
 cd /
