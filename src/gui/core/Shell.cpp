@@ -921,6 +921,7 @@ void Shell::updateFrameModels(double nowMs)
     cb.pattern = patternText_.view();
     cb.position = state_.position.view();
     cb.playing = state_.playing;
+    cb.bars = {state_.maxBars, state_.patternSteps, state_.bars.shown(), state_.playBar, state_.playing};
     cb.sceneSelected = s.id == kSceneManager;
     cb.sceneDimmed = state_.sceneLocked; // UI-206
     cb.menuSelected = -1;
