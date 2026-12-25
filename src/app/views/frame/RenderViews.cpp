@@ -23,6 +23,7 @@
 #include "base/StickFolders.h"
 #include "base/os/File.h"
 #include "domain/Render.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "gui/screens/render/RenderColumns.h"
 #include "gui/screens/render/RenderHost.h"
@@ -111,6 +112,8 @@ public:
         proto.remainder = rem == 0 ? rd::Remainder::Cut
             : rem == 1 && ! req.arrangement ? rd::Remainder::Wrap // the page shows it as LEAVE with ARRANGEMENT
                                             : rd::Remainder::Leave;
+        if (req.arrangement && p.arrangement.sections.empty())
+            return refuse("The arrangement is empty");
         std::vector<rd::Job> jobs;
         for (int output = 0; output < static_cast<int>(rd::Output::Count); ++output)
         {
@@ -119,18 +122,14 @@ public:
             auto j = proto;
             j.output = static_cast<rd::Output>(output);
             if (req.arrangement)
-            {
-                if (p.arrangement.sections.empty())
-                    return refuse("The arrangement is empty");
                 j.source = rd::Source::Arrangement;
-            }
             jobs.push_back(j);
         }
         for (int t = 0; t < base::kTracks; ++t)
             if ((req.tracks >> t) & 1u)
             {
                 auto j = proto;
-                j.source = rd::Source::Track;
+                j.source = req.arrangement ? rd::Source::SongTrack : rd::Source::Track;
                 j.track = t;
                 jobs.push_back(j);
             }
@@ -138,6 +137,8 @@ public:
             return refuse("Choose at least one target");
         if (toTrack && rd::freeTracks(p, proto.scene).size() < jobs.size())
             return refuse("Not enough empty tracks without steps");
+        if (toTrack && ! fitsOnTracks(p, jobs))
+            return refuse("Not enough memory to load the files on tracks");
         const auto finished = status_.finished;
         status_ = {};
         status_.finished = finished;
@@ -165,6 +166,7 @@ public:
     {
         return static_cast<int>(rd::freeTracks(c_.bus->project(), scene).size());
     }
+    std::uint16_t songTracks() const override { return rd::songTracks(c_.bus->project()); }
     std::string_view destinationName(bool external) const override
     {
         if (external)
@@ -291,6 +293,18 @@ private:
         if (const auto still = openStick(*stick_); ! still)
             return still.error();
         return dir_ / file.filename();
+    }
+    // Whether the batch's files fit in memory beside what is loaded: a song's are minutes long, and there may be 16.
+    // All are as long as the first; a tail kept by LEAVE comes on top.
+    bool fitsOnTracks(const model::Project& p, const std::vector<rd::Job>& jobs) const
+    {
+        const int bits = jobs.front().bitDepth;
+        const auto format = bits == 16 ? dsp::SampleFormat::Int16 // lint-ok: bit depths
+            : bits == 24               ? dsp::SampleFormat::Int24 // lint-ok: bit depths
+                                       : dsp::SampleFormat::Float32;
+        const auto each = dsp::sampleBufferBytesFor(rd::nominalFrames(p, jobs.front()), 2, format);
+        return static_cast<double>(each) * static_cast<double>(jobs.size()) <=
+               static_cast<double>(c_.samples->pool().availableBytes());
     }
     bool refuse(std::string why)
     {

@@ -334,7 +334,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or
   solo. Muting a MIDI or External Synth track in STOP SOUND mode ends its external notes immediately, as does soloing another
   track. The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output
-  pairs. SELECT FX offers one DELAY per slot.
+  pairs. INDIVIDUAL TRACKS writes one file per track: the pattern, or the whole song with ARRANGEMENT. SELECT FX
+  offers one DELAY per slot.
 - **SELECT FX groups**: SELECT FX opens on STOCK, NEW and PLUGIN, each card showing how many it holds. STOCK
   holds the recreations of the SP-16's own effects, the same eleven in every slot, REVERB and DUCKER included, in the
   SP-16's insert order with REVERB after DELAY. NEW holds every effect DriftOS adds, its EQs first and then A to Z,

@@ -4,8 +4,9 @@
 // ui/screens/project (where it was laid out behind flag `render`) and wired to the offline render through
 // RenderHost (the RenderService in the product).
 //   - RENDERED TARGET: the four stereo output pairs (OUT1-2 MASTER on by default) and INDIVIDUAL TRACKS
-//     1–16 in pad order (empty tracks disabled). Each enabled pair captures the pattern or arrangement through
-//     its scene routing. Individual tracks render the pattern through their own inserts (REN-001).
+//     1–16 in pad order (empty tracks disabled: in the current scene, or with ARRANGEMENT in every scene of the song).
+//     Each enabled pair captures the pattern or arrangement through its scene routing. Individual tracks render the
+//     same pattern or arrangement through their own inserts (REN-001).
 //   - RENDER MODE PATTERN | ARRANGEMENT (disabled while the arrangement is empty), REMAINDER CUT | WRAP | LEAVE
 //     (render.remainder, REN-002), DESTINATION LIBRARY | EXTERNAL | TO TRACK (REN-003/004; TO TRACK needs one empty
 //     track per file: the summary says so in `warn` and RENDER is disabled. EXTERNAL is a USB stick: RENDER says when
@@ -35,6 +36,7 @@
 #include "base/Limits.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -121,11 +123,12 @@ public:
             ledToggle(dl, ctx, mixToggle(i), mix[i][0], mix[i][1], (mem.mix >> i & 1u) != 0,
                       false, focus == kFocusMix + i);
         caption(dl, ctx, 32, 300, 744, "INDIVIDUAL TRACKS", p.surface1);
+        const auto usable = usableTracks();
         for (int f = 0; f < base::kTracks; ++f)
         {
             const int t = trackAtFocus(f);
-            ledToggle(dl, ctx, trackToggle(t), kTrackLabels[t - 1], {}, (mem.tracks >> (t - 1) & 1u) != 0, empty(t),
-                      focus == f);
+            ledToggle(dl, ctx, trackToggle(t), kTrackLabels[t - 1], {}, (mem.tracks >> (t - 1) & 1u) != 0,
+                      (usable >> (t - 1) & 1u) == 0, focus == f);
         }
         static constexpr std::string_view captions[3] = {"RENDER MODE", "REMAINDER", "DESTINATION"};
         const std::span<const std::string_view> items[3] = {kModes, kRemainders, kDestinations};
@@ -275,19 +278,27 @@ private:
                                              : std::string_view("Library / RenderedAudio");
         return h->destinationName(memory().destination == 1);
     }
-    bool empty(int t) const
+    // The tracks with something to render (bit t-1): of the current scene, or of the song's scenes with ARRANGEMENT.
+    std::uint16_t usableTracks() const
     {
-        return shell_ != nullptr && ! shell_->state().tracks[static_cast<std::size_t>(t - 1)].hasContent;
+        if (shell_ == nullptr)
+            return 0xFFFF;
+        if (const auto* h = renderHost(); h != nullptr && memory().mode == 1)
+            return h->songTracks();
+        std::uint16_t tracks = 0;
+        for (int t = 0; t < base::kTracks; ++t)
+            if (shell_->state().tracks[static_cast<std::size_t>(t)].hasContent)
+                tracks = static_cast<std::uint16_t>(tracks | 1u << t);
+        return tracks;
     }
+    std::uint16_t chosenTracks() const { return static_cast<std::uint16_t>(memory().tracks & usableTracks()); }
     int targets() const
     {
         auto& mem = memory();
         int n = 0;
         for (int i = 0; i < 4; ++i)
             n += static_cast<int>(mem.mix >> i & 1u);
-        for (int t = 1; t <= base::kTracks; ++t)
-            n += (mem.tracks >> (t - 1) & 1u) != 0 && ! empty(t) ? 1 : 0;
-        return n;
+        return n + std::popcount(chosenTracks());
     }
     // The tracks of the current scene TO TRACK may put the files on (REN-004).
     int freeTracks() const
@@ -302,7 +313,7 @@ private:
         if (f < base::kTracks)
         {
             const int t = trackAtFocus(f);
-            if (! empty(t))
+            if ((usableTracks() >> (t - 1) & 1u) != 0)
                 mem.tracks = static_cast<std::uint16_t>(mem.tracks ^ (1u << (t - 1)));
         }
         else if (f < kFocusMode)
@@ -376,9 +387,7 @@ private:
         req.mix = (mem.mix & 1u) != 0;
         req.directOutputs = static_cast<std::uint8_t>(mem.mix >> 1u);
         req.arrangement = mem.mode == 1;
-        for (int t = 1; t <= base::kTracks; ++t)
-            if ((mem.tracks >> (t - 1) & 1u) != 0 && ! empty(t))
-                req.tracks |= 1u << (t - 1);
+        req.tracks = chosenTracks();
         req.repeats = kRepeats[repeatIndex()];
         req.destination = mem.destination;
         req.scene = (shell_->state().scene - 1) & (base::kScenes - 1);

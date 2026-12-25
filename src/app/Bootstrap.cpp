@@ -842,7 +842,11 @@ int run(hal::PlatformSettings settings)
             const bool powerSwitch = powerKey && panel && panel->caps().powerSwitch;
             const auto powerOn = [&] { return powerSwitch && ! panel->powerHeld(); };
             if (powerSwitch && panel->powerHeld() && ! standby.requested())
-                standby.request(true); // its key event is lost when the queue overflows behind a long frame
+            {
+                // Its key event can still be on the way, or lost when the queue overflows behind a long frame.
+                APP_LOG_INFO("app", "POWER key: saving, then standby");
+                standby.request(true);
+            }
             const bool busy = document && (document->saving() || document->fileEditInProgress());
             const bool waited = standby.waiting();
             std::uint64_t activity = 0;

@@ -1529,11 +1529,11 @@ RENDER AUDIO works offline. Use it for a finished stereo mix, separate tracks or
 ![These settings send a 24-bit stereo mix of the pattern to the library.](images/render.png)
 
 1. Open **PROJECT > RENDER AUDIO**. Choose OUT1-2 MASTER or other routed stereo pairs. **INDIVIDUAL TRACKS** renders selected stems with their inserts.
-2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves a pattern's remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts.
-3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. EXTERNAL writes to **PIONEER DJ SAMPLER/RenderedAudio/** on a USB stick, and RENDER asks which one if several are connected. TO TRACK needs one empty track per file, without steps: old steps would play the render. If none is free, choose LIBRARY. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off when preserving levels across separately rendered stems.
+2. Choose **PATTERN** or **ARRANGEMENT**. For a pattern choose 1, 2, 4 or 8 repeats. **CUT** ends at the boundary, **WRAP** moves a pattern's remainder to the front for looping and **LEAVE** retains the tail. Steps with a slice play the track's own cuts. **ARRANGEMENT** renders the whole song once, individual tracks too, with its mutes and solos. A pattern's stem ignores its track's mute.
+3. Choose **LIBRARY**, **EXTERNAL** or **TO TRACK**. EXTERNAL writes to **PIONEER DJ SAMPLER/RenderedAudio/** on a USB stick, and RENDER asks which one if several are connected. TO TRACK needs memory for the files and one empty track each, without steps: old steps would play the render. If none is free, choose LIBRARY. Choose 16-bit, 24-bit or 32-bit float. Leave NORMALIZE off to keep the levels of separate stems.
 4. Press **RENDER**, wait for analysis and audition the result. RENDER waits for samples that are still loading, and names those that are missing. Library renders go to the same folder on the boot stick. Wait for the result before taking a stick out. The live mix is muted while rendering. CANCEL stops the operation.
 
-> Before delivering stems, line them up at the same start and compare with the mix. Earlier builds rendered every sliced sample as 16 equal pieces and left TIME STRETCH WAVE tracks silent. If your cuts differ or a track uses WAVE, render the mix and its stems again together. A live input or synth needs a recorded audio take before its performance can be reproduced offline.
+> Before delivering stems, line them up at the same start and compare with the mix. Earlier builds cut slices wrongly and left WAVE tracks silent: render those again. Record a live input or synth as audio first: it is not in an offline render.
 
 # Settings and diagnosis
 

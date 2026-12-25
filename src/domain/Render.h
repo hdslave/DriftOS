@@ -5,8 +5,14 @@
 //
 //   Pattern      scene / pattern for repeats × its length (tempo: the scene's BPM, else the project's)
 //   Track        the same with only that track audible, through its insert FX, without the send / master FX
-//                (the other tracks muted, its send at 0, the bus slots off: what a direct output carries)
+//                (the other tracks silent, its send at 0, the bus slots off), in stereo whatever output it plays on
 //   Arrangement  the song in song mode from row 1 until the arranger stops the transport (ARR-005)
+//   SongTrack    the same song with only that track audible, through its insert FX. The song's mutes and solos hold,
+//                and the other tracks still choke and duck it: it is what the track adds to the mix before the send /
+//                master FX. CUT makes it as long as the mix, LEAVE keeps its own tail
+//
+// Every stretched note starts on time and at the normal quality: the limits that keep the live engine within its
+// deadline do not apply, so a stem and the mix play it alike however many tracks stretch.
 //
 // Remainder (REN-002): CUT = the nominal length; LEAVE = the transport pauses at the block holding the end and the
 // output runs on until its last 50 ms peak below −90 dBFS (at most 10 s), trimmed after the last sample above it;
@@ -70,8 +76,11 @@ enum class Source : std::uint8_t
 {
     Pattern,
     Track,
-    Arrangement
+    Arrangement,
+    SongTrack
 };
+constexpr bool isStem(Source s) noexcept { return s == Source::Track || s == Source::SongTrack; }
+constexpr bool playsSong(Source s) noexcept { return s == Source::Arrangement || s == Source::SongTrack; }
 enum class Output : std::uint8_t { Main, Out34, Out56, Out78, Count };
 enum class Remainder : std::uint8_t
 {
@@ -132,6 +141,10 @@ struct SampleTrack
     friend bool operator== (const SampleTrack&, const SampleTrack&) = default;
 };
 std::vector<SampleTrack> sampleTracksOf(const model::Project&, const Job&);
+// The job's length without a tail, in frames at the engine's rate.
+std::int64_t nominalFrames(const model::Project&, const Job&);
+// The tracks with something on them in any scene the song plays (bit t = track t): a sample, or a type that needs none.
+std::uint16_t songTracks(const model::Project&) noexcept;
 
 // What the render needs to host the job's CLAP plug-ins (app/PluginHost::forRender). Without a registry every PLUGIN
 // slot renders as missing: a PLUGIN track silent, an insert or MASTER slot passing its input, a SEND slot silent. The
@@ -183,7 +196,7 @@ private:
     std::unique_ptr<Rig> rig_;
     Job job_;
     Rendered out_;
-    std::int64_t nominal_ = 0; // 0 = until the transport stops (Arrangement)
+    std::int64_t nominal_ = 0; // 0 = until the transport stops (a song)
     std::int64_t frames_ = 0;
     bool started_ = false, tail_ = false, done_ = false, cancelled_ = false;
     int settle_ = 0;
@@ -201,7 +214,7 @@ base::Result<std::vector<std::byte>> encodePrintWav(std::vector<Rendered> passes
 // Writes the file through the store's atomic single-file writer.
 base::Result<void> writeWav(const std::filesystem::path& file, const Rendered&, int bitDepth, bool normalize, double& peakDb);
 // REN-003 names in `dir`: "<project>_<scene>_<pattern>_<n>.wav" (1-based, stems add "_T<track>"), the song
-// "<project>_ARR_<n>.wav"; n = the first free number from 1.
+// "<project>_ARR_<n>.wav", a track of it "<project>_ARR_T<track>_<n>.wav"; n = the first free number from 1.
 std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view project, const Job&);
 
 // REN-004 TO TRACK: the tracks of `scene` a rendered file may go to — SAMPLE tracks without a sample that nothing

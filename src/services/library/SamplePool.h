@@ -142,6 +142,7 @@ public:
     std::int64_t residentBytes() const noexcept { return resident_.load(std::memory_order_relaxed); }
     std::int64_t limitBytes() const noexcept { return config_.limitBytes; }
     std::int64_t cachedBytes() const; // unreferenced (evictable) bytes
+    std::int64_t availableBytes() const { return limitBytes() - residentBytes() + cachedBytes(); } // for new buffers
     void setConfig(Config c) noexcept { config_ = c; }
 
     // Move cached aliases for every rate without replacing the decoded audio. Empty target drops the alias.
