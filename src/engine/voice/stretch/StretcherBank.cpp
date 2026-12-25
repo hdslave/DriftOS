@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -148,8 +149,8 @@ void StretcherBank::beginBlock(const GovernorInput& fx) noexcept
     blockSeen_.store(block_, std::memory_order_release);
     GovernorInput in = fx;
     in.masterTempoVoices = players_.exchange(0, std::memory_order_relaxed);
-    decision_ = govern(in, config_);
-    primes_ = kMaxPrimesPerBlock;
+    decision_ = offline_ ? GovernorDecision {} : govern(in, config_);
+    primes_ = offline_ ? std::numeric_limits<int>::max() : kMaxPrimesPerBlock;
     if (prepared_ && (lanesTier_ != decision_.tier || lanesGeneration_ != generation_)) // new lanes start at tier 0
     {
         lanesTier_ = decision_.tier;

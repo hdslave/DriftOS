@@ -102,10 +102,13 @@ class FakeRenders final : public gui::screens::RenderHost
 public:
     std::vector<std::string> sticks;
     std::vector<int> started; // the destination of each batch
+    gui::screens::RenderRequest asked; // the last batch
+    std::uint16_t song = 0; // the tracks the song has something on
     int chosen = -1;
     bool start(const gui::screens::RenderRequest& r) override
     {
         started.push_back(r.destination);
+        asked = r;
         const int finished = status_.finished;
         status_ = {};
         status_.finished = finished;
@@ -131,6 +134,7 @@ public:
     const gui::screens::RenderStatus& status() const override { return status_; }
     int free = 1;
     int freeTracks(int) const override { return free; }
+    std::uint16_t songTracks() const override { return song; }
     std::string_view destinationName(bool external) const override
     {
         return external ? std::string_view("USB / Samples / RenderedAudio") : std::string_view("Library / RenderedAudio");
@@ -302,6 +306,43 @@ TEST_CASE("snapshot.project_renderAudio: TO TRACK counts the tracks no step play
     CHECK(page.shows("1 file \xE2\x86\x92 empty tracks"));
     // The longest one ends with the RENDER key, inside the page.
     CHECK(snapshot::measure(gui::TextStyleId::Body, "Needs 20 empty tracks without steps, 15 free") <= 1264 - 808);
+}
+
+// The song may have a track in another scene that is empty in the one on the screen, and the other way round.
+TEST_CASE("snapshot.project_renderAudio: with ARRANGEMENT the tracks are the song's", "[snapshot][song]")
+{
+    const std::array<gui::screens::ArrangerRow, 2> rows {};
+    gui::screens::ArrangerView song;
+    song.rows = rows;
+    RenderPage page;
+    page.fx.base.views["arranger"] = &song;
+    page.renders.song = 1u << 1 | 1u << 2; // tracks 2 and 3
+    for (int t = 0; t < 4; ++t) // on the screen: tracks 1 and 2
+        page.fx.shell->state().tracks[static_cast<std::size_t>(t)].hasContent = t < 2;
+    const auto track = [&](int t) { page.tap(122 + 188 * static_cast<float>(t - 1), 550); };
+    const auto asked = [&] {
+        page.render();
+        page.end();
+        return page.renders.asked;
+    };
+    for (int t = 1; t <= 3; ++t)
+        track(t);
+    CHECK(page.shows("3 files \xE2\x86\x92 Library / RenderedAudio")); // OUT1-2, tracks 1 and 2
+    CHECK(asked().tracks == 0b011u);
+    CHECK_FALSE(page.renders.asked.arrangement);
+    page.tap(1190, 228); // ARRANGEMENT
+    CHECK(page.shows("2 files \xE2\x86\x92 Library / RenderedAudio")); // track 1 is not in the song
+    track(3);
+    CHECK(asked().tracks == 0b110u);
+    CHECK(page.renders.asked.arrangement);
+    page.tap(880, 228); // PATTERN: the choices are kept
+    CHECK(asked().tracks == 0b011u);
+    for (int t = 1; t <= 2; ++t)
+        track(t);
+    page.tap(1190, 228);
+    track(3);
+    CHECK(asked().tracks == 0u);
+    page.tap(880, 228);
 }
 
 // A song does not loop, so there is no start to put its tail on.

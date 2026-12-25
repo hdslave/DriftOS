@@ -1,7 +1,7 @@
 // domain::render: the offline render on a private engine — a pattern's length × repeats at the scene tempo, a stem
-// with only its track audible, the arrangement until the song stops, the REMAINDER modes, the slices the tracks have
-// and the tables their TIME STRETCH WAVE plays, the WAV encoding and the file names; the same job twice gives the same
-// samples.
+// with only its track audible, the arrangement until the song stops and one track of it, the REMAINDER modes, the
+// slices the tracks have and the tables their TIME STRETCH WAVE plays, the WAV encoding and the file names; the same
+// job twice gives the same samples.
 #include "domain/Render.h"
 
 #include "domain/SliceEdits.h"
@@ -21,6 +21,7 @@
 #include <fstream>
 #include <memory>
 #include <numbers>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -95,9 +96,11 @@ TEST_CASE("render: a pattern for its length × repeats, deterministic")
     p->scenes[0].bpm = 60.0; // the scene's tempo
     job.repeats = 1;
     CHECK(run(*p, job, b).nominalFrames == 2 * 88200);
+    CHECK(nominalFrames(*p, job) == 2 * 88200);
     job.ignoreSceneBpm = true; // SCENE BPM = IGNORE: the project's
     const auto ignored = run(*p, job, b);
     CHECK(ignored.nominalFrames == 88200);
+    CHECK(nominalFrames(*p, job) == 88200);
     CHECK(ignored.bpm == Catch::Approx(120.0));
     CHECK(peak(ignored.left, 22050, 25000) > 0.05f); // the steps play at it too
     CHECK(p->scenes[0].bpm == 60.0);
@@ -510,12 +513,313 @@ TEST_CASE("render: a song's tail stays at its end, WRAP or not", "[render][song]
     CHECK(std::equal(cut.left.begin(), cut.left.begin() + 40000, wrap.left.begin()));
 }
 
+// With ARRANGEMENT chosen, INDIVIDUAL TRACKS rendered the pattern on the screen, not the song.
+TEST_CASE("render: a track of a song plays all of it, silent where the song has it silent", "[render][song]")
+{
+    constexpr int kBar = 88200;
+    std::vector<std::unique_ptr<Burst>> hits; // one length for each track
+    for (const int frames : {1500, 2500, 3500})
+        hits.push_back(std::make_unique<Burst>(frames));
+    const auto lookup = [&](int, int t) {
+        return RenderSample {t < 3 ? hits[static_cast<std::size_t>(t)]->buffer : nullptr};
+    };
+    auto p = model::newProject();
+    p->settings.tempo = 120.0;
+    for (int s = 0; s < 2; ++s)
+        for (int k = 0; k < 2; ++k)
+        {
+            auto& pattern = p->scenes[static_cast<std::size_t>(s)].patterns[static_cast<std::size_t>(k)];
+            pattern.length = 16;
+            for (int t = 0; t < 3; ++t) // apart from each other: track 1 on steps 1 and 9, track 2 on 3 and 11, …
+                for (const int step : {2 * t, 8 + 2 * t})
+                    pattern.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+        }
+    p->scenes[0].patterns[1].trackMutes[0] = true; // row 2 has no track 1
+    p->scenes[1].tracks[1].mute = true;            // rows 3 and 4 have no track 2 …
+    // … but for a step
+    p->scenes[1].patterns[0].setLock({10, 1, model::LockSlot::Mute, 0.0, model::LockChange::Revert});
+    p->scenes[1].patterns[1].trackSolos[2] = true; // row 4 has only track 3
+    for (const auto& [scene, pattern] : {std::pair {0, 0}, std::pair {0, 1}, std::pair {1, 0}, std::pair {1, 1}})
+        p->arrangement.sections.push_back({scene, pattern, 1, {}, {}});
+    const auto render = [&](const Job& job) {
+        OfflineRender r(*p, job, lookup);
+        while (r.step(256))
+        {
+        }
+        return r.take();
+    };
+    Job job;
+    job.scene = 5; // the page's scene and pattern do not matter
+    job.pattern = 7;
+    job.source = Source::Arrangement;
+    const auto mix = render(job);
+    REQUIRE(std::llabs(mix.nominalFrames - 4 * kBar) <= 2 * 64);
+    CHECK(nominalFrames(*p, job) == 4 * kBar);
+    job.source = Source::SongTrack;
+    std::vector<Rendered> stems;
+    for (job.track = 0; job.track < 4; ++job.track)
+        stems.push_back(render(job));
+    // A track's two hits in each row: x heard, - silent. A row's mutes fade in, so listen a little after each start.
+    const auto heard = [&](int track) {
+        const auto& v = stems[static_cast<std::size_t>(track)].left;
+        std::string sounds;
+        for (int row = 0; row < 4; ++row)
+        {
+            for (const int step : {2 * track, 8 + 2 * track})
+            {
+                const auto at = static_cast<std::size_t>(row * kBar + step * kBar / 16);
+                sounds += peak(v, at + 400, at + kBar / 16) > 0.05f ? 'x' : '-';
+            }
+            sounds += ' ';
+        }
+        return sounds;
+    };
+    CHECK(heard(0) == "xx -- xx -- ");
+    CHECK(heard(1) == "xx xx -x -- ");
+    CHECK(heard(2) == "xx xx xx xx ");
+    CHECK(peak(stems[3].left, 0, stems[3].left.size()) == 0.0f);
+    float off = 0;
+    for (std::size_t i = 0; i < mix.left.size(); ++i)
+        off = std::max(off, std::fabs(mix.left[i] - stems[0].left.at(i) - stems[1].left.at(i) - stems[2].left.at(i)));
+    CHECK(off < 1e-5f); // together they are the mix
+    for (const auto& stem : stems)
+    {
+        CHECK(stem.nominalFrames == mix.nominalFrames);
+        CHECK(stem.left.size() == mix.left.size());
+        CHECK(stem.sixteenths == mix.sixteenths);
+        CHECK(stem.bpm == mix.bpm);
+    }
+
+    // A tail stays at the end, as the mix's does.
+    job.track = 2;
+    p->scenes[1].patterns[1].cells[2][15].trig = model::Trig::Full;
+    hits[2] = std::make_unique<Burst>(20000);
+    const auto cut = render(job);
+    job.remainder = Remainder::Leave;
+    const auto leave = render(job);
+    CHECK(leave.left.size() > cut.left.size() + 5000);
+    job.remainder = Remainder::Wrap;
+    CHECK(render(job).left == leave.left);
+
+    // Its inserts and level, not where the scene sends it.
+    job.remainder = Remainder::Cut;
+    p->scenes[0].routing.assignMode = p->scenes[1].routing.assignMode = model::AssignMode::EightChannel;
+    for (const auto output : {model::OutputAssign::Out56, model::OutputAssign::Mono3})
+    {
+        p->scenes[0].tracks[2].output = p->scenes[1].tracks[2].output = output;
+        const auto sent = render(job);
+        CHECK(sent.left == cut.left);
+        CHECK(sent.right == cut.right);
+    }
+}
+
+// The other tracks are not heard in a stem, but the track still answers to them, as it does in the mix.
+TEST_CASE("render: a track of a song plays as it does beside the other tracks", "[render][song]")
+{
+    Burst tone(16000), hit(1500);
+    const auto lookup = [&](int, int t) { return RenderSample {t == 0 ? tone.buffer : t == 1 ? hit.buffer : nullptr}; };
+    auto p = model::newProject();
+    p->settings.tempo = 120.0;
+    auto& scene = p->scenes[0];
+    auto& pattern = scene.patterns[0];
+    pattern.length = 16;
+    p->arrangement.sections.push_back({0, 0, 1, {}, {}});
+    SECTION("a choke group")
+    {
+        for (const int step : {0, 8})
+            pattern.cells[0][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+        for (const int step : {1, 9})
+            pattern.cells[1][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+        scene.tracks[0].chokeGroup = scene.tracks[1].chokeGroup = 1;
+    }
+    SECTION("a DUCKER that follows another track")
+    {
+        for (const int step : {0, 8})
+            pattern.cells[0][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+        for (const int step : {1, 9})
+            pattern.cells[1][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+        auto& duck = scene.tracks[0].insertFx[0];
+        duck.type = model::EffectType::Ducker;
+        duck.type1 = 1; // track 2
+        duck.params = {0.0, 0.5, 0.3, 0.5, 0.0, 1.0};
+    }
+    SECTION("a generated part that makes room for a written one")
+    {
+        p->settings.swing = 150;
+        auto& gen = scene.tracks[0].seq.gen;
+        gen.enabled = gen.groove = true;
+        gen.kitRole = model::kit::Perc;
+        gen.woggle = 1;
+        for (const int step : {3, 6, 11, 13})
+            pattern.cells[1][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+    }
+    const auto render = [&](Source source, int track) {
+        Job job;
+        job.source = source;
+        job.track = track;
+        OfflineRender r(*p, job, lookup);
+        while (r.step(256))
+        {
+        }
+        return r.take();
+    };
+    const auto mix = render(Source::Arrangement, 0);
+    const auto stem = render(Source::SongTrack, 0), other = render(Source::SongTrack, 1);
+    REQUIRE(peak(stem.left, 0, stem.left.size()) > 0.05f);
+    REQUIRE(peak(other.left, 0, other.left.size()) > 0.05f);
+    float off = 0;
+    for (std::size_t i = 0; i < mix.left.size(); ++i)
+        off = std::max(off, std::fabs(mix.left[i] - stem.left.at(i) - other.left.at(i)));
+    CHECK(off < 1e-5f);
+    scene.tracks[1].mute = true; // the other track did make a difference
+    CHECK(render(Source::SongTrack, 0).left != stem.left);
+}
+
+// The live engine starts at most two stretched notes a block and stretches cheaper, or not at all, under load. A render
+// has no deadline: were it held to that, a track would start later in the mix than alone, or sound different.
+TEST_CASE("render: a song's tracks add up to its mix however many stretch", "[render][song][stretch]")
+{
+    constexpr int kFirst = 9, kLast = 11; // the tracks to hear; the silent ones before them take the first starts
+    Burst tone(33075), silent(33075);
+    float* wave = dsp::writableChannel(tone.buffer, 0);
+    for (int i = 0; i < tone.buffer->frames; ++i)
+        wave[i] = 0.3f * std::sin(static_cast<float>(i) * 0.02f);
+    std::fill_n(dsp::writableChannel(silent.buffer, 0), silent.buffer->frames, 0.0f);
+    const auto lookup = [&](int, int t) {
+        return RenderSample {t < kFirst ? silent.buffer : t <= kLast ? tone.buffer : nullptr, 150.0f};
+    };
+    auto p = model::newProject();
+    p->settings.tempo = 120.0;
+    for (int s = 0; s < 2; ++s)
+    {
+        auto& scene = p->scenes[static_cast<std::size_t>(s)];
+        for (int t = 0; t <= kLast; ++t)
+        {
+            auto& track = scene.tracks[static_cast<std::size_t>(t)];
+            track.playback.stretch = t % 2 == 0 ? model::StretchMode::TwoBand : model::StretchMode::MasterTempo;
+            track.insertFx[0].type = model::EffectType::Distortion;
+            track.insertFx[0].params.fill(0.4);
+            for (auto* pattern : {&scene.patterns[0], &scene.patterns[1]})
+                for (const std::size_t step : {0, 4})
+                    pattern->cells[static_cast<std::size_t>(t)][step].trig = model::Trig::Full;
+        }
+        scene.patterns[0].length = scene.patterns[1].length = 8;
+        scene.tracks[9].lfo.destination = "track.pan";
+        scene.tracks[9].playback.pitchCents = 300;
+        scene.tracks[10].seq.probability = 50;
+        scene.tracks[11].seq.retriggerCount = 3;
+    }
+    p->arrangement.sections.push_back({0, 0, 1, {}, {}});
+    p->arrangement.sections.push_back({0, 1, 1, 140.0, {}});
+    p->arrangement.sections.push_back({1, 0, 1, {}, {}}); // still at 140
+    const auto render = [&](Source source, int track) {
+        Job job;
+        job.source = source;
+        job.track = track;
+        OfflineRender r(*p, job, lookup);
+        while (r.step(256))
+        {
+        }
+        return r.take();
+    };
+    const auto mix = render(Source::Arrangement, 0);
+    std::vector<float> left(mix.left.size()), right(mix.right.size());
+    for (int t = kFirst; t <= kLast; ++t)
+    {
+        const auto stem = render(Source::SongTrack, t);
+        REQUIRE(stem.left.size() == mix.left.size());
+        CHECK(peak(stem.left, 0, stem.left.size()) > 0.05f);
+        for (std::size_t i = 0; i < left.size(); ++i)
+            left[i] += stem.left[i], right[i] += stem.right[i];
+    }
+    float off = 0;
+    for (std::size_t i = 0; i < left.size(); ++i)
+        off = std::max({off, std::fabs(mix.left[i] - left[i]), std::fabs(mix.right[i] - right[i])});
+    CHECK(off < 1e-5f);
+}
+
+TEST_CASE("render: a stem has none of the SEND and MASTER effects", "[render][song]")
+{
+    Burst b(3000);
+    auto p = project();
+    p->arrangement.sections.push_back({0, 0, 1, {}, {}});
+    Job song, stem;
+    SECTION("of a pattern") { stem.source = Source::Track; }
+    SECTION("of a song")
+    {
+        song.source = Source::Arrangement;
+        stem.source = Source::SongTrack;
+    }
+    const auto dryMix = run(*p, song, b), dryStem = run(*p, stem, b);
+    auto& scene = p->scenes[0];
+    model::EffectSlot fx;
+    fx.type = model::EffectType::Distortion;
+    fx.params.fill(0.8);
+    const auto check = [&] {
+        CHECK(run(*p, song, b).left != dryMix.left);
+        CHECK(run(*p, stem, b).left == dryStem.left);
+    };
+    scene.masterFx = fx;
+    check();
+    scene.masterFx = {};
+    scene.masterFxExtra[0] = fx;
+    check();
+    scene.masterFxExtra[0] = {};
+    scene.tracks[0].send.amount = 100;
+    scene.patterns[0].setLock({4, 0, model::LockSlot::SendAmount, 127.0, model::LockChange::Revert});
+    scene.sendFx = fx;
+    check();
+    scene.sendFx = {};
+    scene.sendFxExtra[0] = fx;
+    check();
+}
+
+// MUTE MODE = STEPS leaves the strip open, and the repeats of a step it drops still play.
+TEST_CASE("render: a stem hears no repeats of a track whose MUTE stops its steps", "[render]")
+{
+    Burst b(2000);
+    auto p = project();
+    p->scenes[0].tracks[0].muteMode = model::MuteMode::Steps;
+    for (int s = 0; s < 16; s += 4)
+        p->scenes[0].patterns[0].cells[0][static_cast<std::size_t>(s)].retrig = 4;
+    Job job;
+    job.source = Source::Track;
+    job.track = 2;
+    const auto stem = run(*p, job, b);
+    CHECK(peak(stem.left, 0, stem.left.size()) == 0.0f);
+}
+
+// Only the pattern's own scene was cleared of the other tracks: a FOLLOW ACTION to another scene brought them in.
+TEST_CASE("render: a pattern's stem hears only its track after a FOLLOW ACTION to another scene", "[render][song]")
+{
+    Burst b(2000);
+    auto p = project();
+    p->scenes[0].follow.action = model::FollowAction::Next;
+    p->scenes[1].patterns[0].length = 16;
+    p->scenes[1].patterns[0].cells[5][0].trig = model::Trig::Full;
+    p->scenes[1].patterns[0].cells[0][8].trig = model::Trig::Full;
+    p->scenes[1].tracks[0].mute = p->scenes[1].tracks[5].solo = true; // a pattern's stem plays all the same
+    Job job;
+    job.source = Source::Track;
+    job.repeats = 2;
+    OfflineRender r(*p, job, [&](int, int) { return RenderSample {b.buffer}; });
+    while (r.step(256))
+    {
+    }
+    const auto stem = r.take();
+    CHECK(peak(stem.left, 0, 3000) > 0.05f);
+    CHECK(peak(stem.left, 88200, 88200 + 3000) == 0.0f);   // scene 2's track 6
+    CHECK(peak(stem.left, 132300, 132300 + 3000) > 0.05f); // scene 2's track 1
+}
+
 TEST_CASE("render: the tracks whose samples a job plays", "[render][song]")
 {
     auto p = model::newProject();
     for (const auto& [s, t] : {std::pair {0, 0}, std::pair {0, 5}, std::pair {2, 1}, std::pair {7, 3}})
         p->scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)].playback.sample = "sha256:x";
+    p->samples.push_back({"sha256:x", "$Lib/x.wav", "x", {}});
     p->scenes[2].tracks[4].playback.sample = "sha256:x"; // left from before it became a MIDI track
+    p->scenes[2].tracks[7].playback.sample = "sha256:lost"; // not in the project's pool: the page shows no sample there
     p->scenes[2].tracks[4].type = model::TrackType::Midi;
     p->scenes[2].tracks[6].type = model::TrackType::Plugin;
     p->scenes[2].tracks[6].plugin.frozen.emplace();
@@ -539,12 +843,17 @@ TEST_CASE("render: the tracks whose samples a job plays", "[render][song]")
     job.track = 5;
     CHECK(sampleTracksOf(*p, job) == Tracks {{0, 5, false}});
     job.source = Source::Arrangement;
-    CHECK(sampleTracksOf(*p, job) == Tracks {{0, 0, false}, {0, 5, true}, {2, 1, false}, {2, 6, true}});
+    CHECK(sampleTracksOf(*p, job) == Tracks {{0, 0, false}, {0, 5, true}, {2, 1, false}, {2, 6, true}, {2, 7, false}});
+    job.source = Source::SongTrack; // track 6, in every scene of the song
+    CHECK(sampleTracksOf(*p, job) == Tracks {{0, 5, true}});
+    CHECK(songTracks(*p) == 0b0111'0011); // scenes 1 and 3, not track 4 of scene 8
+    CHECK(songTracks(*model::newProject()) == 0);
     job.source = Source::Pattern;
     p->scenes[0].follow.action = model::FollowAction::Next;
     CHECK(sampleTracksOf(*p, job).size() == 2); // one pass: nowhere to go
     job.repeats = 2;
-    CHECK(sampleTracksOf(*p, job) == Tracks {{0, 0, true}, {0, 5, true}, {2, 1, false}, {2, 6, true}, {7, 3, true}});
+    CHECK(sampleTracksOf(*p, job) ==
+          Tracks {{0, 0, true}, {0, 5, true}, {2, 1, false}, {2, 6, true}, {2, 7, false}, {7, 3, true}});
 }
 
 TEST_CASE("render: REMAINDER CUT / LEAVE / WRAP")
@@ -653,6 +962,8 @@ TEST_CASE("render: WAV encoding and file names")
     job.source = Source::Track;
     job.track = 4;
     CHECK(fileFor(dir, "My Song", job).filename() == "My Song_02_03_T05_1.wav");
+    job.source = Source::SongTrack;
+    CHECK(fileFor(dir, "My Song", job).filename() == "My Song_ARR_T05_1.wav");
 }
 
 TEST_CASE("render: TO TRACK puts the files on the free SAMPLE tracks, one undo step")
