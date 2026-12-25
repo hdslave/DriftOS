@@ -13,7 +13,7 @@
 // ---- TRACK
 APP_PARAM(TrackType, APP_ON(Track, Track, type, type),
     .key = "track.type", .label = "TRACK TYPE", .shortLabel = "TYPE", .group = "TRACK", .type = ParamType::Enum,
-    .minValue = 0, .maxValue = 4, .enumLabels = kTrackTypeLabels, .scope = ParamScope::Track)
+    .minValue = 0, .maxValue = 5, .enumLabels = kTrackTypeLabels, .scope = ParamScope::Track)
 APP_PARAM(TrackTriggerMode, APP_ON(Track, Track, triggerMode, triggerMode),
     .key = "track.triggerMode", .label = "TRIGGER MODE", .shortLabel = "TRIG", .group = "TRACK", .type = ParamType::Enum,
     .minValue = 0, .maxValue = 2, .enumLabels = kTriggerModeLabels, .flags = kLockable, .midiCc = 16,
@@ -828,3 +828,17 @@ APP_PARAM(SeqGenTravel, APP_ON(Track, GenerativeSettings, travel, seq.gen.travel
 APP_PARAM(SeqGenMine, APP_ON(Track, GenerativeSettings, mine, seq.gen.mine),
     .key = "seq.gen.mine", .label = "MY PARTS", .shortLabel = "MY PARTS", .group = "GENERATE", .type = ParamType::Bool,
     .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+// ---- DECK (a song on a DECK track), appended too
+APP_PARAM(DeckTempo, APP_ON(Track, DeckTrack, tempo, deck.tempo),
+    .key = "deck.tempo", .label = "TEMPO", .shortLabel = "TEMPO", .group = "DECK", .type = ParamType::Continuous,
+    .minValue = -50, .maxValue = 50, .coarseStep = 0.1, .fineStep = 0.02, .unit = "%", .flags = kBipolar,
+    .scope = ParamScope::Track)
+APP_PARAM(DeckSync, APP_ON(Track, DeckTrack, sync, deck.sync),
+    .key = "deck.sync", .label = "SYNC", .shortLabel = "SYNC", .group = "DECK", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(DeckQuantize, APP_ON(Track, DeckTrack, quantize, deck.quantize),
+    .key = "deck.quantize", .label = "QUANTIZE", .shortLabel = "QUANTIZE", .group = "DECK", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .defaultValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(DeckNudge, APP_ON(Track, DeckTrack, nudge, deck.nudge),
+    .key = "deck.nudge", .label = "JOG", .shortLabel = "JOG", .group = "DECK", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .enumLabels = kJogs, .scope = ParamScope::Track)

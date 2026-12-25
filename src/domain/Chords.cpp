@@ -176,7 +176,7 @@ std::vector<Bank> factoryBanks()
 
 bool allowed(const model::Track& track, const Keys& keys, int strum)
 {
-    if (! valid(keys, strum) || track.isFrozen() || track.type == model::TrackType::Thru ||
+    if (! valid(keys, strum) || track.isFrozen() || ! model::playsSteps(track.type) ||
         (track.usesAs1() && keys.size() > 1 && ! strum))
         return false;
     if (track.type != model::TrackType::Sample)

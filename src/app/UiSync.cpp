@@ -16,7 +16,7 @@ namespace app
 {
 namespace
 {
-constexpr std::string_view kTypes[] = {"SMPL", "THRU", "MIDI", "SYNTH", "PLUG"}; // model::TrackType order
+constexpr std::string_view kTypes[] = {"SMPL", "THRU", "MIDI", "SYNTH", "PLUG", "DECK"}; // model::TrackType order
 constexpr std::string_view kStretch[] = {"OFF", "RSMPL", "M.TMP", "GRAIN", "WAVE", "2BAND"};
 constexpr std::string_view kLoop = "\xE2\x9F\xB2", kOneShot = "\xE2\x86\x92"; // ⟲ →
 
@@ -69,6 +69,14 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
             s.sampleName = {};
             s.stretchBadge = {};
             s.loopGlyph = {};
+            if (x.type == model::TrackType::Deck) // named after its song, as a SAMPLE track after its sample
+            {
+                const auto* song = x.deck.song.empty() ? nullptr : p.sample(x.deck.song);
+                s.hasContent = song != nullptr;
+                if (song != nullptr)
+                    s.sampleName = song->name.empty() ? fileName(song->path) : std::string_view(song->name);
+                s.name = x.name.empty() ? s.sampleName : std::string_view(x.name);
+            }
             continue;
         }
         const auto* ref = x.playback.sample.empty() ? nullptr : p.sample(x.playback.sample);

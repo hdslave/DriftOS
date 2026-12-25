@@ -1,0 +1,598 @@
+// The pages of a DECK track, its TRACK MENU (gui/screens/trackmenu/DeckDisplay.h) and DECK (DeckScreen.cpp), and
+// UTILITY's SONG DATA: what they say in every state of the song, what a finger does on the song, the pad and the keys,
+// and that they are drawn again while the song runs. Each state is written as <artifacts>/deck-<state>-<theme>.ppm for a
+// person to look at.
+#include "snapshot/Fixture.h"
+
+#include "gui/core/Touch.h"
+#include "gui/screens/effects/FxView.h"
+#include "gui/screens/trackmenu/DeckView.h"
+#include "gui/screens/utility/SongDataView.h"
+#include "gui/screens/xyfx/XyFxView.h"
+#include "gui/screens/xyfx/XyPadSurface.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using gui::screens::DeckView;
+
+namespace
+{
+// A song as its picture has it: a kick on every beat, a bass between them, hats on the eighths and a break.
+struct Song
+{
+    static constexpr double kPerSecond = 120, kSeconds = 372.4;
+    explicit Song(double known = 1.0)
+        : count(static_cast<std::int64_t>(kSeconds * kPerSecond)),
+          words(std::make_unique<DeckView::Wave::Word[]>(static_cast<std::size_t>(count)))
+    {
+        const auto word = [](double low, double mid, double high) {
+            const auto byte = [](double v) { return static_cast<std::uint32_t>(std::clamp(v, 0.0, 1.0) * 255.0); };
+            return 0x01000000u | byte(high) << 16 | byte(mid) << 8 | byte(low);
+        };
+        const auto level = [](double t, double share) { return share < 0.06 ? 0.35 : share > 0.45 && share < 0.55 ? 0.3 : 0.8 + 0.1 * std::sin(t); };
+        for (std::int64_t i = 0; i < count; ++i)
+        {
+            const double t = static_cast<double>(i) / kPerSecond, share = t / kSeconds;
+            const double beat = std::fmod(t * 2.1, 1.0), eighth = std::fmod(t * 4.2 + 0.5, 1.0), loud = level(t, share);
+            const double kick = std::exp(-beat * 5), bass = beat > 0.3 ? 0.45 : 0.1;
+            if (share < known)
+                words[static_cast<std::size_t>(i)] =
+                    word(loud * std::max(kick, bass), loud * (0.35 * std::exp(-beat * 9) + 0.25 + 0.1 * std::sin(t * 9)),
+                         loud * 0.4 * std::exp(-eighth * 7));
+        }
+        for (int i = 0; i < DeckView::Wave::kWhole; ++i)
+        {
+            const double share = static_cast<double>(i) / DeckView::Wave::kWhole, loud = level(i * 0.7, share);
+            if (share < known)
+                whole[i] = word(loud * 0.8, loud * 0.45, loud * 0.25);
+        }
+    }
+    DeckView::Wave wave() const { return {words.get(), whole, count, count, kPerSecond}; }
+    std::int64_t count;
+    std::unique_ptr<DeckView::Wave::Word[]> words;
+    DeckView::Wave::Word whole[DeckView::Wave::kWhole] {};
+};
+
+struct DeckScreen : snapshot::ShellFixture
+{
+    explicit DeckScreen(gui::theme::Skin skin)
+    {
+        shell->state().skin = skin;
+        views[std::string(gui::screens::kDeckView)] = &view;
+        static const std::array<gui::screens::XyFxEffectInfo, 1> effects {
+            {{"FILTER LP", "FILTER", 0, 1, {"FREQUENCY", "RESONANCE"}}}};
+        pad.effects = effects;
+        views[std::string(gui::screens::kDeckXyView)] = &pad;
+        onCommand = [this](const gui::UiCommand& c) {
+            sent.push_back(c);
+            return true;
+        };
+        const auto& keys = gui::screens::kDeckXyKeys;
+        using K = gui::ColumnSpec::Kind;
+        values.own[std::string(keys.x)] = {{.label = "X", .coarseStep = 0.01f}, 0.62f};
+        values.own[std::string(keys.y)] = {{.label = "Y", .coarseStep = 0.01f}, 0.4f};
+        values.own[std::string(keys.mix)] = {{.label = "DRY / WET", .kind = K::Integer, .maxValue = 100}, 100};
+        values.own[std::string(keys.release)] = {{.label = "RELEASE", .kind = K::Integer, .maxValue = 5000}, 10};
+        values.own[std::string(keys.hold)] = {{.label = "HOLD", .kind = K::Bool}, 0};
+        values.own[std::string(keys.touch)] = {{.label = "TOUCH", .kind = K::Bool}, 0};
+        for (const auto axis : {keys.xParam, keys.yParam})
+            values.own[std::string(axis)] = {{.label = "PARAM", .kind = K::Integer, .minValue = -2, .maxValue = 11}, -1};
+        values.own[std::string(gui::screens::kDeckStripKey)] = {{.label = "STRIP", .kind = K::Enum, .maxValue = 2}, 0};
+        slots.trackRoom = 3;
+        slots.changes = 1;
+        views["fx.slots"] = &slots;
+        shell->selectTrack(4);
+        values.set("track.type", shell->state().trackScope(), 5);
+        values.set("deck.tempo", shell->state().trackScope(), -2.5f);
+        auto& t = shell->state().tracks[3];
+        t.hasContent = true;
+        t.typeBadge = "DECK";
+        t.name = "Night Train";
+        REQUIRE(shell->open("track.menu"));
+        settle();
+    }
+    void finger(int phase, float x, float y)
+    {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Touch;
+        e.control = hal::Control::Screen;
+        e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
+        e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
+        e.value = static_cast<std::int16_t>(phase);
+        now += 10;
+        shell->dispatch(e, now);
+    }
+    auto times(std::string_view text)
+    {
+        const auto commands = settle().commands();
+        return std::ranges::count_if(
+            commands, [&](const auto& c) { return c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text; });
+    }
+    bool drew(std::string_view text) { return times(text) > 0; }
+    std::vector<gui::UiCommand> sentOf(std::string_view id) const
+    {
+        std::vector<gui::UiCommand> out;
+        for (const auto& c : sent)
+            if (c.id == id)
+                out.push_back(c);
+        return out;
+    }
+    void tap(float x, float y)
+    {
+        finger(gui::touch::kDown, x, y);
+        finger(gui::touch::kUp, x, y);
+        settle();
+    }
+    void picture(const std::string& name)
+    {
+        snapshot::writePpm(snapshot::render(settle()), std::string(APP_ARTIFACT_DIR) + "/deck-" + name + ".ppm");
+    }
+    DeckView view;
+    gui::screens::XyFxView pad;
+    gui::screens::FxSlotsView slots;
+    std::vector<gui::UiCommand> sent;
+};
+
+// The song on the two pages.
+constexpr float kMenuMiddle = 464, kMenuNear = 350, kMenuWhole = 456, kFullMiddle = 640, kFullNear = 270, kFullWhole = 380;
+
+DeckView playing(const Song& song)
+{
+    DeckView v {.state = DeckView::State::Ready, .name = "Night Train", .playing = true, .seconds = 93.1, .length = 372.4,
+                .tempo = -2.5, .speed = 0.975, .beat = 1 / 2.1, .downbeat = 0.12, .cue = 90.6, .wave = song.wave(),
+                .track = 4, .otherTrack = 7, .otherName = "Slow Boat to Somewhere Far Away"};
+    v.hotCues[0] = 0.12, v.hotCues[1] = 92.1, v.hotCues[2] = 94.9, v.hotCues[3] = 186, v.hotCues[9] = 301.5;
+    return v;
+}
+} // namespace
+
+TEST_CASE("snapshot.deck: TRACK MENU and DECK in every state of the song", "[snapshot][deck]")
+{
+    using gui::theme::Skin;
+    using State = DeckView::State;
+    const Song song, half(0.4);
+    const auto skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
+    struct Case
+    {
+        const char* file;
+        DeckView view;
+        std::vector<std::string_view> says; // on both pages
+    };
+    auto scratched = playing(song);
+    scratched.held = scratched.sync = scratched.quantize = scratched.padActive = true;
+    scratched.strip = 2, scratched.key = -3;
+    const std::vector<Case> cases {
+        {"empty", {}, {"NO SONG", "PLAY", "CUE", "SYNC", "FILTER LP", "HOLD"}},
+        {"loading", {.state = State::Loading, .name = "Night Train"}, {"LOADING"}},
+        {"failed", {.state = State::Failed, .name = "Night Train", .error = "Two decks play at once: this one stays silent"},
+         {"NOT LOADED", "Two decks play at once: this one stays silent"}},
+        {"paused", {.state = State::Ready, .name = "Night Train", .length = 372.4, .searching = true, .wave = half.wave()},
+         {"PAUSED", "0:00.0", "-6:12.4", "PLAY", "0.00%"}},
+        {"playing", playing(song), {"PLAYING", "1:33.1", "-4:39.3", "PAUSE", "122.85", "2"}},
+        {"scratch", scratched, {"SCRATCH", "122.85", "-3"}},
+        {"broken", {.state = State::Ready, .name = "Night Train", .error = "The file cannot be read on", .seconds = 12,
+                    .length = 372.4, .wave = song.wave()},
+         {"0:12.0"}},
+        {"waiting", {.state = State::Ready, .name = "Night Train", .playing = true, .waiting = true, .seconds = 3700, .length = 7300},
+         {"WAITING", "1:01:40.0", "-1:00:00.0"}},
+    };
+    for (const auto& c : cases)
+        for (const auto page : {std::string_view("track.menu"), gui::screens::kDeckScreen})
+        {
+            CAPTURE(c.file, page, static_cast<int>(skin));
+            DeckScreen fx(skin);
+            fx.view = c.view;
+            REQUIRE(fx.shell->open(page));
+            for (const auto text : c.says)
+            {
+                CAPTURE(text);
+                CHECK(fx.drew(text));
+            }
+            CHECK_FALSE(fx.drew("SEQUENCE"));
+            CHECK_FALSE(fx.drew("0 / 6")); // a deck takes three devices
+            fx.picture(std::string(page == "track.menu" ? "menu-" : "full-") + c.file + "-" +
+                       std::to_string(static_cast<int>(skin)));
+        }
+}
+
+TEST_CASE("snapshot.deck: a finger on the whole song aims, and only its lift jumps", "[snapshot][deck]")
+{
+    const bool full = GENERATE(false, true);
+    CAPTURE(full);
+    DeckScreen fx(gui::theme::Skin::Classic);
+    if (full)
+        REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
+    const float y = full ? kFullWhole : kMenuWhole, middle = full ? kFullMiddle : kMenuMiddle;
+    fx.view = {.state = DeckView::State::Loading, .name = "Night Train"}; // not there yet: nothing to jump in
+    fx.settle();
+    fx.tap(middle, y);
+    CHECK(fx.sentOf(gui::screens::kDeckSeek).empty());
+
+    fx.view = {.state = DeckView::State::Ready, .name = "Night Train", .playing = true, .seconds = 10, .length = 200};
+    if (full)
+        REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
+    fx.settle();
+    CHECK(fx.times("0:10.0") == 2); // the song's time and the SEEK knob
+    fx.finger(gui::touch::kDown, 60, y);
+    fx.finger(gui::touch::kDrag, middle, y);
+    CHECK(fx.times("0:10.0") == 1); // SEEK stays with the song
+    CHECK(fx.sentOf(gui::screens::kDeckSeek).empty());
+    fx.finger(gui::touch::kUp, middle, y);
+    const auto seeks = fx.sentOf(gui::screens::kDeckSeek);
+    REQUIRE(seeks.size() == 1);
+    CHECK(std::abs(seeks[0].a - gui::screens::kDeckSeekSpan / 2) < gui::screens::kDeckSeekSpan / 200);
+    CHECK(fx.times("0:10.0") == 2); // the readout is the song's again
+    CHECK(fx.sentOf(gui::screens::kDeckGrab).empty());
+}
+
+TEST_CASE("snapshot.deck: on TRACK MENU a tap selects the song, a second one opens DECK, a drag scratches",
+          "[snapshot][deck]")
+{
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    fx.settle();
+    // A finger that wanders as a tap does is a tap.
+    fx.finger(gui::touch::kDown, kMenuMiddle, kMenuNear);
+    fx.finger(gui::touch::kDrag, kMenuMiddle + 22, kMenuNear - 16);
+    fx.finger(gui::touch::kUp, kMenuMiddle + 22, kMenuNear - 16);
+    CHECK(fx.shell->current().id == "track.menu");
+    CHECK(fx.drew("KEY")); // its knobs
+    CHECK(fx.sentOf(gui::screens::kDeckGrab).empty());
+
+    // A drag is a hand on the song, on a selected one too: it does not jump by what a tap may wander.
+    fx.finger(gui::touch::kDown, kMenuMiddle, kMenuNear);
+    fx.finger(gui::touch::kDrag, kMenuMiddle + 48, kMenuNear);
+    REQUIRE(fx.sentOf(gui::screens::kDeckGrab).size() == 1);
+    CHECK(fx.sentOf(gui::screens::kDeckGrab)[0].a == 1);
+    CHECK(fx.sentOf(gui::screens::kDeckDrag).empty());
+    fx.finger(gui::touch::kDrag, kMenuMiddle + 48 - 192, kMenuNear); // 120 pixels to the left: a second onwards
+    REQUIRE(fx.sentOf(gui::screens::kDeckDrag).size() == 1);
+    CHECK(fx.sentOf(gui::screens::kDeckDrag)[0].a == gui::screens::kDeckDragSpan);
+    fx.finger(gui::touch::kUp, kMenuMiddle - 144, kMenuNear);
+    REQUIRE(fx.sentOf(gui::screens::kDeckGrab).size() == 2);
+    CHECK(fx.sentOf(gui::screens::kDeckGrab)[1].a == 0);
+    CHECK(fx.shell->current().id == "track.menu");
+
+    fx.tap(kMenuMiddle, kMenuNear);
+    CHECK(fx.shell->current().id == gui::screens::kDeckScreen);
+}
+
+TEST_CASE("snapshot.deck: a hand lets go when the page is left or a popup takes the finger", "[snapshot][deck]")
+{
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
+    fx.settle();
+    fx.finger(gui::touch::kDown, kFullMiddle, kFullNear); // here it scratches at once
+    REQUIRE(fx.sentOf(gui::screens::kDeckGrab).size() == 1);
+    REQUIRE(fx.shell->open("track.menu"));
+    REQUIRE(fx.sentOf(gui::screens::kDeckGrab).size() == 2);
+    CHECK(fx.sentOf(gui::screens::kDeckGrab)[1].a == 0);
+    fx.finger(gui::touch::kUp, kFullMiddle, kFullNear);
+    fx.settle();
+
+    fx.finger(gui::touch::kDown, 832, 204); // CUE of the TRACK MENU
+    REQUIRE(fx.sentOf(gui::screens::kDeckCue).size() == 1);
+    CHECK(fx.sentOf(gui::screens::kDeckCue)[0].a == 1);
+    REQUIRE(fx.shell->open("home"));
+    REQUIRE(fx.sentOf(gui::screens::kDeckCue).size() == 2);
+    CHECK(fx.sentOf(gui::screens::kDeckCue)[1].a == 0);
+}
+
+TEST_CASE("snapshot.deck: the keys of the header and of DECK", "[snapshot][deck]")
+{
+    using namespace gui::screens;
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    fx.settle();
+    fx.tap(664, 204);
+    CHECK(fx.sentOf(kDeckPlay).size() == 1);
+    fx.tap(832, 204);
+    REQUIRE(fx.sentOf(kDeckCue).size() == 2); // down and up
+    CHECK(fx.sentOf(kDeckCue)[1].a == 0);
+    fx.tap(1000, 204);
+    REQUIRE(fx.sentOf(kDeckSyncKey).size() == 1);
+    CHECK(fx.sentOf(kDeckSyncKey)[0].a == 1);
+
+    fx.sent.clear();
+    REQUIRE(fx.shell->open(kDeckScreen));
+    fx.settle();
+    const auto key = [](int i) { return 16 + 60 + 128.5f * static_cast<float>(i); };
+    fx.tap(key(0), 494);
+    CHECK(fx.sentOf(kDeckCue).size() == 2);
+    fx.tap(key(1), 494);
+    CHECK(fx.sentOf(kDeckPlay).size() == 1);
+    fx.tap(key(2), 494);
+    CHECK(fx.sentOf(kDeckRestart).size() == 1);
+    fx.tap(key(3), 494);
+    CHECK(fx.sentOf(kDeckSyncKey).size() == 1);
+    const auto scope = fx.shell->state().trackScope();
+    const auto next = static_cast<std::uint16_t>(scope + 1);
+    for (const auto s : {scope, next})
+        for (const auto value : {kDeckQuantizeKey, kDeckNudgeKey})
+            fx.values.set(value, s, 0);
+    fx.tap(key(4), 494);
+    CHECK(fx.values.get(kDeckQuantizeKey, scope) == 1.0f);
+    CHECK(fx.values.get(kDeckQuantizeKey, next) == 0.0f); // this track's alone
+    fx.tap(key(5), 494);
+    CHECK(fx.values.get(kDeckNudgeKey, scope) == 1.0f);
+    CHECK(fx.values.get(kDeckNudgeKey, next) == 0.0f);
+    fx.tap(key(6), 494);
+    CHECK(fx.values.get(kDeckStripKey, scope) == 1.0f);
+    CHECK(fx.values.own.find(kDeckStripKey)->second.scope == scope);
+
+    // The hot cues: 1 and 10 of two rows of eight, SHIFT takes one off.
+    const auto cue = [](int i) { return 16 + 52 + 112.5f * static_cast<float>(i % 8); };
+    fx.tap(cue(0), 553);
+    fx.tap(cue(9), 608);
+    fx.shell->state().shift = true;
+    fx.tap(cue(9), 608);
+    fx.shell->state().shift = false;
+    const auto cues = fx.sentOf(kDeckHotCue);
+    REQUIRE(cues.size() == 3);
+    CHECK((cues[0].a == 0 && cues[0].b == 0));
+    CHECK((cues[1].a == 9 && cues[1].b == 0));
+    CHECK((cues[2].a == 9 && cues[2].b == 1));
+
+    // The scene's other deck.
+    fx.tap(1100, 172);
+    CHECK(fx.shell->state().selectedTrack == 7);
+    CHECK(fx.shell->current().id == kDeckScreen);
+}
+
+TEST_CASE("snapshot.deck: the page says what a finger on the song does, and that a nudge is on", "[snapshot][deck]")
+{
+    using namespace gui::screens;
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    fx.view.strip = 2;
+    REQUIRE(fx.shell->open(kDeckScreen));
+    fx.settle();
+    CHECK(fx.drew("JOG"));
+    CHECK(fx.drew("SCRATCH"));
+    CHECK_FALSE(fx.drew("NUDGE"));
+    CHECK(fx.drew("PLAYING"));
+    fx.view.nudge = true;
+    fx.settle();
+    CHECK(fx.drew("NUDGE"));
+    CHECK_FALSE(fx.drew("SCRATCH")); // the strip's either
+    fx.view.bend = 0.04;
+    fx.settle();
+    CHECK(fx.drew("NUDGE +"));
+    fx.picture("full-nudge");
+    fx.view.bend = -0.04;
+    fx.settle();
+    CHECK(fx.drew("NUDGE -"));
+}
+
+TEST_CASE("snapshot.deck: KEY and SEEK are the deck's knobs, the pad's name brings the pad's", "[snapshot][deck]")
+{
+    using namespace gui::screens;
+    const bool full = GENERATE(false, true);
+    CAPTURE(full);
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    fx.view.key = 11;
+    if (full)
+        REQUIRE(fx.shell->open(kDeckScreen));
+    else
+        fx.tap(kMenuMiddle, kMenuNear);
+    fx.settle();
+    const auto turn = [&](hal::Control knob, int by) {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Turn;
+        e.control = knob;
+        e.value = static_cast<std::int16_t>(by);
+        fx.shell->dispatch(e, fx.now += 200);
+    };
+    turn(hal::Control::Knob3, 1);
+    REQUIRE(fx.sentOf(kDeckKey).size() == 1);
+    CHECK(fx.sentOf(kDeckKey)[0].a == 12);
+    turn(hal::Control::Knob2, -2);
+    REQUIRE(fx.sentOf(kDeckSeekBy).size() == 1);
+    CHECK(fx.sentOf(kDeckSeekBy)[0].a == -2);
+    CHECK(fx.drew("TEMPO"));
+
+    const float y = full ? 430 : 288;
+    fx.tap(1000, y); // the pad's name
+    CHECK(fx.drew("FREQUENCY"));
+    CHECK_FALSE(fx.drew("SEEK"));
+    fx.tap(1000, y);
+    CHECK(fx.shell->current().id == kDeckXyScreen);
+}
+
+TEST_CASE("snapshot.deck: the pages are drawn again while the song runs, and rest with it", "[snapshot][deck]")
+{
+    const bool full = GENERATE(false, true);
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    fx.view.playing = false;
+    if (full)
+        REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
+    fx.settle();
+    CHECK_FALSE(fx.shell->dirty(fx.now));
+    fx.view.playing = true;
+    CHECK(fx.shell->dirty(fx.now));
+    fx.settle();
+    CHECK(fx.shell->dirty(fx.now)); // the song moves on every frame
+    fx.view.waiting = true;
+    fx.settle();
+    CHECK_FALSE(fx.shell->dirty(fx.now));
+    fx.view.hotCues[5] = 100; // set by a pad
+    CHECK(fx.shell->dirty(fx.now));
+    fx.settle();
+    CHECK_FALSE(fx.shell->dirty(fx.now));
+    fx.view.held = true; // a hand on it moves it, else it rests
+    fx.settle();
+    CHECK_FALSE(fx.shell->dirty(fx.now));
+    fx.view.seconds += 0.05;
+    CHECK(fx.shell->dirty(fx.now));
+}
+
+TEST_CASE("snapshot.deck: the three devices fit the row under the song, and they open", "[snapshot][deck]")
+{
+    using gui::theme::Skin;
+    const auto skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
+    DeckScreen fx(skin);
+    const Song song;
+    fx.view = playing(song);
+    constexpr std::string_view names[] = {"DELAY", "PHASER", "FILTER"};
+    auto& slots = fx.slots;
+    const auto chain = slots.trackOrder;
+    for (std::size_t i = 0; i < std::size(names); ++i)
+    {
+        auto& s = slots.slots[static_cast<std::size_t>(chain[i])];
+        s.effect = i % 2 == 0 ? "delay" : "phaser";
+        s.name = names[i];
+        s.bypass = i == 1;
+    }
+    ++slots.changes;
+    for (const auto name : names)
+    {
+        CAPTURE(name, static_cast<int>(skin));
+        CHECK(fx.drew(name));
+    }
+    CHECK(fx.drew("3 / 3"));
+    CHECK_FALSE(fx.drew("ADD"));
+    fx.picture("menu-chain-" + std::to_string(static_cast<int>(skin)));
+    fx.tap(180 + 2 * 126 + 60, 576); // the last device
+    CHECK(fx.shell->current().id == "track.rack");
+    CHECK(fx.shell->state().rackSlot == chain[2]);
+}
+
+TEST_CASE("snapshot.deck: MIXER and LFO open from the row under the song", "[snapshot][deck]")
+{
+    for (const auto& [x, page] : {std::pair {668.0f, std::string_view("mixer")}, std::pair {816.0f, std::string_view("track.lfo")}})
+    {
+        DeckScreen fx(gui::theme::Skin::Classic);
+        for (int tap = 0; tap < 2; ++tap) // the first one takes the focus
+            fx.tap(x, 576);
+        CHECK(fx.shell->current().id == page);
+    }
+}
+
+TEST_CASE("snapshot.deck: a tap on an empty deck opens BROWSE", "[snapshot][deck]")
+{
+    const bool full = GENERATE(false, true);
+    DeckScreen fx(gui::theme::Skin::Classic);
+    if (full)
+        REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
+    fx.settle();
+    SECTION("the song's place") { fx.tap(full ? kFullMiddle : kMenuMiddle, full ? kFullNear : kMenuNear); }
+    SECTION("CUE") { full ? fx.tap(87, 494) : fx.tap(832, 204); }
+    CHECK(fx.shell->current().id == "track.browse");
+    CHECK(fx.sentOf(gui::screens::kDeckSeek).empty());
+    CHECK(fx.sentOf(gui::screens::kDeckCue).empty());
+}
+
+TEST_CASE("snapshot.deck: DECK XY is the deck's own pad", "[snapshot][deck]")
+{
+    using gui::theme::Skin;
+    const auto skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
+    DeckScreen fx(skin);
+    const Song song;
+    fx.view = playing(song);
+    REQUIRE(fx.shell->open(gui::screens::kDeckXyScreen));
+    CHECK(fx.drew("FILTER LP"));
+    CHECK(fx.drew("Night Train"));
+    CHECK_FALSE(fx.drew("OUTPUT"));
+    CHECK(fx.drew("DRY / WET")); // its knobs
+    fx.picture("xy-" + std::to_string(static_cast<int>(skin)));
+}
+
+TEST_CASE("snapshot.deck: the small pad's marker stays on it, and its walls are the full range", "[snapshot][deck]")
+{
+    const bool full = GENERATE(false, true);
+    CAPTURE(full);
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    if (full)
+        REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
+    fx.settle();
+    const gui::RectF pad = full ? gui::RectF {924, 456, 340, 176} : gui::RectF {908, 312, 340, 296};
+    const auto& keys = gui::screens::kDeckXyKeys;
+    for (const bool high : {false, true})
+    {
+        fx.finger(gui::touch::kDown, high ? pad.x + pad.w - 2 : pad.x + 2, high ? pad.y + 2 : pad.y + pad.h - 2);
+        CHECK(fx.values.get(keys.x, 0) == (high ? 1.0f : 0.0f));
+        CHECK(fx.values.get(keys.y, 0) == (high ? 1.0f : 0.0f));
+        const auto commands = fx.settle().commands();
+        const auto ring = std::ranges::find_if(commands, [](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Stroke && c.rect.w == 30 && c.rect.h == 30;
+        });
+        REQUIRE(ring != commands.end());
+        CHECK((ring->rect.x >= pad.x && ring->rect.right() <= pad.x + pad.w));
+        CHECK((ring->rect.y >= pad.y && ring->rect.bottom() <= pad.y + pad.h));
+        fx.finger(gui::touch::kUp, pad.x + 2, pad.y + 2);
+    }
+}
+
+TEST_CASE("snapshot.deck: SONG DATA selects rows and asks before it deletes", "[snapshot][deck]")
+{
+    using namespace gui::screens;
+    using gui::theme::Skin;
+    const auto skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
+    DeckScreen fx(skin);
+    SongDataView data;
+    fx.views[std::string(kSongDataView)] = &data;
+    fx.sent.clear();
+    REQUIRE(fx.shell->open(kSongDataScreen));
+    CHECK(fx.drew("READING"));
+    CHECK(fx.sentOf(kSongDataRead).size() == 1); // it asks for the list once, as it opens
+    data.ready = true;
+    ++data.changes;
+    CHECK(fx.drew("NO SONG DATA"));
+    fx.tap(1100, 594); // DELETE: nothing to delete
+    CHECK_FALSE(fx.shell->popupOpen());
+
+    for (int i = 0; i < 11; ++i)
+        data.songs.push_back({.name = i == 2 ? "A Song With a Very Long Name That Has No Room in Its Column at All (Extended Mix)"
+                                             : "Song " + std::to_string(i + 1),
+                              .seconds = 200.0 + 31 * i, .bpm = i == 4 ? 0 : 118.0 + i, .hotCues = i % 4,
+                              .bytes = 90'000ull + 30'000ull * static_cast<unsigned>(i), .found = i % 5 != 3, .loaded = i == 1});
+    data.songs[3].marked = data.songs[8].marked = true;
+    ++data.changes;
+    CHECK(fx.shell->dirty(fx.now));
+    CHECK(fx.drew("11 songs \xC2\xB7 2.6 MB"));
+    CHECK(fx.drew("SELECT NOT FOUND (2)"));
+    CHECK(fx.drew("DELETE (2)"));
+    CHECK(fx.drew("LOADED"));
+    fx.picture("songs-" + std::to_string(static_cast<int>(skin)));
+
+    fx.tap(300, 200 + 44 * 3.5f);
+    REQUIRE(fx.sentOf(kSongDataMark).size() == 1);
+    CHECK(fx.sentOf(kSongDataMark)[0].a == 3);
+    CHECK(fx.sentOf(kSongDataMark)[0].b == 0);
+    fx.finger(gui::touch::kDown, 300, 500); // a drag scrolls and selects nothing
+    fx.finger(gui::touch::kDrag, 300, 380);
+    fx.finger(gui::touch::kUp, 300, 380);
+    CHECK(fx.sentOf(kSongDataMark).size() == 1);
+    CHECK(fx.drew("Song 11"));
+    fx.tap(640, 594);
+    REQUIRE(fx.sentOf(kSongDataMarkAll).size() == 1);
+    CHECK(fx.sentOf(kSongDataMarkAll)[0].a == SongDataView::NotFound);
+    fx.tap(1100, 594);
+    CHECK(fx.shell->popupOpen());
+    CHECK(fx.sentOf(kSongDataDelete).empty());
+    CHECK(fx.drew("Delete the data of 2 songs?"));
+    if (skin == Skin::Classic)
+        fx.picture("songs-ask");
+}

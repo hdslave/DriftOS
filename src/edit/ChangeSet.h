@@ -53,6 +53,7 @@ enum class Structure : std::uint8_t
     AnalogFilter, // routing of the analog slot for this scene
     PluginState,  // instrument, state or preset identity
     PluginHome,   // the two HOME knob assignments, stored without reinstalling the audio scene
+    DeckSong,     // the song of a DECK track: the app's deck host follows the model, the audio scene stays
 };
 
 struct StructuralChange

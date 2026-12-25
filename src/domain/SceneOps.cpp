@@ -2,6 +2,7 @@
 
 #include "base/PluginClips.h"
 #include "base/Sha256.h"
+#include "domain/FxEdits.h"
 #include "domain/ModelSlots.h"
 #include "domain/NoteSteps.h"
 #include "model/MusicTime.h"
@@ -1834,9 +1835,13 @@ std::unique_ptr<edit::Command> clearMotionLanes(const Project& p, int scene, int
     return std::make_unique<SetMotion>(scene, track, std::move(lanes), base::PatternIndex {pattern});
 }
 
-std::unique_ptr<edit::Command> changeTrackType(const Project& p, int scene, int track, double type, int& dropped)
+std::unique_ptr<edit::Command> changeTrackType(const Project& p, int scene, int track, double type, int& dropped,
+                                               int* devices)
 {
     dropped = 0;
+    int removed = 0;
+    if (devices != nullptr)
+        *devices = 0;
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return {};
     const auto& current = p.scenes[at(scene)].tracks[at(track)];
@@ -1847,8 +1852,13 @@ std::unique_ptr<edit::Command> changeTrackType(const Project& p, int scene, int 
     const bool sensitive = plugin || ! current.playback.loop;
     const bool setVelocity = (sample || plugin) && type != static_cast<double>(current.type) &&
                              current.ampEnv.velocitySensitive != sensitive;
-    if (lanes.empty() && ! setVelocity)
+    std::unique_ptr<edit::Command> chain;
+    if (type == static_cast<double>(model::TrackType::Deck) && current.type != model::TrackType::Deck)
+        chain = trimDevices(p, scene, track, model::DeckTrack::kMaxDevices, removed);
+    if (lanes.empty() && ! setVelocity && chain == nullptr)
         return {};
+    if (devices != nullptr)
+        *devices = removed;
     dropped = static_cast<int>(lanes.size());
     auto group = std::make_unique<edit::CommandGroup>("TRACK TYPE");
     const auto scope = base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {track});
@@ -1858,6 +1868,8 @@ std::unique_ptr<edit::Command> changeTrackType(const Project& p, int scene, int 
                                                     edit::Coalesce::No));
     if (! lanes.empty())
         group->add(std::make_unique<SetMotion>(scene, track, Lanes {}));
+    if (chain != nullptr)
+        group->add(std::move(chain));
     return group;
 }
 } // namespace domain::scenes

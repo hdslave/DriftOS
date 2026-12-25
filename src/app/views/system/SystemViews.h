@@ -10,6 +10,8 @@ struct AppContext;
 // the controllers.* and keyboard.* commands.
 void registerControllerPages(UiRouter&, AppContext&);
 void registerFilesApp(UiRouter&, AppContext&);
+// UTILITY › SYSTEM › SONG DATA (SongData.cpp): the view and the commands "songData.*" over the deck host's song store.
+void registerSongData(UiRouter&, AppContext&);
 // UTILITY's CONTROLLERS row: connected controllers, −1 = no controller layer.
 int controllerCount(const AppContext&);
 } // namespace app

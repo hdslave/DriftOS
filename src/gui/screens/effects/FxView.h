@@ -110,6 +110,7 @@ struct FxSlotsView
     std::array<FxSlotView, base::kFxSlotCount> slots {}; // by FxSlot
     // Each chain's slots in the order its devices run: the selected track's, SEND's and MASTER's.
     std::array<FxSlot, base::kInsertFxSlots.size()> trackOrder = base::kInsertFxSlots;
+    std::size_t trackRoom = base::kInsertFxSlots.size(); // how many of them the track takes: a DECK's chain is shorter
     std::array<FxSlot, base::kSendFxSlots.size()> sendOrder = base::kSendFxSlots;
     std::array<FxSlot, base::kMasterFxSlots.size()> masterOrder = base::kMasterFxSlots;
     FxMode mode = FxMode::Both;         // the current scene's FX mode (the bus page)
@@ -124,7 +125,8 @@ inline std::span<const FxSlot> deviceChain(const FxSlotsView* view, base::FxScop
     case base::FxScope::Master: return view ? view->masterOrder : base::kMasterFxSlots;
     case base::FxScope::Track: break;
     }
-    return view ? view->trackOrder : base::kInsertFxSlots;
+    const std::span<const FxSlot> track = view ? view->trackOrder : base::kInsertFxSlots;
+    return view ? track.first(view->trackRoom) : track;
 }
 
 // View "fx.master": the first master slot's hardware controls, independent of the editor's current page.

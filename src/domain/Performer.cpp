@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string_view>
+#include <utility>
 
 namespace domain
 {
@@ -97,6 +98,12 @@ void Performer::toggleStripHold() noexcept
 void Performer::strip(int position, bool contact) noexcept
 {
     const int p = model::ribbon::clampPosition(position);
+    if (stripTaker_ != nullptr && stripTaker_->stripMoved(p, contact))
+    {
+        if (std::exchange(stripContact_, false) && bridge_ != nullptr) // it was the ribbon's until now
+            bridge_->control(ControlId::RibbonStrip, static_cast<float>(stripPos_), false);
+        return;
+    }
     if (contact)
         stripPos_ = p;
     else if (stripContact_ && stripHold_)
@@ -143,6 +150,8 @@ int Performer::stripPosition() const noexcept
 
 std::uint8_t Performer::stripLeds() const noexcept
 {
+    if (stripTaken())
+        return model::ribbon::ledMask(model::ribbon::Mode::Pitch, stripTaker_->stripPlace(), true);
     const int p = stripPosition();
     return model::ribbon::ledMask(static_cast<model::ribbon::Mode>(stripMode_), p < 0 ? 0 : p, p >= 0,
                                   static_cast<model::ribbon::RepeatZones>(stripRepeatZones_));
@@ -277,7 +286,7 @@ void Performer::setSelected(int track) noexcept
 bool Performer::stepsTakePitch(int scene, int track) const noexcept
 {
     const auto& t = trackAt(bus_.project(), scene, track);
-    return t.type != model::TrackType::Thru && ! t.isFrozen();
+    return model::playsSteps(t.type) && ! t.isFrozen();
 }
 
 void Performer::observeLinkedPads(int track, const std::array<std::uint8_t, base::kPads>& keys) noexcept
@@ -873,7 +882,9 @@ TrackLook Performer::track(int scene, int track) const noexcept
     l.colour = wrap(t.colour, base::kTracks);
     l.muted = mutes::on(bus_.project(), mutes::Flag::Mute, scene, currentPattern(), track);
     l.soloed = mutes::on(bus_.project(), mutes::Flag::Solo, scene, currentPattern(), track);
-    l.hasContent = t.type != model::TrackType::Sample || ! t.playback.sample.empty();
+    l.hasContent = t.type == model::TrackType::Sample ? ! t.playback.sample.empty()
+                   : t.type == model::TrackType::Deck ? ! t.deck.song.empty()
+                                                      : true;
     l.noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 ||
                   (t.type == model::TrackType::Plugin && ! t.isFrozen());
     return l;
@@ -908,7 +919,9 @@ bool Performer::sceneHasContent(int scene) const noexcept
     const auto& sc = bus_.project().scenes[static_cast<std::size_t>(wrap(scene, base::kScenes))];
     if (! sc.name.empty() || sc.bpm.has_value() || patternContent(scene) != 0)
         return true;
-    return std::any_of(sc.tracks.begin(), sc.tracks.end(), [](const model::Track& t) { return ! t.playback.sample.empty(); });
+    return std::any_of(sc.tracks.begin(), sc.tracks.end(), [](const model::Track& t) {
+        return ! t.playback.sample.empty() || (t.type == model::TrackType::Deck && ! t.deck.song.empty());
+    });
 }
 
 int Performer::patternLength(int scene, int pattern) const noexcept

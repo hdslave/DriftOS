@@ -201,6 +201,7 @@ Tap TRACK TYPE in TRACK MENU. Choose by what must travel into and out of the tra
 | MIDI | Send performance messages to another instrument. Its sound still needs a path to your speakers. See [[midi]]. |
 | External Synth | Send notes and optionally return the instrument's audio through this same track. See [[external]]. |
 | PLUGIN | Run an installed instrument inside DriftOS. Use a plug-in effect in a rack for processing instead. See [[plugin]]. |
+| DECK | Play a whole song from the stick like a DJ player, with cues, SYNC and an XY pad of its own. See [[deck]]. |
 
 > Changing type drops that track's recorded motion lanes in this scene. Decide on the source before automating it.
 
@@ -1194,6 +1195,42 @@ A THRU track is a live channel for an input. Use it to add a filter to a drum ma
 
 > If you hear a hollow doubling, listen to the returned track alone. A parallel input monitor can play the same signal again.
 
+## Play a song on a deck {deck}
+
+A DECK track plays a whole song straight from the stick. It has no steps: the pattern's PLAY and STOP leave it alone.
+
+1. Choose **DECK** in TRACK TYPE, then tap **BROWSE** and load a WAV, AIFF, FLAC or MP3 file. The song waits at its start.
+2. Tap **PLAY** in TRACK MENU or strike the track's pad. The same action pauses it.
+3. Put a finger on the large waveform and move it to scratch, or to nudge the song with JOG on NUDGE. On the small waveform of the whole song, slide to the place you want and lift to jump there. **SEEK** moves one second at a time, or a twentieth with SHIFT.
+4. Turn **TEMPO** for up to 50% slower or faster. Pitch follows the speed. **KEY** changes the pitch alone, up to 12 semitones either way.
+5. Tap the large waveform to select it. Tap it again to open the full **DECK** page.
+
+The large waveform runs through the line in the middle: what you hear now is at the line, what comes next is on its right. Its darkest shade is the bass, its lightest the highs. After a song loads, its waveform, BPM and first beats of the bars are worked out a little at a time, over roughly a quarter of the song's length. You can play it meanwhile.
+
+The song goes through the track's effects, sends, mute and fader like any other track. A deck's DEVICE CHAIN takes three devices. Two decks can be open in a scene. A third one says so and stays silent. The song plays on into a scene that has the same song on the same track, and pauses in one that does not.
+
+> RENDER leaves DECK tracks out. To print a song with the mix, record it with RESAMPLE.
+
+## Cue, sync, nudge and scratch a deck {deckplay}
+
+The full DECK page has the same song with more keys. The tab at the top right shows the scene's other deck and switches to it.
+
+| CUE | While the song plays: back to the cue point and pause. Paused somewhere else: the cue point moves here. Paused on it: plays for as long as you hold the key. Tap PLAY meanwhile to keep it playing. |
+| RESTART | Back to the start, playing on or paused as it was. |
+| SYNC | The song follows DriftOS's tempo and beats. It needs the song's BPM first. Switched off, the song keeps the speed it has. |
+| QUANTIZE | Cues and jumps land on the beat. |
+| JOG | What a finger on the large waveform does. SCRATCH: the song follows it like a record under a hand. NUDGE: the song plays on, a little faster while the finger moves the song forward, a little slower while it holds it back. |
+| STRIP | Hands the touch strip to this deck. SEARCH moves through the whole song, SCRATCH or NUDGE does what JOG says, RIBBON gives the strip back. |
+
+1. Turn SLICE mode on: the sixteen pads are the song's **hot cues**. Strike an empty pad to set one where the song is, a lit one to play from it. The same cues are on the DECK page. Hold SHIFT with the pad, or tap it there with SHIFT, to remove one.
+2. Turn SCALE mode on: the pads change the song's key without its tempo. The root pad brings the song's own key back.
+3. To match two songs by ear, set **JOG** to NUDGE and drag the large waveform to the left to push the song forward, to the right to hold it back. The bend lasts as long as the finger moves and goes up to 16%. On the touch strip, up pushes. TEMPO and BPM stay as they are. With SYNC on, the song keeps the place you leave it at until its next start or jump, or until you switch SYNC on again. While the song is paused, the drag places it, four times finer than SCRATCH.
+4. Play the deck's own **XY pad**. It changes this deck and nothing else. Tap the effect's name, then tap it again, to choose another effect and what the two directions do. HOLD keeps the effect on after you let go.
+
+Cues are saved with the project. DriftOS also keeps them for the song itself, with its waveform and BPM, so another project that loads the song has them at once.
+
+**Clean up.** UTILITY > SYSTEM > **SONG DATA** lists every song DriftOS has data of. Tap rows to select them, or use SELECT NOT FOUND for songs whose file is gone, then tap DELETE. The songs themselves and the cues saved in projects stay. A song on a stick that is not plugged in also counts as not found.
+
 ## Build a device chain {rack}
 
 In TRACK MENU, the DEVICE CHAIN is the order a sound meets its effects.
@@ -1718,6 +1755,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Count-in | [[record]], [[tempo]] |
 | Crossfader | [[xfader]] |
 | Cue and headphones | [[output]] |
+| Decks | [[deck]], [[deckplay]] |
 | Delay | [[timefx]] |
 | Display | [[lan]], [[display]] |
 | DriftNet | [[network]] |

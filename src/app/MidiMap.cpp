@@ -95,7 +95,7 @@ bool musical(const params::ParamSpec& p)
     return p.has(params::kLockable) || p.has(params::kStripTarget) || k.starts_with("env.") ||
            k.starts_with("lfo.") || k.starts_with("seq.") || k.starts_with("playback.grain") ||
            k.starts_with("playback.wave") || k.starts_with("midi.mix.") || k == "track.solo" ||
-           k == "plugin.bypass" || k == "project.masterVolume" || k == "project.sendVolume" ||
+           k == "plugin.bypass" || k == "deck.tempo" || k == "deck.sync" || k == "project.masterVolume" || k == "project.sendVolume" ||
            k == "project.headphoneVolume" || k == "project.monitorVolume" || k == "project.swing" ||
            k == "project.tempo" || k == "scene.bpm" || k == "midi.strum" ||
            ((k.starts_with("midi.cc3.p") || k.starts_with("midi.cc4.p")) && k.size() == 11);

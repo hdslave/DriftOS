@@ -726,11 +726,13 @@ Result<EmptiedTrash> emptyTrashOlderThan(const fs::path& root, int days, std::ch
 
 std::vector<std::string> missingSamples(const model::Project& project, const lib::SampleRoots& roots)
 {
-    std::set<std::string> played; // pool ids a SAMPLE track plays, in any scene
+    std::set<std::string> played; // pool ids a SAMPLE or DECK track plays, in any scene
     for (const auto& scene : project.scenes)
         for (const auto& track : scene.tracks)
             if (track.type == model::TrackType::Sample && ! track.playback.sample.empty())
                 played.insert(track.playback.sample);
+            else if (track.type == model::TrackType::Deck && ! track.deck.song.empty())
+                played.insert(track.deck.song);
     std::vector<std::string> missing;
     std::set<std::string> listed;
     for (const auto& ref : project.samples)

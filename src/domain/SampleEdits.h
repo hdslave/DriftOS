@@ -75,6 +75,15 @@ bool levelFits(const model::Project&, int scene, int from, int to, int levelTent
 bool assignStretchedSample(edit::CommandBus&, int scene, int track, const SampleLoad&, std::int64_t start,
                            std::int64_t length, std::int64_t sourceFrames);
 bool unloadSample(edit::CommandBus&, int scene, int track);
+// The song a DECK track plays (BROWSE), one undo step: its entry joins the pool, the track names it. An empty id takes
+// the song off the deck. Its cues come along (`cues`: only cue and hotCues count), those of the song before go. False:
+// nothing to do, or not a DECK track.
+bool assignSong(edit::CommandBus&, int scene, int track, const model::SampleRef& song,
+                const model::DeckTrack& cues = {});
+// Everything else of a DECK track (its cues, its pad), one undo step; edits in a row with the same `control` are one
+// (0: never). The label must outlive the undo history. False: nothing to do, or not a DECK track.
+bool setDeck(edit::CommandBus&, int scene, int track, model::DeckTrack deck, std::string_view label,
+             std::uint64_t control = 0);
 // Set a track's source tempo and enable tempo-following if needed. Zero restores automatic BPM.
 bool setSampleBpm(edit::CommandBus&, int scene, int track, double bpm);
 // DISCARD of an unsaved take (SMP-010): the track's playback and slices back to what they were before the take

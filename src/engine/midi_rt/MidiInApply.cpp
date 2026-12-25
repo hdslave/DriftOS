@@ -52,7 +52,8 @@ bool MidiStage::trackIs(int track, bool sampleOnly) const noexcept
     if (engine_->playback(scene, track).printed)
         return false;
     const auto type = engine_->router().settings(scene, track).type;
-    return type == model::TrackType::Sample || (! sampleOnly && type == model::TrackType::Thru);
+    return type == model::TrackType::Sample ||
+           (! sampleOnly && (type == model::TrackType::Thru || type == model::TrackType::Deck));
 }
 
 void MidiStage::processIn(const BlockContext& ctx) noexcept
@@ -668,9 +669,9 @@ void MidiStage::note(const MidiInEvent& e, int frame, bool instrument) noexcept
     // MIDI IN TO MIDI TRACKS: a channel a MIDI / AS-1 track listens on is a keyboard's, and so is a PLUGIN track's;
     // notes 0–15 there do not also trigger tracks 1–16.
     const bool keyboard = keyboardNote(e, frame) || instrument;
-    if (key < kTrackNotes && ! keyboard) // notes 0–15, any channel → track n + 1 (SAMPLE only)
+    if (key < kTrackNotes && ! keyboard) // notes 0–15, any channel → track n + 1 (SAMPLE, and a DECK's play / pause)
     {
-        if (trackIs(key, true))
+        if (trackIs(key, true) || router.settings(router.scene(), key).type == model::TrackType::Deck)
             play(key, 0);
         return;
     }
@@ -761,7 +762,7 @@ void MidiStage::controlChange(int ch, int cc, int value, int frame) noexcept
     for (int t = 0; t < base::kTracks; ++t)
     {
         if (inChannel_[static_cast<std::size_t>(t)] != ch + 1 || ! trackIs(t, false))
-            continue; // SAMPLE and THRU tracks of the channel (A.3)
+            continue; // SAMPLE, THRU and DECK tracks of the channel (A.3)
         if (cc == kCcAllNotesOff || cc == kCcAllSoundOff)
         {
             notes::NoteEvent off {};

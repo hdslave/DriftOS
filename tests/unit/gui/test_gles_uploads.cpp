@@ -12,8 +12,11 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -137,6 +140,46 @@ TEST_CASE("GlesRenderer: a frame uploads only the image's dirty rectangles", "[r
     const auto skipped = rig.render(dl);
     CHECK(skipped.textureBytes == std::size_t {kW} * kH * 4);
     CHECK(skipped.textureAllocs == 0);
+}
+
+TEST_CASE("GlesRenderer: a ring is drawn in two parts, and only its new columns go up", "[render][gles-uploads]")
+{
+    Rig rig;
+    Canvas c;
+    gui::DrawList dl;
+    const auto images = [&] { // x, y, u and v of the images' corners, four in turn
+        std::vector<std::array<float, 4>> out;
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xFF0B0D10u);
+        dl.image({16, 152, 1248, 456}, c.image); // 1:1 from {10, 95}
+        const auto t = rig.render(dl);
+        const auto& v = fakegles::record().vertices;
+        for (std::size_t i = 4 * kVertexBytes; i + kVertexBytes <= v.size(); i += kVertexBytes) // after the ground
+        {
+            std::array<float, 4> corner;
+            std::memcpy(corner.data(), v.data() + i, sizeof corner);
+            out.push_back(corner);
+        }
+        return std::pair {out, t.textureBytes};
+    };
+    const auto [whole, first] = images();
+    REQUIRE(whole.size() == 4);
+    CHECK(first == std::size_t {kW} * kH * 4);
+    c.touch({193, 0, 2, kH});
+    c.image.turn = 195;
+    const auto [parts, moved] = images();
+    CHECK(moved == 2 * kH * 4);
+    REQUIRE(parts.size() == 8);
+    const float seam = 10 + kW - 195;
+    const float turn = 195.0f / kW;
+    const std::array<std::array<float, 4>, 8> want {{{10, 95, turn, 0}, {seam, 95, 1, 0}, {10, 380, turn, 1}, {seam, 380, 1, 1},
+                                                     {seam, 95, 0, 0}, {790, 95, turn, 0}, {seam, 380, 0, 1}, {790, 380, turn, 1}}};
+    for (std::size_t i = 0; i < want.size(); ++i)
+        for (std::size_t k = 0; k < 4; ++k)
+        {
+            CAPTURE(i, k);
+            CHECK(parts[i][k] == Catch::Approx(want[i][k]).margin(1e-3));
+        }
 }
 
 TEST_CASE("GlesRenderer: a frame reallocates the image texture when the size changes", "[render][gles-uploads]")

@@ -5,6 +5,7 @@
 #include "domain/FxEdits.h"
 #include "domain/Performer.h"
 #include "domain/SampleEdits.h"
+#include "domain/SceneOps.h"
 #include "domain/SliceEdits.h"
 
 #include "base/FxSlot.h"
@@ -126,6 +127,39 @@ TEST_CASE("a placed device closes up the empty places it passes", "[device-rack]
     CHECK(track.insertOrder == base::kDefaultInsertOrder);
 }
 
+TEST_CASE("a DECK track's chain takes three devices", "[device-rack][deck]")
+{
+    edit::CommandBus bus;
+    const auto slot = [](int unit) { return static_cast<int>(base::insertFxSlot(unit)); };
+    const auto type = [&](int unit) { return domain::fxSlotOf(bus.project(), slot(unit), 0, 1).type; };
+    for (int unit = 1; unit < 6; ++unit) // FX1 stays empty: five devices
+        REQUIRE(domain::selectFxType(bus, slot(unit), 0, 1, model::EffectType::Reverb));
+    const auto before = bus.project().scenes[0].tracks[1].insertOrder;
+
+    int lanes = 0, devices = 0;
+    REQUIRE(bus.execute(domain::scenes::changeTrackType(bus.project(), 0, 1, static_cast<double>(model::TrackType::Deck),
+                                                        lanes, &devices)));
+    CHECK(devices == 2);
+    const auto& t = bus.project().scenes[0].tracks[1];
+    CHECK(t.type == model::TrackType::Deck);
+    for (int unit = 1; unit < 4; ++unit)
+        CHECK(type(unit) == model::EffectType::Reverb);
+    CHECK(type(4) == model::EffectType::Off);
+    CHECK(type(5) == model::EffectType::Off);
+    CHECK_FALSE(domain::selectFxType(bus, slot(0), 0, 1, model::EffectType::Reverb)); // it is behind the three
+    CHECK_FALSE(domain::selectFxType(bus, slot(4), 0, 1, model::EffectType::Reverb));
+    REQUIRE(domain::selectFxType(bus, slot(2), 0, 1, model::EffectType::Off));
+    CHECK(domain::selectFxType(bus, slot(2), 0, 1, model::EffectType::Reverb)); // one out, one in
+
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo()); // the type: every device is back
+    CHECK(bus.project().scenes[0].tracks[1].type == model::TrackType::Sample);
+    CHECK(bus.project().scenes[0].tracks[1].insertOrder == before);
+    for (int unit = 1; unit < 6; ++unit)
+        CHECK(type(unit) == model::EffectType::Reverb);
+}
+
 TEST_CASE("SEND's and MASTER's devices move as a track's do, each on its own chain", "[device-rack][bus-order]")
 {
     using base::FxSlot;
@@ -206,6 +240,30 @@ TEST_CASE("domain: a sample load and unload are one undo step each", "[domain]")
     REQUIRE(bus.undo());
     CHECK(bus.project().samples.empty());
     CHECK(bus.project().scenes[0].tracks[1].slices.gridCount == 4);
+}
+
+TEST_CASE("domain: a DECK track's song is one undo step, and only a DECK track takes one", "[domain][deck]")
+{
+    edit::CommandBus bus;
+    const model::SampleRef a {"song:a", "$Lib/Samples/a.mp3", "a", {}}, b {"song:b", "$Lib/Samples/b.flac", "b", {}};
+    CHECK_FALSE(domain::assignSong(bus, 0, 5, a)); // a SAMPLE track
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[0].tracks[5];
+    track.type = model::TrackType::Deck;
+    REQUIRE(domain::assignSong(bus, 0, 5, a));
+    CHECK(track.deck.song == "song:a");
+    CHECK(bus.project().samples.size() == 1);
+    CHECK_FALSE(domain::assignSong(bus, 0, 5, a)); // already so
+    REQUIRE(domain::assignSong(bus, 0, 5, b));
+    CHECK(bus.project().samples.size() == 2);
+    REQUIRE(domain::assignSong(bus, 0, 5, {})); // off the deck; the pool keeps it, as for samples
+    CHECK(track.deck.song.empty());
+    REQUIRE(bus.undo());
+    CHECK(track.deck.song == "song:b");
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+    CHECK(track.deck.song.empty());
+    CHECK(bus.project().samples.empty());
+    CHECK_FALSE(bus.canUndo());
 }
 
 TEST_CASE("domain: steps, colors and AREA follow a track's slices to the ones they became", "[domain][sample][chop]")

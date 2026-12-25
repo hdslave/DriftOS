@@ -305,6 +305,23 @@ APP_ALWAYS_INLINE F32x4 swapHalves(F32x4 a) noexcept
 }
 
 // a * s (vmulq_n_f32): the same rounding as a * splat(s).
+// The last N lanes of `before`, then the first 4 - N of `a`: a series of values, N places earlier.
+template <int N> APP_ALWAYS_INLINE F32x4 earlier(F32x4 before, F32x4 a) noexcept
+{
+    static_assert(N > 0 && N < 4);
+#if APP_SIMD_NEON
+    return {vextq_f32(before.v, a.v, 4 - N)};
+#elif APP_SIMD_SSE2
+    return {_mm_castsi128_ps(_mm_or_si128(_mm_srli_si128(_mm_castps_si128(before.v), 4 * (4 - N)),
+                                          _mm_slli_si128(_mm_castps_si128(a.v), 4 * N)))};
+#else
+    F32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = i < N ? before.v[4 - N + i] : a.v[i - N];
+    return r;
+#endif
+}
+
 APP_ALWAYS_INLINE F32x4 operator* (F32x4 a, float s) noexcept { return mul(a, F32x4::splat(s)); }
 
 // ---- comparisons (ordinary values: NaN handling is not relied upon anywhere) ----

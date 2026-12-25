@@ -1746,9 +1746,8 @@ bool Shell::jumpKey(Control c)
     if (c == Control::ExtBrowse)
     {
         // BROWSE of the selected track (UI-403); a track that has no BROWSE (THRU, MIDI) opens its TRACK MENU.
-        const bool sample = values_ == nullptr || values_->spec("track.type") == nullptr ||
-                            std::lround(values_->get("track.type", state_.trackScope())) == 0;
-        target = sample ? std::string_view("track.browse") : std::string_view("track.menu");
+        const int mode = values_ == nullptr ? 0 : screens::trackMode(*this, state_.selectedTrack);
+        target = mode == 0 || mode == 5 ? std::string_view("track.browse") : std::string_view("track.menu");
     }
     if (target.empty())
         return false;

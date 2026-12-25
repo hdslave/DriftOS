@@ -357,6 +357,36 @@ struct PluginInstrument // PLUGIN tracks (plan §10.2)
     friend bool operator== (const PluginInstrument&, const PluginInstrument&) = default;
 };
 
+// The song of a DECK track. It is a pool entry as a sample is (a "song:…" id, services/decks/SongReader.h), so renaming
+// or moving its file and saving a package take care of it; it is played from its file, never loaded into memory whole.
+struct DeckCue // a hot cue
+{
+    int pad = 0; // 0–15
+    std::int64_t frame = 0; // the file's
+    Unknown unknown {};
+    friend bool operator== (const DeckCue&, const DeckCue&) = default;
+};
+struct DeckPadValue // a setting of the deck's XY pad that is not at its default, as XY FX keeps its own
+{
+    std::string key {}, value {};
+    Unknown unknown {};
+    friend bool operator== (const DeckPadValue&, const DeckPadValue&) = default;
+};
+struct DeckTrack
+{
+    static constexpr int kMaxDevices = 3; // of its device chain, the first ones in it
+    std::string song {}; // pool id ("" = none)
+    double tempo = 0;    // percent, −50…+50: the speed, and the pitch with it
+    bool sync = false;   // DriftOS's tempo and beats lead instead
+    bool quantize = true; // new cues land on the song's beats
+    std::int64_t cue = 0; // CUE's place, the file's frame
+    std::vector<DeckCue> hotCues {}; // by pad, one each
+    std::vector<DeckPadValue> pad {};
+    bool nudge = false; // a finger on the song bends its speed (NUDGE) instead of scratching
+    Unknown unknown {};
+    friend bool operator== (const DeckTrack&, const DeckTrack&) = default;
+};
+
 // One recorded parameter automation lane (freesp16 motion lanes): values at positions in steps.
 struct MotionPoint
 {
@@ -430,6 +460,7 @@ struct Track
     Lfo lfo {};
     MidiTrack midi {};
     PluginInstrument plugin {};
+    DeckTrack deck {};
     std::vector<MotionLane> motion {};
     Unknown unknown {};
     bool isFrozen() const noexcept { return type == TrackType::Plugin && plugin.frozen.has_value(); }

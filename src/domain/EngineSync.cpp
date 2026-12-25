@@ -561,6 +561,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             break;
         case Structure::SamplePoolAppend: // the individual assignments identify every affected track
         case Structure::PluginHome:
+        case Structure::DeckSong:
         case Structure::PluginXy:
         case Structure::Name:
         case Structure::Ribbon:

@@ -538,6 +538,14 @@ TEST_CASE("OPEN lists a sample as missing only when a SAMPLE track plays it and 
     p->scenes[1].tracks[0].playback.sample = "sha256:old";
     CHECK(files::missingSamples(*p, roots) == std::vector<std::string>{"kick.wav", "deleted.wav"});
 
+    // A DECK track's song counts as a sample does; on a track of another type it is not played.
+    p->samples.push_back({"song:set", "$Lib/Samples/set.wav", "set.wav", {}});
+    p->scenes[4].tracks[8].deck.song = "song:set";
+    CHECK(files::missingSamples(*p, roots) == std::vector<std::string>{"kick.wav", "deleted.wav"});
+    p->scenes[4].tracks[8].type = model::TrackType::Deck;
+    CHECK(files::missingSamples(*p, roots) == std::vector<std::string>{"kick.wav", "deleted.wav", "set.wav"});
+    p->scenes[4].tracks[8].deck.song.clear();
+
     // A stock sample the importer could not find ("$Int0/…") resolves to nothing: missing when played.
     p->samples.push_back({"sp16:$Int0/%Smp/1/gone.wav", "$Int0/%Smp/1/gone.wav", "", {}});
     p->scenes[3].tracks[0].playback.sample = "sp16:$Int0/%Smp/1/gone.wav";

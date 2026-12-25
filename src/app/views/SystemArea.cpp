@@ -15,6 +15,7 @@
 //   frame     UTILITY › CPU TEMP: the status row's temperature readout (app/TemperatureReadout)
 //
 // The values of the pages are the settings layer's (app/SettingsValues, domain/SystemSettings), not served here.
+#include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/MidiHost.h"
@@ -468,7 +469,7 @@ public:
             const auto feed = ctx_.engine->feed();
             v.armed = feed.stripArmed && feed.stripTrack == selection.track() && feed.scene == selection.scene() &&
                       feed.stripBank == v.mode - 2 && v.mode >= 2 && v.mode <= 3;
-            v.taken = feed.stripTaken;
+            v.taken = feed.stripTaken || (ctx_.decks != nullptr && ctx_.decks->stripPlace() >= 0);
             v.effective = feed.stripPosition;
             if (v.armed)
             {
@@ -805,5 +806,6 @@ void registerSystemArea(UiRouter& router, AppContext& context)
     router.addCommand("ribbon.", cmd);
     registerControllerPages(router, context);
     registerFilesApp(router, context);
+    registerSongData(router, context);
 }
 } // namespace app

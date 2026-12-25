@@ -254,10 +254,11 @@ bool importScene(edit::CommandBus& bus, int scene, const model::Project& importe
     }
     auto pool = p.samples;
     for (const auto& t : incoming->tracks)
-        if (! t.playback.sample.empty() && p.sample(t.playback.sample) == nullptr)
-            if (const auto* ref = imported.sample(t.playback.sample);
-                ref != nullptr && std::none_of(pool.begin(), pool.end(), [&](const auto& r) { return r.id == ref->id; }))
-                pool.push_back(*ref);
+        for (const auto* id : {&t.playback.sample, &t.deck.song})
+            if (! id->empty() && p.sample(*id) == nullptr)
+                if (const auto* ref = imported.sample(*id);
+                    ref != nullptr && std::none_of(pool.begin(), pool.end(), [&](const auto& r) { return r.id == ref->id; }))
+                    pool.push_back(*ref);
     if (pool.size() != p.samples.size())
         group->add(edit::makeSetValue("IMPORT SCENE", samplePoolValue(), std::move(pool), edit::Coalesce::No));
     if (*incoming != p.scenes[static_cast<std::size_t>(scene)])

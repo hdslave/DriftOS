@@ -1,6 +1,7 @@
 #include "app/GuiHost.h"
 #include "params/Params.h"
 
+#include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/PluginHost.h"
 #include "app/MidiMap.h"
@@ -181,6 +182,7 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
     surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform,
                                              context_.document, context_.samples);
     context_.performer = &surface_->performer();
+    context_.performer->setStripTaker(context_.decks);
     context_.stripMode = [this](int mode)
     {
         auto& performer = surface_->performer();
@@ -208,6 +210,11 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         surface_->motionGesture(key, scope, value);
     };
     values_.motionGesture = context_.motionGesture;
+    values_.devicesRemoved = [this](int n) {
+        char text[64];
+        std::snprintf(text, sizeof text, "A deck takes %d devices: %d removed", model::DeckTrack::kMaxDevices, n);
+        shell_->showToast(text);
+    };
     values_.generatePart = [this] { return shell_->state().generatePart; };
     values_.muteMemory = [this] {
         return model::mutes::memoryOf(static_cast<int>(std::lround(context_.settings->get("seq.muteMemory", 0))));

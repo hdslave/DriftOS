@@ -1,11 +1,18 @@
 # services/: worker-thread services above the engine (plan §3): store (atomic saves, bundle, autosave), library
 # (sample files, decoding, the sample pool), interop, universal (UNIVERSAL PROJECT LOADING: other apps' projects,
-# universal/README.md), analysis (AUDIO INPUT BPM, the AUDIO IN sync's beat tracker).
+# universal/README.md), decks (the songs of DECK tracks), analysis (AUDIO INPUT BPM, the AUDIO IN sync's beat tracker).
 # May include base, hal, model, params, edit, dsp.
 app_module(services
     SOURCES
         analysis/BeatTracker.cpp
         analysis/BpmDetector.cpp
+        decks/DeckStreamer.cpp
+        decks/SongBeats.cpp
+        decks/SongCodec.cpp
+        decks/SongListener.cpp
+        decks/SongReader.cpp
+        decks/SongScan.cpp
+        decks/SongStore.cpp
         store/AtomicWriter.cpp
         store/Autosave.cpp
         store/Bundle.cpp

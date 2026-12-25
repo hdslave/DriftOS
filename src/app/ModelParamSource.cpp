@@ -293,8 +293,8 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
         // one undo step with the type, logged.
         const int scene = s.scene.value(), track = s.track.value();
         const auto& current = bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
-        int dropped = 0;
-        auto typeEdit = domain::scenes::changeTrackType(bus_.project(), scene, track, v, dropped);
+        int dropped = 0, devices = 0;
+        auto typeEdit = domain::scenes::changeTrackType(bus_.project(), scene, track, v, dropped, &devices);
         if (dropped > 0)
             APP_LOG_INFO("motion", "TRACK TYPE change: %d motion lane(s) of track %d dropped", dropped, track + 1);
         if (current.midi.synthPreset.empty() &&
@@ -315,7 +315,8 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
         }
         if (typeEdit)
         {
-            bus_.execute(std::move(typeEdit));
+            if (bus_.execute(std::move(typeEdit)) && devices > 0 && devicesRemoved)
+                devicesRemoved(devices);
             return;
         }
     }

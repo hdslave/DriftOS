@@ -667,7 +667,19 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
             }
         }
     }
-    if (router_.pads().mode() == domain::PadMode::Slice)
+    const int scene = perf_.currentScene(), selected = port_->selectedTrack();
+    const auto& picked = perf_.bus().project().scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))]
+                             .tracks[static_cast<std::size_t>(selected & (base::kTracks - 1))];
+    if (router_.pads().mode() == domain::PadMode::Slice && picked.type == model::TrackType::Deck)
+    {
+        for (const auto& c : picked.deck.hotCues) // a deck's pads are its hot cues, each in its own colour
+            if (c.pad >= 0 && c.pad < base::kPads)
+            {
+                lf.sliceColours[static_cast<std::size_t>(c.pad)] = c.pad % model::kPaletteColours;
+                lf.sliceColoursPicked = static_cast<std::uint16_t>(lf.sliceColoursPicked | 1u << c.pad);
+            }
+    }
+    else if (router_.pads().mode() == domain::PadMode::Slice)
         if (const auto* v = shell_.viewAs<gui::screens::SliceView>("slices"))
         {
             const auto first = static_cast<std::size_t>(v->area * v->areaStride);

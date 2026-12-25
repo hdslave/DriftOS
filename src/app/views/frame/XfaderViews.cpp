@@ -181,8 +181,10 @@ public:
             setAt_ = now_;
         if (i == kPos || (i == kEnabled && v < 0.5f))
             values_[kAuto] = 0.0f; // a hand on the fader (or OFF) stops AUTO (the engine does the same)
-        if (key == "xf.strip" && v >= 0.5f && router_.values().get("xy.strip", 0) >= 0.5f)
-            router_.values().set("xy.strip", 0, 0.0f);
+        if (key == "xf.strip" && v >= 0.5f)
+            for (const std::string_view other : {"xy.strip", "deck.strip"})
+                if (router_.values().get(other, 0) >= 0.5f)
+                    router_.values().set(other, 0, 0.0f);
         post(i);
     }
     bool lockOf(std::string_view, std::uint16_t, int, float&) const override { return false; }

@@ -964,7 +964,7 @@ void Engine::processBlock() noexcept
     stepOutputs();                                 // 12
     stepTaps();                                    // 13 (14: the events are pushed by the stages as they happen)
     accumulateFeed();
-    ++ctx_.blockIndex;
+    nextBlock();
 }
 
 void Engine::processInstrumentBlock() noexcept
@@ -980,7 +980,13 @@ void Engine::processInstrumentBlock() noexcept
         auto& block = b_->track[static_cast<std::size_t>(t)];
         sources_.render(t, b_->inputs.data(), static_cast<int>(b_->inputs.size()), block.l, block.r);
     }
+    nextBlock();
+}
+
+void Engine::nextBlock() noexcept
+{
     ++ctx_.blockIndex;
+    ctx_.beats += ctx_.bpm * kBlockFrames / (60.0 * ctx_.sampleRate);
 }
 
 void Engine::stepEvents() noexcept
