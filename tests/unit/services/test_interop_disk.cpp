@@ -56,6 +56,21 @@ TEST_CASE("stock disk: URLs resolve through volumes and aliases; sidecars are re
     CHECK_FALSE(strict.locate("$Int0/%Tmp/elsewhere/kick.wav", r)); // no name search
 }
 
+TEST_CASE("stock disk: a sample EMBER16 unpacked from a package is found in System/.tmp", "[services][interop][ember16]")
+{
+    const auto root = interop_test::runDir() / "disk-tmp";
+    const std::vector<std::byte> audio(64);
+    fs::create_directories(root / "System" / ".tmp");
+    fs::create_directories(root / "Samples");
+    REQUIRE(base::os::writeFileSynced((root / "System" / ".tmp" / "kick.wav").string(), audio));
+    REQUIRE(base::os::writeFileSynced((root / "Samples" / "kick.wav").string(), audio)); // another sample of that name
+    StockDisk disk({root, {}, false, 100, 4});
+    MigrationReport r;
+    const auto kick = disk.locate("$Int0/%Tmp/kick.wav", r);
+    REQUIRE(kick);
+    CHECK(kick->file == root / "System" / ".tmp" / "kick.wav");
+}
+
 TEST_CASE("stock disk: FAT path spelling survives a backup without guessing between duplicates", "[services][interop]")
 {
     INTEROP_FIXTURE(g, "full");

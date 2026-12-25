@@ -1476,7 +1476,8 @@ A project saves the music and references to its audio. Copy the samples too when
 2. **OPEN** scans storage in the background. Sort by NAME, SIZE, SCENES, LOCATION or TIME. SCENES counts populated scenes. Tap a heading again to reverse it. Drag to scroll. Tap once to select a project, again to open it. **ACTIONS** renames, duplicates or deletes.
 3. After changing a stick, tap **REFRESH**. CANCEL stops waiting. An import already writing can finish in the background while the current project stays open.
 4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit the project, but it has no file yet. Keep the DriftOS stick in, because removing it closes DriftOS and unsaved edits can be lost. Use SAVE once that stick can be written. SAVE TO USB helps if a second stick is connected at the same time.
-5. After moving files, check **MISSING SAMPLES**. It lists files active Sample tracks still need across the project's scenes. A same-name duplicate may be ambiguous. Restore the original path or reassign the intended audio.
+5. **PROJECT IMPORTED** after opening a stock project or package names settings of another app that DriftOS does not use. They stay in the original file and in the packages you save from the project.
+6. After moving files, check **MISSING SAMPLES**. It lists files active Sample tracks still need across the project's scenes. A same-name duplicate may be ambiguous. Restore the original path or reassign the intended audio.
 
 ### Recovery and undo
 

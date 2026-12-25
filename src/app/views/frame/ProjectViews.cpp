@@ -61,9 +61,20 @@ std::string stockSaveMessage(const domain::packages::Saved& saved)
     if (saved.missing > 0)
         text += " (" + std::to_string(saved.missing) + " missing sample" + (saved.missing > 1 ? "s" : "") +
                 " left out)";
+    if (saved.lost > 0)
+        text += ". Stock leaves out " + std::to_string(saved.lost) + (saved.lost > 1 ? " settings" : " setting");
+    if (saved.foreignLost > 0)
+        text += ". EMBER16 cannot hold " + std::to_string(saved.foreignLost) + (saved.foreignLost > 1 ? " changes" : " change");
     if (saved.inlineOnly)
         text += ". Saving in stock may remove DriftOS extras.";
     return text;
+}
+
+// What an import left out or could not match, for the screen. The bundle keeps the whole report.
+void addNotices(std::string& text, const services::interop::sp16::MigrationReport& report)
+{
+    for (const auto& notice : report.notices())
+        text += (text.empty() ? "" : " ") + notice;
 }
 
 namespace fs = std::filesystem;
@@ -656,9 +667,10 @@ public:
         const auto generation = bus.generation();
         const auto history = bus.history().state();
         runFileJob<sp::ImportedScene>("Could not import the scene",
-            [entry, root = sampleDisk()]() -> base::Result<sp::ImportedScene> {
+            [entry, root = sampleDisk(), volumes = stockVolumes()]() -> base::Result<sp::ImportedScene> {
+                const auto disks = stockDisksOf(entry.path, volumes);
                 if (entry.mount.empty())
-                    return sp::importScenePackageFile(entry.path, root);
+                    return sp::importScenePackageFile(entry.path, root, disks);
                 auto mount = base::os::OpenDirectory::open(entry.mount);
                 if (! mount)
                     return mount.error();
@@ -668,7 +680,7 @@ public:
                 const auto path = fs::path(entry.path).lexically_relative(entry.mount);
                 if (path.empty() || *path.begin() == "..")
                     return base::Result<sp::ImportedScene>::failure("The scene is outside the selected USB stick");
-                return sp::importScenePackageFile(fs::path(mount->path()) / path, root);
+                return sp::importScenePackageFile(fs::path(mount->path()) / path, root, disks);
             },
             [done = std::move(done), scene, name = entry.name, generation, history](
                 DocumentProjects& self, base::Result<sp::ImportedScene> imported) {
@@ -690,6 +702,8 @@ public:
                 auto text = "Imported " + imported->folder + " into SCENE " + std::to_string(scene + 1);
                 if (const int missing = imported->report.counts.samplesMissing; missing > 0)
                     text += " (" + std::to_string(missing) + (missing == 1 ? " missing sample)" : " missing samples)");
+                if (! imported->report.notices().empty())
+                    text += ". Some of its EMBER16 settings are not used here.";
                 done(true, std::move(text));
             });
     }
@@ -1048,8 +1062,10 @@ private:
         }
         if (pj::extensionIs(path, sp::kPackageExtension))
         {
-            if (auto imported = sp::openPackageFile(path, disk, bundle); ! imported)
+            const auto imported = sp::openPackageFile(path, disk, bundle);
+            if (! imported)
                 return imported.error();
+            addNotices(unsaved.notice, imported->report);
             return bundle;
         }
         if (pj::extensionIs(path, ".prj"))
@@ -1077,40 +1093,51 @@ private:
         return pj::bundleFor(projectsDir, name);
     }
 
+    // The disks that "$Int0" and "$Ext0" mean in the sample paths of the stock file at `path`.
+    static std::vector<sp::StockVolume> stockDisksOf(const fs::path& path, const std::vector<hal::Volume>& volumes)
+    {
+        std::vector<sp::StockVolume> out;
+        const auto file = path.lexically_normal();
+        const auto onDisk = [&](const hal::Volume& v) {
+            const auto relative = file.lexically_relative(fs::path(v.mountPoint).lexically_normal());
+            return ! relative.empty() && *relative.begin() != "..";
+        };
+        const auto disk = std::find_if(volumes.begin(), volumes.end(), onDisk);
+        if (disk == volumes.end()) // self-contained backups outside the mounted volumes use their own disk layout
+            return out;
+        const auto sticks = std::count_if(volumes.begin(), volumes.end(), [](const auto& v) { return v.removable; });
+        for (const auto& volume : volumes)
+            if (volume.id == "internal" ||
+                (volume.removable && (sticks == 1 || (disk->removable && volume.id == disk->id))))
+            {
+                const auto name = volume.removable ? "$Ext0" : "$Int0";
+                const auto root = volume.id == disk->id ? sp::inferDiskRoot(file) : fs::path {};
+                if (! root.empty())
+                    out.push_back({name, root});
+                for (auto& other : sp::stockDiskRoots(volume.mountPoint))
+                    if (other != root)
+                        out.push_back({name, std::move(other)});
+            }
+        return out;
+    }
+
     // Stock projects keep using samples on the source volume. One that cannot be saved as `bundle` is imported into
     // the temporary folder instead: opening it needs no copy.
     static base::Result<fs::path> importStock(const fs::path& path, const fs::path& bundle,
                                              const std::vector<hal::Volume>& volumes, Unsaved& unsaved)
     {
         sp::PrjBundleOptions options;
-        const auto projectPath = path.lexically_normal();
-        const auto onDisk = [&](const hal::Volume& v) {
-            const auto relative = projectPath.lexically_relative(fs::path(v.mountPoint).lexically_normal());
-            return ! relative.empty() && *relative.begin() != "..";
-        };
-        const auto disk = std::find_if(volumes.begin(), volumes.end(), onDisk);
-        if (disk != volumes.end()) // self-contained backups outside the mounted volumes use their own disk layout
-        {
-            const auto sticks = std::count_if(volumes.begin(), volumes.end(), [](const auto& v) { return v.removable; });
-            for (const auto& volume : volumes)
-                if (volume.id == "internal" ||
-                    (volume.removable && (sticks == 1 || (disk->removable && volume.id == disk->id))))
-                {
-                    const auto name = volume.removable ? "$Ext0" : "$Int0";
-                    const auto projectRoot = volume.id == disk->id ? sp::inferDiskRoot(projectPath) : fs::path {};
-                    if (! projectRoot.empty())
-                        options.disk.volumes.push_back({name, projectRoot});
-                    for (auto& root : sp::stockDiskRoots(volume.mountPoint))
-                        if (root != projectRoot)
-                            options.disk.volumes.push_back({name, std::move(root)});
-                }
-        }
+        options.disk.volumes = stockDisksOf(path, volumes);
         const auto imported = sp::importPrjFile(path, bundle, options);
         if (imported)
+        {
+            addNotices(unsaved.notice, imported->report);
             return bundle;
+        }
         unsaved.owner.reset(new fs::path(unsaved.folder));
         const auto temporary = unsaved.folder / bundle.filename();
-        if (! sp::importPrjFile(path, temporary, options))
+        const auto opened = sp::importPrjFile(path, temporary, options);
+        if (! opened)
             return imported.error();
         const auto& error = imported.error();
         APP_LOG_WARN("project", "opened %s unsaved: %s (%s)", path.c_str(), error.message.c_str(),
@@ -1121,6 +1148,7 @@ private:
                          ". Edits can be lost when DriftOS closes, so " +
                          (unsaved.disk == kBootStick ? "keep the stick in and " : "") +
                          "use SAVE once it can be written.";
+        addNotices(unsaved.notice, opened->report);
         return temporary;
     }
 

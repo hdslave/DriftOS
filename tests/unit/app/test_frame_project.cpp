@@ -441,6 +441,37 @@ TEST_CASE("Frame area: stock export warns about extended bars in the exported sc
     CHECK(text == "Stock plays bars 1–4 only. Saved Long Scene.scn");
 }
 
+TEST_CASE("Frame area: a stock export says how many settings stock leaves out", "[ember16]")
+{
+    const auto dir = scratch("drift-only");
+    app::Document::Config dc;
+    dc.dataDir = dir;
+    dc.autosave = false;
+    app::Document doc(dc);
+    (void) doc.start(0);
+    auto project = model::newProject();
+    project->scenes[1].tracks[2].insertFx[0].type = model::EffectType::StereoImager;
+    project->scenes[1].patterns[0].length = 128; // has its own sentence
+    doc.bus().replaceProject(std::move(project));
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    std::string text;
+    const auto done = [&](bool ok, std::string t) {
+        CHECK(ok);
+        text = std::move(t);
+    };
+    src.savePackage("Set", done);
+    CHECK(text == "Stock plays bars 1–4 only. Saved Set.tpkg. Stock leaves out 1 setting");
+    src.exportScene("Other", done, 0); // not that scene
+    CHECK(text == "Saved Other.scn");
+    src.exportScene("This", done, 1);
+    CHECK(text == "Stock plays bars 1–4 only. Saved This.scn. Stock leaves out 1 setting");
+}
+
 TEST_CASE("Frame area: OPEN lists stock .prj files in the projects folder and re-imports a freesp16 v1 project")
 {
     namespace sp = services::interop::sp16;
@@ -1524,6 +1555,47 @@ TEST_CASE("Frame area: the notice of an unsaved import is titled PROJECT NOT SAV
     CHECK(host.message.title == "PROJECT NOT SAVED");
     REQUIRE(host.message.lines.size() == 1);
     CHECK(host.message.lines[0].starts_with("Hardcore House is open, but DriftOS could not save its copy: "));
+}
+
+TEST_CASE("Frame area: OPEN says once which EMBER16 settings a project has that DriftOS does not use", "[stock-project][ember16]")
+{
+    namespace sp = services::interop::sp16;
+    UnsavedRig rig("ember16-notice");
+    rig.unblock();
+    const auto bytes = base::os::readFile(rig.prj().string());
+    REQUIRE(bytes);
+    auto tree = sp::readContainer(bytes.value());
+    REQUIRE(tree);
+    SECTION("nothing to say") { tree->props.emplace_back("masterKey", sp::Var::ofString("8B")); }
+    SECTION("euclid") { tree->props.emplace_back("sp16appEuclid", sp::Var::ofString("9")); }
+    const bool unused = tree->prop("sp16appEuclid") != nullptr;
+    REQUIRE(base::os::writeFileSynced(rig.prj().string(), sp::writeContainer(tree.value())));
+
+    ProjectDialogHost host(rig.router);
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerProject(screens, bodies);
+    const auto* screen = screens.find("project.open");
+    REQUIRE(screen);
+    const auto body = bodies.find(screen->bodyComponent)(*screen, {.host = &host});
+    gui::FocusState focus;
+    gui::TextMeasure measure;
+    const gui::tokens::Palette palette {};
+    gui::UiContext context {palette, measure, 0.0, focus};
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, context));
+    REQUIRE(host.message.title == "OPEN");
+    auto confirm = std::move(host.message);
+    host.message = {};
+    confirm.onResult(1);
+    CHECK(rig.src->currentName() == "Hardcore House");
+    if (unused)
+    {
+        CHECK(host.message.title == "PROJECT IMPORTED");
+        REQUIRE(host.message.lines.size() == 1);
+        CHECK(host.message.lines[0] == "EMBER16 settings that DriftOS does not use: Euclid.");
+    }
+    else
+        CHECK(host.message.title.empty());
 }
 
 TEST_CASE("Frame area: SAVE AS asks before replacing a same-named internal project", "[usb-project]")
