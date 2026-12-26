@@ -27,14 +27,18 @@ void StreamWake::sleep(std::uint32_t expected, std::int64_t timeoutNs) noexcept
 
 bool StreamFeed::note(Touch t, bool late) noexcept
 {
-    if (late)
-        lateChunks_.fetch_add(1, std::memory_order_relaxed);
     if (! touches_.push(t))
+    {
+        if (late)
+            wake(); // wake a sleeping scheduler so it drains the full queue
         return false;
+    }
     if (late)
     {
+        lateChunks_.fetch_add(1, std::memory_order_relaxed);
         late_.fetch_add(1, std::memory_order_release);
-        base::os::wakeOne(late_);
+        if (! externalWake_)
+            base::os::wakeOne(late_);
     }
     wake();
     return true;
@@ -44,11 +48,14 @@ bool StreamFeed::note(Touch t, bool late) noexcept
 // sees the new signal before it sleeps.
 void StreamFeed::wake() noexcept
 {
+    if (externalWake_)
+    {
+        externalWake_->wake();
+        return;
+    }
     signal_.fetch_add(1, std::memory_order_seq_cst);
     if (asleep_.load(std::memory_order_seq_cst) != 0)
         base::os::wakeOne(signal_);
-    if (externalWake_)
-        externalWake_->wake();
 }
 
 void StreamFeed::noteQuit() noexcept

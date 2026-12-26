@@ -466,7 +466,12 @@ Result<StreamedPackPlan> planPackTree(const Node& project, std::string_view name
                 out.estimatedBytes += sample->size;
                 if (sample->sidecar)
                 {
-                    used.insert(lower(p.entry + std::string(kSidecarSuffix)));
+                    if (! used.insert(lower(p.entry + std::string(kSidecarSuffix))).second)
+                    {
+                        failure = Result<StreamedPackPlan>::failure("Two files in the package share a name",
+                                                                    p.entry + std::string(kSidecarSuffix));
+                        return;
+                    }
                     p.adjunct = static_cast<std::int32_t>(sample->sidecarSize);
                     out.estimatedBytes += sample->sidecarSize;
                 }
@@ -558,11 +563,18 @@ Result<void> writeStreamedPackage(const StreamedPackPlan& plan, const fs::path& 
                 in.dropCache(dropped, offset - dropped);
             if (! r)
                 return r;
+            if (static_cast<std::uint64_t>(offset) != src.size)
+                return Result<void>::failure("Could not read " + src.file.filename().string(),
+                                             "file changed or unreadable while saving");
         }
         if (src.sidecar)
-            if (auto d = base::os::readFile(src.sidecar->string(), kMaxWavDatBytes))
-                if (auto r = writer.addBytes(entryName + std::string(kSidecarSuffix), d.value(), kSidecarLevel); ! r)
-                    return r;
+        {
+            auto d = base::os::readFile(src.sidecar->string(), kMaxWavDatBytes);
+            if (! d)
+                return Result<void>::failure("Could not read " + src.sidecar->filename().string(), d.error().detail);
+            if (auto r = writer.addBytes(entryName + std::string(kSidecarSuffix), d.value(), kSidecarLevel); ! r)
+                return r;
+        }
     }
     if (auto r = writer.finish(); ! r)
         return r;

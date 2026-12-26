@@ -98,7 +98,9 @@ void SampleStreamer::setStarts(const std::vector<Start>& starts)
         auto& known = seen[b->stream->id()];
         known.resize(b->stream->chunks(), false);
         for (auto chunk = static_cast<std::size_t>(first + from * frame) / kChunk;
-             chunk <= static_cast<std::size_t>(first + to * frame - 1) / kChunk && chunks.size() < most; ++chunk)
+             chunk <= static_cast<std::size_t>(first + to * frame - 1) / kChunk && chunk < known.size() &&
+             chunks.size() < most;
+             ++chunk)
             if (! known[chunk])
             {
                 known[chunk] = true;
@@ -155,7 +157,7 @@ void SampleStreamer::adopt(std::int64_t nowMs) noexcept
     adoptInbox();
     plan(nowMs);
     for (const auto& w : wants_)
-        if (const auto e = entries_.find(w.at.stream); e != entries_.end())
+        if (const auto e = entries_.find(w.at.stream); e != entries_.end() && w.at.chunk < e->second.wantedAt.size())
             e->second.wantedAt[w.at.chunk] = nowMs;
 }
 
@@ -201,27 +203,28 @@ void SampleStreamer::evictForBudget(std::int64_t nowMs)
     heldChunks_.fetch_sub(1);
 }
 
-bool SampleStreamer::hold(const Chunk& at, std::int64_t nowMs, bool allowEvict)
+SampleStreamer::HoldResult SampleStreamer::hold(const Chunk& at, std::int64_t nowMs, bool allowEvict)
 {
     const auto e = entries_.find(at.stream);
     if (e == entries_.end() || at.chunk >= e->second.wantedAt.size())
-        return false;
+        return HoldResult::Failed;
     const auto stream = e->second.stream.lock();
     if (stream == nullptr)
-        return false;
+        return HoldResult::Failed;
     e->second.wantedAt[at.chunk] = nowMs;
+    std::erase_if(leaving_, [&](const Leaving& l) { return l.at == at; });
     if (stream->held(at.chunk))
-        return true;
+        return HoldResult::AlreadyHeld;
     if (config_.maxHeldBytes > 0 && heldBytes() + kChunk > config_.maxHeldBytes)
     {
         if (! allowEvict)
-            return false;
+            return HoldResult::Failed;
         evictForBudget(nowMs);
     }
     stream->hold(at.chunk);
     e->second.held.push_back(at.chunk);
     heldChunks_.fetch_add(1);
-    return true;
+    return HoldResult::Loaded;
 }
 
 // What the chunks heard about in this round want around them, the nearest first.
@@ -229,6 +232,7 @@ void SampleStreamer::plan(std::int64_t nowMs)
 {
     touched_.clear();
     wants_.clear();
+    nextWant_ = 0;
     for (dsp::StreamFeed::Touch t; feed_->take(t);)
         touched_.push_back(t);
     if (touched_.empty())
@@ -308,8 +312,9 @@ bool SampleStreamer::serveUrgent(std::int64_t nowMs) noexcept
         wants_.insert(wants_.end(), saved.begin(), saved.end());
         std::stable_sort(wants_.begin(), wants_.end(),
                          [](const Want& a, const Want& b) { return a.distance < b.distance; });
+        nextWant_ = 0;
         for (const auto& w : wants_)
-            if (const auto e = entries_.find(w.at.stream); e != entries_.end())
+            if (const auto e = entries_.find(w.at.stream); e != entries_.end() && w.at.chunk < e->second.wantedAt.size())
                 e->second.wantedAt[w.at.chunk] = nowMs;
     }
     bool did = false;
@@ -317,7 +322,7 @@ bool SampleStreamer::serveUrgent(std::int64_t nowMs) noexcept
     {
         if (w.distance != 0)
             break;
-        did = hold(w.at, nowMs, true) || did;
+        did = hold(w.at, nowMs, true) == HoldResult::Loaded || did;
         if (quit_.load(std::memory_order_acquire))
             break;
     }
@@ -326,18 +331,16 @@ bool SampleStreamer::serveUrgent(std::int64_t nowMs) noexcept
 
 bool SampleStreamer::serveAhead(std::int64_t nowMs) noexcept
 {
-    if (wants_.empty())
-        return false;
-    const auto late = feed_->lateMark();
-    bool did = false;
-    for (const auto& w : wants_)
+    while (nextWant_ < wants_.size())
     {
-        did = hold(w.at, nowMs, true) || did;
-        store::Pace::point(kChunk);
-        if (feed_->lateMark() != late || quit_.load(std::memory_order_acquire))
-            break;
+        const auto r = hold(wants_[nextWant_++].at, nowMs, true);
+        if (r == HoldResult::Loaded)
+        {
+            store::Pace::point(kChunk);
+            return true;
+        }
     }
-    return did;
+    return false;
 }
 
 bool SampleStreamer::servePrewarm(std::int64_t nowMs) noexcept
@@ -350,10 +353,15 @@ bool SampleStreamer::servePrewarm(std::int64_t nowMs) noexcept
         return false;
     }
     if (config_.keepSystemBytes > 0)
-        if (const auto avail = base::os::availableMemory(); avail != 0 && avail < config_.keepSystemBytes)
+    {
+        if (lastMemCheckMs_ < 0 || nowMs - lastMemCheckMs_ >= 250)
+        {
+            lastAvailMem_ = base::os::availableMemory();
+            lastMemCheckMs_ = nowMs;
+        }
+        if (lastAvailMem_ != 0 && lastAvailMem_ < config_.keepSystemBytes)
             return false;
-    const auto late = feed_->lateMark();
-    bool did = false;
+    }
     while (nextStart_ < starts_.size())
     {
         if (config_.maxHeldBytes > 0 && heldBytes() + kChunk > config_.maxHeldBytes)
@@ -361,11 +369,18 @@ bool SampleStreamer::servePrewarm(std::int64_t nowMs) noexcept
             nextStart_ = starts_.size();
             break;
         }
-        (void) hold(starts_[nextStart_++], nowMs, false);
-        did = true;
-        store::Pace::point(kChunk);
-        if (feed_->lateMark() != late || quit_.load(std::memory_order_acquire))
-            break;
+        const auto r = hold(starts_[nextStart_++], nowMs, false);
+        if (r == HoldResult::Loaded)
+        {
+            store::Pace::point(kChunk);
+            if (nextStart_ >= starts_.size())
+            {
+                const std::lock_guard lock(inboxMutex_);
+                if (! inboxStarts_)
+                    startsReady_.store(true);
+            }
+            return true;
+        }
     }
     if (nextStart_ >= starts_.size())
     {
@@ -373,7 +388,7 @@ bool SampleStreamer::servePrewarm(std::int64_t nowMs) noexcept
         if (! inboxStarts_)
             startsReady_.store(true);
     }
-    return did;
+    return false;
 }
 
 bool SampleStreamer::drop(std::int64_t nowMs)

@@ -592,11 +592,7 @@ void DeckSource::fetch(std::int64_t first, int n, float* l, float* r) const noex
             l[i] = r[i] = 0.0f;
         if (i < n)
         {
-            const int need = n - i;
-            const int avail = cueCache_->availableFrom(first + i);
-            const int take = std::min(need, avail);
-            if (take > 0 && cueCache_->read(first + i, take, l + i, r + i))
-                i += take;
+            i += cueCache_->readUpTo(first + i, n - i, l + i, r + i);
             std::fill(l + i, l + n, 0.0f);
             std::fill(r + i, r + n, 0.0f);
         }

@@ -147,8 +147,11 @@ R<Directory> findDirectory(std::span<const std::byte> b)
         return Out::failure("The package spans several disks");
     if (count == 0xffff || dirAt == 0xffffffffu)
         return Out::failure("The package is too large (zip64)");
+    constexpr std::uint32_t kMaxCentralDirBytes = 16u << 20;
     if (count > kMaxZipEntries)
         return Out::failure("The package has too many files");
+    if (dirSize > kMaxCentralDirBytes)
+        return damaged("central directory too large");
     if (static_cast<std::uint64_t>(dirAt) + dirSize > end)
         return damaged("central directory out of range");
     return Directory {dirAt, end, count};
@@ -583,8 +586,11 @@ base::Result<ZipFileReader> ZipFileReader::open(const std::filesystem::path& pat
         return Out::failure("The package spans several disks");
     if (count == 0xffff || dirAt == 0xffffffffu)
         return Out::failure("The package is too large (zip64)");
+    constexpr std::uint32_t kMaxCentralDirBytes = 16u << 20;
     if (count > kMaxZipEntries)
         return Out::failure("The package has too many files");
+    if (dirSize > kMaxCentralDirBytes)
+        return damaged("central directory too large");
     if (static_cast<std::uint64_t>(dirAt) + dirSize > end)
         return damaged("central directory out of range");
 
@@ -710,6 +716,8 @@ base::Result<void> ZipFileReader::streamEntry(
             z.avail_in = static_cast<uInt>(want);
             while (z.avail_in > 0 && ! streamEnded)
             {
+                if (cancel != nullptr && cancel->load(std::memory_order_relaxed))
+                    return Out::failure("Cancelled");
                 z.next_out = reinterpret_cast<Bytef*>(outBuf.data());
                 z.avail_out = static_cast<uInt>(outBuf.size());
                 const int rc = inflate(&z, Z_NO_FLUSH);
@@ -724,6 +732,7 @@ base::Result<void> ZipFileReader::streamEntry(
                     crc = ::crc32(crc, reinterpret_cast<const Bytef*>(outBuf.data()), static_cast<uInt>(produced));
                     if (auto r = onChunk({outBuf.data(), produced}); ! r)
                         return r;
+                    services::store::Pace::point(produced);
                 }
                 if (rc == Z_STREAM_END)
                     streamEnded = true;
@@ -743,6 +752,8 @@ base::Result<void> ZipFileReader::streamEntry(
     {
         for (;;)
         {
+            if (cancel != nullptr && cancel->load(std::memory_order_relaxed))
+                return Out::failure("Cancelled");
             z.next_in = Z_NULL;
             z.avail_in = 0;
             z.next_out = reinterpret_cast<Bytef*>(outBuf.data());
@@ -759,6 +770,7 @@ base::Result<void> ZipFileReader::streamEntry(
                 crc = ::crc32(crc, reinterpret_cast<const Bytef*>(outBuf.data()), static_cast<uInt>(produced));
                 if (auto r = onChunk({outBuf.data(), produced}); ! r)
                     return r;
+                services::store::Pace::point(produced);
             }
             if (rc == Z_STREAM_END)
             {
@@ -805,28 +817,33 @@ base::Result<bool> ZipFileReader::entryEqualsFile(std::size_t index, const std::
     auto& other = opened.value();
     std::vector<std::byte> cmpBuf(kStreamChunkBytes);
     std::int64_t pos = 0, dropped = 0;
+    std::atomic<bool> stop {false};
     bool equal = true;
-    auto r = streamEntry(index, [&](std::span<const std::byte> chunk) -> R<void> {
-        if (! equal)
+    auto r = streamEntry(
+        index,
+        [&](std::span<const std::byte> chunk) -> R<void> {
+            if (other.read(pos, cmpBuf.data(), chunk.size()) != chunk.size() ||
+                ! std::equal(chunk.begin(), chunk.end(), cmpBuf.begin()))
+            {
+                equal = false;
+                stop.store(true, std::memory_order_relaxed);
+                return R<void>::failure("mismatch");
+            }
+            pos += static_cast<std::int64_t>(chunk.size());
+            if (pos - dropped >= kCacheDropBytes)
+            {
+                other.dropCache(dropped, pos - dropped);
+                dropped = pos;
+            }
             return {};
-        if (other.read(pos, cmpBuf.data(), chunk.size()) != chunk.size() ||
-            ! std::equal(chunk.begin(), chunk.end(), cmpBuf.begin()))
-        {
-            equal = false;
-            return {};
-        }
-        pos += static_cast<std::int64_t>(chunk.size());
-        if (pos - dropped >= kCacheDropBytes)
-        {
-            other.dropCache(dropped, pos - dropped);
-            dropped = pos;
-        }
-        return {};
-    });
+        },
+        &stop);
     if (pos > dropped)
         other.dropCache(dropped, pos - dropped);
+    if (! equal)
+        return false;
     if (! r)
         return r.error();
-    return equal;
+    return true;
 }
 } // namespace services::interop::sp16

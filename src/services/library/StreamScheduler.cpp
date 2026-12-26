@@ -125,36 +125,62 @@ bool StreamScheduler::step(std::int64_t nowMs, bool& immediate)
     }
 
     // Tier 2: read-ahead (paced; yields back immediately if any client becomes urgent).
+    constexpr int kMaxBurst = 16;
     bool urgentNow = false;
+    std::uint64_t aheadRests = 0;
     {
         const store::Pace::Scope scoped(aheadPace);
-        for (std::size_t k = 0; k < n && ! quit_.load(std::memory_order_acquire); ++k)
+        aheadRests = aheadPace.rests();
+        for (int burst = 0; burst < kMaxBurst && aheadPace.rests() == aheadRests && ! quit_.load(std::memory_order_acquire);)
         {
-            if (anyUrgent())
+            bool roundDidWork = false;
+            for (std::size_t k = 0;
+                 k < n && burst < kMaxBurst && aheadPace.rests() == aheadRests && ! quit_.load(std::memory_order_acquire);
+                 ++k)
             {
-                urgentNow = true;
-                break;
+                if (anyUrgent())
+                {
+                    urgentNow = true;
+                    break;
+                }
+                auto* c = clients[(start + k) % n];
+                if (stillValid(c) && c->serveAhead(nowMs))
+                {
+                    didWork = true;
+                    roundDidWork = true;
+                    ++burst;
+                }
             }
-            auto* c = clients[(start + k) % n];
-            if (stillValid(c) && c->serveAhead(nowMs))
-                didWork = true;
+            if (urgentNow || ! roundDidWork)
+                break;
         }
-    }
-
-    // Tier 3: pre-warm starts / hot cues (paced; yields if urgent).
-    if (! urgentNow && ! quit_.load(std::memory_order_acquire))
-    {
-        const store::Pace::Scope scoped(aheadPace);
-        for (std::size_t k = 0; k < n && ! quit_.load(std::memory_order_acquire); ++k)
+        // Tier 3: pre-warm starts / hot cues (paced; yields immediately if any client becomes urgent).
+        if (! urgentNow && aheadPace.rests() == aheadRests && ! quit_.load(std::memory_order_acquire))
         {
-            if (anyUrgent())
+            for (int burst = 0;
+                 burst < kMaxBurst && aheadPace.rests() == aheadRests && ! quit_.load(std::memory_order_acquire);)
             {
-                urgentNow = true;
-                break;
+                bool roundDidWork = false;
+                for (std::size_t k = 0; k < n && burst < kMaxBurst && aheadPace.rests() == aheadRests &&
+                                        ! quit_.load(std::memory_order_acquire);
+                     ++k)
+                {
+                    if (anyUrgent())
+                    {
+                        urgentNow = true;
+                        break;
+                    }
+                    auto* c = clients[(start + k) % n];
+                    if (stillValid(c) && c->servePrewarm(nowMs))
+                    {
+                        didWork = true;
+                        roundDidWork = true;
+                        ++burst;
+                    }
+                }
+                if (urgentNow || ! roundDidWork)
+                    break;
             }
-            auto* c = clients[(start + k) % n];
-            if (stillValid(c) && c->servePrewarm(nowMs))
-                didWork = true;
         }
     }
 

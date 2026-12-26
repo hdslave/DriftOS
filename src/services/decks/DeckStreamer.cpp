@@ -177,7 +177,17 @@ bool SongFeed::prewarmCue() noexcept
         cueStart_ = start;
         cueTarget_ = target;
         cueFilled_ = 0;
-        cueBuf_.resize(static_cast<std::size_t>(dsp::CueCache::kSlotFrames) * 2);
+        try
+        {
+            cueBuf_.resize(static_cast<std::size_t>(dsp::CueCache::kSlotFrames) * 2);
+        }
+        catch (const std::bad_alloc&)
+        {
+            cueOpenFailed_ = true;
+            cueSlot_ = -1;
+            cueFilled_ = 0;
+            return false;
+        }
     }
 
     const auto want = std::min<std::int64_t>(kChunkFrames, cueTarget_ - cueFilled_);

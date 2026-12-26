@@ -118,8 +118,14 @@ private:
         std::int64_t since;
     };
 
-    void adoptInbox() noexcept;                          // new streams and starts from the other threads
-    bool hold(const Chunk& at, std::int64_t nowMs, bool allowEvict); // false: the stream is gone or over budget
+    enum class HoldResult
+    {
+        Failed,
+        AlreadyHeld,
+        Loaded
+    };
+    void adoptInbox() noexcept;                                        // new streams and starts from the other threads
+    HoldResult hold(const Chunk& at, std::int64_t nowMs, bool allowEvict);
     void evictForBudget(std::int64_t nowMs);
     void plan(std::int64_t nowMs);
     bool drop(std::int64_t nowMs); // true while something is still waiting to be dropped
@@ -144,7 +150,10 @@ private:
     std::size_t nextStart_ = 0;
     std::vector<dsp::StreamFeed::Touch> touched_;
     std::vector<Want> wants_;
+    std::size_t nextWant_ = 0;
     std::vector<Leaving> leaving_;
     std::int64_t playedAt_ = 0;
+    std::int64_t lastMemCheckMs_ = -1000;
+    std::uint64_t lastAvailMem_ = 0;
 };
 } // namespace services::library

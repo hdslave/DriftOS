@@ -615,8 +615,8 @@ public:
                 if (! acquired)
                     return acquired.error();
                 lock.emplace(std::move(acquired).value());
-                services::store::StagedFile::removeLeftovers(output, sp::kPackageExtension);
             }
+            services::store::StagedFile::removeLeftovers(output, sp::kPackageExtension);
             if (const auto still = stillThere(output / (name + std::string(sp::kPackageExtension)), over, "package"); ! still)
                 return still.error();
             auto saved = domain::packages::savePackage(
@@ -708,6 +708,9 @@ public:
                 output = base::stick::player(mounted->path(), base::stick::kScenes);
                 held.emplace(std::move(mounted).value());
             }
+            std::error_code mkEc;
+            fs::create_directories(output, mkEc);
+            services::store::StagedFile::removeLeftovers(output, sp::kScenePackExtension);
             if (const auto still = stillThere(output / (name + std::string(sp::kScenePackExtension)), over, "scene"); ! still)
                 return still.error();
             auto saved = domain::packages::exportScene(

@@ -400,6 +400,8 @@ void SamplePool::start(const Key& key, const Request& r, bool reload, bool idOnl
     job->longSamples = config_.longSamples;
     job->loadAnyway = loadAnyway;
     job->inFlightTotal = inFlightBytes_;
+    if (config_.keepSystemBytes > 0)
+        (void) makeRoom(0);
     job->limitBytes = std::max<std::int64_t>(1, availableBytes());
     if (auto it = files_.find(key); reload && it != files_.end())
     {
@@ -751,6 +753,20 @@ bool SamplePool::makeRoom(std::size_t bytes)
         if (oldest == nullptr)
             return false;
         freeBuffer(oldest);
+    }
+    if (config_.keepSystemBytes > 0)
+    {
+        for (;;)
+        {
+            const auto osAvail = base::os::availableMemory();
+            if (osAvail == 0 ||
+                static_cast<std::int64_t>(osAvail) >= config_.keepSystemBytes + static_cast<std::int64_t>(bytes))
+                break;
+            const dsp::SampleBuffer* oldest = oldestUnreferenced();
+            if (oldest == nullptr)
+                return false;
+            freeBuffer(oldest);
+        }
     }
     return true;
 }

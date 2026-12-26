@@ -82,7 +82,8 @@ void encodeInt16Interleaved(const float* const* planes, int channels, std::int64
     for (std::int64_t i = 0; i < frames; ++i)
         for (int c = 0; c < channels; ++c)
         {
-            const double x = static_cast<double>(planes[c][i]);
+            const double raw = static_cast<double>(planes[c][i]);
+            const double x = std::isfinite(raw) ? raw : 0.0;
             const auto q = static_cast<std::int32_t>(std::min(std::round(std::clamp(x, -1.0, 1.0) * 32768.0), 32767.0));
             const auto u = static_cast<std::uint32_t>(q);
             out[at++] = static_cast<std::byte>(u & 0xFFu);
@@ -111,8 +112,10 @@ base::Result<std::uint64_t> convertedWavSize(const fs::path& file)
         outFrames = Resampler(info.sampleRate, base::kEngineRate).outputFrames(info.frames);
     if (outFrames < 0)
         outFrames = 0;
-    return static_cast<std::uint64_t>(kWavHeaderBytes) +
-           static_cast<std::uint64_t>(outFrames) * static_cast<std::uint64_t>(channels) * 2ull;
+    const std::uint64_t frameBytes = static_cast<std::uint64_t>(channels) * 2ull;
+    if (static_cast<std::uint64_t>(outFrames) > (static_cast<std::uint64_t>(INT32_MAX) - kWavHeaderBytes) / frameBytes)
+        return base::Result<std::uint64_t>::failure("A sample is too large for a package", file.filename().string());
+    return static_cast<std::uint64_t>(kWavHeaderBytes) + static_cast<std::uint64_t>(outFrames) * frameBytes;
 }
 
 // Stream-decodes a compressed file (.flac/.mp3) directly into a 16-bit PCM WAV zip entry using < 1 MiB scratch.
@@ -139,9 +142,11 @@ base::Result<void> writeConvertedWavEntry(const fs::path& file, sp::ZipFileWrite
     if (info.frames > 0 && std::fabs(info.sampleRate - base::kEngineRate) >= 1e-6)
         resampler.emplace(info.sampleRate, base::kEngineRate);
     const std::int64_t outFrames = resampler ? resampler->outputFrames(info.frames) : info.frames;
-    const std::uint64_t dataBytes = static_cast<std::uint64_t>(outFrames) * static_cast<std::uint64_t>(channels) * 2ull;
-    if (dataBytes > static_cast<std::uint64_t>(INT32_MAX) - kWavHeaderBytes)
+    const std::uint64_t frameBytes = static_cast<std::uint64_t>(channels) * 2ull;
+    if (outFrames < 0 ||
+        static_cast<std::uint64_t>(outFrames) > (static_cast<std::uint64_t>(INT32_MAX) - kWavHeaderBytes) / frameBytes)
         return R::failure("A sample is too large for a package", file.filename().string());
+    const std::uint64_t dataBytes = static_cast<std::uint64_t>(outFrames) * frameBytes;
     const auto header = pcm16WavHeader(channels, base::kEngineRate, static_cast<std::uint32_t>(dataBytes));
 
     std::size_t pendingOff = 0;

@@ -89,6 +89,46 @@ public:
         return best;
     }
 
+    // Audio thread (wait-free, zero allocations): reads up to `maxFrames` contiguous stereo frames starting at `frame`
+    // in a single pass across slots. Returns the number of frames copied (0 on miss or concurrent write tear).
+    int readUpTo(std::int64_t frame, int maxFrames, float* l, float* r) const noexcept
+    {
+        if (frame < 0 || maxFrames <= 0 || l == nullptr || r == nullptr)
+            return 0;
+        constexpr float kScale = 1.0f / 32768.0f;
+        for (int slot = 0; slot < kMaxSlots; ++slot)
+        {
+            const auto& meta = slots_[static_cast<std::size_t>(slot)];
+            const auto s1 = meta.seq.load(std::memory_order_acquire);
+            if ((s1 & 1u) != 0)
+                continue;
+            const auto start = meta.startFrame.load(std::memory_order_relaxed);
+            const auto count = meta.count.load(std::memory_order_relaxed);
+            if (count <= 0 || frame < start || frame >= start + count)
+                continue;
+            const int take = std::min(maxFrames, static_cast<int>(start + count - frame));
+            const auto* src = slotData(slot) + static_cast<std::size_t>(frame - start) * 2;
+            int i = 0;
+#if APP_SIMD_NEON
+            for (; i + 4 <= take; i += 4, src += 8)
+            {
+                const auto both = vld2_s16(src);
+                vst1q_f32(l + i, vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(both.val[0])), kScale));
+                vst1q_f32(r + i, vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(both.val[1])), kScale));
+            }
+#endif
+            for (; i < take; ++i, src += 2)
+            {
+                l[i] = static_cast<float>(src[0]) * kScale;
+                r[i] = static_cast<float>(src[1]) * kScale;
+            }
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (s1 == meta.seq.load(std::memory_order_relaxed))
+                return take;
+        }
+        return 0;
+    }
+
     // Audio thread (wait-free, zero allocations): reads `n` stereo frames starting at `frame` from any slot covering
     // [frame, frame + n). Returns true on a consistent hit; false on miss or concurrent write contention.
     bool read(std::int64_t frame, int n, float* l, float* r) const noexcept
