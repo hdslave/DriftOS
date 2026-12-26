@@ -497,12 +497,13 @@ class Session(unittest.TestCase):
         write(STICK / "bootmenu.next", "tuner\n")  # without the menu
         self.start()
         self.until(lambda: (TEST / "late").exists())
-        self.write_stock(f"while :; do ls /root/data >> {TEST}/stock-saw; sleep 0.05; done\n")
+        # Each look on a line of its own: an empty folder over its data counts too.
+        self.write_stock(f"while :; do echo \"[$(ls /root/data)]\" >> {TEST}/stock-saw; sleep 0.05; done\n")
         (TEST / "stock-saw").unlink(missing_ok=True)
         self.pull()
         self.until(lambda: self.stocks() and self.ended())
         time.sleep(1)
-        self.assertEqual(set(text(TEST / "stock-saw").splitlines()), {"units-own"})
+        self.assertEqual(set(text(TEST / "stock-saw").splitlines()), {"[units-own]"})
         self.assertEqual(len(self.stocks()), 1)
 
     def test_no_room_to_note_a_programs_folder(self):
