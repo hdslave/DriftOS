@@ -1469,8 +1469,8 @@ TEST_CASE("live take: TRACK CYCLE waits for the selected track and records its s
     const auto cycleInRing = next - ringOrigin + latency;
     auto& lane = rig.status().lane(3);
     CHECK(static_cast<cap::LiveState>(lane.liveState.load()) == cap::LiveState::Armed);
-    CHECK(std::abs(lane.cycle.at.load() - cycleInRing) <= 1);
-    CHECK(lane.cycle.length.load() == span);
+    CHECK(std::abs(lane.next.at.load() - cycleInRing) <= 1);
+    CHECK(lane.next.length.load() == span);
     while (frame < next + span + 2 * engine::kBlockFrames)
         runMarked(host, frame);
     CHECK(lane.liveLength.load() == span);

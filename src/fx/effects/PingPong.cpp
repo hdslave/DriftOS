@@ -111,8 +111,9 @@ void PingPong::init() noexcept
     sync_ = cross_ = syncApplied_ = false;
     bpmApplied_ = -1.0f;
     bpm_ = 120.0f;
-    w_ = written_ = 0;
-    lpL_ = lpR_ = hpL_ = hpR_ = 0.0f;
+    w_ = 0;
+    lastBlock_ = 0;
+    clearHistory();
     applyParams(bpm_);
     d_ = dTarget_;
     g_ = gTarget_;
@@ -180,6 +181,12 @@ void PingPong::reset() noexcept // activation / type change: the stored values a
     d_ = dTarget_;
     g_ = gTarget_;
     wid_ = widTarget_;
+    lastBlock_ = 0;
+    clearHistory();
+}
+
+void PingPong::clearHistory() noexcept
+{
     written_ = 0;
     lpL_ = lpR_ = hpL_ = hpR_ = 0.0f;
 }
@@ -191,6 +198,11 @@ float PingPong::tap(const std::vector<float>& ring, std::uint32_t age) const noe
 
 void PingPong::process(float* left, float* right, const ProcessContext& ctx) noexcept
 {
+    // A fully muted strip skips its inserts. Discard repeats from before the gap
+    // without touching the buffers or resetting the delay's settings.
+    if (ctx.blockIndex - lastBlock_ > 1)
+        clearHistory();
+    lastBlock_ = ctx.blockIndex;
     bpm_ = static_cast<float>(ctx.bpm);
     applyParams(bpm_);
     float* rl = ringL_.data();
