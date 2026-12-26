@@ -371,6 +371,32 @@ TEST_CASE("queued state: the engine's automation counts over the turns that go i
     CHECK(h.inst->value(kGain) == 0.5);
 }
 
+TEST_CASE("queued state: a burst on another control cannot revive a stale report", "[plugin][state][queued]")
+{
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    h.inst->idle(0);
+    fx.selfGain = 0.25;
+    h.block();
+    REQUIRE(h.inst->edit(kGain, 0.5));
+    h.block();
+    // More than two queue lengths between UI drains. The report still predates the Gain turn.
+    constexpr clap_id restart = 2;
+    for (int round = 0; round < 6; ++round)
+    {
+        for (int k = 0; k < 200; ++k)
+            REQUIRE(h.inst->edit(restart, 0.0));
+        h.block();
+    }
+    h.inst->idle(1);
+    CHECK(h.inst->value(kGain) == 0.5);
+    auto state = h.inst->saveState();
+    REQUIRE(state);
+    CHECK(gainIn(state.value()) == 0.5);
+}
+
 TEST_CASE("queued state: more turns than are kept in one UI frame lose none still queued", "[plugin][state][queued]")
 {
     Hosted h(plugintest::behaviourFixture(), kSynthId);
