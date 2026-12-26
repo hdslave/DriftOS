@@ -7,6 +7,7 @@
 #include "dsp/SongPeaks.h"
 #include "edit/CommandBus.h"
 #include "gui/screens/trackmenu/DeckView.h"
+#include "gui/screens/xyfx/XyPadSurface.h"
 #include "model/Project.h"
 
 #include <algorithm>
@@ -158,14 +159,16 @@ public:
     }
     void set(std::string_view key, std::uint16_t scope, float value) override
     {
+        if (sh_.ctx.decks == nullptr)
+            return;
+        if (key == gui::screens::kDeckXyKeys.touch)
+            return sh_.ctx.decks->touchPad(sh_.scene(), sh_.track(), value >= 0.5f);
         if (key != gui::screens::kDeckStripKey)
         {
             if (auto* p = pad())
                 p->set(key, scope, value);
             return;
         }
-        if (sh_.ctx.decks == nullptr)
-            return;
         const auto mode = static_cast<DeckHost::Strip>(std::clamp(static_cast<int>(std::lround(value)), 0, 2));
         sh_.ctx.decks->setStrip(sh_.track(), mode);
         if (mode != DeckHost::Strip::Off)

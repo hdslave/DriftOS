@@ -596,3 +596,109 @@ TEST_CASE("snapshot.deck: SONG DATA selects rows and asks before it deletes", "[
     if (skin == Skin::Classic)
         fx.picture("songs-ask");
 }
+
+TEST_CASE("snapshot.deck: a hand and a pad let go before another track is selected", "[snapshot][deck]")
+{
+    using namespace gui::screens;
+    const bool full = GENERATE(false, true);
+    CAPTURE(full);
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    if (full)
+        REQUIRE(fx.shell->open(kDeckScreen));
+    fx.settle();
+    int during = 0; // the track that was selected as the hand let go
+    fx.onCommand = [&](const gui::UiCommand& c) {
+        if (c.id == kDeckGrab && c.a == 0)
+            during = fx.shell->state().selectedTrack;
+        return true;
+    };
+    const float y = full ? kFullNear : kMenuNear, x = full ? kFullMiddle : kMenuMiddle;
+    fx.finger(gui::touch::kDown, x, y);
+    fx.finger(gui::touch::kDrag, x + 60, y);
+    fx.shell->selectTrack(9);
+    CHECK(during == 4);
+    fx.finger(gui::touch::kUp, x + 60, y);
+    fx.settle();
+
+    fx.shell->selectTrack(4);
+    fx.settle();
+    for (const bool page : {false, true}) // the small pad, and the pad's own page
+    {
+        CAPTURE(page);
+        if (page)
+            REQUIRE(fx.shell->open(kDeckXyScreen));
+        fx.settle();
+        page ? fx.finger(gui::touch::kDown, 500, 400) : fx.finger(gui::touch::kDown, 1080, full ? 540 : 460);
+        REQUIRE(fx.values.get(kDeckXyKeys.touch, 0) == 1.0f);
+        fx.shell->selectTrack(9);
+        CHECK(fx.values.get(kDeckXyKeys.touch, 0) == 0.0f);
+        fx.finger(gui::touch::kUp, 500, 400);
+        fx.shell->selectTrack(4);
+    }
+}
+
+TEST_CASE("snapshot.deck: DECK with a track of another type selected says so, and leads to its page", "[snapshot][deck]")
+{
+    using namespace gui::screens;
+    DeckScreen fx(gui::theme::Skin::Classic);
+    REQUIRE(fx.shell->open(kDeckScreen));
+    CHECK(fx.drew("NO SONG"));
+    CHECK_FALSE(fx.drew("NO DECK TRACK"));
+    fx.values.set("track.type", fx.shell->state().trackScope(), 0);
+    fx.shell->state().tracks[3].typeBadge = "SMPL";
+    REQUIRE(fx.shell->open("home"));
+    REQUIRE(fx.shell->open(kDeckScreen));
+    CHECK(fx.drew("NO DECK TRACK"));
+    fx.picture("full-no-deck");
+    fx.tap(kFullMiddle, kFullNear);
+    CHECK(fx.shell->current().id == "track.menu");
+}
+
+TEST_CASE("snapshot.deck: a long name stays on the deck while its song loads", "[snapshot][deck]")
+{
+    const bool full = GENERATE(false, true);
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const std::string name = "A Song With a Very Long Name That Has No Room at All on Either of the Pages (The Extended Mix of "
+                             "the Mix That Was Extended Before, as Played on the Night of the First Snow)";
+    fx.view = {.state = DeckView::State::Loading, .name = name};
+    if (full)
+        REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
+    const auto commands = fx.settle().commands();
+    const auto line = std::ranges::find_if(commands, [&](const auto& c) {
+        return c.op == gui::DrawCmd::Op::Text && c.rect.y > 220 && fx.dl.textOf(c) == name;
+    });
+    REQUIRE(line != commands.end());
+    CHECK(line->align == gui::Align::Left);
+    CHECK(line->textClip.left >= 16);
+    CHECK(line->textClip.right > line->textClip.left + 400);
+    CHECK(line->textClip.right <= (full ? 1264 : 892));
+    CHECK(line->rect.x == line->textClip.left);
+    fx.picture(full ? "full-loading-long" : "menu-loading-long");
+}
+
+TEST_CASE("snapshot.deck: SONG DATA keeps its keys when the list gets shorter under the focus", "[snapshot][deck]")
+{
+    using namespace gui::screens;
+    DeckScreen fx(gui::theme::Skin::Classic);
+    SongDataView data;
+    fx.views[std::string(kSongDataView)] = &data;
+    data.ready = true;
+    for (int i = 0; i < 8; ++i)
+        data.songs.push_back({.name = "Song " + std::to_string(i + 1), .seconds = 200, .bytes = 90'000, .found = true, .marked = i > 1});
+    ++data.changes;
+    REQUIRE(fx.shell->open(kSongDataScreen));
+    fx.tap(300, 200 + 44 * 6.5f); // the seventh has the focus
+    data.songs.resize(2); // the rest was deleted
+    ++data.changes;
+    fx.settle();
+    CHECK(fx.drew("Song 2"));
+    hal::ControlEvent e;
+    e.kind = hal::ControlEvent::Kind::Press;
+    e.control = hal::Control::SelectorPush;
+    e.value = 1;
+    fx.sent.clear();
+    fx.shell->dispatch(e, fx.now += 200);
+    CHECK(fx.sentOf(kSongDataMark).empty()); // no row that is not there
+}

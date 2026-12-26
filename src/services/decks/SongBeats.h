@@ -17,7 +17,7 @@
 // It is made to be cheap: a column costs some 800 instructions, an answer after five minutes of music some seven
 // million: ten to twenty milliseconds of the SP-16, in pieces of 0.3 with rests between them (Pace). The song's answers
 // come to a twentieth of what reading an MP3 for them takes at most.
-// One thread; no allocation after the constructor.
+// One thread; no allocation after the constructor, and nothing is freed before release().
 #pragma once
 
 #include "dsp/SongGrid.h"
@@ -45,6 +45,7 @@ public:
 
     void add(const Levels& column) noexcept; // the song's columns in order, from its first one
     void finish() noexcept;                  // no more come
+    void release() noexcept; // … and its memory is given back, more than half a megabyte
 
 private:
     static constexpr int kLags = 512;

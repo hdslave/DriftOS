@@ -633,6 +633,7 @@ void Engine::process(const AudioIO& io) noexcept
     filterTransportHealthy_ = io.filterTransportHealthy;
     filterSendPort_ =
         io.out != nullptr && numOut > fsPort + 1 && io.out[fsPort] != nullptr && io.out[fsPort + 1] != nullptr;
+    constexpr double kNsPerFrame = 1e9 / base::kEngineRate;
     int done = 0;
     while (done < io.frames)
     {
@@ -645,6 +646,7 @@ void Engine::process(const AudioIO& io) noexcept
             if (directCopy)
                 for (int c = 0; c < numOut; ++c)
                     directOut_[static_cast<std::size_t>(c)] = io.out[c] != nullptr ? io.out[c] + done : nullptr;
+            ctx_.timeNs = io.timeNs != 0 ? io.timeNs + static_cast<std::int64_t>(done * kNsPerFrame) : 0;
             processBlock();
             directOut_.fill(nullptr);
             outPos_ = 0;
@@ -986,7 +988,9 @@ void Engine::processInstrumentBlock() noexcept
 void Engine::nextBlock() noexcept
 {
     ++ctx_.blockIndex;
-    ctx_.beats += ctx_.bpm * kBlockFrames / (60.0 * ctx_.sampleRate);
+    // It runs with the transport, and on from there when that stops: a synced DECK does not notice STOP.
+    ctx_.beats = ctx_.ppqEnd != ctx_.ppqStart ? ctx_.ppqEnd
+                                              : ctx_.beats + ctx_.bpm * kBlockFrames / (60.0 * ctx_.sampleRate);
 }
 
 void Engine::stepEvents() noexcept

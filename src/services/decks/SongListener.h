@@ -28,9 +28,9 @@ public:
 
     // The next chunk, into `scan`. False: that was the last one.
     bool next(SongScan& scan) noexcept;
-    // It got to the song's end. An MP3 may hold a little less than its header says; more than a second missing is a file
-    // that broke off.
-    bool complete() const noexcept { return static_cast<double>(info_.frames - at_) <= info_.sampleRate; }
+    // It could not hear all there is: a pulled stick. A song may end before its header says so, or where its file is
+    // damaged; to listen to that again would tell no more.
+    bool broken() const noexcept { return mp3_ != nullptr ? mp3_->broken() : reader_->broken(); }
 
 private:
     explicit SongListener(const library::AudioFileInfo& info) : info_(info) {}

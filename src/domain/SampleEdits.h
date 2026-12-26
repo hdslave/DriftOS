@@ -76,8 +76,9 @@ bool assignStretchedSample(edit::CommandBus&, int scene, int track, const Sample
                            std::int64_t length, std::int64_t sourceFrames);
 bool unloadSample(edit::CommandBus&, int scene, int track);
 // The song a DECK track plays (BROWSE), one undo step: its entry joins the pool, the track names it. An empty id takes
-// the song off the deck. Its cues come along (`cues`: only cue and hotCues count), those of the song before go. False:
-// nothing to do, or not a DECK track.
+// the song off the deck. Its cues come along (`cues`: only cue and hotCues count), those of the song before go. A song
+// the project has from another place (`song.path`) is looked for in the new one from now on. False: nothing to do, or
+// not a DECK track.
 bool assignSong(edit::CommandBus&, int scene, int track, const model::SampleRef& song,
                 const model::DeckTrack& cues = {});
 // Everything else of a DECK track (its cues, its pad), one undo step; edits in a row with the same `control` are one

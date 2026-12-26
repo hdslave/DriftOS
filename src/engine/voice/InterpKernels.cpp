@@ -3,6 +3,7 @@
 #include "base/simd/F32x4.h"
 #include "base/simd/Interpolation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -434,6 +435,10 @@ void splitRuns(std::int64_t srcFrames, int pad, int lo, int hi, Fixed pos, Fixed
 {
     const std::int64_t first = -static_cast<std::int64_t>(pad) - lo;   // smallest idx with idx + lo >= −pad
     const std::int64_t last = srcFrames + pad - 1 - hi;                // largest idx with idx + hi < srcFrames + pad
+    // The places run one way, so the first and the last tell of all: most often every one is inside.
+    const std::int64_t from = indexOf(pos), to = indexOf(pos + step * (frames - 1));
+    if (std::min(from, to) >= first && std::max(from, to) <= last)
+        return fast(0, pos, frames);
     int k = 0;
     Fixed p = pos;
     while (k < frames)
@@ -573,24 +578,58 @@ int sincBand(Fixed step) noexcept
 constexpr int kSincQuads = kSincTaps / 4;
 static_assert(kSincQuads == 4 && kSincQuads * 4 == kSincTaps);
 
-APP_ALWAYS_INLINE void sincWeights(const float* c0, const float* c1, float f, base::simd::F32x4 (&w)[kSincQuads]) noexcept
+APP_ALWAYS_INLINE void sincWeights(const float* c0, const float* c1, base::simd::F32x4 f,
+                                   base::simd::F32x4 (&w)[kSincQuads]) noexcept
 {
     using base::simd::F32x4;
-    const F32x4 vf = F32x4::splat(f);
     for (int q = 0; q < kSincQuads; ++q)
     {
         const F32x4 a = F32x4::load(c0 + 4 * q);
         const F32x4 b = F32x4::load(c1 + 4 * q);
-        w[q] = a + vf * (b - a);
+        w[q] = vector::accumulateTap(a, b - a, f);
     }
 }
 
-APP_ALWAYS_INLINE float sincDot4(const float* t, const base::simd::F32x4 (&w)[kSincQuads]) noexcept
+APP_ALWAYS_INLINE base::simd::F32x4 sincSums(const float* t, const base::simd::F32x4 (&w)[kSincQuads]) noexcept
 {
     using base::simd::F32x4;
-    const F32x4 s0 = F32x4::load(t) * w[0] + F32x4::load(t + 4) * w[1];
-    const F32x4 s1 = F32x4::load(t + 8) * w[2] + F32x4::load(t + 12) * w[3];
-    return base::simd::horizontalSum(s0 + s1);
+    const F32x4 s0 = vector::accumulateTap(F32x4::load(t) * w[0], F32x4::load(t + 4), w[1]);
+    const F32x4 s1 = vector::accumulateTap(F32x4::load(t + 8) * w[2], F32x4::load(t + 12), w[3]);
+    return s0 + s1;
+}
+
+// Between two of the 256 phases (the top 8 bits of a place's fraction): its other 24 bits over 2^24, exact in a float.
+APP_ALWAYS_INLINE base::simd::F32x4 sincFraction(std::uint32_t low) noexcept
+{
+#if APP_SIMD_NEON
+    return {vcvtq_n_f32_u32(vdupq_n_u32(low << 8), 32)};
+#else
+    return base::simd::F32x4::splat(static_cast<float>(low & 0xFFFFFFu) * (1.0f / 16777216.0f));
+#endif
+}
+
+// Two channels with every tap readable, apart from its callers: on ARMv7 their other variables would take the
+// registers of its places and pointers. The step grows by `bend` a frame.
+template <bool Bends>
+APP_HOT APP_NOINLINE void sincStereo(const float (*table)[kSincTaps], const float* left, const float* right, Fixed pos,
+                                     Fixed step, [[maybe_unused]] Fixed bend, float* l, float* r, int frames) noexcept
+{
+    left -= kSincTaps / 2 - 1;
+    right -= kSincTaps / 2 - 1;
+    const float* const end = l + frames;
+    while (l != end)
+    {
+        const auto low = static_cast<std::uint32_t>(pos);
+        const auto at = static_cast<std::ptrdiff_t>(indexOf(pos));
+        const float* const phase = table[low >> 24];
+        base::simd::F32x4 w[kSincQuads];
+        sincWeights(phase, phase + kSincTaps, sincFraction(low), w);
+        base::simd::storeSum(l++, sincSums(left + at, w));
+        base::simd::storeSum(r++, sincSums(right + at, w));
+        pos += step;
+        if constexpr (Bends)
+            step += bend;
+    }
 }
 } // namespace
 
@@ -601,75 +640,69 @@ void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames
         return;
     const auto& table = gSinc.coef[sincBand(step)];
     constexpr int lo = -(kSincTaps / 2 - 1), hi = kSincTaps / 2;
-    const auto phaseOf = [](Fixed p, int& ph, float& f) noexcept {
-        const std::uint32_t low = static_cast<std::uint32_t>(p);
-        ph = static_cast<int>(low >> 24); // 256 phases = the top 8 bits of the fraction
-        f = static_cast<float>(low & 0xFFFFFFu) * (1.0f / 16777216.0f);
+    const auto weightsAt = [&](Fixed p, base::simd::F32x4 (&w)[kSincQuads]) noexcept {
+        const auto low = static_cast<std::uint32_t>(p);
+        sincWeights(table[low >> 24], table[(low >> 24) + 1], sincFraction(low), w);
     };
     splitRuns(
         srcFrames, pad, lo, hi, pos, step, frames,
         [&](int k, Fixed p, int m) {
             if (channels == 2)
+                return sincStereo<false>(table, src[0], src[1], p, step, 0, dst[0] + k, dst[1] + k, m);
+            for (int i = 0; i < m; ++i, p += step)
             {
-                const float* s0 = src[0];
-                const float* s1 = src[1];
-                float* d0 = dst[0] + k;
-                float* d1 = dst[1] + k;
-                for (int i = 0; i < m; ++i, p += step)
-                {
-                    int ph;
-                    float f;
-                    phaseOf(p, ph, f);
-                    base::simd::F32x4 w[kSincQuads];
-                    sincWeights(table[ph], table[ph + 1], f, w);
-                    const std::int64_t baseIdx = indexOf(p) + lo;
-                    d0[i] = sincDot4(s0 + baseIdx, w);
-                    d1[i] = sincDot4(s1 + baseIdx, w);
-                }
-            }
-            else if (channels == 1)
-            {
-                const float* s0 = src[0];
-                float* d0 = dst[0] + k;
-                for (int i = 0; i < m; ++i, p += step)
-                {
-                    int ph;
-                    float f;
-                    phaseOf(p, ph, f);
-                    base::simd::F32x4 w[kSincQuads];
-                    sincWeights(table[ph], table[ph + 1], f, w);
-                    d0[i] = sincDot4(s0 + (indexOf(p) + lo), w);
-                }
-            }
-            else
-            {
-                for (int i = 0; i < m; ++i, p += step)
-                {
-                    int ph;
-                    float f;
-                    phaseOf(p, ph, f);
-                    base::simd::F32x4 w[kSincQuads];
-                    sincWeights(table[ph], table[ph + 1], f, w);
-                    const std::int64_t baseIdx = indexOf(p) + lo;
-                    for (int c = 0; c < channels; ++c)
-                        dst[c][k + i] = sincDot4(src[c] + baseIdx, w);
-                }
+                base::simd::F32x4 w[kSincQuads];
+                weightsAt(p, w);
+                const auto at = static_cast<std::ptrdiff_t>(indexOf(p)) + lo;
+                for (int c = 0; c < channels; ++c)
+                    base::simd::storeSum(&dst[c][k + i], sincSums(src[c] + at, w));
             }
         },
         [&](int k, Fixed p) {
-            int ph;
-            float f;
-            phaseOf(p, ph, f);
             base::simd::F32x4 w[kSincQuads];
-            sincWeights(table[ph], table[ph + 1], f, w);
+            weightsAt(p, w);
             const std::int64_t baseIdx = indexOf(p) + lo;
             for (int c = 0; c < channels; ++c)
             {
                 alignas(16) float t[kSincTaps];
                 for (int j = 0; j < kSincTaps; ++j)
                     t[j] = tapAt(src[c], baseIdx + j, srcFrames, pad);
-                dst[c][k] = sincDot4(t, w);
+                base::simd::storeSum(&dst[c][k], sincSums(t, w));
             }
         });
+}
+
+void sinc16Glide(const float* const* src, double rate, Fixed pos, Fixed step, Fixed bend, float* const* dst,
+                 int frames) noexcept
+{
+    sincStereo<true>(gSinc.coef[sincBand(toFixed(rate))], src[0], src[1], pos, step, bend, dst[0], dst[1], frames);
+}
+
+int halve(float* x, int frames) noexcept
+{
+    using base::simd::earlier;
+    using base::simd::F32x4;
+    // 15 taps, every other one is 0: half the middle one, and pairs 1, 3, 5 and 7 away from it (Kaiser, β = 4.5).
+    constexpr float kPairs[4] = {0.309312382f, -0.079788483f, 0.027225448f, -0.006749347f};
+    const int count = std::max(0, (frames - 2 * kHalveDelay + 1) / 2);
+    F32x4 e0, e1, e2, o0, o1;
+    base::simd::loadPairs(x, e0, o0);
+    base::simd::loadPairs(x + 8, e1, o1);
+    for (int k = 0; k < count; k += 4)
+    {
+        F32x4 o2;
+        base::simd::loadPairs(x + 2 * k + 16, e2, o2);
+        const F32x4 near = earlier<1>(e0, e1) + e1;
+        const F32x4 next = earlier<2>(e0, e1) + earlier<3>(e1, e2);
+        const F32x4 third = earlier<3>(e0, e1) + earlier<2>(e1, e2);
+        const F32x4 far = e0 + earlier<1>(e1, e2);
+        (earlier<1>(o0, o1) * 0.5f + near * kPairs[0] + (next * kPairs[1] + third * kPairs[2]) + far * kPairs[3])
+            .store(x + k);
+        e0 = e1;
+        e1 = e2;
+        o0 = o1;
+        o1 = o2;
+    }
+    return count;
 }
 } // namespace engine::voice::kernels

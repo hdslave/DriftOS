@@ -43,7 +43,7 @@ void paint(dsp::SongPeaks& peaks)
 }
 } // namespace
 
-TEST_CASE("song store: a song's data comes back, for its copies too", "[services][deck][store]")
+TEST_CASE("song store: a song's data comes back", "[services][deck][store]")
 {
     SongStore store(folder("round-trip"));
     CHECK_FALSE(store.read(kSong));
@@ -52,20 +52,17 @@ TEST_CASE("song store: a song's data comes back, for its copies too", "[services
     auto data = made();
     REQUIRE(store.write(kSong, data, &peaks, store.turn()));
     data.name = "Night Drive";
-    for (const auto& id : {std::string(kSong), std::string(kSong) + "#2"})
-    {
-        const auto back = store.read(id);
-        REQUIRE(back);
-        CHECK(*back == data);
-        CHECK(back->hasCues());
-        dsp::SongPeaks picture(441000, 367);
-        REQUIRE(store.readWave(id, picture));
-        CHECK(picture.known() == picture.count());
-        bool same = true;
-        for (std::int64_t c = 0; c < peaks.count(); ++c)
-            same = same && picture.columns()[c].load() == peaks.columns()[c].load();
-        CHECK(same);
-    }
+    const auto back = store.read(kSong);
+    REQUIRE(back);
+    CHECK(*back == data);
+    CHECK(back->hasCues());
+    dsp::SongPeaks picture(441000, 367);
+    REQUIRE(store.readWave(kSong, picture));
+    CHECK(picture.known() == picture.count());
+    bool same = true;
+    for (std::int64_t c = 0; c < peaks.count(); ++c)
+        same = same && picture.columns()[c].load() == peaks.columns()[c].load();
+    CHECK(same);
     dsp::SongPeaks other(441000, 500);
     CHECK_FALSE(store.readWave(kSong, other)); // made with other columns
     CHECK(other.known() == 0);
@@ -134,6 +131,47 @@ TEST_CASE("song store: the latest data stays, and the list names and removes son
     list = store.list();
     REQUIRE(list.size() == 1);
     CHECK(list[0].song == kSong);
+}
+
+TEST_CASE("song store: what is known of a song's beats stays when a deck that has not listened to it writes",
+          "[services][deck][store]")
+{
+    SongStore store(folder("two-decks"));
+    dsp::SongPeaks peaks(441000, 367), blank(441000, 367);
+    paint(peaks);
+    const auto whole = made();
+    REQUIRE(store.write(kSong, whole, &peaks, store.turn()));
+    auto other = made(); // the same song on a second deck, opened before the first had heard it all
+    other.analysed = false;
+    other.grid = {};
+    other.hotCues[4] = 777;
+    REQUIRE(store.write(kSong, other, &blank, store.turn()));
+    const auto back = store.read(kSong);
+    REQUIRE(back);
+    CHECK(back->analysed);
+    CHECK(back->grid == whole.grid);
+    CHECK(back->hotCues[4] == 777);
+    dsp::SongPeaks picture(441000, 367);
+    REQUIRE(store.readWave(kSong, picture));
+    CHECK(picture.columns()[100].load() == peaks.columns()[100].load());
+
+    other.frames = 440000; // another length: what was known is of no use
+    REQUIRE(store.write(kSong, other, &blank, store.turn()));
+    CHECK_FALSE(store.read(kSong)->analysed);
+}
+
+TEST_CASE("song store: files that a power cut left half written go with the first write", "[services][deck][store]")
+{
+    const auto path = folder("leftovers");
+    fs::create_directories(path);
+    const auto half = path / "00ab34.wave.tmp-812-0123abcd", mine = path / "notes.txt";
+    std::ofstream(half) << "DWV1";
+    std::ofstream(mine) << "not DriftOS's";
+    SongStore store(path);
+    REQUIRE(store.write(kSong, made(), nullptr, store.turn()));
+    CHECK_FALSE(fs::exists(half));
+    CHECK(fs::exists(mine));
+    CHECK(store.read(kSong));
 }
 
 TEST_CASE("song store: a write that was on its way does not bring back a removed song", "[services][deck][store]")

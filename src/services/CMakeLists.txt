@@ -60,3 +60,5 @@ app_module(services
         universal/sp16app/TristanUpdate.cpp
     DEPS app::base app::dsp app::model app::params app::edit
     LIBS app::zlib app::dr_codecs)
+# The vendored FLAC decoder's vector sums overflow on a damaged file. They are to wrap, as the processor's do.
+set_source_files_properties(decks/SongCodec.cpp PROPERTIES COMPILE_OPTIONS "-fwrapv")

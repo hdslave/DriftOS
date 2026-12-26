@@ -264,6 +264,17 @@ TEST_CASE("domain: a DECK track's song is one undo step, and only a DECK track t
     CHECK(track.deck.song.empty());
     CHECK(bus.project().samples.empty());
     CHECK_FALSE(bus.canUndo());
+
+    // The same song from another place: only the place changes, for every track that has it.
+    REQUIRE(domain::assignSong(bus, 0, 5, a));
+    track.deck.cue = 700, track.deck.tempo = 2;
+    const auto deck = track.deck;
+    REQUIRE(domain::assignSong(bus, 0, 5, {"song:a", "$USB/a.mp3", "a", {}}));
+    CHECK(track.deck == deck);
+    REQUIRE(bus.project().samples.size() == 1);
+    CHECK(bus.project().samples[0].path == "$USB/a.mp3");
+    REQUIRE(bus.undo());
+    CHECK(bus.project().samples[0].path == a.path);
 }
 
 TEST_CASE("domain: steps, colors and AREA follow a track's slices to the ones they became", "[domain][sample][chop]")

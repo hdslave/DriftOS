@@ -114,7 +114,7 @@ public:
     void install();
     // Tracks a and b of the scene exchanged lanes (domain::EngineSync's hook): their decks go along.
     void exchange(int scene, int a, int b);
-    // A stick came or went: songs that could not be opened or read on are tried again.
+    // A stick came or went: songs that could not be opened or read on are tried again, and so is what could not be kept.
     void retry();
 
     // 0-based scene and track.
@@ -131,8 +131,13 @@ public:
     // NUDGE (model::DeckTrack::nudge).
     void grab(int scene, int track, bool on);
     void drag(int scene, int track, double frames);
+    // When the input that is handled now was made, monotonic (0: now): a frame's worth arrives at once, and a song under a
+    // finger goes by when it was where.
+    void inputAt(std::int64_t timeNs) noexcept { inputNs_ = timeNs; }
     // Its XY pad. Null: no song is loaded.
     XyPad* pad(int scene, int track) const;
+    // A finger on it. The one that is lifted lets go of the pad it came down on, whatever is selected or plays by then.
+    void touchPad(int scene, int track, bool on);
 
     // The touch strip on one deck of the playing scene.
     enum class Strip : std::uint8_t
@@ -161,7 +166,8 @@ public:
     void forgetSongs(std::vector<std::string> songs, std::function<void()> done);
 
     // BROWSE: `file` onto a DECK track. It is opened on a worker; then the track names it (one undo step). `failed`
-    // (optional) hears why not. Of several files chosen in a row for a track the last one counts.
+    // (optional) hears why not. Of several files chosen in a row for a track the last one counts. The song the track has
+    // already keeps what the project says of it: it is only looked for in its new place, and opened if it was not.
     void load(int scene, int track, const std::filesystem::path& file, std::function<void(const base::Error&)> failed);
 
 private:
@@ -178,12 +184,19 @@ private:
         services::decks::SongData data; // what was known about the song
         bool known = false;
         base::Error error;
-        std::string id; // the song's (load)
+        std::string id; // the song's
+    };
+    struct Cues // of a track; services::decks::SongData::kNoCue: none
+    {
+        std::int64_t cue = 0;
+        std::array<std::int64_t, base::kPads> hot {};
+        friend bool operator== (const Cues&, const Cues&) = default;
     };
     struct Deck
     {
         int track = 0;
-        std::string song;
+        std::string song; // as the project names it
+        std::string kept; // … and as the store does: by what its file holds now, should another one have its place
         std::filesystem::path file;
         DeckStatus::Load load = DeckStatus::Load::Loading;
         std::string error;
@@ -191,13 +204,16 @@ private:
         std::unique_ptr<Player, Release> player;
         std::unique_ptr<XyPad> pad;
         std::int64_t resumeAt = -1; // −1: at its cue point, −2: it is there
+        int resumeKey = 0;
         std::uint64_t ticket = 0; // of the job that opens it
         int scene = -1; // whose track the player follows
-        std::int64_t cue = 0; // what it was told
-        std::vector<model::DeckCue> hotCues;
+        Cues cues; // what it was told
         std::vector<model::DeckPadValue> padValues;
+        bool padTouched = false; // by a finger
+        bool again = false; // its file is back: it is opened anew once the song stops
         services::decks::SongData data; // as the store has it, or will in …
         int unsaved = 0;                // … so many UI frames (0: it has)
+        bool owed = false;              // … or could not: with the next change
     };
     struct Key
     {
@@ -205,21 +221,33 @@ private:
         std::string_view song;
     };
 
-    // `song`: its id, "" = to be found out.
-    static void open(const std::filesystem::path& file, std::string song, const services::decks::SongStore* songs,
-                     Opened& out);
+    static Cues cuesOf(const model::DeckTrack& track);
+    static bool broken(const Deck& deck) noexcept; // its file could not be read, or not to the end
+    static void open(const std::filesystem::path& file, const services::decks::SongStore* songs, Opened& out);
     const Deck* find(int track, std::string_view song) const noexcept;
     Deck* find(int track, std::string_view song) noexcept;
     Player* wantedAt(int scene, int track) const noexcept;
     void start(Deck& deck);
     void opened(Deck& deck, Opened result);
     void close(Deck& deck);
+    void reopen(Deck& deck);
+    void latestCues(std::string_view song, services::decks::SongData& data) const; // as another deck has them
     void followTrack(Deck& deck);
     void takeMarks(Deck& deck);
     void keep(Deck& deck); // its data, in the store
     std::unique_ptr<XyPad> makePad(Deck& deck);
     void followLoad();
     Player* playerAt(int scene, int track) const noexcept; // null: not in the playing scene, or not loaded
+    Deck* padOwner(int scene, int track) const noexcept;
+    static void setTouch(Deck& deck, bool on);
+    // Two fingers, each on a song of its own: of one song the first has it.
+    enum class Hand : std::uint8_t
+    {
+        Screen,
+        Strip
+    };
+    void hold(Hand hand, int track, bool on);
+    void move(Hand hand, int track, double frames);
     std::vector<Key> wantedBy(int scene) const;
 
     edit::CommandBus& bus_;
@@ -240,7 +268,13 @@ private:
     float load_ = 0; // the highest of late
     int scene_ = 0;
     std::uint64_t generation_ = 0, tickets_ = 0;
-    std::array<std::uint64_t, base::kTracks> loads_ {}; // the ticket of each track's latest load()
+    struct Loading
+    {
+        int scene = 0, track = 0;
+        std::uint64_t ticket = 0;
+    };
+    std::vector<Loading> loads_; // each track's latest load(), until its file is open
+    int fading_ = 0; // UI frames in which no player takes another's place: a song that is left fades out
     // A song load() opened for a track that is about to name it.
     struct Prepared
     {
@@ -253,7 +287,9 @@ private:
     Strip strip_ = Strip::Off;
     bool stripHeld_ = false;
     int stripFrom_ = 0;     // where the finger came down
-    int handTrack_ = -1, cueTrack_ = -1; // the deck a finger holds, the one whose CUE is held
+    std::array<int, 2> hands_ {-1, -1}; // the deck that each Hand holds
+    std::int64_t inputNs_ = 0;          // inputAt
+    int cueTrack_ = -1;                 // the one whose CUE is held
     std::shared_ptr<int> alive_ = std::make_shared<int>(0); // a worker's completion after this host is gone does nothing
 };
 } // namespace app

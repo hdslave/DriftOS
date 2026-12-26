@@ -1,6 +1,7 @@
 #include "app/MidiMap.h"
 
 #include "app/ControllerHost.h"
+#include "app/DeckHost.h"
 #include "app/MidiHost.h"
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
@@ -749,7 +750,13 @@ void MidiMap::apply(std::size_t index)
             hi = 127;
         const double v = l.mode == 0 && ! mix && hi == p->maxValue ? p->fromMidi(motion.value)
             : motion.scaled(current, mix ? 0 : p->minValue, hi, p->integral(), p->has(params::kBipolar));
-        values.set(l.param, scope, static_cast<float>(v));
+        if (p->id == params::ParamId::DeckSync && ctx_.decks != nullptr) // off, the song keeps its speed
+        {
+            if ((v >= 0.5) != (values.get(l.param, scope) >= 0.5f))
+                ctx_.decks->setSync(scene, t, v >= 0.5);
+        }
+        else
+            values.set(l.param, scope, static_cast<float>(v));
     }
     else if (effectKey(l.param))
     {

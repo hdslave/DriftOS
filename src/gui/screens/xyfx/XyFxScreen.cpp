@@ -102,7 +102,7 @@ RectF listRow(int i) noexcept // the i-th visible row
     return {24, kRowY0 + kRowPitch * static_cast<float>(i), 216, kRowH};
 }
 
-class XyFxPanel final : public Widget, public StripOwner, public LeaveGuard
+class XyFxPanel final : public Widget, public StripOwner, public LeaveGuard, public HoldOwner
 {
 public:
     XyFxPanel(const BodyArgs& a, bool deck) noexcept
@@ -128,6 +128,8 @@ public:
         return true;
     }
     void cancelInlineEdit() override { editing_ = false; }
+    void releaseHold() override { pad_.release(); }
+    bool holdsTrack() const override { return deck_; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {

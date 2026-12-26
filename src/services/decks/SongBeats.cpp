@@ -107,9 +107,12 @@ SongBeats::SongBeats(dsp::SongGrid& grid, std::int64_t columns, std::int64_t fra
 
 void SongBeats::add(const Levels& column) noexcept
 {
+    if (over_)
+        return;
     if (columns_.size() >= most_)
         return finish();
-    const std::array<float, 3> now {column.low, column.mid, column.high};
+    // One damaged frame may be louder than all the song.
+    const std::array<float, 3> now {std::min(1.0f, column.low), std::min(1.0f, column.mid), std::min(1.0f, column.high)};
     // A twentieth of the level before is a held note's ripple, not a hit.
     const float ripple = 0.05f * (last_[0] + last_[1] + last_[2]);
     Column c;
@@ -146,6 +149,13 @@ void SongBeats::finish() noexcept
     over_ = true;
 }
 
+void SongBeats::release() noexcept
+{
+    over_ = true;
+    std::vector<Column>().swap(columns_);
+    std::vector<Beat>().swap(beats_);
+}
+
 void SongBeats::answer() noexcept
 {
     dsp::BeatGrid grid;
@@ -179,7 +189,7 @@ void SongBeats::answer() noexcept
 
 double SongBeats::coarse(double shortest, double longest) const noexcept
 {
-    if (energy_ <= 0.0f)
+    if (! (energy_ > 0.0f) || ! std::isfinite(energy_))
         return 0;
     // Smoothed: a beat rarely lasts a whole number of columns.
     const auto repeat = [&](double lag) {
@@ -517,13 +527,13 @@ double SongBeats::place(const Bar& bar, int near) const noexcept
 
 int SongBeats::partsBegin(const Found& bar) noexcept
 {
-    const double beat = bar.beat, first = std::fmod(bar.first, 1.0) * beat;
+    const double beat = bar.beat, first = std::fmod(bar.first, 1.0) * beat; // (a little before the song, it may be)
     const int skipped = static_cast<int>(bar.first); // beats of the song
     beats_.clear();
     const auto n = static_cast<std::int64_t>(columns_.size());
     for (double at = first; static_cast<std::int64_t>(at + beat) < n && beats_.size() < beats_.capacity(); at += beat)
     {
-        const auto from = static_cast<std::int64_t>(at), to = static_cast<std::int64_t>(at + beat);
+        const auto from = std::max<std::int64_t>(0, static_cast<std::int64_t>(at)), to = static_cast<std::int64_t>(at + beat);
         Squares rise, level;
         for (auto i = std::max<std::int64_t>(0, from - 1); i <= std::min(n - 1, from + 2); ++i)
             rise.add(columns_[static_cast<std::size_t>(i)].rise.v.data());

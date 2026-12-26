@@ -50,6 +50,8 @@ public:
     std::int64_t read(std::int64_t n, std::int16_t* stereo) noexcept;
     std::int64_t position() const noexcept { return at_; }
     bool atEnd() const noexcept { return at_ >= info_.frames; }
+    // The file gave less than it holds: a pulled stick. (One that ends or is damaged before its song does is not.)
+    bool broken() const noexcept;
 
 private:
     SongReader() = default;
@@ -58,6 +60,7 @@ private:
                                                           const library::AudioFileInfo& info, bool seeks);
 
     // n is at most kPieceFrames.
+    std::int64_t readFrames(std::int64_t n, void* to) noexcept; // uncompressed, as the file has them
     std::int64_t readPlain(std::int64_t n, std::int16_t* stereo) noexcept;
     std::int64_t readConverted(std::int64_t n, std::int16_t* stereo) noexcept;
 
@@ -67,6 +70,7 @@ private:
     bool plain_ = false;                                   // the file's bytes are 16-bit frames as they are
     library::AudioFileInfo info_ {};
     std::int64_t at_ = 0;
+    bool short_ = false; // the last piece of uncompressed frames was
     std::vector<float> raw_; // a piece as the file has it (floats: what the decoders write, and aligned for every coding)
     std::vector<float> left_, right_;
 };

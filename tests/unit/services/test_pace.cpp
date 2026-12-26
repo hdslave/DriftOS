@@ -141,6 +141,30 @@ TEST_CASE("save pace: once nobody waits any more it rests again, and the hurry i
     CHECK(pace.rests() == 2);
 }
 
+TEST_CASE("save pace: what cannot wait is looked after between two pieces of work", "[services][pace]")
+{
+    int asked = 0;
+    Pace* own = nullptr;
+    Pace pace({.workNs = 0, .restNs = 0}, [&] {
+        ++asked;
+        for (int i = 0; i < 100; ++i)
+            Pace::step(); // unpaced: it does not rest in its rests
+        if (asked == 6)
+            own->hurry();
+        return asked % 3 != 0; // two more rests after each
+    });
+    own = &pace;
+    const Pace::Scope scope(pace);
+    Pace::point();
+    CHECK(asked == 3);
+    CHECK(pace.rests() == 3);
+    Pace::point();
+    CHECK(asked == 6);
+    Pace::point(); // in a hurry
+    CHECK(asked == 6);
+    CHECK(pace.rests() == 6);
+}
+
 TEST_CASE("save pace: a piece of work is short in memory too", "[services][autosave][pace]")
 {
     // Looking through a scene that holds nothing: far too quick for the time to end a piece.

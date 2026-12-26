@@ -270,8 +270,9 @@ void XyPadSurface::draw(DrawList& dl, const UiContext& ctx, bool plays) const
                       static_cast<int>(b.size()), b.data());
         const float w = ctx.measure ? ctx.measure(TextStyleId::Label, tag) + 24 : 148;
         float tx = fx + 40, ty = fy - 52;
-        if (tx + w > area_.x + area_.w - 8)
+        if (tx + w > area_.right() - 8)
             tx = fx - 40 - w;
+        tx = std::max(tx, area_.x + 8); // a small pad has no room for it beside the finger
         if (ty < area_.y + 8)
             ty = fy + 22;
         dl.fill({tx, ty, w, 30}, p.surface3, tk::radiusS);

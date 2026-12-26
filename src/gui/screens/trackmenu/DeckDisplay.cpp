@@ -24,6 +24,7 @@ DeckDisplay::Shown DeckDisplay::shownOf(const DeckView* v) const noexcept
             doing(*v),
             ! v->error.empty(),
             v->searching,
+            v->sync,
             static_cast<std::int64_t>(std::floor((wave_.seconds(*v) + 1e-6) * 10.0)),
             static_cast<std::int64_t>(std::floor((v->length + 1e-6) * 10.0)),
             hundredths(v->bpm()),
@@ -56,13 +57,18 @@ void DeckDisplay::nothing(DrawList& dl, const UiContext& ctx, const DeckView* v,
     const auto& p = ctx.palette;
     std::string_view what = "NO SONG", more = "BROWSE loads one: WAV, AIFF, FLAC or MP3";
     auto ink = p.text2;
-    if (v != nullptr && v->state == DeckView::State::Loading)
+    if (v == nullptr)
+        what = "NO DECK TRACK", more = "TRACK SETTING makes it one";
+    else if (v->state == DeckView::State::Loading)
         what = "LOADING", more = v->name;
-    else if (v != nullptr && v->state == DeckView::State::Failed)
+    else if (v->state == DeckView::State::Failed)
         what = "NOT LOADED", more = v->error, ink = p.warn;
     const float x = area.x + area.w / 2, y = area.y + area.h / 2;
     dl.text(x, CapMid {y - 14}, Align::Centre, TextStyleId::Title, ink, what);
-    dl.text(x, CapMid {y + 16}, Align::Centre, TextStyleId::Body, p.text2, more);
+    const float room = area.w - 48;
+    const bool longer = ctx.measure && ctx.measure(TextStyleId::Body, more) > room; // a song's name: from its beginning
+    dl.text(longer ? area.x + 24 : x, CapMid {y + 16}, longer ? Align::Left : Align::Centre, TextStyleId::Body, p.text2,
+            more, 0, {area.x + 24, area.x + 24 + room});
 }
 
 void DeckDisplay::draw(DrawList& dl, const UiContext& ctx, const DeckView* v, std::uint32_t colour, bool focused)

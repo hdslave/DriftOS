@@ -18,8 +18,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <numbers>
+#include <random>
+#include <span>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -213,6 +217,99 @@ TEST_CASE("deck song: listening to an MP3 hears the lower half of it, both chann
     }
     CHECK(loud > 1.0);
     CHECK(off < 0.003 * loud);
+}
+
+TEST_CASE("deck song: a FLAC or MP3 that does not say how long it is, or says far too much", "[services][deck]")
+{
+    // The length in a FLAC's first block: 36 bits, from the middle of byte 21 on.
+    const auto flacOf = [](unsigned char high, unsigned char low) {
+        auto b = fixture(compressed_test::flac);
+        b[21] = static_cast<unsigned char>((b[21] & 0xf0) | high);
+        std::fill(b.begin() + 22, b.begin() + 26, low);
+        return b;
+    };
+    const auto good = reader(fixture(compressed_test::flac));
+    const auto all = readAll(*good, 0, 500);
+    for (const auto& bytes : {flacOf(0, 0), flacOf(15, 0xff)})
+    {
+        auto song = reader(bytes);
+        CHECK(song->frames() == good->frames());
+        for (const std::int64_t from : {std::int64_t {4000}, std::int64_t {1152}, std::int64_t {0}})
+        {
+            CAPTURE(from);
+            const auto tail = readAll(*song, from, 700);
+            CHECK(std::ranges::equal(tail, std::span(all).subspan(static_cast<std::size_t>(2 * from))));
+        }
+    }
+    // An MP3 says it in a frame of its own, if at all.
+    auto mp3 = fixture(compressed_test::mp3);
+    const auto frames = reader(mp3)->frames();
+    auto at = std::ranges::search(mp3, std::string_view("Xing")).begin();
+    if (at == mp3.end())
+        at = std::ranges::search(mp3, std::string_view("Info")).begin();
+    REQUIRE(at != mp3.end());
+    std::fill(at + 8, at + 12, static_cast<unsigned char>(0x7f));
+    const auto counted = reader(mp3)->frames();
+    CHECK(counted >= frames);
+    CHECK(counted < frames + 5 * 1152);
+}
+
+TEST_CASE("deck song: damaged files break nothing", "[services][deck]")
+{
+    std::mt19937 random(5);
+    int opened = 0;
+    for (int round = 0; round < 400; ++round)
+    {
+        CAPTURE(round);
+        auto b = round % 2 == 0 ? fixture(compressed_test::mp3) : fixture(compressed_test::flac);
+        for (int k = 0; k < 1 + round % 40; ++k)
+            b[random() % (round % 3 == 0 ? std::min<std::size_t>(b.size(), 200) : b.size())] = static_cast<unsigned char>(random());
+        auto readable = std::make_shared<std::int64_t>(INT64_MAX);
+        auto r = SongReader::open(std::unique_ptr<library::ByteSource>(new Bytes(b, readable)));
+        if (! r)
+            continue;
+        ++opened;
+        auto& song = *r.value();
+        REQUIRE(song.frames() <= 8192 * static_cast<std::int64_t>(b.size() + 1));
+        std::vector<std::int16_t> piece(2000);
+        for (int k = 0; k < 4; ++k)
+            if (song.seek(static_cast<std::int64_t>(random()) % song.frames()))
+                (void) song.read(1000, piece.data());
+        library::MemorySource source(b.data(), b.size());
+        if (const auto listener = decks::Mp3Listener::open(source, song.info()))
+        {
+            std::vector<float> half(1000);
+            for (std::int64_t n = 1, all = 0; n > 0 && all < 100'000; all += n)
+            {
+                n = listener->read(1000, half.data());
+                for (std::int64_t i = 0; i < n; ++i)
+                    REQUIRE(std::abs(half[static_cast<std::size_t>(i)]) <= 200.0f); // (so it is a number, too)
+            }
+        }
+        *readable = static_cast<std::int64_t>(random() % b.size()); // the stick is pulled
+        (void) song.seek(static_cast<std::int64_t>(random()) % song.frames());
+        (void) song.read(1000, piece.data());
+        auto gone = SongReader::openAgain(std::make_unique<Bytes>(b, readable), song.info());
+        if (gone.ok() && gone.value()->seek(100))
+            (void) gone.value()->read(1000, piece.data());
+    }
+    CHECK(opened > 200);
+}
+
+TEST_CASE("deck song: numbers that are none are silence in a file of floats", "[services][deck]")
+{
+    auto bytes = wav(100, 2, 44100, library::PcmEncoding::F32);
+    const auto put = [&bytes](std::int64_t frame, float v) {
+        std::memcpy(bytes.data() + bytes.size() - static_cast<std::size_t>(8 * (100 - frame)), &v, sizeof v);
+    };
+    put(10, std::numeric_limits<float>::quiet_NaN());
+    put(11, std::numeric_limits<float>::infinity());
+    put(12, -1e30f);
+    const auto all = readAll(*reader(bytes), 0, 100);
+    CHECK(all[20] == 0);
+    CHECK(all[22] == 0);
+    CHECK(all[24] == -32768);
+    CHECK(all[26] == 13);
 }
 
 TEST_CASE("deck song: a file that is no song is refused with a reason", "[services][deck]")
@@ -486,6 +583,24 @@ TEST_CASE("deck feed: the picture of a file that breaks off ends there", "[servi
     CHECK_FALSE(feed.picture());
     CHECK(feed.peaks().knows(100));
     CHECK_FALSE(feed.peaks().knows(feed.peaks().count() - 1));
+    CHECK(feed.cutOff()); // to be done again when the stick is back
+    CHECK_FALSE(feed.analysed());
+}
+
+TEST_CASE("deck feed: a file shorter than it says is listened to once", "[services][deck]")
+{
+    // An MP3 that was not copied to its end: its first frame promises more.
+    auto bytes = fixture(compressed_test::mp3);
+    const auto info = reader(bytes)->info();
+    bytes.resize(bytes.size() / 2);
+    auto longer = info;
+    longer.frames += 100000;
+    auto listener = SongListener::open(std::make_unique<Bytes>(bytes), longer);
+    REQUIRE(listener);
+    SongFeed feed(reader(fixture(compressed_test::mp3)), std::make_shared<dsp::SongWindow>(14), std::move(listener));
+    for (int i = 0; i < 100 && feed.picture(); ++i) {}
+    CHECK(feed.analysed());
+    CHECK_FALSE(feed.cutOff());
 }
 
 TEST_CASE("deck streamer: it brings the whole song's picture while the window stays full", "[services][deck][threads]")

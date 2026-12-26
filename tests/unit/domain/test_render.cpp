@@ -845,7 +845,8 @@ TEST_CASE("render: the tracks whose samples a job plays", "[render][song]")
     CHECK(sampleTracksOf(*p, job) == Tracks {{0, 0, false}, {0, 5, true}, {2, 1, false}, {2, 6, true}, {2, 7, false}});
     job.source = Source::SongTrack; // track 6, in every scene of the song
     CHECK(sampleTracksOf(*p, job) == Tracks {{0, 5, true}});
-    CHECK(songTracks(*p) == 0b0111'0011); // scenes 1 and 3, not track 4 of scene 8
+    p->scenes[2].tracks[9].type = model::TrackType::Deck; // its song plays from a file: no stem of it
+    CHECK(songTracks(*p) == 0b0111'0011);                 // scenes 1 and 3, not track 4 of scene 8
     CHECK(songTracks(*model::newProject()) == 0);
     job.source = Source::Pattern;
     p->scenes[0].follow.action = model::FollowAction::Next;

@@ -36,7 +36,7 @@ struct BlockContext
     int offset = 0;                          // where in the engine's block this call starts
     double ppqStart = 0.0, ppqEnd = 0.0;     // [p0, p1) of this block; equal while stopped or paused
     double bpm = 120.0;                      // the effective tempo (nudge and sync applied)
-    double beats = 0.0; // quarters at that tempo since the engine started, transport or not (DECK tracks' SYNC)
+    double beats = 0.0; // quarters that never stand still: ppqStart, and on at that tempo once it stops (DECK's SYNC)
     double barBpm = 0.0; // the tempo a bar lasts at (Transport::barBpm: a followed clock's without its phase
                          // steer, else the stored tempo; no nudge), what a take of bars is sized at; 0 = bpm
     bool playing = false, startedThisBlock = false, stoppedThisBlock = false;
@@ -44,6 +44,7 @@ struct BlockContext
     bool continuedThisBlock = false; // the start edge is a Continue's (a pause resumed, a MIDI Continue): the song
                                      // position goes on, not Play's new run from step 1
     std::uint64_t blockIndex = 0;            // blocks rendered before this one
+    std::int64_t timeNs = 0; // when the device came for it, monotonic, its place in the period added (0: no device clock)
     bool locatedThisBlock = false;           // explicit locate or a hard external-clock phase correction
 
     int startFrame = 0; // first playing frame of a start block (pre-count, MIDI Start / Continue)

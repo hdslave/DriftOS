@@ -1,5 +1,6 @@
 // XY FX (freesp16; engine/fx/XyFx.h, gui/screens/xyfx): the xy.* values and the view "xyfx" (app/XyPad.h). They are
 // preferences (the settings file, text values "xy.*"); every change reaches the engine as ControlId::Xy.
+#include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
@@ -27,10 +28,13 @@ XyPad::Home home(AppContext& ctx, UiRouter& router)
     h.setText = [&ctx, &router](std::string_view name, const std::string& value) {
         if (ctx.settings != nullptr)
             ctx.settings->setText("xy." + std::string(name), value);
-        if (name == "strip" && value != "0")
-            for (const std::string_view other : {"xf.strip", "deck.strip"})
-                if (router.values().get(other, 0) >= 0.5f)
-                    router.values().set(other, 0, 0.0f);
+        if (name == "strip" && value != "0") // one at a time has the strip
+        {
+            if (router.values().get("xf.strip", 0) >= 0.5f)
+                router.values().set("xf.strip", 0, 0.0f);
+            if (ctx.decks != nullptr)
+                ctx.decks->setStrip(-1, DeckHost::Strip::Off);
+        }
     };
     h.send = [&ctx](engine::fxbank::XyField field, float value, int b) {
         return ctx.engine == nullptr || ctx.engine->bridge().control(engine::bridge::ControlId::Xy, value, false,

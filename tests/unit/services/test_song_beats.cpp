@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -277,6 +278,40 @@ TEST_CASE("song beats: tempo, beats and downbeats of a whole song", "[services][
         }
         check(m, 117.3, 0.3);
     }
+}
+
+TEST_CASE("song beats: a song cut a little late, and one with a damaged frame", "[services][deck][beats]")
+{
+    // The first kick is half over when the song begins: the first beat lies before it.
+    const auto late = listen(house(125, -0.03, 60));
+    REQUIRE(late.grid.known());
+    CHECK(late.grid.bpm(kRate) == Catch::Approx(125.0).margin(0.02));
+    const double at = late.grid.beatsAt(-0.03 * kRate);
+    CHECK(std::abs(at - std::round(at)) * late.grid.beat / kRate < 0.012);
+
+    // Noise far louder than full scale for a moment, as a damaged MP3 has it, changes nothing.
+    const auto found = [](bool damaged) {
+        const double perColumn = 256;
+        const auto columns = static_cast<std::int64_t>(60 * kRate / perColumn);
+        dsp::SongGrid grid;
+        SongBeats beats(grid, columns, static_cast<std::int64_t>(perColumn), kRate);
+        for (std::int64_t c = 0; c < columns; ++c)
+        {
+            const double beat = std::fmod(static_cast<double>(c) * perColumn / kRate, 0.5) / 0.5; // 120 BPM, or its like
+            const auto hit = static_cast<float>(0.4 * std::exp(-12 * beat));
+            const float bad = ! damaged ? 0.0f : c == 3000 ? 1e6f : c == 3001 ? std::numeric_limits<float>::quiet_NaN() : 0.0f;
+            beats.add({hit + bad, 0.3f * hit + bad, 0.2f * hit});
+        }
+        beats.finish();
+        dsp::BeatGrid g;
+        std::uint32_t seen = 0;
+        REQUIRE(grid.read(g, seen));
+        return g;
+    };
+    const auto clean = found(false), noisy = found(true);
+    REQUIRE(clean.known());
+    REQUIRE(noisy.known());
+    CHECK(noisy.bpm(kRate) == Catch::Approx(clean.bpm(kRate)).margin(0.02));
 }
 
 TEST_CASE("song beats: grooves that leave beats out or play between them", "[services][deck][beats]")

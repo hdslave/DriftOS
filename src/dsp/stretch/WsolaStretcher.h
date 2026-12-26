@@ -41,14 +41,18 @@ constexpr int corrSize(int delta, int step) noexcept
     return coarse > fine ? coarse : fine;
 }
 int bestOffset(const float* tmpl, const float* region, int overlap, int delta, int step, const Scratch& s) noexcept;
-// bestOffset() in parts: beginSearch(), every coarse candidate once with coarseRun(), endSearch(). The arguments and the
-// arrays stay the same between them.
-constexpr int coarseCandidates(int delta, int step) noexcept { return 2 * delta / step + 1; }
-void beginSearch(const float* tmpl, const float* region, int overlap, int delta, const Scratch& s) noexcept;
-void coarseRun(int first, int count, int overlap, int step, const Scratch& s) noexcept;
-int endSearch(const float* tmpl, const float* region, int overlap, int delta, int step, const Scratch& s) noexcept;
 int bestOffsetDirect(const float* tmpl, const float* region, int overlap, int delta, int step,
                      const Scratch& s) noexcept;
+// The same choice in parts, for DECK tracks: beginParts(), every coarse candidate once with coarsePart(), coarseBest(),
+// then bestAround() that. The arguments and the arrays stay the same between them. The coarse pass goes by what lies
+// below 5 kHz (4× decimated): half the work, and the fine pass around its winner is the one above. delta and overlap / 4
+// are multiples of 8.
+constexpr int coarseCandidates(int delta, int step) noexcept { return 2 * delta / step + 1; }
+void beginParts(const float* tmpl, const float* region, int overlap, int delta, const Scratch& s) noexcept;
+void coarsePart(int first, int count, int overlap, int step, const Scratch& s) noexcept;
+int coarseBest(int overlap, int delta, int step, const Scratch& s) noexcept;
+int bestAround(int coarse, const float* tmpl, const float* region, int overlap, int delta, int step,
+               const Scratch& s) noexcept;
 } // namespace wsola
 
 class WsolaStretcher final : public GrainStretcher
@@ -63,16 +67,25 @@ protected:
     void resetCore() noexcept override;
     void synthesise(std::int64_t anaStart, int anaHop) noexcept override;
     int synthesisePart(int part, std::int64_t anaStart, int anaHop) noexcept override;
+    int grainWork(std::int64_t anaStart, int anaHop, bool after) const noexcept override;
+    int partWork() const noexcept override;
+    void startAt(int frame, std::int64_t anaStart) noexcept override;
+    std::int64_t goesOnAt() const noexcept override { return prevActual_ + geometry().hop; }
 
 private:
     static constexpr int kAttackTile = 128;
-    static constexpr int kCoarseParts = 4; // of a grain that is made in parts
-    enum Part { kPlace, kBass, kRegion, kCoarse, kAdd = kCoarse + kCoarseParts };
+    // A grain's parts. Not every one is needed for each.
+    enum class Part { Place, Bass, BassCheck, Region, Coarse, Pick, Fine, Add };
+    static constexpr int kCoarseRun = 16; // candidates in one of the coarse parts
     static constexpr int stepFor(int tier) noexcept { return tier <= 0 ? 4 : 8; }
     static int searchRadius(int hop, int tier) noexcept { return tier <= 0 ? hop / 2 : hop / 4; }
     int coarseStep() const noexcept { return stepFor(quality()); }
+    int workOf(Part part) const noexcept;
+    int workFrom(Part part, int step) const noexcept;
     void scanAttacks(std::int64_t center, int hop, int radius) noexcept;
-    bool matchBass(std::int64_t nominal, bool single, float energy, std::int64_t& actual, int& stepSize) noexcept;
+    void scanTo(std::int64_t end, std::int64_t center, int hop) noexcept;
+    bool findBass(std::int64_t nominal, bool single, float energy, std::int64_t& found) noexcept;
+    bool isBass(std::int64_t found, bool single, float energy) noexcept;
     bool place(std::int64_t anaStart, int anaHop) noexcept; // true: actual_ is yet to be searched for
     wsola::Scratch scratch() noexcept;
     const float* readMid(std::int64_t start, int n, float* mid) noexcept;
@@ -82,7 +95,12 @@ private:
     std::vector<double> energy_, energyD_;
     std::int64_t prevActual_ = 0;
     // The grain in the making: its start, and what the search for it goes by.
-    std::int64_t actual_ = 0;
+    Part next_ = Part::Place;
+    std::int64_t actual_ = 0, bass_ = 0;
+    int searched_ = 0; // of the coarse candidates
+    int coarse_ = 0;   // the best of them
+    int added_ = 0;    // channels
+    bool startPlaced_ = false;
     float energyOfTmpl_ = 0;
     int step_ = 4;
     bool cancelled_ = false;

@@ -117,14 +117,18 @@ public:
     {
         const auto end = end_.load(std::memory_order_relaxed);
         const auto first = end + n - capacity_; // the oldest frame left once they are in
-        if (first > begin_.load(std::memory_order_relaxed))
+        const auto oldest = begin_.load(std::memory_order_relaxed);
+        if (first > oldest)
         {
             if (needed_.load(std::memory_order_acquire) < first)
                 return false;
             begin_.store(first, std::memory_order_seq_cst);
         }
         if (needed_.load(std::memory_order_seq_cst) < first)
-            return false; // the reader went back at that moment: those frames stay as they are
+        {
+            begin_.store(oldest, std::memory_order_seq_cst); // the reader went back at that moment: they stay
+            return false;
+        }
         const auto at = end & (capacity_ - 1);
         const auto head = std::min(n, capacity_ - at);
         std::memcpy(data_.get() + 2 * at, frames, static_cast<std::size_t>(head) * kFrameBytes);

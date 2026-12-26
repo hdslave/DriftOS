@@ -1,5 +1,6 @@
 #include "engine/sources/DeckSource.h"
 
+#include "base/simd/F32x4.h"
 #include "dsp/stretch/WsolaStretcher.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/fx/XyFx.h"
@@ -23,14 +24,65 @@ constexpr double kMostAtFirst = 0.02; // … when SYNC comes on: whoever presses
 constexpr double kPullSeconds = 1.0; // … in about so long
 constexpr double kMostPull = 0.01;   // of the speed (a sixth of a semitone)
 // The hand, per output frame
-constexpr double kFollow = 80.0 / base::kEngineRate; // it is followed within about 25 ms, without overshoot
-constexpr double kMotor = 25.0 / base::kEngineRate;  // let go: back at its speed in about 0.1 s
-constexpr double kFastest = 16.0;                    // times the speed of the output
-constexpr double kFullSpeed = 0.15, kStill = 0.02;   // full level from here, silent below
-constexpr double kBackSeconds = 1.0; // decoded before a place the hand pulled back to
+constexpr double kFollow = 320.0 / base::kEngineRate, kFollowSlow = 70.0 / base::kEngineRate; // without overshoot
+constexpr double kSlowPace = 0.25, kPace = 0.85; // of the song's own speed: the one below, the other above
+constexpr double kRestedPace = 0.85;              // … taken for the first report of a finger that lay still
+constexpr std::int64_t kRestedNs = 100'000'000;
+constexpr std::int64_t kReportNs = 3'000'000;    // the panel's own rate: closer together they say nothing new
+constexpr std::int64_t kLateNs = 15'000'000;     // a report counts so long after it: about a screen frame, the longest
+                                                 // it can have waited to get here
+constexpr double kLateShare = 0.2;               // … but a finger that sets off counts at once, and by so much of the
+                                                 // time that passes the later
+constexpr double kMotor = 25.0 / base::kEngineRate; // let go: back at its speed in about 0.1 s
+constexpr double kFullSpeed = 0.25, kStill = 0.005;   // … : full level from here, silent below
+constexpr double kBackSeconds = 1.0;       // decoded before a place the hand pulled back to
+constexpr double kBeforeSeconds = 0.5;     // … before one it was set to
+constexpr std::int64_t kNearEdge = 1024;   // song frames: so close to the oldest one kept it falls silent
 // NUDGE
 constexpr double kNudgeFollow = 40.0 / base::kEngineRate; // the finger's speed is followed within about 50 ms
 constexpr double kNoBend = 1e-4;                          // of the speed: over
+
+// each(i, g) for four frames at a time and one(i, g) for the last ones; g is `from` + `slope` · (1, 2, 3 …), in 0 … 1.
+template <typename Each, typename One>
+APP_ALWAYS_INLINE void ramp(float from, float slope, int n, Each&& each, One&& one) noexcept
+{
+    using base::simd::F32x4;
+    const F32x4 none = F32x4::zero(), full = F32x4::splat(1.0f), stride = F32x4::splat(4.0f * slope);
+    F32x4 g = F32x4::set(from + slope, from + 2.0f * slope, from + 3.0f * slope, from + 4.0f * slope);
+    int i = 0;
+    for (; i + 4 <= n; i += 4, g = g + stride)
+        each(i, base::simd::min(base::simd::max(g, none), full));
+    for (; i < n; ++i)
+        one(i, std::clamp(from + slope * static_cast<float>(i + 1), 0.0f, 1.0f));
+}
+
+// `to` goes over into `other` as far as the ramp says.
+void blend(float* to, const float* other, float from, float slope, int n) noexcept
+{
+    using base::simd::F32x4;
+    ramp(
+        from, slope, n,
+        [&](int i, F32x4 g) {
+            const F32x4 x = F32x4::load(to + i);
+            (x + (F32x4::load(other + i) - x) * g).store(to + i);
+        },
+        [&](int i, float g) { to[i] += (other[i] - to[i]) * g; });
+}
+
+void fade(float* l, float* r, float from, float slope, int n) noexcept
+{
+    using base::simd::F32x4;
+    ramp(
+        from, slope, n,
+        [&](int i, F32x4 g) {
+            (F32x4::load(l + i) * g).store(l + i);
+            (F32x4::load(r + i) * g).store(r + i);
+        },
+        [&](int i, float g) {
+            l[i] *= g;
+            r[i] *= g;
+        });
+}
 } // namespace
 
 DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t frames, double sampleRate,
@@ -47,6 +99,7 @@ DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t fra
     shifter_.reset(static_cast<dsp::stretch::GrainStretcher*>(shifter.release()));
     shifter_->setSpread(true);
     shifter_->prepare(base::kEngineRate, kBlockFrames, 2);
+    reach_ = shifter_->geometry().window * 3 + 8 * kBlockFrames; // (at the highest key; and a block's)
     for (auto& in : shiftIn_)
         in.resize(static_cast<std::size_t>(shifter_->maxInputFrames())); // rt-ok: as above
     pad_->build(::fx::EffectRegistry::builtin());
@@ -130,6 +183,12 @@ void DeckSource::grab(bool on) noexcept
     grab_.store(serial << 2 | (nudge ? 2u : 0u) | (on ? 1u : 0u), std::memory_order_release);
 }
 
+void DeckSource::drag(double frames, std::int64_t timeNs) noexcept
+{
+    (void) reports_.push({frames, timeNs, grab_.load(std::memory_order_relaxed)}); // (full: only this one counts)
+    drag_.store(frames, std::memory_order_release);
+}
+
 bool DeckSource::pad(fxbank::XyField field, float value, int b) noexcept
 {
     return padFields_.push({field, value, b});
@@ -144,6 +203,11 @@ bool DeckSource::sounding() const noexcept
 
 void DeckSource::push(const notes::NoteEvent& e) noexcept
 {
+    if (e.kind == notes::NoteKind::Choke && e.pad >= 0) // SHIFT + pad (a choke group's names no pad)
+    {
+        playing_ = cueing_ = false;
+        return;
+    }
     if (e.kind != notes::NoteKind::On || (e.source != notes::NoteSource::Pad && e.source != notes::NoteSource::Midi) ||
         hitCount_ >= kHits)
         return;
@@ -295,6 +359,7 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
         jump();
     }
     const bool moving = ! hand_.on && gain_ > 0.0f;
+    keyLeaves_ = moving && shifted_ > 0.0f;
     if (! hand_.on)
         hand_.place = static_cast<double>(pos_) / kFixedOne;
     hand_.held = true;
@@ -304,6 +369,64 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
     hand_.level = moving ? gain_ : hand_.on ? hand_.level : 0.0f;
     hand_.on = true;
     ended_ = false;
+    finger_ = {};
+    finger_.follow = finger_.wanted = kFollow; // it is stopped at once
+    finger_.pace = kRestedPace;
+}
+
+void DeckSource::moveFinger(const Report& report) noexcept
+{
+    auto& f = finger_;
+    const auto since = report.timeNs != 0 && f.timeNs != 0
+                           ? report.timeNs - f.timeNs
+                           : static_cast<std::int64_t>(f.age * (kBlockFrames * 1e9 / base::kEngineRate));
+    const double frames = static_cast<double>(std::max(since, kReportNs)) * (base::kEngineRate * 1e-9);
+    const double pace = std::fabs(report.frames - f.at) / (frames * sampleRate_ / base::kEngineRate);
+    f.pace += 0.6 * ((since > kRestedNs ? std::max(pace, kRestedPace) : pace) - f.pace);
+    f.wanted = kFollowSlow + (kFollow - kFollowSlow) *
+                                 std::clamp((f.pace - kSlowPace) * (1.0 / (kPace - kSlowPace)), 0.0, 1.0);
+    if (since > kRestedNs) // nothing moves: no need to glide there, and few blocks to a mean are enough to set off
+    {
+        f.follow = f.wanted;
+        f.span = Finger::kAtFirst;
+        f.sum = f.at * f.span;
+    }
+    f.at = report.frames;
+    f.timeNs = report.timeNs;
+    f.age = 0;
+}
+
+void DeckSource::takeReports(std::int64_t nowNs) noexcept
+{
+    auto& f = finger_;
+    const double last = drag_.load(std::memory_order_acquire); // before the queue: it is in there too, unless that was full
+    while (reported_ || reports_.pop(report_))
+    {
+        reported_ = true;
+        const auto other = static_cast<std::int32_t>(report_.grab - grabSeen_);
+        const auto late = nowNs - report_.timeNs;
+        const bool timed = other == 0 && nowNs != 0 && report_.timeNs != 0 && late > -kLateNs;
+        if (timed && (f.timeNs == 0 || report_.timeNs - f.timeNs > kRestedNs))
+            f.lateNs = std::clamp<std::int64_t>(late, 0, kLateNs);
+        if (other > 0 || (timed && late < f.lateNs))
+            break;
+        if (other == 0)
+            moveFinger(report_);
+        reported_ = false;
+    }
+    if (! hand_.held)
+        return;
+    if (! reported_ && f.at != last)
+        moveFinger({last, 0, grabSeen_});
+    f.age = std::min(f.age + 1, 1 << 20);
+    f.lateNs = std::min(f.lateNs + static_cast<std::int64_t>(kLateShare * kBlockFrames * 1e9 / base::kEngineRate), kLateNs);
+    f.sum += f.at;
+    if (f.span < Finger::kBlocks && f.next % Finger::kGrow == 0)
+        ++f.span;
+    else
+        f.sum -= f.last[static_cast<std::size_t>((f.next + Finger::kBlocks - f.span) % Finger::kBlocks)];
+    f.last[static_cast<std::size_t>(f.next)] = f.at;
+    f.next = (f.next + 1) % Finger::kBlocks;
 }
 
 // NUDGE: what the finger adds to the song's speed, in song frames per output frame.
@@ -344,6 +467,7 @@ void DeckSource::takeCommands(const BlockContext& ctx) noexcept
         grabSeen_ = grab;
         takeGrab((grab & 1u) != 0, (grab & 2u) != 0);
     }
+    takeReports(ctx.timeNs);
     steer(ctx);
 }
 
@@ -352,43 +476,60 @@ void DeckSource::takeCommands(const BlockContext& ctx) noexcept
 DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexcept
 {
     Lock lock;
-    double beats = 1.0; // of the song, for one of DriftOS's
-    lock.step = ctx.bpm * grid_.beat / (60.0 * base::kEngineRate);
-    const double own = sampleRate_ / base::kEngineRate;
-    for (; lock.step > own * std::numbers::sqrt2 && beats > 0.1; beats *= 0.5)
-        lock.step *= 0.5;
-    for (; lock.step < own / std::numbers::sqrt2 && beats < 10.0; beats *= 2.0)
-        lock.step *= 2.0;
     const double perFrame = ctx.bpm / (60.0 * base::kEngineRate);
+    lock.step = perFrame * grid_.beat * beats_;
     const double at0 = (ctx.playing ? ctx.ppqStart : ctx.beats) + at * perFrame;
-    lock.unit = std::min(1.0, beats);
-    const double off = grid_.beatsAt(static_cast<double>(pos_) / kFixedOne) - at0 * beats - lean_;
+    lock.unit = std::min(1.0, beats_);
+    const double off = grid_.beatsAt(static_cast<double>(pos_) / kFixedOne) - at0 * beats_ - lean_;
     lock.off = off - lock.unit * std::round(off / lock.unit);
     return lock;
+}
+
+// Half or twice DriftOS's tempo, whatever is nearest to the song's own. Near the middle between two it keeps the one it
+// has: a clock from outside is never quite steady.
+void DeckSource::pickOctave(double bpm, bool afresh) noexcept
+{
+    constexpr double kMiddle = std::numbers::sqrt2, kKept = 1.05 * kMiddle;
+    const double speed = bpm * grid_.beat / (60.0 * sampleRate_); // of its own, one beat to one of DriftOS's
+    if (! afresh && speed * beats_ < kKept && speed * beats_ * kKept > 1.0)
+        return;
+    beats_ = 1.0;
+    while (speed * beats_ > kMiddle && beats_ > 0.1)
+        beats_ *= 0.5;
+    while (speed * beats_ * kMiddle < 1.0 && beats_ < 10.0)
+        beats_ *= 2.0;
 }
 
 void DeckSource::steer(const BlockContext& ctx) noexcept
 {
     const double own = sampleRate_ / base::kEngineRate;
     double step = own * (1.0 + static_cast<double>(tempo_.load(std::memory_order_relaxed)) / 100.0);
-    const double bent = bend(own);
+    double extra = bend(own); // on top of the tempo
+    const bool nudged = nudged_.held || extra != 0.0;
     const bool synced = locked();
     const bool first = ! std::exchange(synced_, synced) && synced;
     if (first)
+    {
         lean_ = 0.0;
+        align_ = align_ || (playing_ && gain_ == 0.0f);
+    }
     if (synced)
     {
+        pickOctave(ctx.bpm, first);
         const auto lock = lockAt(ctx, 0);
         step = lock.step;
-        if (nudged_.held || bent != 0.0)
-            lean_ += lock.off; // it stays where the finger leaves it
-        else if (playing_ && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
+        if (playing_ && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
         {
-            align_ = align_ || (gain_ == 1.0f && std::fabs(lock.off) > (first ? kMostAtFirst : kMostOff));
-            if (align_)
-                jump_ = kernels::indexOf(pos_); // silent for a moment, then piece() moves it
-            const double pull = lock.off * grid_.beat / (kPullSeconds * sampleRate_);
-            step *= 1.0 - std::clamp(pull, -kMostPull, kMostPull);
+            if (nudged && ! align_)
+                lean_ += lock.off; // it stays where the finger leaves it
+            else
+            {
+                align_ = align_ || (gain_ == 1.0f && std::fabs(lock.off) > (first ? kMostAtFirst : kMostOff));
+                if (align_)
+                    jump_ = kernels::indexOf(pos_); // silent for a moment, then piece() moves it
+                const double pull = lock.off * grid_.beat / (kPullSeconds * sampleRate_);
+                extra -= step * std::clamp(pull, -kMostPull, kMostPull);
+            }
         }
     }
     else
@@ -398,7 +539,7 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
     constexpr Fixed kGlide = 8; // a block goes an eighth of the way
     const auto rest = target - step_;
     step_ = gain_ == 0.0f || rest / kGlide == 0 ? target : step_ + rest / kGlide;
-    run_ = step_ + kernels::toFixed(bent);
+    run_ = step_ + kernels::toFixed(extra);
 }
 
 // ---- the sound ----
@@ -418,19 +559,22 @@ void DeckSource::jump() noexcept
         const bool brokeOff = finished && frame == end && frame < frames_;
         here = frame <= end && ! brokeOff && window_->hold(from);
     }
+    // (Paused there is time for a little of what lies before it: a hand on a cue pulls back first.)
+    const auto back = playing_ ? 0 : std::min(static_cast<std::int64_t>(kBeforeSeconds * sampleRate_), window_->capacity() / 4);
     if (! here)
-        window_->want(from);
+        window_->want(std::max<std::int64_t>(0, from - back));
+}
+
+void DeckSource::fetch(std::int64_t first, int n, float* l, float* r) const noexcept
+{
+    const auto valid = static_cast<int>(std::clamp<std::int64_t>(window_->end() - first, 0, n));
+    window_->read(first, valid, l, r);
+    std::fill(l + valid, l + n, 0.0f);
+    std::fill(r + valid, r + n, 0.0f);
 }
 
 void DeckSource::resample(Fixed pos, Fixed step, float* l, float* r, int n, bool quick) noexcept
 {
-    const auto end = window_->end();
-    const auto fetch = [&](std::int64_t first, int count, float* a, float* b) {
-        const auto valid = static_cast<int>(std::clamp<std::int64_t>(end - first, 0, count));
-        window_->read(first, valid, a, b);
-        std::fill(a + valid, a + count, 0.0f);
-        std::fill(b + valid, b + count, 0.0f);
-    };
     const auto index = kernels::indexOf(pos), last = kernels::indexOf(pos + step * (n - 1));
     if (step == kernels::kOne && pos == index << kernels::kFracBits)
         return fetch(index, n, l, r);
@@ -443,6 +587,49 @@ void DeckSource::resample(Fixed pos, Fixed step, float* l, float* r, int n, bool
                                                                 step, dst, n);
 }
 
+// The shifter is about to start in another key: its sound in this one, for goOver().
+void DeckSource::leave() noexcept
+{
+    alignas(16) float next[2][kFadeFrames];
+    float* const out[2] = {next[0], next[1]};
+    shifter_->leave(out, kFadeFrames);
+    goOver(out, std::min(leaves_, static_cast<int>(kFadeFrames)));
+    for (int c = 0; c < 2; ++c)
+        std::copy_n(next[c], kFadeFrames, leaving_[c].begin());
+    leaves_ = kFadeFrames;
+}
+
+void DeckSource::goOver(float* const* to, int n) noexcept
+{
+    n = std::min(n, leaves_);
+    for (int c = 0; c < 2; ++c)
+        blend(to[c], leaving_[c].data() + (kFadeFrames - leaves_), static_cast<float>(leaves_) * kSlope, -kSlope, n);
+    leaves_ -= n;
+}
+
+// n frames for the shifter, of which the next output frame is at `pos`. It gets the song at the key's pitch, read once,
+// and makes up for the pace. In its first milliseconds it takes a few times as much in a block: that is read with four
+// taps, not sixteen.
+void DeckSource::readAhead(int n, Fixed pos) noexcept
+{
+    if (n <= 0)
+        return;
+    const bool quick = shifter_->starting();
+    // It reads ahead, so a change of speed leaves it a little off the playhead. It makes up for that in a fifth of a second.
+    const Fixed place = pos + kernels::toFixed(static_cast<double>(run_) * shifter_->soundsIn() / kFixedOne);
+    const Fixed run = run_ + ((place - shiftPos_) >> 13);
+    const Fixed step = kernels::toFixed(static_cast<double>(run) * ratio_ / kFixedOne);
+    int most = kBlockFrames;
+    while (most < n && std::abs(step) * (2 * most) < static_cast<Fixed>(kScratch - kTapsBefore - kTapsAfter - 2) * kernels::kOne)
+        most *= 2;
+    for (int i = 0; i < n; i += most)
+    {
+        const int m = std::min(most, n - i);
+        resample(shiftPos_, step, shiftIn_[0].data() + i, shiftIn_[1].data() + i, m, quick);
+        shiftPos_ += step * m;
+    }
+}
+
 void DeckSource::copyOut(float* l, float* r, int n) noexcept
 {
     if (shifted_ < 1.0f)
@@ -452,73 +639,48 @@ void DeckSource::copyOut(float* l, float* r, int n) noexcept
         shifting_ = false;
         return;
     }
+    if (key_ != 0 && std::exchange(ratioKey_, key_) != key_)
+    {
+        ratio_ = std::exp2(static_cast<double>(key_) / 12.0);
+        if (shifting_)
+            leave();
+        else
+            leaves_ = 0;
+        shifter_->setRatios(ratio_, 1.0);
+        shifting_ = false;
+    }
+    else if (! shifting_)
+        leaves_ = 0;
     if (! shifting_)
     {
         shifter_->reset();
         shiftPos_ = pos_;
-        fed_ = 0;
-        splice_ = false;
         shifting_ = true;
     }
-    if (key_ != 0 && std::exchange(ratioKey_, key_) != key_)
-    {
-        // Its first two grains take a window and as much times the ratio, less what lies before the first frame; the
-        // third comes half a window later. That and the resampler's taps ahead, its work is the same in every block.
-        const double ratio = std::exp2(static_cast<double>(key_) / 12.0);
-        if (fed_ > 0)
-        {
-            fed_ -= static_cast<int>(std::lround(shifter_->readAhead() * (ratio_ - ratio)));
-            splice_ = true;
-        }
-        ratio_ = ratio;
-        shifter_->setRatios(1.0, ratio);
-        lead_ = static_cast<int>(shifter_->geometry().window * (ratio + 1.0)) + 8;
-    }
-    const int asked = shifter_->framesNeeded(n);
-    const int need = std::min(std::max(asked, std::min(lead_ + n - fed_, 2 * n)), static_cast<int>(shiftIn_[0].size()));
-    // After a start or a jump it wants some thirty blocks' frames at once: those are read with four taps, not sixteen.
-    const bool refill = asked > 4 * kBlockFrames;
-    // It reads ahead, so a change of speed leaves it a little off the playhead. It makes up for that in a fifth of a second.
-    const Fixed run = run_ + (splice_ ? 0 : (pos_ + run_ * fed_ - shiftPos_) >> 13);
-    for (int i = 0; i < need; i += kBlockFrames)
-    {
-        const int m = std::min(kBlockFrames, need - i);
-        float* const a = shiftIn_[0].data() + i;
-        float* const b = shiftIn_[1].data() + i;
-        resample(shiftPos_, run, a, b, m, refill);
-        if (splice_ && m == kBlockFrames)
-        {
-            alignas(16) float toL[kBlockFrames], toR[kBlockFrames];
-            shiftPos_ = pos_ + run_ * (fed_ + i);
-            resample(shiftPos_, run, toL, toR, m, refill);
-            for (int k = 0; k < m; ++k)
-            {
-                const float to = static_cast<float>(k + 1) / kBlockFrames;
-                a[k] += (toL[k] - a[k]) * to;
-                b[k] += (toR[k] - b[k]) * to;
-            }
-            splice_ = false;
-        }
-        shiftPos_ += run * m;
-    }
-    fed_ += need - n;
     const float* const in[2] = {shiftIn_[0].data(), shiftIn_[1].data()};
     alignas(16) float outL[kBlockFrames], outR[kBlockFrames];
     float* const out[2] = {shifted_ == 1.0f && key_ != 0 ? l : outL, shifted_ == 1.0f && key_ != 0 ? r : outR};
+    shifter_->setAside(key_ != 0 ? static_cast<int>((1.0f - shifted_) * kFadeFrames) : 0);
+    const int need = shifter_->framesNeeded(n);
+    readAhead(need, pos_);
     const int got = shifter_->process(in, need, out, n);
+    for (int more = shifter_->framesToSpare(); more > 0; more = shifter_->framesToSpare())
+    {
+        readAhead(more, pos_ + run_ * n);
+        shifter_->feed(in, more);
+    }
     std::fill(out[0] + got, out[0] + n, 0.0f);
     std::fill(out[1] + got, out[1] + n, 0.0f);
+    if (leaves_ > 0)
+        goOver(out, n);
     if (out[0] == l)
         return;
     if (shifted_ == 1.0f) // (the way back starts with this piece)
         resample(pos_, run_, l, r, n);
     const float slope = key_ != 0 ? kSlope : -kSlope;
-    for (int i = 0; i < n; ++i)
-    {
-        shifted_ = std::clamp(shifted_ + slope, 0.0f, 1.0f);
-        l[i] += (outL[i] - l[i]) * shifted_;
-        r[i] += (outR[i] - r[i]) * shifted_;
-    }
+    blend(l, outL, shifted_, slope, n);
+    blend(r, outR, shifted_, slope, n);
+    shifted_ = std::clamp(shifted_ + slope * static_cast<float>(n), 0.0f, 1.0f);
 }
 
 void DeckSource::letGo() noexcept
@@ -529,87 +691,166 @@ void DeckSource::letGo() noexcept
     if (waiting_)
         gain_ = 0.0f;
     hand_ = {};
+    keyLeaves_ = false;
     shifting_ = false;
-    shifted_ = key_ != 0 ? 1.0f : 0.0f;
+    shifted_ = key_ != 0 && gain_ == 0.0f ? 1.0f : 0.0f; // what sounds is in the song's own key: copyOut blends
     align_ = playing_;
     lean_ = 0.0;
 }
 
+// The hand plays the song in its own key: what sounded in another one goes over into that.
 bool DeckSource::scratch(float* l, float* r, int n) noexcept
 {
-    constexpr int kPiece = 16;
-    bool sounds = false;
-    for (int at = 0; at < n; at += kPiece)
+    if (! std::exchange(keyLeaves_, false))
+        return moveByHand(l, r, n);
+    alignas(16) float wasL[kBlockFrames], wasR[kBlockFrames];
+    const float level = hand_.level;
+    copyOut(wasL, wasR, n);
+    (void) moveByHand(l, r, n);
+    const float slope = 1.0f / static_cast<float>(n);
+    float now = 0.0f;
+    for (int i = 0; i < n; ++i)
     {
-        const int m = std::min(kPiece, n - at);
-        auto& h = hand_;
-        std::fill(l + at, l + at + m, 0.0f);
-        std::fill(r + at, r + at + m, 0.0f);
-        if (! window_->ready())
-        {
-            h.speed = 0.0;
-            h.level = 0.0f;
-            continue;
-        }
-        const double own = static_cast<double>(step_) / kFixedOne;
+        now += slope;
+        l[i] = l[i] * now + wasL[i] * level * (1.0f - now);
+        r[i] = r[i] * now + wasR[i] * level * (1.0f - now);
+    }
+    return true;
+}
+
+// Where the hand takes the song in a block, and how fast it is at the edges of its pieces.
+struct DeckSource::Motion
+{
+    static constexpr int kPiece = 16, kPieces = kBlockFrames / kPiece;
+    int frames = 0, pieces = 0;
+    std::array<double, kPieces + 1> place {}, speed {};
+    double low = 0, high = 0; // the places it comes by
+    double fastest = 0;
+
+    int length(int piece) const noexcept { return std::min(kPiece, frames - piece * kPiece); }
+};
+
+bool DeckSource::moveByHand(float* l, float* r, int n) noexcept
+{
+    auto& h = hand_;
+    std::fill_n(l, n, 0.0f);
+    std::fill_n(r, n, 0.0f);
+    if (! window_->ready())
+    {
+        h.speed = 0.0;
+        h.level = 0.0f;
+        return false;
+    }
+    const double own = static_cast<double>(step_) / kFixedOne;
+    const double target = std::clamp(h.origin + finger_.sum / finger_.span * h.share, 0.0,
+                                     static_cast<double>(frames_));
+    const auto end = static_cast<double>(window_->end() - (window_->finished() ? 0 : kAround[kHalvings]));
+    Motion m;
+    m.frames = n;
+    m.place[0] = m.low = m.high = h.place;
+    m.speed[0] = h.speed;
+    m.fastest = std::fabs(h.speed);
+    for (int at = 0; at < n; at += Motion::kPiece)
+    {
+        const int length = m.length(m.pieces);
+        const double from = h.place, was = h.speed;
+        double speed = was;
         if (h.held)
         {
-            const double target = std::clamp(h.origin + drag_.load(std::memory_order_relaxed) * h.share, 0.0,
-                                             static_cast<double>(frames_));
-            h.speed += (kFollow * kFollow * (target - h.place) - 2.0 * kFollow * h.speed) * m;
+            const double w = finger_.follow += (finger_.wanted - finger_.follow) * 0.05;
+            speed += (w * w * (target - from) - 2.0 * w * was) * length;
         }
         else
-            h.speed += ((playing_ ? own : 0.0) - h.speed) * kMotor * m;
-        const auto end = static_cast<double>(window_->end() - (window_->finished() ? 0 : kTapsAfter + 1));
-        h.speed = std::clamp(h.speed, -std::min(kFastest, h.place / m),
-                             std::clamp((end - h.place) / m, 0.0, kFastest));
-        const double fast = std::fabs(h.speed);
-        const float level = fast < kStill ? 0.0f : static_cast<float>(std::min(1.0, fast / kFullSpeed));
-        if (level > 0.0f || h.level > 0.0f)
+            speed += ((playing_ ? own : 0.0) - was) * kMotor * length;
+        speed = std::clamp(speed, -kFastest, kFastest);
+        double to = from + 0.5 * (was + speed) * length;
+        if (const double most = std::max(end, from); to < 0.0 || to > most)
         {
-            const auto pos = kernels::toFixed(h.place), step = kernels::toFixed(h.speed);
-            const auto first = std::min(kernels::indexOf(pos), kernels::indexOf(pos + step * (m - 1))) - kTapsBefore;
-            if (! window_->hold(std::max<std::int64_t>(0, first)))
-            {
-                const auto back = static_cast<std::int64_t>(kBackSeconds * sampleRate_);
-                window_->want(std::max<std::int64_t>(0, first - back));
-                h.speed = 0.0;
-                h.level = 0.0f;
-                continue;
-            }
-            resample(pos, step, l + at, r + at, m);
-            const float slope = (level - h.level) / static_cast<float>(m);
-            for (int i = 0; i < m; ++i)
-            {
-                h.level += slope;
-                l[at + i] *= h.level;
-                r[at + i] *= h.level;
-            }
-            h.level = level;
-            sounds = true;
+            to = std::clamp(to, 0.0, most);
+            speed = 0.0;
         }
-        h.place += h.speed * m;
-        if (h.held)
-            continue;
-        const bool there = playing_ ? std::fabs(own - h.speed) < 0.003 * own || h.place >= end : level == 0.0f;
-        if (there)
+        if (was * speed < 0.0) // it turns on the way
         {
-            h.level = playing_ && h.place < end ? 1.0f : 0.0f; // (full from kFullSpeed on)
-            letGo(); // the rest of the block is silent when it paused, and goes on in piece() when it plays
-            const int rest = n - at - m;
-            std::fill_n(l + at + m, rest, 0.0f);
-            std::fill_n(r + at + m, rest, 0.0f);
-            if (rest > 0 && gain_ > 0.0f)
-            {
-                resample(pos_, run_, l + at + m, r + at + m, rest);
-                pos_ += run_ * rest;
-            }
-            break;
+            const double turn = from + 0.5 * was * std::fabs(was) / (std::fabs(was) + std::fabs(speed)) * length;
+            m.low = std::min(m.low, turn);
+            m.high = std::max(m.high, turn);
         }
+        m.low = std::min(m.low, to);
+        m.high = std::max(m.high, to);
+        m.fastest = std::max(m.fastest, std::fabs(speed));
+        ++m.pieces;
+        m.place[static_cast<std::size_t>(m.pieces)] = h.place = to;
+        m.speed[static_cast<std::size_t>(m.pieces)] = h.speed = speed;
+    }
+    const bool sounds = soundOf(m, l, r);
+    if (! h.held && (playing_ ? std::fabs(own - h.speed) < 0.003 * own || h.place >= end : h.level == 0.0f))
+    {
+        h.level = playing_ && h.place < end ? 1.0f : 0.0f; // (full from kFullSpeed on)
+        letGo();
     }
     if (hand_.on)
         pos_ = kernels::toFixed(hand_.place);
     return sounds;
+}
+
+// The song along that way: as loud as it is fast, near standing still. Its speed has no steps, and what would lie beyond
+// the highest tone is filtered out before it is read so fast.
+bool DeckSource::soundOf(const Motion& m, float* l, float* r) noexcept
+{
+    auto& h = hand_;
+    const double rate = sampleRate_ / base::kEngineRate, still = kStill * rate, slope = 1.0 / ((kFullSpeed - kStill) * rate);
+    if (m.fastest <= still && h.level == 0.0f)
+        return false;
+    const int halvings = m.fastest > 6.0 ? 3 : m.fastest > 3.0 ? 2 : m.fastest > 1.5 ? 1 : 0;
+    const int around = kAround[static_cast<std::size_t>(halvings)];
+    const auto first = (static_cast<std::int64_t>(std::floor(m.low)) - around) & ~((std::int64_t {1} << halvings) - 1);
+    const auto last = static_cast<std::int64_t>(std::floor(m.high)) + 1 + around;
+    // Backwards it fades out before the frames are gone.
+    const bool leaves = h.speed < 0.0 && ! window_->hold(std::max<std::int64_t>(0, first - kNearEdge));
+    if (! window_->hold(std::max<std::int64_t>(0, first)))
+    {
+        const auto back = std::min(static_cast<std::int64_t>(kBackSeconds * sampleRate_), window_->capacity() / 4);
+        window_->want(std::max<std::int64_t>(0, first - back));
+        h.place = m.place[0];
+        h.speed = 0.0;
+        h.level = 0.0f;
+        return false;
+    }
+    int count = static_cast<int>(std::min<std::int64_t>(last - first + 1, kScratch - kernels::kHalveSpare));
+    fetch(first, count, left_.data(), right_.data());
+    double scale = 1.0, before = 0.0; // of a place in what was fetched
+    for (int i = 0; i < halvings; ++i)
+    {
+        (void) kernels::halve(left_.data(), count);
+        count = kernels::halve(right_.data(), count);
+        before = (before + kernels::kHalveDelay) * 0.5;
+        scale *= 0.5;
+    }
+    const float* const src[2] = {left_.data(), right_.data()};
+    for (int i = 0; i < m.pieces; ++i)
+    {
+        const auto k = static_cast<std::size_t>(i);
+        const int at = i * Motion::kPiece, length = m.length(i);
+        const double speed = m.speed[k], next = m.speed[k + 1];
+        const auto swell = leaves ? 0.0f : static_cast<float>(std::clamp((std::fabs(next) - still) * slope, 0.0, 1.0));
+        const float level = swell * swell * (3.0f - 2.0f * swell); // round at both ends: a turn makes no tick
+        if (level == 0.0f && h.level == 0.0f)
+            continue;
+        const double bend = (next - speed) * (length == Motion::kPiece ? 1.0 / Motion::kPiece : 1.0 / length);
+        float* const dst[2] = {l + at, r + at};
+        kernels::sinc16Glide(src, m.fastest * scale,
+                             kernels::toFixed((m.place[k] - static_cast<double>(first)) * scale - before),
+                             kernels::toFixed((speed + 0.5 * bend) * scale), kernels::toFixed(bend * scale), dst, length);
+        const float change = (level - h.level) * (length == Motion::kPiece ? 1.0f / Motion::kPiece : 1.0f / static_cast<float>(length));
+        for (int j = 0; j < length; ++j)
+        {
+            h.level += change;
+            dst[0][j] *= h.level;
+            dst[1][j] *= h.level;
+        }
+        h.level = level;
+    }
+    return true;
 }
 
 bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int& n) noexcept
@@ -624,6 +865,10 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
         waiting_ = false;
     if (waiting_ && gain_ == 0.0f)
         return false;
+    const auto wait = [this] { // … and with SYNC it starts on the beat again
+        waiting_ = true;
+        align_ = align_ || playing_;
+    };
     if (gain_ == 0.0f)
     {
         shifting_ = false;
@@ -641,7 +886,7 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     }
 
     // The output frames the decoded song still gives. The key shifter reads ahead of the playhead.
-    const auto ahead = key_ != 0 ? static_cast<std::int64_t>(shiftIn_[0].size()) * ((run_ >> kernels::kFracBits) + 1) : 0;
+    const auto ahead = key_ != 0 || shifted_ > 0.0f ? (run_ * reach_) >> kernels::kFracBits : 0;
     const auto stop = finished ? end : end - kTapsAfter - 1 - ahead;
     const auto left = (stop << kernels::kFracBits) - pos_;
     // (Most often far more than a block needs: only the last ones are counted, a division costs an A9 many.)
@@ -656,7 +901,7 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
             ended_ = true;
         }
         else
-            waiting_ = true;
+            wait();
         n = 1; // look again from here
         return false;
     }
@@ -664,12 +909,13 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     const bool on = playing_ && jump_ == kNoCue && ! dry;
     if (gain_ == 0.0f && ! on)
     {
-        waiting_ = waiting_ || (playing_ && dry);
+        if (playing_ && dry)
+            wait();
         return false;
     }
     n = static_cast<int>(std::min<std::int64_t>(n, room));
     const float target = on ? 1.0f : 0.0f;
-    if (gain_ != target) // kFadeFrames is a power of two, so the ramp ends on 0 and 1 exactly
+    if (gain_ != target)
         n = std::min(n, std::max(1, static_cast<int>(std::fabs(target - gain_) * kFadeFrames)));
 
     if (! window_->hold(std::max<std::int64_t>(0, index - kTapsBefore)))
@@ -683,12 +929,8 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     if (gain_ != target)
     {
         const float slope = on ? kSlope : -kSlope;
-        for (int i = 0; i < n; ++i)
-        {
-            gain_ += slope;
-            l[i] *= gain_;
-            r[i] *= gain_;
-        }
+        fade(l, r, gain_, slope, n);
+        gain_ = std::clamp(gain_ + slope * static_cast<float>(n), 0.0f, 1.0f); // (a hand leaves it anywhere between)
     }
     pos_ += run_ * n;
     return true;

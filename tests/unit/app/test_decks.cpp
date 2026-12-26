@@ -6,6 +6,7 @@
 #include "app/GuiHost.h"
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
+#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/XyPad.h"
 #include "app/views/Areas.h"
@@ -118,6 +119,15 @@ struct Rig
                 peak = std::max(peak, std::abs(v));
         }
         return peak;
+    }
+    // No faster than the SP-16 plays: the song is decoded at the pace of a machine that does.
+    void play(int frames)
+    {
+        for (int i = 0; i < frames; ++i)
+        {
+            run(1);
+            std::this_thread::sleep_for(std::chrono::microseconds(5805));
+        }
     }
     template <typename Done> bool wait(Done done)
     {
@@ -247,16 +257,16 @@ TEST_CASE("app: TEMPO follows the parameter, and a seek waits for nothing in the
     rig.project({{0, "two"}});
     REQUIRE(rig.ready(0));
     rig.decks->setPlaying(0, 0, true);
-    rig.run(50);
+    rig.play(50);
     const auto a = rig.status(0).position;
-    rig.run(50);
+    rig.play(50);
     const auto normal = rig.status(0).position - a;
     CHECK(normal == 50 * 256);
     REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::DeckTempo,
                                                base::Scope::ofTrack(base::SceneIndex(0), base::TrackIndex(0)), 50.0)));
-    rig.run(20); // the glide
+    rig.play(20); // the glide
     const auto b = rig.status(0).position;
-    rig.run(50);
+    rig.play(50);
     CHECK(static_cast<double>(rig.status(0).position - b) == Catch::Approx(1.5 * 50 * 256).epsilon(0.01));
     rig.decks->seek(0, 0, 300000);
     CHECK(rig.status(0).position == 300000);
@@ -776,4 +786,295 @@ TEST_CASE("app: the touch strip searches and scratches a deck", "[app][deck]")
     CHECK(rig.status(2).playing);
     rig.decks->setStrip(2, Strip::Off);
     CHECK_FALSE(rig.decks->stripMoved(40, true));
+}
+
+TEST_CASE("app: a song on two decks is one song, and an edit on either changes only what it is about", "[app][deck]")
+{
+    Rig rig("decks-same-song");
+    twoDecks(rig);
+    for (const int t : {2, 5})
+    {
+        rig.decks->load(0, t, rig.lib / "Samples" / "two.wav", {});
+        REQUIRE(rig.ready(t));
+    }
+    const auto set = [&](int track, int pad, std::int64_t frame) {
+        rig.decks->seek(0, track, frame);
+        rig.run(20);
+        rig.decks->hotCue(0, track, pad);
+        rig.run(8);
+    };
+    set(2, 3, 50000);
+    set(5, 4, 60000);
+    REQUIRE(rig.track(0, 2).deck.hotCues.size() == 1); // each track has its own …
+    REQUIRE(rig.track(0, 5).deck.hotCues.size() == 1);
+    REQUIRE(rig.wait([&] { return rig.status(2).analysed && rig.status(5).analysed; }));
+    rig.run(70);
+    rig.samples.workers().drain();
+    const auto id = rig.track(0, 2).deck.song;
+    auto kept = rig.decks->songs()->read(id);
+    REQUIRE(kept);
+    CHECK(kept->hotCues[3] == 50000); // … and the song has both
+    CHECK(kept->hotCues[4] == 60000);
+    CHECK(kept->analysed);
+
+    // What one takes off is gone, the other's stays, also when both decks close.
+    rig.decks->clearHotCue(0, 2, 3);
+    rig.run(2);
+    twoDecks(rig);
+    rig.samples.workers().drain();
+    kept = rig.decks->songs()->read(id);
+    REQUIRE(kept);
+    CHECK(kept->hotCues[3] == services::decks::SongData::kNoCue);
+    CHECK(kept->hotCues[4] == 60000);
+}
+
+TEST_CASE("app: a finger that leaves a deck's pad lets go of the pad it came down on", "[app][deck]")
+{
+    Rig rig("decks-pad-touch");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    rig.decks->load(0, 5, rig.lib / "Samples" / "two.wav", {});
+    REQUIRE(rig.ready(2));
+    REQUIRE(rig.ready(5));
+    rig.decks->touchPad(0, 2, true);
+    rig.run(8);
+    CHECK(rig.status(2).padActive);
+    rig.decks->touchPad(0, 5, false); // the other track is selected by now
+    rig.run(200);
+    CHECK_FALSE(rig.status(2).padActive);
+    CHECK_FALSE(rig.status(5).padActive);
+
+    rig.decks->touchPad(0, 2, true);
+    rig.run(8);
+    REQUIRE(rig.status(2).padActive);
+    rig.scene(1); // which has no decks
+    rig.run(8);
+    rig.scene(0);
+    rig.run(200);
+    CHECK_FALSE(rig.status(2).padActive);
+    rig.decks->touchPad(0, 2, false);
+}
+
+TEST_CASE("app: a hand on the strip and one on the screen hold a song each", "[app][deck]")
+{
+    using Strip = app::DeckHost::Strip;
+    Rig rig("decks-two-hands");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    rig.decks->load(0, 5, rig.lib / "Samples" / "two.wav", {});
+    REQUIRE(rig.ready(2));
+    REQUIRE(rig.ready(5));
+    rig.decks->setStrip(2, Strip::Jog);
+    CHECK(rig.decks->stripMoved(20, true));
+    rig.decks->grab(0, 5, true);
+    rig.run(8);
+    CHECK(rig.status(2).held);
+    CHECK(rig.status(5).held);
+    CHECK(rig.decks->stripMoved(20, false));
+    rig.run(60);
+    CHECK_FALSE(rig.status(2).held);
+    CHECK(rig.status(5).held);
+    rig.decks->grab(0, 5, false);
+    rig.run(60);
+    CHECK_FALSE(rig.status(5).held);
+
+    // Of one song the first hand has it, to its own end.
+    CHECK(rig.decks->stripMoved(20, true));
+    rig.decks->grab(0, 2, true);
+    rig.decks->drag(0, 2, 40000);
+    rig.run(100);
+    CHECK(rig.status(2).position < 200);
+    rig.decks->grab(0, 2, false);
+    rig.run(60);
+    CHECK(rig.status(2).held);
+    CHECK(rig.decks->stripMoved(20, false));
+    rig.run(60);
+    CHECK_FALSE(rig.status(2).held);
+}
+
+TEST_CASE("app: XFADER and XY FX take the touch strip from a deck of whatever track", "[app][deck]")
+{
+    using Strip = app::DeckHost::Strip;
+    Rig rig("decks-strip-shared");
+    app::SettingsValues settings;
+    app::AppContext context;
+    context.bus = &rig.bus;
+    context.settings = &settings;
+    context.decks = rig.decks.get();
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    for (const auto* key : {"xf.strip", "xy.strip"})
+    {
+        CAPTURE(key);
+        rig.decks->setStrip(5, Strip::Search); // not the selected track
+        router.values().set(key, 0, 0.0f);
+        CHECK(rig.decks->strip(5) == Strip::Search);
+        router.values().set(key, 0, 1.0f);
+        CHECK(rig.decks->strip(5) == Strip::Off);
+        router.values().set(key, 0, 0.0f);
+    }
+}
+
+TEST_CASE("app: a song that was missing opens when its file is chosen again, and one that moved keeps its cues",
+          "[app][deck]")
+{
+    Rig rig("decks-moved");
+    const auto file = rig.lib / "Samples" / "one.wav", moved = rig.lib / "Samples" / "elsewhere.wav";
+    twoDecks(rig);
+    rig.decks->load(0, 2, file, {});
+    REQUIRE(rig.ready(2));
+    auto deck = rig.track(0, 2).deck;
+    deck.cue = 5000, deck.hotCues = {{1, 9000, {}}}, deck.tempo = 3;
+    REQUIRE(domain::setDeck(rig.bus, 0, 2, deck, "CUE"));
+    const auto had = std::make_shared<model::Project>(rig.bus.project());
+    const auto openWithout = [&] {
+        rig.bus.replaceProject(std::make_unique<model::Project>(*had));
+        return rig.wait([&] { return rig.status(2).load == Load::Failed; });
+    };
+    twoDecks(rig);
+    fs::rename(file, moved);
+    REQUIRE(openWithout());
+
+    // In its new place: the same song, one undo step that changes only where it is.
+    rig.decks->load(0, 2, moved, {});
+    REQUIRE(rig.ready(2));
+    CHECK(rig.track(0, 2).deck == deck);
+    REQUIRE(rig.bus.project().samples.size() == 1);
+    CHECK(rig.bus.project().samples[0].path == "$Lib/Samples/elsewhere.wav");
+    REQUIRE(rig.bus.undo());
+    CHECK(rig.bus.project() == *had);
+    CHECK_FALSE(rig.bus.canUndo());
+
+    twoDecks(rig);
+    REQUIRE(openWithout());
+    fs::rename(moved, file);
+    rig.decks->load(0, 2, file, {}); // the project knows it so: nothing to change, but it opens
+    REQUIRE(rig.ready(2));
+    CHECK_FALSE(rig.bus.canUndo());
+    CHECK(rig.status(2).position == 5000);
+}
+
+TEST_CASE("app: another song under a song's name has its own data", "[app][deck]")
+{
+    Rig rig("decks-replaced");
+    twoDecks(rig);
+    const auto file = rig.lib / "Samples" / "one.wav";
+    rig.decks->load(0, 2, file, {});
+    REQUIRE(rig.wait([&] { return rig.status(2).analysed; }));
+    rig.decks->seek(0, 2, 70000);
+    rig.run(20);
+    rig.decks->hotCue(0, 2, 0);
+    rig.run(8);
+    const auto id = rig.track(0, 2).deck.song;
+    const auto had = std::make_shared<model::Project>(rig.bus.project());
+    twoDecks(rig); // the song is kept as it leaves
+    fs::copy_file(rig.lib / "Samples" / "two.wav", file, fs::copy_options::overwrite_existing);
+    rig.bus.replaceProject(std::make_unique<model::Project>(*had));
+    REQUIRE(rig.wait([&] { return rig.status(2).analysed; }));
+    CHECK(rig.status(2).frames == 441000);
+    CHECK(rig.status(2).peaks->count() > 1000); // its own picture, not the shorter song's
+    rig.decks->seek(0, 2, 300000);
+    rig.run(20);
+    rig.decks->hotCue(0, 2, 7);
+    rig.run(8);
+    twoDecks(rig);
+    rig.samples.workers().drain();
+    const auto kept = rig.decks->songs()->read(id);
+    REQUIRE(kept);
+    CHECK(kept->frames == 220500);
+    CHECK(kept->hotCues[0] == 70000);
+    CHECK(kept->hotCues[7] == services::decks::SongData::kNoCue);
+    REQUIRE(rig.decks->songs()->list().size() == 2);
+    for (const auto& song : rig.decks->songs()->list())
+        if (song.song != id)
+            CHECK(song.data.hotCues[7] == 300000);
+}
+
+TEST_CASE("app: song data that could not be written is written once it can be", "[app][deck]")
+{
+    Rig rig("decks-unwritten");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    REQUIRE(rig.wait([&] { return rig.status(2).analysed; }));
+    rig.run(70);
+    rig.samples.workers().drain();
+    const auto id = rig.track(0, 2).deck.song;
+    REQUIRE(rig.decks->songs()->read(id));
+    const auto songs = rig.lib / "Songs", away = rig.lib / "Songs away";
+    fs::rename(songs, away);
+    std::ofstream(songs) << "in the way";
+    rig.decks->seek(0, 2, 30000);
+    rig.run(20);
+    rig.decks->hotCue(0, 2, 2);
+    rig.run(70);
+    rig.samples.workers().drain(); // tried, and failed
+    fs::remove(songs);
+    fs::rename(away, songs);
+    CHECK(rig.decks->songs()->read(id)->hotCues[2] == services::decks::SongData::kNoCue);
+    SECTION("when a stick comes")
+    {
+        rig.decks->retry();
+        rig.run(4);
+    }
+    SECTION("when the song goes") { twoDecks(rig); }
+    rig.samples.workers().drain();
+    const auto kept = rig.decks->songs()->read(id);
+    REQUIRE(kept);
+    CHECK(kept->hotCues[2] == 30000);
+}
+
+TEST_CASE("app: a song that is replaced while it plays fades out", "[app][deck]")
+{
+    Rig rig("decks-fade");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    REQUIRE(rig.ready(2));
+    rig.decks->setPlaying(0, 2, true);
+    rig.run(60);
+    float last = 0, step = 0;
+    const auto listen = [&](int periods) {
+        last = rig.left.back(), step = 0;
+        for (int i = 0; i < periods; ++i)
+        {
+            rig.run(1);
+            for (const float v : rig.left)
+                step = std::max(step, std::abs(v - last)), last = v;
+        }
+        return step;
+    };
+    const float tone = listen(20);
+    REQUIRE(tone > 0.002f);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "two.wav", {});
+    rig.samples.workers().drain();
+    CHECK(listen(40) < 1.5f * tone);
+    CHECK(rig.status(2).name == "two");
+    REQUIRE(rig.ready(2));
+    rig.decks->setPlaying(0, 2, true);
+    rig.run(60);
+    const float higher = listen(20);
+    REQUIRE(domain::assignSong(rig.bus, 0, 2, {})); // off the deck
+    CHECK(listen(40) < 1.5f * higher);
+    CHECK(rig.run(4) < 1e-6f);
+    CHECK(rig.engine.engine().instrument(0, 2) == nullptr);
+}
+
+TEST_CASE("app: a song that is still being opened follows its track, and a cue belongs to the scene it was set in",
+          "[app][deck]")
+{
+    Rig rig("decks-on-the-way");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    REQUIRE(rig.bus.execute(domain::scenes::exchangeTracks(rig.bus.project(), 0, 2, 6)));
+    REQUIRE(rig.wait([&] { return rig.status(6).load == Load::Ready; }));
+    CHECK(rig.track(0, 2).deck.song.empty());
+
+    REQUIRE(rig.ready(6));
+    rig.decks->seek(0, 6, 12345);
+    rig.run(20);
+    rig.decks->hotCue(0, 6, 1);
+    rig.run(1);               // the player has set it
+    rig.decks->follow(1, -1); // the interface hears of it when another scene plays
+    REQUIRE(rig.track(0, 6).deck.hotCues.size() == 1);
+    CHECK(rig.track(0, 6).deck.hotCues[0].frame == 12345);
+    CHECK(rig.track(1, 6).deck.hotCues.empty());
 }

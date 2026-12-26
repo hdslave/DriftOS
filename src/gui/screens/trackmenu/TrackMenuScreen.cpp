@@ -656,6 +656,7 @@ public:
         rackTouch_ = {};
         dropDeck();
     }
+    bool holdsTrack() const override { return true; }
     bool mayLeave(std::string_view) override // LeaveGuard: another page takes it
     {
         dropDeck();

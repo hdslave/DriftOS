@@ -295,6 +295,8 @@ void GuiHost::control(const hal::ControlEvent& e, double nowMs)
 {
     if (! admit(e, nowMs))
         return;
+    if (context_.decks != nullptr)
+        context_.decks->inputAt(e.timeNs);
     midiMap_->control(e, nowMs);
     surface_->control(e, nowMs); // the physical UI decides what reaches the engine and the shell
 }
@@ -315,6 +317,8 @@ void GuiHost::touch(const hal::TouchEvent& t, double nowMs)
     e.source = hal::kSourceVirtual;
     if (! admit(e, nowMs))
         return;
+    if (context_.decks != nullptr)
+        context_.decks->inputAt(e.timeNs);
     midiMap_->control(e, nowMs);
     surface_->control(e, nowMs); // update direct-pad capture as soon as a touch opens or closes an editor
 }

@@ -43,10 +43,11 @@ base::SceneIndex sceneIx(int s) noexcept { return base::SceneIndex {s}; }
 
 const Pattern& patternOf(const Project& p, int s, int pat) noexcept { return p.scenes[at(s)].patterns[at(pat)]; }
 
-// Every sample a track refers to is in the project's pool (EDT-011: a clip from another project is refused).
+// Every sample and song a track refers to is in the project's pool (EDT-011: a clip from another project is refused).
 bool samplesKnown(const Project& p, const Track& t) noexcept
 {
-    return t.playback.sample.empty() || p.sample(t.playback.sample) != nullptr;
+    const auto known = [&p](const std::string& id) { return id.empty() || p.sample(id) != nullptr; };
+    return known(t.playback.sample) && known(t.deck.song);
 }
 
 // Re-announces a change without changing anything (its own inverse): what an exchange does not name, e.g. the motion

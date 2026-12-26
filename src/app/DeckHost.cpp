@@ -22,6 +22,7 @@ namespace lib = services::library;
 namespace
 {
 constexpr int kKeepAfter = 60; // UI frames without another change
+constexpr int kFade = 2;       // UI frames, longer than a player's fade
 constexpr int kStripTop = 127;
 constexpr std::int64_t kNowhere = -2; // Deck::resumeAt: the player has been sent there
 constexpr std::string_view kTooMany = "Two decks play at once: this one stays silent";
@@ -46,14 +47,6 @@ void setHotCue(model::DeckTrack& deck, int pad, std::int64_t frame) // kNoCue: n
     const auto after = std::ranges::find_if(deck.hotCues, [pad](const model::DeckCue& c) { return c.pad > pad; });
     deck.hotCues.insert(after, model::DeckCue {pad, frame, {}});
 }
-void copyCues(const model::DeckTrack& from, decks::SongData& to)
-{
-    to.cue = from.cue;
-    to.hotCues.fill(decks::SongData::kNoCue);
-    for (const auto& c : from.hotCues)
-        if (c.pad >= 0 && c.pad < base::kPads)
-            to.hotCues[static_cast<std::size_t>(c.pad)] = c.frame;
-}
 } // namespace
 
 DeckHost::DeckHost(edit::CommandBus& bus, engine::bridge::EngineBridge& bridge, lib::Workers& workers,
@@ -71,9 +64,10 @@ DeckHost::~DeckHost()
     alive_.reset();
     for (auto& deck : decks_)
     {
-        if (deck->unsaved > 0 && songs_ != nullptr) // no worker may come to it any more
-            (void) songs_->write(deck->song, deck->data, &deck->feed->peaks(), songs_->turn());
+        if ((deck->unsaved > 0 || deck->owed) && songs_ != nullptr) // no worker may come to it any more
+            (void) songs_->write(deck->kept, deck->data, &deck->feed->peaks(), songs_->turn());
         deck->unsaved = 0;
+        deck->owed = false;
         close(*deck);
     }
 }
@@ -85,7 +79,7 @@ void DeckHost::Release::operator() (Player* p) const noexcept
 
 // ---- the files (a worker) ----
 
-void DeckHost::open(const std::filesystem::path& file, std::string song, const decks::SongStore* songs, Opened& out)
+void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* songs, Opened& out)
 {
     try
     {
@@ -95,16 +89,13 @@ void DeckHost::open(const std::filesystem::path& file, std::string song, const d
             out.error = source.error();
             return;
         }
-        if (song.empty())
+        auto id = decks::songIdOf(*source.value());
+        if (! id)
         {
-            auto id = decks::songIdOf(*source.value());
-            if (! id)
-            {
-                out.error = id.error();
-                return;
-            }
-            out.id = song = std::move(id).value();
+            out.error = id.error();
+            return;
         }
+        out.id = std::move(id).value();
         auto reader = decks::SongReader::open(std::unique_ptr<lib::ByteSource>(std::move(source).value()));
         if (! reader)
         {
@@ -118,12 +109,12 @@ void DeckHost::open(const std::filesystem::path& file, std::string song, const d
         out.feed = std::make_shared<decks::SongFeed>(std::move(reader).value(), std::make_shared<dsp::SongWindow>(),
                                                      std::move(whole));
         auto& feed = *out.feed;
-        if (auto known = songs != nullptr ? songs->read(song) : std::nullopt; known && known->frames == feed.frames())
+        if (auto known = songs != nullptr ? songs->read(out.id) : std::nullopt; known && known->frames == feed.frames())
         {
             out.data = std::move(*known);
             out.known = true;
             if (out.data.analysed && out.data.framesPerColumn == feed.peaks().framesPerColumn() &&
-                songs->readWave(song, feed.peaksToRestore()))
+                songs->readWave(out.id, feed.peaksToRestore()))
                 feed.restore(out.data.grid);
         }
         out.data.frames = feed.frames();
@@ -144,6 +135,7 @@ void DeckHost::start(Deck& deck)
 {
     deck.load = DeckStatus::Load::Loading;
     deck.error.clear();
+    deck.kept = deck.song;
     deck.ticket = ++tickets_;
     if (prepared_.opened.feed != nullptr && prepared_.track == deck.track && prepared_.song == deck.song)
     {
@@ -163,7 +155,7 @@ void DeckHost::start(Deck& deck)
     }
     deck.file = *file;
     auto result = std::make_shared<Opened>();
-    workers_.run([file = *file, song = deck.song, songs = songs_, result] { open(file, song, songs.get(), *result); },
+    workers_.run([file = *file, songs = songs_, result] { open(file, songs.get(), *result); },
                  [this, alive = std::weak_ptr<int>(alive_), ticket = deck.ticket, result] {
                      if (alive.expired())
                          return;
@@ -186,6 +178,7 @@ void DeckHost::opened(Deck& deck, Opened result)
     deck.feed = std::move(result.feed);
     deck.player = std::move(result.player);
     deck.data = std::move(result.data);
+    deck.kept = std::move(result.id);
     if (const auto* ref = bus_.project().sample(deck.song)) // now: its project may be gone when it is kept
     {
         if (result.known && deck.data.path != ref->path) // the file has moved
@@ -194,24 +187,43 @@ void DeckHost::opened(Deck& deck, Opened result)
         deck.data.path = ref->path;
     }
     deck.scene = -1;
-    for (int i = 0; i < base::kScenes && ! result.known; ++i) // the first the song gets are the project's
+    for (int i = 0; i < base::kScenes && ! result.known && deck.kept == deck.song; ++i) // the first it gets: the project's
         if (const auto& t = trackAt(bus_.project(), (scene_ + i) % base::kScenes, deck.track); names(t, deck.song))
         {
-            copyCues(t.deck, deck.data);
+            const auto cues = cuesOf(t.deck);
+            deck.data.cue = cues.cue;
+            deck.data.hotCues = cues.hot;
             deck.unsaved = deck.data.hasCues() ? kKeepAfter : 0;
             break;
         }
+    latestCues(deck.kept, deck.data);
     deck.pad = makePad(deck);
     deck.load = DeckStatus::Load::Ready;
     settled_ = false;
     streamer_->add(deck.feed);
 }
 
+void DeckHost::latestCues(std::string_view song, decks::SongData& data) const
+{
+    for (const auto& d : decks_)
+        if (d->kept == song && d->player != nullptr && &d->data != &data)
+        {
+            data.cue = d->data.cue;
+            data.hotCues = d->data.hotCues;
+        }
+}
+
 // The engine keeps its own reference until the player's places are given back (follow, install).
 void DeckHost::close(Deck& deck)
 {
-    if (deck.unsaved > 0)
+    if (deck.unsaved > 0 || deck.owed)
         keep(deck);
+    if (deck.player != nullptr)
+    {
+        deck.player->setPlaying(false);
+        fading_ = kFade;
+    }
+    deck.padTouched = deck.again = false;
     if (deck.feed != nullptr)
         streamer_->remove(deck.feed.get());
     deck.feed.reset();
@@ -220,9 +232,29 @@ void DeckHost::close(Deck& deck)
     settled_ = false;
 }
 
+bool DeckHost::broken(const Deck& deck) noexcept
+{
+    return deck.load == DeckStatus::Load::Failed ||
+           (deck.feed != nullptr && (deck.feed->failed() || deck.feed->cutOff()));
+}
+
+// Where it was, paused.
+void DeckHost::reopen(Deck& deck)
+{
+    if (deck.player != nullptr)
+    {
+        const auto s = deck.player->state();
+        deck.resumeAt = s.position;
+        deck.resumeKey = s.key;
+    }
+    close(deck);
+    start(deck);
+}
+
 void DeckHost::keep(Deck& deck)
 {
     deck.unsaved = 0;
+    deck.owed = false;
     if (songs_ == nullptr || deck.feed == nullptr)
         return;
     if (const auto* ref = bus_.project().sample(deck.song)) // (gone with its project: as it was opened)
@@ -230,10 +262,21 @@ void DeckHost::keep(Deck& deck)
         deck.data.name = ref->name;
         deck.data.path = ref->path;
     }
-    workers_.run([songs = songs_, song = deck.song, data = deck.data, feed = deck.feed, turn = songs_->turn()] {
-        if (const auto done = songs->write(song, data, &feed->peaks(), turn); ! done)
-            APP_LOG_WARN("decks", "song data: %s (%s)", done.error().message.c_str(), done.error().detail.c_str());
-    });
+    auto lost = std::make_shared<bool>(false);
+    workers_.run(
+        [songs = songs_, song = deck.kept, data = deck.data, feed = deck.feed, turn = songs_->turn(), lost] {
+            if (const auto done = songs->write(song, data, &feed->peaks(), turn); ! done)
+            {
+                APP_LOG_WARN("decks", "song data: %s (%s)", done.error().message.c_str(), done.error().detail.c_str());
+                *lost = true;
+            }
+        },
+        [this, alive = std::weak_ptr<int>(alive_), ticket = deck.ticket, lost] {
+            if (alive.expired() || ! *lost)
+                return;
+            for (auto& d : decks_)
+                d->owed = d->owed || d->ticket == ticket;
+        });
 }
 
 void DeckHost::listSongs(std::function<void(std::vector<KnownSong>)> done)
@@ -258,9 +301,7 @@ void DeckHost::listSongs(std::function<void(std::vector<KnownSong>)> done)
             if (alive.expired())
                 return;
             for (auto& s : *result)
-                s.loaded = std::ranges::any_of(decks_, [&s](const auto& d) { // "#2" after an id: another copy of the song
-                    return std::string_view(d->song).substr(0, d->song.find('#')) == s.kept.song;
-                });
+                s.loaded = std::ranges::any_of(decks_, [&s](const auto& d) { return d->kept == s.kept.song; });
             done(std::move(*result));
         });
 }
@@ -351,24 +392,36 @@ DeckHost::Player* DeckHost::playerAt(int scene, int track) const noexcept
     return inRange(scene, track) && scene == scene_ ? wantedAt(scene, track) : nullptr;
 }
 
-// What the player did on its own (a pad, CUE) becomes an edit of the track that plays it.
+// What the player did on its own (a pad, CUE) becomes an edit of the track that played it: the one it followed until now.
 void DeckHost::takeMarks(Deck& deck)
 {
     Player::Mark mark;
     while (deck.player->nextMark(mark))
     {
-        auto next = trackAt(bus_.project(), scene_, deck.track).deck;
+        if (deck.scene < 0 || ! names(trackAt(bus_.project(), deck.scene, deck.track), deck.song))
+            continue;
+        auto next = trackAt(bus_.project(), deck.scene, deck.track).deck;
         if (mark.hotCue < 0)
             next.cue = std::max<std::int64_t>(0, mark.frame);
         else
             setHotCue(next, mark.hotCue, mark.frame);
-        domain::setDeck(bus_, scene_, deck.track, std::move(next), mark.hotCue < 0 ? "CUE" : "HOT CUE");
+        domain::setDeck(bus_, deck.scene, deck.track, std::move(next), mark.hotCue < 0 ? "CUE" : "HOT CUE");
     }
+}
+
+DeckHost::Cues DeckHost::cuesOf(const model::DeckTrack& track)
+{
+    Cues cues;
+    cues.cue = track.cue;
+    cues.hot.fill(decks::SongData::kNoCue);
+    for (const auto& c : track.hotCues)
+        if (c.pad >= 0 && c.pad < base::kPads)
+            cues.hot[static_cast<std::size_t>(c.pad)] = c.frame;
+    return cues;
 }
 
 void DeckHost::followTrack(Deck& deck)
 {
-    takeMarks(deck);
     const auto& t = trackAt(bus_.project(), scene_, deck.track).deck;
     auto& player = *deck.player;
     player.setTempo(t.tempo);
@@ -376,27 +429,33 @@ void DeckHost::followTrack(Deck& deck)
     player.setQuantize(t.quantize);
     player.setNudge(t.nudge);
     const bool another = std::exchange(deck.scene, scene_) != scene_;
-    if (another || deck.cue != t.cue || deck.hotCues != t.hotCues)
+    if (const auto cues = cuesOf(t); another || deck.cues != cues)
     {
-        deck.cue = t.cue;
-        deck.hotCues = t.hotCues;
-        decks::SongData cues;
-        copyCues(t, cues);
         player.setCuePoint(cues.cue);
-        for (int i = 0; i < base::kPads; ++i)
-            player.setHotCue(i, cues.hotCues[static_cast<std::size_t>(i)]);
-        if (! another) // an edit: the song keeps it too
+        for (std::size_t i = 0; i < cues.hot.size(); ++i)
+            player.setHotCue(static_cast<int>(i), cues.hot[i]);
+        if (! another) // an edit: the song keeps what it changed, and only that, on whatever deck it is
         {
-            deck.data.cue = cues.cue;
-            deck.data.hotCues = cues.hotCues;
+            for (auto& d : decks_)
+                if (d->kept == deck.kept)
+                {
+                    if (cues.cue != deck.cues.cue)
+                        d->data.cue = cues.cue;
+                    for (std::size_t i = 0; i < cues.hot.size(); ++i)
+                        if (cues.hot[i] != deck.cues.hot[i])
+                            d->data.hotCues[i] = cues.hot[i];
+                }
             deck.unsaved = kKeepAfter;
         }
+        deck.cues = cues;
     }
     if (deck.resumeAt != kNowhere)
     {
         if (const auto from = deck.resumeAt >= 0 ? deck.resumeAt : t.cue; from > 0)
             player.seek(from);
+        player.setKey(deck.resumeKey);
         deck.resumeAt = kNowhere;
+        deck.resumeKey = 0;
     }
     if (another || deck.padValues != t.pad)
     {
@@ -421,6 +480,7 @@ void DeckHost::followLoad()
 void DeckHost::follow(int scene, int queued)
 {
     followLoad();
+    fading_ = std::max(0, fading_ - 1);
     scene_ = std::clamp(scene, 0, base::kScenes - 1);
     const auto& project = bus_.project();
     const bool another = generation_ != bus_.generation();
@@ -480,10 +540,16 @@ void DeckHost::follow(int scene, int queued)
     {
         if (deck->player == nullptr)
             continue;
+        if (deck->again && ! deck->player->state().playing)
+        {
+            reopen(*deck);
+            continue;
+        }
+        takeMarks(*deck);
         if (names(trackAt(project, scene_, deck->track), deck->song))
             followTrack(*deck);
-        else
-            for (Player::Mark lost; deck->player->nextMark(lost);) {}
+        else if (deck->padTouched)
+            setTouch(*deck, false);
         if (! deck->data.analysed && deck->feed->analysed())
         {
             std::uint32_t seen = 0;
@@ -495,8 +561,9 @@ void DeckHost::follow(int scene, int queued)
         if (deck->unsaved > 0 && --deck->unsaved == 0)
             keep(*deck);
     }
-    if (handTrack_ >= 0 && playerAt(scene_, handTrack_) == nullptr)
-        handTrack_ = -1; // the player itself lets go when its scene does
+    for (auto& held : hands_)
+        if (held >= 0 && playerAt(scene_, held) == nullptr)
+            held = -1; // the player itself lets go when its scene does
     if (cueTrack_ >= 0 && playerAt(scene_, cueTrack_) == nullptr)
         cueTrack_ = -1;
 
@@ -514,7 +581,7 @@ void DeckHost::follow(int scene, int queued)
                 continue; // (another deck's player simply replaces it: install)
             // A plug-in that has the place by now replaced the deck itself.
             if ((occupied_ && occupied_(s, t)) ||
-                bridge_.installRaw(engine::bridge::InstallKind::Instrument, s, t, nullptr, nullptr))
+                (fading_ == 0 && bridge_.installRaw(engine::bridge::InstallKind::Instrument, s, t, nullptr, nullptr)))
                 held = nullptr;
         }
 }
@@ -528,7 +595,7 @@ void DeckHost::install()
         {
             auto& held = installed_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
             auto* player = wantedAt(s, t);
-            if (player == nullptr || player == held || (occupied_ && occupied_(s, t)))
+            if (player == nullptr || player == held || (held != nullptr && fading_ > 0) || (occupied_ && occupied_(s, t)))
                 continue;
             if (player->installInto(bridge_, s, t)) // else the queue is full: the next frame
                 held = player;
@@ -542,30 +609,39 @@ void DeckHost::exchange(int scene, int a, int b)
     auto& row = installed_[static_cast<std::size_t>(scene)];
     std::swap(row[static_cast<std::size_t>(a)], row[static_cast<std::size_t>(b)]);
     settled_ = false;
+    const auto moved = [a, b](int t) { return t == a ? b : t == b ? a : t; };
+    for (auto& l : loads_)
+        if (l.scene == scene)
+            l.track = moved(l.track);
     if (scene != scene_)
         return;
-    const auto moved = [a, b](int t) { return t == a ? b : t == b ? a : t; };
     for (auto& deck : decks_)
         deck->track = moved(deck->track);
     stripTrack_ = moved(stripTrack_);
-    handTrack_ = moved(handTrack_);
     cueTrack_ = moved(cueTrack_);
+    for (auto& held : hands_)
+        held = moved(held);
 }
 
 void DeckHost::retry()
 {
     for (auto& deck : decks_)
     {
-        const bool brokeOff = deck->feed != nullptr && deck->feed->failed();
-        if (deck->load != DeckStatus::Load::Failed && ! brokeOff)
+        if (deck->owed)
+            deck->unsaved = 1;
+        if (! broken(*deck))
             continue;
-        std::error_code ec;
-        if (brokeOff && ! std::filesystem::is_regular_file(deck->file, ec))
-            continue; // still away: what is decoded can play on
-        if (deck->player != nullptr)
-            deck->resumeAt = deck->player->state().position;
-        close(*deck);
-        start(*deck);
+        if (deck->feed != nullptr)
+        {
+            std::error_code ec;
+            const auto* ref = bus_.project().sample(deck->song); // the stick may be another place now
+            const auto file = ref != nullptr ? lib::resolveSamplePath(ref->path, roots_()) : std::nullopt;
+            if (! file || ! std::filesystem::is_regular_file(*file, ec))
+                continue; // still away: what is decoded can play on
+            deck->again = ! deck->feed->failed() && deck->player->state().playing; // only its analysis broke off
+        }
+        if (! deck->again)
+            reopen(*deck);
     }
 }
 
@@ -610,7 +686,7 @@ DeckStatus DeckHost::status(int scene, int track) const
         out.bend = state.bend;
         out.key = state.key;
         out.peaks = &deck->feed->peaks();
-        out.analysed = deck->feed->analysed();
+        out.analysed = deck->feed->analysed() || deck->feed->cutOff();
         std::uint32_t seen = 0;
         (void) deck->feed->grid()->read(out.grid, seen);
         if (deck->feed->failed())
@@ -676,32 +752,63 @@ void DeckHost::setSync(int scene, int track, bool on)
     domain::setDeck(bus_, scene, track, std::move(next), "SYNC");
 }
 
-void DeckHost::grab(int scene, int track, bool on)
+void DeckHost::hold(Hand hand, int track, bool on)
 {
-    auto* player = playerAt(scene, track);
-    if (handTrack_ >= 0 && (! on || handTrack_ != track))
-        if (auto* held = playerAt(scene_, handTrack_))
+    auto& mine = hands_[static_cast<std::size_t>(hand)];
+    const int others = hands_[1 - static_cast<std::size_t>(hand)];
+    if (mine >= 0 && (! on || mine != track))
+        if (auto* held = playerAt(scene_, mine))
             held->grab(false);
-    handTrack_ = -1;
-    if (player == nullptr || ! on)
-        return;
-    player->grab(true);
-    handTrack_ = track;
+    mine = -1;
+    if (auto* player = playerAt(scene_, track); player != nullptr && on && track != others)
+    {
+        player->grab(true);
+        mine = track;
+    }
 }
+
+void DeckHost::move(Hand hand, int track, double frames)
+{
+    if (auto* player = playerAt(scene_, track); player != nullptr && hands_[static_cast<std::size_t>(hand)] == track)
+        player->drag(frames, inputNs_);
+}
+
+void DeckHost::grab(int scene, int track, bool on) { hold(Hand::Screen, track, on && scene == scene_); }
 
 void DeckHost::drag(int scene, int track, double frames)
 {
-    if (track == handTrack_)
-        if (auto* player = playerAt(scene, track))
-            player->drag(frames);
+    if (scene == scene_)
+        move(Hand::Screen, track, frames);
+}
+
+DeckHost::Deck* DeckHost::padOwner(int scene, int track) const noexcept
+{
+    const auto* player = playerAt(scene, track);
+    for (const auto& d : decks_)
+        if (player != nullptr && d->player.get() == player && d->scene == scene)
+            return d.get();
+    return nullptr;
 }
 
 XyPad* DeckHost::pad(int scene, int track) const
 {
-    if (playerAt(scene, track) == nullptr)
-        return nullptr;
-    const auto* deck = find(track, trackAt(bus_.project(), scene, track).deck.song);
-    return deck != nullptr && deck->scene == scene ? deck->pad.get() : nullptr;
+    const auto* deck = padOwner(scene, track);
+    return deck != nullptr ? deck->pad.get() : nullptr;
+}
+
+void DeckHost::setTouch(Deck& deck, bool on)
+{
+    deck.padTouched = on;
+    deck.pad->set("deck.xy.touch", 0, on ? 1.0f : 0.0f);
+}
+
+void DeckHost::touchPad(int scene, int track, bool on)
+{
+    for (auto& d : decks_)
+        if (d->padTouched)
+            setTouch(*d, false);
+    if (auto* deck = padOwner(scene, track); deck != nullptr && on)
+        setTouch(*deck, true);
 }
 
 // ---- the touch strip ----
@@ -735,12 +842,12 @@ bool DeckHost::stripMoved(int position, bool contact)
     if (down)
     {
         stripFrom_ = position;
-        grab(scene_, stripTrack_, true);
+        hold(Hand::Strip, stripTrack_, true);
     }
     if (contact)
-        drag(scene_, stripTrack_, kStripSeconds * player->sampleRate() * (position - stripFrom_) / kStripTop);
+        move(Hand::Strip, stripTrack_, kStripSeconds * player->sampleRate() * (position - stripFrom_) / kStripTop);
     else
-        grab(scene_, stripTrack_, false);
+        hold(Hand::Strip, stripTrack_, false);
     return true;
 }
 
@@ -759,12 +866,20 @@ void DeckHost::load(int scene, int track, const std::filesystem::path& file,
     if (! inRange(scene, track))
         return;
     auto result = std::make_shared<Opened>();
-    const auto ticket = loads_[static_cast<std::size_t>(track)] = ++tickets_;
-    workers_.run([file, songs = songs_, result] { open(file, {}, songs.get(), *result); },
-                 [this, alive = std::weak_ptr<int>(alive_), generation = bus_.generation(), scene, track, file, result,
-                  ticket, failed = std::move(failed)] {
-                     if (alive.expired() || generation != bus_.generation() ||
-                         loads_[static_cast<std::size_t>(track)] != ticket) // another file was chosen since
+    const auto ticket = ++tickets_;
+    std::erase_if(loads_, [&](const Loading& l) { return l.scene == scene && l.track == track; });
+    loads_.push_back({scene, track, ticket});
+    workers_.run([file, songs = songs_, result] { open(file, songs.get(), *result); },
+                 [this, alive = std::weak_ptr<int>(alive_), generation = bus_.generation(), file, result, ticket,
+                  failed = std::move(failed)] {
+                     if (alive.expired())
+                         return;
+                     const auto at = std::ranges::find(loads_, ticket, &Loading::ticket);
+                     if (at == loads_.end()) // another file was chosen since
+                         return;
+                     const auto [s, t, own] = *at; // the track may have moved since
+                     loads_.erase(at);
+                     if (generation != bus_.generation())
                          return;
                      if (result->feed == nullptr)
                      {
@@ -772,20 +887,20 @@ void DeckHost::load(int scene, int track, const std::filesystem::path& file,
                              failed(result->error);
                          return;
                      }
-                     model::SampleRef song {result->id, lib::modelPathOf(file, roots_()), file.stem().string()};
-                     for (int copy = 2;; ++copy) // a copy of a song the project has from another place
-                     {
-                         const auto* other = bus_.project().sample(song.id);
-                         if (other == nullptr || other->path == song.path)
-                             break;
-                         song.id = result->id + "#" + std::to_string(copy);
-                     }
+                     const model::SampleRef song {result->id, lib::modelPathOf(file, roots_()), file.stem().string(), {}};
+                     latestCues(song.id, result->data);
                      model::DeckTrack cues;
                      cues.cue = result->data.cue;
                      for (int i = 0; i < base::kPads; ++i)
                          setHotCue(cues, i, result->data.hotCues[static_cast<std::size_t>(i)]);
-                     prepared_ = {track, song.id, file, std::move(*result)};
-                     if (! domain::assignSong(bus_, scene, track, song, cues) || scene != scene_)
+                     const bool had = names(trackAt(bus_.project(), s, t), song.id);
+                     if (s == scene_)
+                         prepared_ = {t, song.id, file, std::move(*result)};
+                     domain::assignSong(bus_, s, t, song, cues);
+                     for (auto& d : decks_) // this deck, if it has the song already, and any other one that missed it
+                         if (d->song == song.id && broken(*d))
+                             reopen(*d);
+                     if (had)
                          prepared_ = {};
                  });
 }

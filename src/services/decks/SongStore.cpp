@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <utility>
 
 namespace services::decks
 {
@@ -72,7 +73,6 @@ fs::path SongStore::file(std::string_view song, std::string_view extension) cons
     if (! song.starts_with(kSong) || folder_.empty())
         return {};
     song.remove_prefix(kSong.size());
-    song = song.substr(0, song.find('#')); // a copy of a song from another place is the same song
     const auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
     if (song.empty() || song.size() > 64 || ! std::ranges::all_of(song, hex))
         return {};
@@ -161,13 +161,7 @@ bool SongStore::readWave(std::string_view song, dsp::SongPeaks& peaks) const
     return true;
 }
 
-std::uint64_t SongStore::turn() noexcept
-{
-    std::lock_guard lock(mutex_);
-    return ++turns_;
-}
-
-base::Result<void> SongStore::write(std::string_view song, const SongData& data, const dsp::SongPeaks* peaks,
+base::Result<void> SongStore::write(std::string_view song, const SongData& given, const dsp::SongPeaks* peaks,
                                     std::uint64_t turn)
 {
     const auto path = file(song, ".song"), wave = file(song, ".wave");
@@ -180,7 +174,23 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& data,
     last = turn;
     std::error_code ec;
     fs::create_directories(folder_, ec);
+    if (! std::exchange(tidied_, true))
+        try
+        {
+            store::AtomicWriter::recoverLeftovers(folder_);
+        }
+        catch (const fs::filesystem_error&) // a stick pulled in the middle of it: the write below says so
+        {
+        }
     const auto now = read(song);
+    auto data = given;
+    if (! data.analysed && now && now->analysed && now->frames == data.frames)
+    {
+        data.analysed = true;
+        data.grid = now->grid;
+        data.framesPerColumn = now->framesPerColumn;
+        peaks = nullptr;
+    }
     const auto size = kWave.size() + static_cast<std::size_t>(peaks != nullptr ? 3 * peaks->count() : 0);
     const bool same = now && now->analysed && now->framesPerColumn == data.framesPerColumn &&
                       fs::file_size(wave, ec) == size && ! ec;

@@ -2,6 +2,7 @@
 
 #include "base/simd/F32x4.h"
 #include "services/library/StreamCursor.h"
+#include "services/store/Pace.h"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,8 @@
 #include <cstddef>
 #include <cstring>
 #include <numbers>
+#include <utility>
+#include <vector>
 
 // This file's own copies of the decoders: the library's are built without their vector code.
 #define DRFLAC_API static
@@ -36,10 +39,14 @@ void spread(std::int16_t* stereo, std::int64_t n) noexcept
 class Flac final : public SongCodec
 {
 public:
-    Flac(lib::ByteSource& source, std::int64_t start) : cursor_ {source, start}
+    Flac(lib::ByteSource& source, const lib::AudioFileInfo& info) : cursor_ {source, info.dataOffset}
     {
         stream_ = drflac_open(StreamCursor::read, StreamCursor::seek<drflac_seek_origin, DRFLAC_SEEK_CUR, DRFLAC_SEEK_END>,
                               StreamCursor::tell<drflac_int64>, &cursor_, nullptr);
+        // A file that does not say how long it is was counted when it was opened. Without its length the decoder looks
+        // for a place from the start on.
+        if (stream_ != nullptr)
+            stream_->totalPCMFrameCount = static_cast<drflac_uint64>(info.frames);
     }
     ~Flac() override { drflac_close(stream_); }
     int channels() const noexcept { return stream_ != nullptr ? stream_->channels : 0; }
@@ -58,6 +65,7 @@ public:
         spread(stereo, got);
         return got;
     }
+    bool broken() const noexcept override { return cursor_.broken; }
 
 private:
     StreamCursor cursor_;
@@ -73,7 +81,13 @@ bool openMp3(drmp3& stream, StreamCursor& cursor) noexcept
 class Mp3 final : public SongCodec
 {
 public:
-    Mp3(lib::ByteSource& source, std::int64_t start) : cursor_ {source, start}, ready_(openMp3(stream_, cursor_)) {}
+    Mp3(lib::ByteSource& source, const lib::AudioFileInfo& info)
+        : cursor_ {source, info.dataOffset}, ready_(openMp3(stream_, cursor_)),
+          every_(std::max<drmp3_uint64>(static_cast<drmp3_uint64>(info.sampleRate),
+                                        static_cast<drmp3_uint64>(info.frames) / kMostPlaces + 1))
+    {
+        places_.reserve(static_cast<std::size_t>(static_cast<drmp3_uint64>(info.frames) / every_ + 1));
+    }
     ~Mp3() override
     {
         if (ready_)
@@ -82,14 +96,8 @@ public:
     int channels() const noexcept { return ready_ ? static_cast<int>(stream_.channels) : 0; }
     bool seek(std::int64_t frame) noexcept override
     {
-        if (! indexed_)
-        {
-            auto count = static_cast<drmp3_uint32>(points_.size());
-            if (! drmp3_calculate_seek_points(&stream_, &count, points_.data()) ||
-                ! drmp3_bind_seek_table(&stream_, count, points_.data()))
-                return false;
-            indexed_ = true;
-        }
+        if (! indexed_ && ! index())
+            return false;
         return drmp3_seek_to_pcm_frame(&stream_, static_cast<drmp3_uint64>(frame)) != 0;
     }
     std::int64_t read(std::int64_t n, std::int16_t* stereo) noexcept override
@@ -103,13 +111,54 @@ public:
         spread(stereo, got);
         return got;
     }
+    bool broken() const noexcept override { return cursor_.broken; }
 
 private:
+    static constexpr drmp3_uint64 kMostPlaces = 16384; // four and a half hours at one a second
+
+    // The places to start from. The decoder's own function goes through the file twice, and does not expect that it
+    // cannot be read the second time.
+    bool index() noexcept
+    {
+        struct Frame
+        {
+            drmp3_uint64 byte, pcm, number;
+        };
+        std::array<Frame, DRMP3_SEEK_LEADING_MP3_FRAMES + 1> last {}; // a frame may need the bits of some before it
+        std::size_t seen = 0;
+        drmp3_uint64 pcm = 0, number = 0, next = every_;
+        if (! drmp3_seek_to_start_of_stream(&stream_))
+            return false;
+        while (places_.size() < places_.capacity())
+        {
+            const Frame frame {stream_.streamCursor - stream_.dataSize, pcm, number};
+            const auto n = drmp3_decode_next_frame_ex(&stream_, nullptr, nullptr, nullptr);
+            if (n == 0)
+                break;
+            last[seen++ % last.size()] = frame;
+            number += 1 + stream_.mp3FramesSkipped;
+            pcm += n;
+            for (; next < pcm && places_.size() < places_.capacity(); next += every_)
+            {
+                const auto& from = last[seen < last.size() ? 0 : seen % last.size()]; // the oldest
+                places_.push_back({from.byte, next, static_cast<drmp3_uint16>(frame.number - from.number),
+                                   static_cast<drmp3_uint16>(next - frame.pcm)}); // rt-ok: reserved
+            }
+            store::Pace::step();
+        }
+        if (cursor_.broken || ! drmp3_seek_to_start_of_stream(&stream_))
+            return false;
+        indexed_ = true;
+        return places_.empty() ||
+               drmp3_bind_seek_table(&stream_, static_cast<drmp3_uint32>(places_.size()), places_.data()) != 0;
+    }
+
     StreamCursor cursor_;
     drmp3 stream_ {};
-    std::array<drmp3_seek_point, 256> points_ {};
-    bool indexed_ = false;
     const bool ready_;
+    bool indexed_ = false;
+    const drmp3_uint64 every_; // frames
+    std::vector<drmp3_seek_point> places_;
 };
 } // namespace
 
@@ -118,13 +167,13 @@ std::unique_ptr<SongCodec> SongCodec::open(lib::ByteSource& source, const lib::A
     const auto usable = [](int channels) { return channels == 1 || channels == 2; };
     if (info.container == lib::AudioContainer::Flac)
     {
-        auto flac = std::make_unique<Flac>(source, info.dataOffset);
+        auto flac = std::make_unique<Flac>(source, info);
         if (usable(flac->channels()))
             return flac;
     }
     if (info.container == lib::AudioContainer::Mp3)
     {
-        auto mp3 = std::make_unique<Mp3>(source, info.dataOffset);
+        auto mp3 = std::make_unique<Mp3>(source, info);
         if (usable(mp3->channels()))
             return mp3;
     }
@@ -403,6 +452,20 @@ void Mp3Listener::State::synthesize() noexcept
     }
     for (auto& wave : waves)
         std::memmove(wave.data(), wave.data() + kFrameTimes, sizeof(float) * kPast);
+    // A damaged frame can hold numbers without end, and what looks back would never be rid of them (a sum has them all,
+    // and no order with anything): it is silent, and the next one starts afresh.
+    auto power = F32x4::zero();
+    for (int i = 0; i < kOut; i += 4)
+        power = power + F32x4::load(out.data() + i) * F32x4::load(out.data() + i);
+    constexpr float kLoudest = 16.0f * kOut; // four times full scale all through
+    if (! (horizontalSum(power) < kLoudest))
+    {
+        out.fill(0.0f);
+        for (auto& overlap : overlaps)
+            overlap.fill(0.0f);
+        for (auto& wave : waves)
+            wave.fill(0.0f);
+    }
 }
 
 bool Mp3Listener::State::nextFrame() noexcept
@@ -433,6 +496,7 @@ bool Mp3Listener::State::nextFrame() noexcept
 
 Mp3Listener::Mp3Listener(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {}
 Mp3Listener::~Mp3Listener() = default;
+bool Mp3Listener::broken() const noexcept { return state_->cursor.broken; }
 
 std::unique_ptr<Mp3Listener> Mp3Listener::open(lib::ByteSource& source, const lib::AudioFileInfo& info)
 {

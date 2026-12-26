@@ -22,7 +22,8 @@ public:
     void draw(DrawList& dl, const UiContext& ctx, const DeckView* v, std::uint32_t colour, bool focused);
     bool dirty(const DeckView* v, double nowMs) const noexcept;
 
-    // What the deck does, in a word or two, and its ink; and why nothing plays, for a page without a song.
+    // What the deck does, in a word or two, and its ink; and why nothing plays, for a page without a song (`v` null:
+    // the track is no DECK track).
     static std::string_view doing(const DeckView& v) noexcept;
     static std::uint32_t inkOf(const DeckView& v, const tokens::Palette& p) noexcept;
     static void nothing(DrawList& dl, const UiContext& ctx, const DeckView* v, RectF area);
@@ -33,7 +34,7 @@ private:
     {
         DeckView::State state = DeckView::State::Empty;
         std::string_view doing {};
-        bool broken = false, searching = false;
+        bool broken = false, searching = false, sync = false;
         std::int64_t tenths = 0, length = 0, bpm = 0, speed = 0;
         friend bool operator== (const Shown&, const Shown&) = default;
     };

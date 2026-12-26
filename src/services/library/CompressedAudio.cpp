@@ -45,6 +45,10 @@ public:
         info_.channels = stream_->channels;
         info_.bitsPerSample = stream_->bitsPerSample;
         info_.bytesPerFrame = static_cast<int>(sizeof(float)) * info_.channels;
+        // A damaged header may promise more than a file of this size could hold as silence. Then the frames are counted.
+        constexpr drflac_uint64 kMostPerByte = 8192; // 65535 of them in 14 bytes
+        if (stream_->totalPCMFrameCount / kMostPerByte > static_cast<drflac_uint64>(cursor_.source.size()))
+            stream_->totalPCMFrameCount = 0;
         info_.frames = static_cast<std::int64_t>(stream_->totalPCMFrameCount);
         if (countFrames && info_.frames == 0)
         {
@@ -100,6 +104,11 @@ public:
         info_.channels = static_cast<int>(stream_.channels);
         info_.bitsPerSample = 32;
         info_.bytesPerFrame = static_cast<int>(sizeof(float)) * info_.channels;
+        // A damaged header may promise more than the smallest frames there are could hold in the file. Then they are counted.
+        constexpr drmp3_uint64 kMostPerByte = 24; // 576 of them in 24 bytes
+        if (stream_.totalPCMFrameCount != DRMP3_UINT64_MAX &&
+            stream_.totalPCMFrameCount / kMostPerByte > static_cast<drmp3_uint64>(cursor_.source.size()))
+            stream_.totalPCMFrameCount = DRMP3_UINT64_MAX;
         const auto frames = countFrames ? drmp3_get_pcm_frame_count(&stream_) : 0;
         if (frames > static_cast<drmp3_uint64>(std::numeric_limits<std::int64_t>::max()))
             return false;

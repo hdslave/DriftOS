@@ -92,8 +92,8 @@ public:
         bool held = false;    // a hand is on it
         std::int64_t position = 0; // the file's frames
         std::int64_t cue = 0;
-        double speed = 1;     // of the song against its own, without the hand's and the nudge
-        double bend = 0;      // … the nudge's share on top
+        double speed = 1;     // of the song against its own, by TEMPO or SYNC
+        double bend = 0;      // … on top: the nudge's share, and SYNC's while it pulls the song to the beat
         int key = 0;
         bool padActive = false; // the XY pad is played or its marble rolls
         float padX = 0, padY = 0;
@@ -120,7 +120,9 @@ public:
     // The finger. drag: the song's frames since the grab, below 0 backwards. The grab decides between the hand and NUDGE.
     void setNudge(bool on) noexcept { nudge_.store(on, std::memory_order_relaxed); }
     void grab(bool on) noexcept;
-    void drag(double frames) noexcept { drag_.store(frames, std::memory_order_relaxed); }
+    // … timeNs: when the finger was there, monotonic (0: now). Reports reach the player a screen frame at a time: with
+    // their times it follows the finger's own movement, always as much later, and not those steps.
+    void drag(double frames, std::int64_t timeNs = 0) noexcept;
     // A field of the XY pad (engine/fx/XyFx.h). False: the queue is full (send everything again).
     bool pad(fxbank::XyField field, float value, int b = 0) noexcept;
     std::int64_t frames() const noexcept { return frames_; }
@@ -139,7 +141,13 @@ private:
     static constexpr int kTapsBefore = voice::kernels::kSincTaps / 2 - 1;
     static constexpr int kTapsAfter = voice::kernels::kSincTaps / 2;
     static constexpr double kMaxStep = kMaxRate / base::kEngineRate * (1.0 + kMaxTempo / 100.0 + kMostBend);
-    static constexpr int kScratch = static_cast<int>(kMaxStep * kBlockFrames) + voice::kernels::kSincTaps + 4;
+    static constexpr double kFastest = 16.0; // of the hand, song frames per output frame
+    static constexpr int kHalvings = 3;      // so often it can be halved before it is read, down to 1.5 (2 at the very fastest)
+    // … for the taps of the kernel at either end, and of the halvings before it
+    static constexpr std::array<int, kHalvings + 1> kAround {8, 24, 56, 120};
+    static constexpr int kScratch = static_cast<int>(kFastest) * kBlockFrames + 2 * kAround[kHalvings] +
+                                    (1 << kHalvings) + 4 + voice::kernels::kHalveSpare;
+    static_assert(kScratch > kMaxStep * kBlockFrames + voice::kernels::kSincTaps + 4);
     static constexpr int kHits = 8; // pad hits in one block
 
     enum class Do : std::uint8_t { Toggle, CueDown, CueUp, HotCue, ClearHotCue, Key };
@@ -163,6 +171,28 @@ private:
         double share = 1;    // of the drag
         double place = 0, speed = 0; // song frames, and those per output frame
         float level = 0;
+    };
+    // Where the finger was at a time, and which grab it belongs to.
+    struct Report
+    {
+        double frames = 0;
+        std::int64_t timeNs = 0;
+        std::uint32_t grab = 0;
+    };
+    // Its movement as the reports tell it, their steps smoothed: the mean of the last blocks, then the hand's own weight.
+    struct Finger
+    {
+        static constexpr int kBlocks = 16; // 23 ms, hardly longer than a screen frame
+        static constexpr int kAtFirst = 6, kGrow = 3; // … fewer when it sets off, one more every third block
+        double at = 0;                     // song frames since the grab
+        double sum = 0;                    // … of the last blocks
+        std::array<double, kBlocks> last {};
+        int next = 0, span = kBlocks;
+        std::int64_t timeNs = 0;           // of the last report
+        std::int64_t lateNs = 0;           // a report counts so long after its time
+        int age = 0;                       // blocks since then
+        double pace = 0;                   // song frames per output frame
+        double follow = 0, wanted = 0;     // how closely the song follows: less so when slow, a report is a long step then
     };
     struct Nudge
     {
@@ -192,12 +222,22 @@ private:
         double unit = 1;  // … within half of so many
     };
     Lock lockAt(const BlockContext&, int at) const noexcept;
+    void pickOctave(double bpm, bool afresh) noexcept;
     void steer(const BlockContext&) noexcept;
     // Up to n frames (n: how many it did). False: silence, l/r untouched.
     bool piece(const BlockContext&, int at, float* l, float* r, int& n) noexcept;
     bool scratch(float* l, float* r, int n) noexcept;
+    bool moveByHand(float* l, float* r, int n) noexcept;
+    void takeReports(std::int64_t nowNs) noexcept;
+    void moveFinger(const Report&) noexcept;
+    struct Motion; // … of a block, in pieces
+    bool soundOf(const Motion&, float* l, float* r) noexcept;
     void letGo() noexcept;
+    void readAhead(int n, Fixed pos) noexcept;
     void copyOut(float* l, float* r, int n) noexcept; // from pos_, in its key
+    void leave() noexcept;
+    void goOver(float* const* to, int n) noexcept;
+    void fetch(std::int64_t first, int n, float* l, float* r) const noexcept; // silence after the last decoded frame
     void resample(Fixed pos, Fixed step, float* l, float* r, int n, bool quick = false) noexcept;
     bool playPad(const BlockContext&, std::int64_t from, float* l, float* r, bool sounds) noexcept;
     void publish() noexcept;
@@ -217,7 +257,8 @@ private:
     std::atomic<float> tempo_ {0.0f};
     std::atomic<bool> sync_ {false}, quantize_ {true}, nudge_ {false};
     std::atomic<std::uint32_t> grab_ {0}; // a serial number << 2 | NUDGE << 1 | on
-    std::atomic<double> drag_ {0.0};
+    std::atomic<double> drag_ {0.0}; // the last report's
+    base::rt::SpscQueue<Report, 128> reports_;
     // … in order
     base::rt::SpscQueue<Command, 32> commands_;
     base::rt::SpscQueue<PadField, 512> padFields_;
@@ -245,11 +286,15 @@ private:
     bool align_ = false;  // SYNC: move to the beat as soon as it is silent
     bool synced_ = false; // … was on in the last block
     double lean_ = 0;     // … beats a nudge has left the song ahead
+    double beats_ = 1;    // … the song's for one of DriftOS's: 1, or a half, 2 …
     float gain_ = 0.0f;
     std::int64_t jump_ = kNoCue; // the frame to go on from once it is silent
     Fixed pos_ = 0, step_; // step_: the song's own speed
-    Fixed run_;            // … with the nudge's
+    Fixed run_;            // … with the nudge's and the pull to the beat
     Hand hand_;
+    Finger finger_;
+    Report report_;        // the next one
+    bool reported_ = false; // … there is one, its time is not yet
     Nudge nudged_;
     std::array<Command, kHits> hits_ {};
     int hitCount_ = 0;
@@ -258,15 +303,17 @@ private:
     // the key
     int key_ = 0;
     int ratioKey_ = 0; // the shifter is set to
-    int lead_ = 0;     // … and gets so many frames before their place, to spread its work over the blocks
-    int fed_ = 0;      // how many it is ahead now
+    int reach_ = 0;    // … and reads at most so far ahead, in output frames
     double ratio_ = 1; // … of the pitch
-    bool splice_ = false; // the key changed while it ran: what it gets next is elsewhere
+    // Another key while it runs: it starts again, and this is what it would have gone on with.
+    alignas(16) std::array<float, kFadeFrames> leaving_[2] {};
+    int leaves_ = 0; // … frames of it still to come
     std::unique_ptr<dsp::stretch::GrainStretcher> shifter_;
     std::vector<float> shiftIn_[2];
     Fixed shiftPos_ = 0;       // what it reads next: ahead of pos_
     bool shifting_ = false;    // it is running
     float shifted_ = 0.0f;     // its share of the sound
+    bool keyLeaves_ = false;   // the hand has just taken the song: the next piece still has some of it
 
     // the pad
     std::unique_ptr<fxbank::XyFx> pad_;

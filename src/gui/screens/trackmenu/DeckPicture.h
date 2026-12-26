@@ -35,7 +35,7 @@ public:
     // Whether a frame now would show something else.
     bool dirty(const DeckView& v, double nowMs) const noexcept
     {
-        return runs(v) || columnAt(v, v.seconds) != column_ ||
+        return runs(v) || another(v) || columnAt(v, v.seconds) != column_ ||
                (v.wave.known != known_ && nowMs - wholeMs_ >= kWholeMs);
     }
     const Image& near() const noexcept { return nearImage_; }
@@ -51,6 +51,7 @@ private:
     static constexpr double kWholeMs = 250; // how often the whole song's strip is brought up to date
     // By itself: a hand on the song moves it as told.
     static bool runs(const DeckView& v) noexcept { return v.playing && ! v.waiting && ! v.held; }
+    bool another(const DeckView& v) const noexcept { return v.wave.columns != columns_ || v.wave.count != count_; } // song
     static std::int64_t columnAt(const DeckView& v, double seconds) noexcept;
     static constexpr std::uint32_t kNever = 0xFFFFFFFFu, kOutside = 0xFE000000u; // of drawn_, no column's word
     static constexpr int kParts = 4; // of the ring that a frame uploads, at most: more go together
@@ -67,6 +68,8 @@ private:
     Image nearImage_ {}, wholeImage_ {};
     Inks inks_ {};
     bool painted_ = false;
+    const DeckView::Wave::Word* columns_ = nullptr; // of the song it shows; compared only
+    std::int64_t count_ = 0;
     std::int64_t known_ = -1;            // how many columns the whole song's strip shows
     std::int64_t column_ = 0, step_ = 0;  // under the playhead, and how far it moved there
     double at_ = 0, atMs_ = 0, wholeMs_ = -1e9;

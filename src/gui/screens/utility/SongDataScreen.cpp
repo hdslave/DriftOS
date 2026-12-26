@@ -173,11 +173,13 @@ private:
         return v != nullptr ? static_cast<int>(std::ranges::count_if(v->songs, [](const auto& s) { return ! s.found; }))
                             : 0;
     }
+    // The list may have become shorter since the last touch.
+    int shownFocus() const { return std::clamp(focus_, 0, count() + kKeys - 1); }
     int shownFirst() const { return std::clamp(first_, 0, std::max(0, count() - kRows)); }
     void settle() // the list became shorter
     {
         first_ = shownFirst();
-        focus_ = std::clamp(focus_, 0, count() + kKeys - 1);
+        focus_ = shownFocus();
     }
     bool usable(int key) const
     {
@@ -239,7 +241,7 @@ private:
     {
         const auto& p = ctx.palette;
         const RectF r {kList.x, kList.y + static_cast<float>(place) * kRowH, kList.w, kRowH};
-        const bool focused = i == focus_;
+        const bool focused = i == shownFocus();
         ListRowModel m;
         m.zebra = i;
         m.focused = focused;
@@ -287,7 +289,7 @@ private:
                 chosen > 0 ? name.format("DELETE (%d)", chosen) : name.set("DELETE");
             Button::draw(dl, ctx, keyRect(i),
                          {name.view(), i == kDeleteKey ? ButtonStyle::Destructive : ButtonStyle::Plain, ! usable(i), false,
-                          focus_ == n + i});
+                          shownFocus() == n + i});
         }
     }
 

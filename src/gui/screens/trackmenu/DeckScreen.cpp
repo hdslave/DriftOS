@@ -155,6 +155,7 @@ public:
         return true;
     }
     void releaseHold() override { drop(); }
+    bool holdsTrack() const override { return true; }
     bool mayLeave(std::string_view) override
     {
         drop();
@@ -185,7 +186,7 @@ public:
         if (v != nullptr && v->ready())
             wave_.draw(dl, ctx, *v, colour);
         else
-            DeckDisplay::nothing(dl, ctx, v, song);
+            DeckDisplay::nothing(dl, ctx, isDeck() ? v : nullptr, song);
         info(dl, ctx, v);
         keys(dl, ctx, v);
         hotCues(dl, ctx, v);
@@ -206,6 +207,9 @@ private:
     };
 
     const DeckView* view() const { return host_ != nullptr ? host_->viewAs<DeckView>(kDeckView) : nullptr; }
+    // Another track may be selected here, of any type.
+    bool isDeck() const { return trackMode(*host_, host_->state().selectedTrack) == 5; } // TrackInfo: DECK
+    bool browse() { return host_->open(isDeck() ? "track.browse" : "track.menu"); }
     std::uint32_t trackColour() const { return padInk(*host_, host_->state().selectedTrack); }
     // 0 … 3, the beat of the bar the song is in; below 0 not known.
     int beatOfBar(const DeckView& v) const noexcept
@@ -272,7 +276,7 @@ private:
         else if (i == kJogItem)
             host_->values().set(kDeckNudgeKey, track, v->nudge ? 0.0f : 1.0f);
         else if (v->state == DeckView::State::Empty)
-            host_->open("track.browse");
+            browse();
         else if (i >= kHotCue0)
             host_->command({kDeckHotCue, i - kHotCue0, host_->state().shift ? 1 : 0});
         else if (i == kCueKey)
@@ -303,7 +307,7 @@ private:
         else if (v->ready() && contains(wave_.nearArea(), x, y))
             wave_.press(*v, x, DeckWave::Grip::Hand);
         else if (y >= kWaveY && y < kInfo.y - 8 && v->state == DeckView::State::Empty)
-            return host_->open("track.browse");
+            return browse();
         else if (const int i = itemAt(x, y); i >= 0)
         {
             focus_ = i;

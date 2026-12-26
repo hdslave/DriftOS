@@ -131,6 +131,30 @@ TEST_CASE("deck picture: moved, jumped and filled in on the way it is the pictur
     CHECK(learned == song.count);
 }
 
+TEST_CASE("deck picture: another song in the same place is drawn whole", "[gui][deck]")
+{
+    // Both known to the end and as long: only the song itself is another one, as from one track to the next.
+    Song one(3000), two(3000);
+    for (std::int64_t i = 0; i < one.count; ++i)
+    {
+        one.know(i);
+        two.words[static_cast<std::size_t>(i)] = 0x01000040u;
+        ++two.view.wave.known;
+    }
+    for (auto& word : two.whole)
+        word = 0x01000080u;
+    Frame f;
+    DeckPicture picture(kWidth, kNear), fresh(kWidth, kNear);
+    one.view.seconds = two.view.seconds = 7;
+    picture.update(one.view, f.ctx, kInks);
+    CHECK_FALSE(picture.dirty(one.view, f.ctx.nowMs));
+    CHECK(picture.dirty(two.view, f.ctx.nowMs));
+    f.ctx.nowMs += 16;
+    picture.update(two.view, f.ctx, kInks);
+    fresh.update(two.view, f.ctx, kInks);
+    CHECK(same(picture, fresh));
+}
+
 TEST_CASE("deck picture: before the song and after it there is only the ground", "[gui][deck]")
 {
     Song song(3000);

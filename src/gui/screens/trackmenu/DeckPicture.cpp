@@ -42,8 +42,10 @@ void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& in
         ++nearImage_.serial;
         nearImage_.dirty = std::span<const ImageRect>(changed_.data(), afresh ? 0 : n); // none: all of it
     }
-    if (afresh || (v.wave.known != known_ && ctx.nowMs - wholeMs_ >= kWholeMs) || v.wave.known < known_)
+    if (afresh || another(v) || (v.wave.known != known_ && ctx.nowMs - wholeMs_ >= kWholeMs) || v.wave.known < known_)
     {
+        columns_ = v.wave.columns;
+        count_ = v.wave.count;
         known_ = v.wave.known;
         wholeMs_ = ctx.nowMs;
         if (paintWhole(v.wave))

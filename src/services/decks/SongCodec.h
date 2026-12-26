@@ -23,9 +23,11 @@ public:
     virtual ~SongCodec() = default;
     SongCodec(const SongCodec&) = delete;
     SongCodec& operator= (const SongCodec&) = delete;
-    virtual bool seek(std::int64_t frame) noexcept = 0; // builds an MP3's seek table the first time
+    // The first time an MP3 is gone through for the places to start from, about one a second (open's thread: seek(0)).
+    virtual bool seek(std::int64_t frame) noexcept = 0;
     // Up to n frames; fewer: the end, or it cannot be read on.
     virtual std::int64_t read(std::int64_t n, std::int16_t* stereo) noexcept = 0;
+    virtual bool broken() const noexcept = 0; // the file gave less than it holds: a pulled stick
 
 protected:
     SongCodec() = default;
@@ -43,6 +45,7 @@ public:
     // The next n samples from the song's start on, full scale = 1: each stands for two frames, the mean of their four
     // values but for what is above a quarter of the rate. Fewer than n: the end, or it cannot be read on.
     std::int64_t read(std::int64_t n, float* mono) noexcept;
+    bool broken() const noexcept; // as SongCodec's
 
 private:
     struct State;

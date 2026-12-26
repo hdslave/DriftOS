@@ -74,9 +74,12 @@ bool SongFeed::picture() noexcept
         return false;
     if (whole_->next(wholeScan_))
         return true;
-    if (whole_->complete())
+    const bool cutOff = whole_->broken();
+    whole_.reset();
+    beats_.release();
+    cutOff_.store(cutOff, std::memory_order_relaxed);
+    if (! cutOff)
         analysed_.store(true, std::memory_order_release);
-    whole_.reset(); // the end, or a file that cannot be read on: the window's reader says so
     return false;
 }
 
@@ -121,58 +124,80 @@ void DeckStreamer::loop()
 {
     using store::Pace;
     // Decoding for a window goes on several times as fast as the song plays, also with long rests.
-    constexpr std::int64_t kWork = 300'000, kRest = 6'000'000; // ns
-    Pace decode({.workNs = kWork, .restNs = kRest}), listen({.workNs = kWork, .restNs = kRest});
-    Pace decodeLess({.workNs = kWork, .restNs = 2 * kRest}), listenLess({.workNs = kWork, .restNs = 10 * kRest});
-    std::vector<std::shared_ptr<SongFeed>> feeds; // what this pass serves
+    constexpr Pace::Rate kRate {.workNs = 300'000, .restNs = 6'000'000}, kLess {.workNs = 300'000, .restNs = 12'000'000};
+    constexpr int kBusyRests = 10; // of the listening, in a row
+    std::vector<std::shared_ptr<SongFeed>> feeds; // what is served
     std::uint32_t seen = 0;
-    bool idle = false;
-    for (;;)
-    {
+    const auto busy = [this] { return load_.load(std::memory_order_relaxed) >= kBusyLoad; };
+
+    // The songs as they are now. False: it is over.
+    const auto update = [&](bool wait, bool look) {
         std::vector<std::shared_ptr<SongFeed>> gone; // released outside the lock: a window is large
+        std::unique_lock lock(mutex_);
+        const auto changed = [&] { return stopping_ || version_ != seen; };
+        if (wait && ! changed())
         {
-            std::unique_lock lock(mutex_);
-            const auto changed = [&] { return stopping_ || version_ != seen; };
-            if (! changed())
-            {
-                if (feeds.empty())
-                    wake_.wait(lock, changed);
-                else if (idle)
-                    wake_.wait_for(lock, std::chrono::nanoseconds(kLookNs), changed);
-            }
-            if (stopping_)
-                return;
-            if (version_ != seen)
-            {
-                gone.swap(feeds);
-                feeds = feeds_;
-                seen = version_;
-            }
+            if (feeds.empty())
+                wake_.wait(lock, changed);
+            else if (look)
+                wake_.wait_for(lock, std::chrono::nanoseconds(kLookNs), changed);
         }
-        const bool busy = load_.load(std::memory_order_relaxed) >= kBusyLoad;
+        if (version_ != seen)
+        {
+            auto now = feeds_;
+            gone.swap(feeds);
+            feeds.swap(now);
+            seen = version_;
+        }
+        return ! stopping_;
+    };
+    // One chunk for a song's window. False: it takes none.
+    Pace decode(kRate), decodeLess(kLess);
+    const auto serve = [&](SongFeed& feed) {
+        auto& pace = busy() && feed.ample() ? decodeLess : decode;
+        const Pace::Scope paced(pace);
+        pace.hurry(feed.urgent());
+        const auto rests = pace.rests();
+        if (feed.serve() == SongFeed::Need::Nothing)
+            return false;
+        pace.hurry(feed.urgent());
+        if (pace.rests() == rests)
+            Pace::rest();
+        return true;
+    };
+    bool stopped = false;
+    int inARow = 0;
+    Pace listen(kRate, [&] {
+        stopped = stopped || ! update(false, false);
+        listen.hurry(stopped); // what it is at has to end first
+        for (bool more = ! stopped; more;)
+        {
+            more = false;
+            for (const auto& feed : feeds)
+                more = (feed->urgent() && serve(*feed)) || more;
+        }
+        inARow = busy() ? (inARow + 1) % kBusyRests : 0;
+        return inARow != 0;
+    });
+    for (bool idle = false; ! stopped && update(true, idle);)
+    {
         idle = true;
         for (const auto& feed : feeds)
-        {
-            auto& pace = busy ? decodeLess : decode;
-            const Pace::Scope paced(pace);
-            pace.hurry(feed->urgent());
-            if (feed->serve() == SongFeed::Need::Nothing)
-                continue;
-            idle = false;
-            pace.hurry(feed->urgent());
-            Pace::rest();
-        }
+            if (serve(*feed))
+                idle = false;
         if (! idle)
             continue;
-        auto& pace = busy ? listenLess : listen;
-        const Pace::Scope paced(pace);
-        const auto rests = pace.rests();
-        for (const auto& feed : feeds) // one song after the other
-            while (pace.rests() == rests && feed->picture()) // … until it has rested: then the windows come first again
+        const Pace::Scope paced(listen);
+        const auto rests = listen.rests();
+        for (std::size_t i = 0; i < feeds.size() && listen.rests() == rests; ++i) // one song after the other …
+        {
+            const auto feed = feeds[i]; // (a rest may take it off the list)
+            while (! stopped && listen.rests() == rests && feed->picture()) // … until it has rested: windows come first
             {
                 idle = false;
                 Pace::point(static_cast<std::size_t>(SongListener::kChunkFrames) * 2 * sizeof(std::int16_t));
             }
+        }
     }
 }
 } // namespace services::decks

@@ -376,6 +376,8 @@ void Shell::selectTrack(int t)
         return;
     if (selectionKeeper_ != nullptr && selectionKeeper_->keepsSelection(t))
         return;               // the pad still plays through the surface path
+    if (auto* hold = dynamic_cast<HoldOwner*>(body_.get()); hold != nullptr && hold->holdsTrack())
+        hold->releaseHold();
     state_.selectedTrack = t; // screens follow the selection (UI-205, UI-405)
     if (focus_.screen != "home" && focus_.screen != "trackSetting")
         restartTrackText_ = true;

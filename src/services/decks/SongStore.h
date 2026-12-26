@@ -17,6 +17,7 @@
 #include "dsp/SongPeaks.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -57,8 +58,9 @@ public:
     bool readWave(std::string_view song, dsp::SongPeaks& peaks) const;
 
     // Writes ask for their turn first, where they are ordered: one that comes after a later one's is left out.
-    std::uint64_t turn() noexcept;
-    // `peaks`: written once, with the first data that is `analysed`.
+    std::uint64_t turn() noexcept { return ++turns_; }
+    // `peaks`: written once, with the first data that is `analysed`. Data that is not leaves what is known of the song's
+    // picture and beats as it is: the song may be in two decks.
     base::Result<void> write(std::string_view song, const SongData& data, const dsp::SongPeaks* peaks,
                              std::uint64_t turn);
 
@@ -76,7 +78,8 @@ private:
 
     const std::filesystem::path folder_;
     mutable std::mutex mutex_;
-    std::uint64_t turns_ = 0;
+    std::atomic<std::uint64_t> turns_ {0}; // (no lock: whoever writes holds it as long as the stick takes)
+    bool tidied_ = false; // files that a power cut left half written are gone
     std::map<std::string, std::uint64_t, std::less<>> written_; // the latest turn of each song
 };
 } // namespace services::decks

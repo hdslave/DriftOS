@@ -13,7 +13,9 @@
 //
 // All of it goes in short pieces of work with rests between them (services/store/Pace.h, which says why): about a
 // twentieth of one core at the most. When the audio threads have much to do (setAudioLoad), the rests are longer, so
-// that a song's analysis takes less than a hundredth; it takes longer, and the audio does not notice it.
+// that a song's analysis takes less than a hundredth; it takes longer, and the audio does not notice it. In the rests of
+// the analysis the windows are looked at: finding the beats of a long song may take seconds that way, and a jump or a
+// new song does not wait for it.
 //
 // add / remove / setAudioLoad: message thread. A feed lives as long as somebody holds it: the thread drops its reference
 // on the next pass after remove.
@@ -64,6 +66,7 @@ public:
     Need serve() noexcept;
     // Another place is asked for, or the playhead is close to the last decoded frame.
     bool urgent() const noexcept;
+    bool ample() const noexcept { return window_->ahead() >= window_->capacity() / 2; } // it can wait
     // Reads a chunk for the picture. False: nothing is left to read.
     bool picture() noexcept;
 
@@ -77,10 +80,13 @@ public:
     {
         grid_->publish(grid);
         whole_.reset();
+        beats_.release();
         analysed_.store(true, std::memory_order_release);
     }
     // The whole song has been read: its picture and its beats stay as they are.
     bool analysed() const noexcept { return analysed_.load(std::memory_order_acquire); }
+    // … or could not be, because the file could not: a pulled stick.
+    bool cutOff() const noexcept { return cutOff_.load(std::memory_order_relaxed); }
     // The file could not be read on (a pulled stick, a damaged file): the song ends where the window does.
     bool failed() const noexcept { return failed_.load(std::memory_order_relaxed); }
     std::int64_t frames() const noexcept { return reader_->frames(); }
@@ -101,7 +107,7 @@ private:
     std::int64_t held_ = 0; // frames in chunk_, not in the window yet while read_
     bool read_ = false;
     bool over_ = false; // nothing comes after what the window has
-    std::atomic<bool> failed_ {false}, analysed_ {false};
+    std::atomic<bool> failed_ {false}, analysed_ {false}, cutOff_ {false};
 };
 
 class DeckStreamer

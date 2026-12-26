@@ -122,13 +122,27 @@ std::int64_t SongReader::read(std::int64_t n, std::int16_t* stereo) noexcept
     return done;
 }
 
+bool SongReader::broken() const noexcept
+{
+    if (codec_ != nullptr)
+        return codec_->broken();
+    // (of more than two channels: it may as well be damaged)
+    return compressed_ != nullptr ? static_cast<double>(info_.frames - at_) > info_.sampleRate : short_;
+}
+
+std::int64_t SongReader::readFrames(std::int64_t n, void* to) noexcept
+{
+    const auto from = info_.dataOffset + at_ * info_.bytesPerFrame, bytes = n * info_.bytesPerFrame;
+    const auto got = static_cast<std::int64_t>(source_->read(from, to, static_cast<std::size_t>(bytes)));
+    short_ = got < std::min(bytes, source_->size() - from);
+    return got / info_.bytesPerFrame;
+}
+
 std::int64_t SongReader::readPlain(std::int64_t n, std::int16_t* stereo) noexcept
 {
     const bool mono = info_.channels == 1;
     auto* const to = mono ? stereo + n : stereo;
-    const auto got = static_cast<std::int64_t>(source_->read(info_.dataOffset + at_ * info_.bytesPerFrame, to,
-                                                             static_cast<std::size_t>(n * info_.bytesPerFrame))) /
-                     info_.bytesPerFrame;
+    const auto got = readFrames(n, to);
     for (std::int64_t i = 0; mono && i < got; ++i)
         stereo[2 * i] = stereo[2 * i + 1] = to[i];
     return got;
@@ -138,11 +152,7 @@ std::int64_t SongReader::readConverted(std::int64_t n, std::int16_t* stereo) noe
 {
     const int channels = std::min(info_.channels, 2);
     auto* const bytes = reinterpret_cast<unsigned char*>(raw_.data());
-    const auto got = compressed_ != nullptr
-                         ? compressed_->read(n, raw_.data())
-                         : static_cast<std::int64_t>(source_->read(info_.dataOffset + at_ * info_.bytesPerFrame, bytes,
-                                                                   static_cast<std::size_t>(n * info_.bytesPerFrame))) /
-                               info_.bytesPerFrame;
+    const auto got = compressed_ != nullptr ? compressed_->read(n, raw_.data()) : readFrames(n, bytes);
     if (got <= 0)
         return got;
     float* const out[2] = {left_.data(), right_.data()};
