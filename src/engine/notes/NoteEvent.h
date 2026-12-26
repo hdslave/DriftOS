@@ -30,6 +30,9 @@ enum class NoteKind : std::uint8_t
 };
 enum class NoteSource : std::uint8_t { Pad, Midi, Sequencer, Retrigger, Repeat, Preview };
 
+// What a live pad does on a DECK track: PLAY pads start and pause it, SLICE pads are its hot cues, SCALE pads its key.
+enum class DeckPad : std::uint8_t { Play, HotCue, ClearHotCue, Key };
+
 // A step's locks: a view owned by the sender for the whole block (the sequencer's pattern image, the slice-pad bank).
 // The slots past 63 (the GRAIN knobs) are in the second word, so the senders and readers of slots 0–63 use `mask`
 // as before.
@@ -92,6 +95,7 @@ struct NoteEvent
     std::uint8_t ratchet = 0;       // step count 1–16, including GENERATE bursts, or 0 for the track default
     bool scalePad = false;           // physical pad pressed in SCALE mode
     bool pluginScalePad = false;    // a physical SCALE press routed to a plug-in, even at zero transpose
+    DeckPad deck = DeckPad::Play; // a DECK track's live pads
     bool chordMember = false; // a delayed attack owned by noteId, already resolved
     bool notesLater = false; // all of the trigger's notes come later, as chord members: this event starts none
     int memberLength = 0; // MIDI duration at the original attack; on a PLUGIN track the note's own (OwnNotes), or 0

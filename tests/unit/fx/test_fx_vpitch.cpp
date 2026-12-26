@@ -47,10 +47,10 @@ float fbV(int pct)
     return static_cast<float>(pct + 100) / 200.0f;
 }
 
-std::unique_ptr<VintagePitch> make(int st, int ct, int delayMs, int fbPct, int agePct)
+std::unique_ptr<VintagePitch> make(int st, int ct, int delayMs, int fbPct, int agePct, double fs = kFs)
 {
     auto v = std::make_unique<VintagePitch>();
-    v->prepare(kFs, N);
+    v->prepare(fs, N);
     v->setParam(0, pitchV(st));
     v->setParam(1, fineV(ct));
     v->setParam(2, static_cast<float>(delayMs) / 120.0f);
@@ -317,5 +317,121 @@ TEST_CASE("fx.vpitch: simd_vs_scalar — processVector equals processScalar bit 
         }
         CHECK(s->splices() == v->splices());
         CHECK(s->limitHits() == v->limitHits());
+    }
+}
+
+// Each frame counts for LIMIT, the odd one at a block's or the memory's end too.
+TEST_CASE("fx.vpitch: LIMIT counts the frames that the plain board counts", "[fx][vpitch][simd]")
+{
+    for (const double fs : {44100.0, 96000.0})
+    {
+        auto s = make(3, 0, 0, 0, 0, fs);
+        auto v = make(3, 0, 0, 0, 0, fs);
+        Noise noise;
+        alignas(16) float sl[N], sr[N], vl[N], vr[N];
+        for (int b = 0; b < 4000; ++b)
+        {
+            const float level = b % 8 == 7 ? 4.0f : 0.001f; // each hit clips until the compressor has heard it
+            for (int i = 0; i < N; ++i)
+            {
+                sl[i] = vl[i] = noise.next(level);
+                sr[i] = vr[i] = noise.next(level);
+            }
+            s->processScalar(sl, sr);
+            v->processVector(vl, vr);
+        }
+        INFO(fs);
+        CHECK(s->limitHits() > 500);
+        CHECK(s->limitHits() == v->limitHits());
+    }
+}
+
+// The read tap jumps wherever in a block the two clocks meet: before its first tick, after its last one, right after
+// another jump (a new DELAY). 22.05 kHz has more than one A/D frame in a host sample, 96 kHz few in a block.
+TEST_CASE("fx.vpitch: the read tap's jumps are where the plain board has them, at every rate", "[fx][vpitch][simd]")
+{
+    for (const double fs : {22050.0, 44100.0, 48000.0, 96000.0})
+        for (const int st : {-12, -11, -7, -5, -2, -1, 0, 1, 3, 4, 8, 12})
+        {
+            auto s = make(st, st * 3, 0, 40, 30, fs);
+            auto v = make(st, st * 3, 0, 40, 30, fs);
+            Noise noise;
+            alignas(16) float sl[N], sr[N], vl[N], vr[N];
+            bool same = true;
+            for (int b = 0; b < 1200; ++b)
+            {
+                for (int i = 0; i < N; ++i)
+                {
+                    sl[i] = vl[i] = noise.next(0.7f);
+                    sr[i] = vr[i] = noise.next(0.2f);
+                }
+                if (b % 90 == 89)
+                    for (auto* e : {s.get(), v.get()})
+                        e->setParam(2, static_cast<float>(b % 7) / 6.0f);
+                s->processScalar(sl, sr);
+                v->processVector(vl, vr);
+                same = same && std::memcmp(sl, vl, sizeof sl) == 0 && std::memcmp(sr, vr, sizeof sr) == 0 &&
+                       s->splices() == v->splices() && s->pointerDelay() == v->pointerDelay();
+            }
+            INFO("rate " << fs << " st " << st << " jumps " << s->splices());
+            CHECK(same);
+            CHECK(s->splices() >= 5);
+        }
+}
+
+// The two clocks as good as together, with the read tap at either end of its window: brought there by an octave up or
+// down, and then PITCH a few cents beside the note, for a slow way over the edge. Which of the two comes first is a
+// question of rounding there.
+TEST_CASE("fx.vpitch: the read tap's jumps with the clocks nearly together, at either end of its window",
+          "[fx][vpitch][simd]")
+{
+    for (const double fs : {44100.0, 96000.0})
+    {
+        auto s = make(0, 0, 0, 40, 30, fs);
+        auto v = make(0, 0, 0, 40, 30, fs);
+        Noise noise;
+        alignas(16) float sl[N], sr[N], vl[N], vr[N];
+        const auto pitch = [&](int st, int ct) {
+            for (auto* e : {s.get(), v.get()})
+            {
+                e->setParam(0, pitchV(st));
+                e->setParam(1, fineV(ct));
+            }
+        };
+        const int kSlow = static_cast<int>(0.38 * fs / N);
+        int slow = 0, before = 0, jumps = 0; // of the slow ways
+        bool same = true, brought = false;
+        for (int b = 0, round = 0; b < 24000; ++b)
+        {
+            const int away = round % 2 == 0 ? s->pointerDelay() : dsp::vpitch::kWindow - s->pointerDelay();
+            if (! brought)
+                pitch(round % 2 == 0 ? 12 : -12, 0);
+            if (! brought && away < 12)
+            {
+                static constexpr int kCents[] {1, 0, 3, 7, -1, 2, 6, -4, 12, 5, 8, -9, 4};
+                pitch(0, round % 2 == 0 ? kCents[round % 13] : -kCents[round % 13]);
+                brought = true;
+                slow = 0;
+                before = static_cast<int>(s->splices());
+            }
+            else if (brought && ++slow == kSlow)
+            {
+                jumps += static_cast<int>(s->splices()) - before;
+                brought = false;
+                ++round;
+            }
+            for (int i = 0; i < N; ++i)
+            {
+                sl[i] = vl[i] = noise.next(0.7f);
+                sr[i] = vr[i] = noise.next(0.2f);
+            }
+            s->processScalar(sl, sr);
+            v->processVector(vl, vr);
+            same = same && std::memcmp(sl, vl, sizeof sl) == 0 && std::memcmp(sr, vr, sizeof sr) == 0 &&
+                   s->splices() == v->splices() && s->pointerDelay() == v->pointerDelay();
+        }
+        INFO("rate " << fs << " slow jumps " << jumps);
+        CHECK(same);
+        CHECK(jumps >= 10);
     }
 }

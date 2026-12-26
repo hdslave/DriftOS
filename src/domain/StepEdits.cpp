@@ -694,7 +694,7 @@ bool replaceStepTrigger(edit::CommandBus& bus, TrackPattern at, int step, model:
 std::optional<int> scalePadSemitones(const model::Track& track, int pad) noexcept
 {
     namespace sc = model::scales;
-    if (track.type == model::TrackType::Thru || track.isFrozen())
+    if (! model::playsSteps(track.type) || track.isFrozen())
         return std::nullopt;
     if (track.type == model::TrackType::Sample)
         return sc::padSemitones(pad, sc::scaleMask(track.padScale.type), track.padScale.keyShift, track.padScale.windowOffset);
@@ -719,7 +719,7 @@ int setStepPitches(edit::CommandBus& bus, TrackPattern at, base::StepMask steps,
                         base::PatternIndex {at.pattern & (base::kPatterns - 1)}, base::TrackIndex {t}, 0};
     const auto& project = bus.project();
     const auto& track = project.scenes[static_cast<std::size_t>(where.scene.value())].tracks[t];
-    if (pitches.count == 0 || track.type == model::TrackType::Thru || track.isFrozen())
+    if (pitches.count == 0 || ! model::playsSteps(track.type) || track.isFrozen())
         return 0;
     const auto scope = base::Scope::ofTrack(where.scene, where.track);
     const bool sample = track.type == model::TrackType::Sample;

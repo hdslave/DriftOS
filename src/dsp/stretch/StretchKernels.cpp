@@ -2,6 +2,7 @@
 
 #include "base/simd/F32x4.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace dsp::stretch::kernels
@@ -105,6 +106,47 @@ void butterflies(float* re, float* im, const float* wr, const float* wi, int hal
     }
 }
 
+void overlapAdd(float* out, float* tail, const float* x, const float* w, int hop) noexcept
+{
+    for (int i = 0; i < hop; ++i)
+    {
+        out[i] = tail[i] + x[i] * w[i];
+        tail[i] = 0.0f + x[hop + i] * w[hop + i];
+    }
+}
+
+void sum(float* out, const float* a, const float* b, int n) noexcept
+{
+    for (int i = 0; i < n; ++i)
+        out[i] = a[i] + b[i];
+}
+
+void quarter(float* out, const float* x, int n) noexcept
+{
+    for (int i = 0; i < n; ++i, x += 4)
+        out[i] = (x[0] + x[1]) + (x[2] + x[3]);
+}
+
+void windowPowers(float* out, const float* x, int window, int n) noexcept
+{
+    double power = static_cast<double>(dot(x, x, window));
+    out[0] = static_cast<float>(power);
+    for (int m = 0; m < n; ++m)
+    {
+        const float change = x[m + window] * x[m + window] - x[m] * x[m];
+        power += static_cast<double>(change);
+        out[m + 1] = static_cast<float>(power);
+    }
+}
+
+float steepest(const float* l, const float* r, int n) noexcept
+{
+    float most = 0.0f;
+    for (int i = 0; i < n; ++i)
+        most = std::max(most, std::fabs(l[i + 1] - l[i]) + std::fabs(r[i + 1] - r[i]));
+    return most;
+}
+
 void magSq(float* out, const float* re, const float* im, int n) noexcept
 {
     for (int i = 0; i < n; ++i)
@@ -141,6 +183,7 @@ void rotate(float* re, float* im, const float* cr, const float* ci, int n) noexc
 
 namespace vector
 {
+using base::simd::addProduct;
 using base::simd::F32x4;
 using base::simd::I32x4;
 
@@ -156,16 +199,188 @@ void addWindowed(float* acc, const float* src, const float* win, int n) noexcept
 {
     int i = 0;
     for (; i + 4 <= n; i += 4)
-        (F32x4::load(acc + i) + F32x4::load(src + i) * F32x4::load(win + i)).store(acc + i);
+        addProduct(F32x4::load(acc + i), F32x4::load(src + i), F32x4::load(win + i)).store(acc + i);
     scalar::addWindowed(acc + i, src + i, win + i, n - i);
 }
+
+namespace
+{
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+ #define APP_STRETCH_ARMV7 1
+// The loops of a search and of an overlap, as ARMv7 does them in the fewest steps: one load takes eight floats and moves
+// its pointer. (GCC loads four at a time, and keeps sums that sit in an array in memory.) VMLA rounds twice, see addProduct().
+
+// sums[j] += Σ a[j]·t over n frames, n > 0 and a multiple of 8. No sum waits for its own last product.
+APP_ALWAYS_INLINE void addProducts(F32x4 (&sums)[4], const float* (&a)[4], const float*& t, int n) noexcept
+{
+    asm("1:\n\t"
+        "vld1.32 {d0-d3}, [%[t]]!\n\t"
+        "vld1.32 {d4-d7}, [%[a0]]!\n\t"
+        "vmla.f32 %q[s0], q2, q0\n\t"
+        "vld1.32 {d16-d19}, [%[a1]]!\n\t"
+        "vmla.f32 %q[s1], q8, q0\n\t"
+        "vld1.32 {d20-d23}, [%[a2]]!\n\t"
+        "vmla.f32 %q[s2], q10, q0\n\t"
+        "vmla.f32 %q[s0], q3, q1\n\t"
+        "vld1.32 {d4-d7}, [%[a3]]!\n\t"
+        "vmla.f32 %q[s1], q9, q1\n\t"
+        "vmla.f32 %q[s3], q2, q0\n\t"
+        "subs %[n], %[n], #8\n\t"
+        "vmla.f32 %q[s2], q11, q1\n\t"
+        "vmla.f32 %q[s3], q3, q1\n\t"
+        "bne 1b"
+        : [s0] "+w"(sums[0].v), [s1] "+w"(sums[1].v), [s2] "+w"(sums[2].v), [s3] "+w"(sums[3].v), [a0] "+r"(a[0]),
+          [a1] "+r"(a[1]), [a2] "+r"(a[2]), [a3] "+r"(a[3]), [t] "+r"(t), [n] "+r"(n)
+        :
+        : "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "cc", "memory");
+}
+
+APP_ALWAYS_INLINE void addProducts(F32x4& sum, const float*& a, const float*& t, int n) noexcept
+{
+    asm("1:\n\t"
+        "vld1.32 {d0-d3}, [%[t]]!\n\t"
+        "vld1.32 {d4-d7}, [%[a]]!\n\t"
+        "vmla.f32 %q[sum], q2, q0\n\t"
+        "subs %[n], %[n], #8\n\t"
+        "vmla.f32 %q[sum], q3, q1\n\t"
+        "bne 1b"
+        : [sum] "+w"(sum.v), [a] "+r"(a), [t] "+r"(t), [n] "+r"(n)
+        :
+        : "q0", "q1", "q2", "q3", "cc", "memory");
+}
+
+// overlapAdd() over n frames, n > 0 and a multiple of 8. (Volatile: nothing uses what it leaves in registers, and GCC
+// drops an asm like that even when it says that it writes to memory.)
+APP_ALWAYS_INLINE void addOverlap(float* out, float* tail, const float* x, const float* w, int hop, int n) noexcept
+{
+    const float* x2 = x + hop;
+    const float* w2 = w + hop;
+    asm volatile("vmov.i32 q15, #0\n"
+        "1:\n\t"
+        "vld1.32 {d0-d3}, [%[x]]!\n\t"
+        "vld1.32 {d4-d7}, [%[w]]!\n\t"
+        "vld1.32 {d16-d19}, [%[tail]]\n\t"
+        "vmla.f32 q8, q0, q2\n\t"
+        "vld1.32 {d20-d23}, [%[x2]]!\n\t"
+        "vmla.f32 q9, q1, q3\n\t"
+        "vld1.32 {d24-d27}, [%[w2]]!\n\t"
+        "vmul.f32 q10, q10, q12\n\t"
+        "vmul.f32 q11, q11, q13\n\t"
+        "vst1.32 {d16-d19}, [%[out]]!\n\t"
+        "vadd.f32 q10, q15, q10\n\t"
+        "subs %[n], %[n], #8\n\t"
+        "vadd.f32 q11, q15, q11\n\t"
+        "vst1.32 {d20-d23}, [%[tail]]!\n\t"
+        "bne 1b"
+        : [out] "+r"(out), [tail] "+r"(tail), [x] "+r"(x), [w] "+r"(w), [x2] "+r"(x2), [w2] "+r"(w2), [n] "+r"(n)
+        :
+        : "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q12", "q13", "q15", "cc", "memory");
+}
+
+// sum(), n > 0 and a multiple of 8; quarter() and windowPowers() after its first, n > 0. Volatile as addOverlap() is.
+APP_ALWAYS_INLINE void addInto(float* out, const float* a, const float* b, int n) noexcept
+{
+    asm volatile("1:\n\t"
+                 "vld1.32 {d0-d3}, [%[a]]!\n\t"
+                 "vld1.32 {d4-d7}, [%[b]]!\n\t"
+                 "vadd.f32 q0, q0, q2\n\t"
+                 "subs %[n], %[n], #8\n\t"
+                 "vadd.f32 q1, q1, q3\n\t"
+                 "vst1.32 {d0-d3}, [%[out]]!\n\t"
+                 "bne 1b"
+                 : [out] "+r"(out), [a] "+r"(a), [b] "+r"(b), [n] "+r"(n)
+                 :
+                 : "q0", "q1", "q2", "q3", "cc", "memory");
+}
+
+APP_ALWAYS_INLINE void addFours(float* out, const float* x, int n) noexcept
+{
+    asm volatile("1:\n\t"
+                 "vld1.32 {d0-d3}, [%[x]]!\n\t"
+                 "vld1.32 {d4-d7}, [%[x]]!\n\t"
+                 "vpadd.f32 d0, d0, d1\n\t"
+                 "vpadd.f32 d1, d2, d3\n\t"
+                 "vpadd.f32 d2, d4, d5\n\t"
+                 "vpadd.f32 d3, d6, d7\n\t"
+                 "subs %[n], %[n], #4\n\t"
+                 "vpadd.f32 d0, d0, d1\n\t"
+                 "vpadd.f32 d1, d2, d3\n\t"
+                 "vst1.32 {d0-d1}, [%[out]]!\n\t"
+                 "bne 1b"
+                 : [out] "+r"(out), [x] "+r"(x), [n] "+r"(n)
+                 :
+                 : "q0", "q1", "q2", "q3", "cc", "memory");
+}
+
+APP_ALWAYS_INLINE void slidePower(float* out, const float* enters, const float* leaves, double power, int n) noexcept
+{
+    asm volatile("1:\n\t"
+                 "vld1.32 {d0-d1}, [%[enters]]!\n\t"
+                 "vld1.32 {d2-d3}, [%[leaves]]!\n\t"
+                 "vmul.f32 q0, q0, q0\n\t"
+                 "vmls.f32 q0, q1, q1\n\t"
+                 "vcvt.f64.f32 d4, s0\n\t"
+                 "vcvt.f64.f32 d5, s1\n\t"
+                 "vcvt.f64.f32 d6, s2\n\t"
+                 "vcvt.f64.f32 d7, s3\n\t"
+                 "vadd.f64 %P[power], %P[power], d4\n\t"
+                 "vcvt.f32.f64 s0, %P[power]\n\t"
+                 "vadd.f64 %P[power], %P[power], d5\n\t"
+                 "vcvt.f32.f64 s1, %P[power]\n\t"
+                 "vadd.f64 %P[power], %P[power], d6\n\t"
+                 "vcvt.f32.f64 s2, %P[power]\n\t"
+                 "vadd.f64 %P[power], %P[power], d7\n\t"
+                 "subs %[n], %[n], #4\n\t"
+                 "vcvt.f32.f64 s3, %P[power]\n\t"
+                 "vst1.32 {d0-d1}, [%[out]]!\n\t"
+                 "bne 1b"
+                 : [out] "+r"(out), [enters] "+r"(enters), [leaves] "+r"(leaves), [power] "+w"(power), [n] "+r"(n)
+                 :
+                 : "q0", "q1", "q2", "q3", "cc", "memory");
+}
+
+// steepest(), n > 0 and a multiple of 8: most and more get the lanes' maxima.
+APP_ALWAYS_INLINE void addSteps(F32x4& most, F32x4& more, const float* l, const float* r, int n) noexcept
+{
+    const float *l1 = l + 1, *r1 = r + 1;
+    asm volatile("1:\n\t"
+                 "vld1.32 {d0-d3}, [%[l]]!\n\t"
+                 "vld1.32 {d4-d7}, [%[l1]]!\n\t"
+                 "vabd.f32 q0, q2, q0\n\t"
+                 "vld1.32 {d20-d23}, [%[r]]!\n\t"
+                 "vabd.f32 q1, q3, q1\n\t"
+                 "vld1.32 {d24-d27}, [%[r1]]!\n\t"
+                 "vabd.f32 q10, q12, q10\n\t"
+                 "vabd.f32 q11, q13, q11\n\t"
+                 "vadd.f32 q0, q0, q10\n\t"
+                 "vadd.f32 q1, q1, q11\n\t"
+                 "subs %[n], %[n], #8\n\t"
+                 "vmax.f32 %q[most], %q[most], q0\n\t"
+                 "vmax.f32 %q[more], %q[more], q1\n\t"
+                 "bne 1b"
+                 : [most] "+w"(most.v), [more] "+w"(more.v), [l] "+r"(l), [l1] "+r"(l1), [r] "+r"(r), [r1] "+r"(r1),
+                   [n] "+r"(n)
+                 :
+                 : "q0", "q1", "q2", "q3", "q10", "q11", "q12", "q13", "cc", "memory");
+}
+#endif
+} // namespace
 
 float dot(const float* a, const float* b, int n) noexcept
 {
     F32x4 acc = F32x4::zero();
     int i = 0;
+#if APP_STRETCH_ARMV7
+    if (n >= 8)
+    {
+        i = n & ~7;
+        const float* from = a;
+        const float* with = b;
+        addProducts(acc, from, with, i);
+    }
+#endif
     for (; i + 4 <= n; i += 4)
-        acc = acc + F32x4::load(a + i) * F32x4::load(b + i);
+        acc = addProduct(acc, F32x4::load(a + i), F32x4::load(b + i));
     float t[4];
     acc.store(t);
     float s = (t[0] + t[2]) + (t[1] + t[3]);
@@ -176,15 +391,29 @@ float dot(const float* a, const float* b, int n) noexcept
 
 namespace
 {
-// dot()'s last steps for one of dotRun's sums: the four lane sums in dot()'s order, then the tail from frame i.
-inline float finishDot(F32x4 acc, const float* a, const float* b, int i, int n) noexcept
+// Four of dotRun's sums side by side: at a[0] … a[3].
+APP_NOINLINE void dotFour(const float* const (&a)[4], const float* b, int n, float* out) noexcept
 {
-    float t[4];
-    acc.store(t);
-    float s = (t[0] + t[2]) + (t[1] + t[3]);
+    F32x4 sums[4] = {F32x4::zero(), F32x4::zero(), F32x4::zero(), F32x4::zero()};
+    const float* from[4] = {a[0], a[1], a[2], a[3]};
+    const float* t = b;
+    int i = 0;
+#if APP_STRETCH_ARMV7
+    if (n >= 8)
+    {
+        i = n & ~7;
+        addProducts(sums, from, t, i);
+    }
+#endif
+    for (; i + 4 <= n; i += 4, t += 4)
+        for (int j = 0; j < 4; ++j, from[j - 1] += 4)
+            sums[j] = addProduct(sums[j], F32x4::load(from[j]), F32x4::load(t));
+    // dot()'s last steps, for the four at a time.
+    base::simd::transpose4(sums[0], sums[1], sums[2], sums[3]);
+    ((sums[0] + sums[2]) + (sums[1] + sums[3])).store(out);
     for (; i < n; ++i)
-        s += a[i] * b[i];
-    return s;
+        for (int j = 0; j < 4; ++j)
+            out[j] += a[j][i] * b[i];
 }
 
 inline F32x4 hermite4(F32x4 xm1, F32x4 x0, F32x4 x1, F32x4 x2, F32x4 f) noexcept
@@ -195,37 +424,112 @@ inline F32x4 hermite4(F32x4 xm1, F32x4 x0, F32x4 x1, F32x4 x2, F32x4 f) noexcept
     return ((c3 * f + c2) * f + c1) * f + x0;
 }
 
-// Interleave the last two or three offsets too. Small batches in TWO
-// BAND and the fine WSOLA pass otherwise finish with serial dot products.
-template <int Count>
-inline void dotGroup(const float* a, int stride, const float* b, int n, float* out) noexcept
-{
-    F32x4 acc[Count];
-    for (auto& v : acc)
-        v = F32x4::zero();
-    int i = 0;
-    for (; i + 4 <= n; i += 4)
-    {
-        const auto t = F32x4::load(b + i);
-        for (int j = 0; j < Count; ++j)
-            acc[j] = acc[j] + F32x4::load(a + i + j * stride) * t;
-    }
-    for (int j = 0; j < Count; ++j)
-        out[j] = finishDot(acc[j], a + j * stride, b, i, n);
-}
 } // namespace
 
 void dotRun(const float* a, int stride, const float* b, int n, float* out, int count) noexcept
 {
     int j = 0;
-    for (; j + 4 <= count; j += 4)
-        dotGroup<4>(a + j * stride, stride, b, n, out + j);
-    if (count - j == 3)
-        dotGroup<3>(a + j * stride, stride, b, n, out + j);
-    else if (count - j == 2)
-        dotGroup<2>(a + j * stride, stride, b, n, out + j);
-    else if (count - j == 1)
-        out[j] = dot(a + j * stride, b, n);
+    for (; j + 4 <= count; j += 4, a += 4 * stride)
+        dotFour({a, a + stride, a + 2 * stride, a + 3 * stride}, b, n, out + j);
+    // The last two or three go side by side too, one of them twice: small runs in TWO BAND and the fine WSOLA pass.
+    if (const int left = count - j; left >= 2)
+    {
+        float last[4];
+        dotFour({a, a + stride, a + (left - 1) * stride, a + (left - 1) * stride}, b, n, last);
+        for (int k = 0; k < left; ++k)
+            out[j + k] = last[k];
+    }
+    else if (left == 1)
+        out[j] = dot(a, b, n);
+}
+
+void overlapAdd(float* out, float* tail, const float* x, const float* w, int hop) noexcept
+{
+    int i = 0;
+#if APP_STRETCH_ARMV7
+    if (hop >= 8)
+    {
+        i = hop & ~7;
+        addOverlap(out, tail, x, w, hop, i);
+    }
+#endif
+    for (; i + 4 <= hop; i += 4)
+    {
+        addProduct(F32x4::load(tail + i), F32x4::load(x + i), F32x4::load(w + i)).store(out + i);
+        (F32x4::zero() + F32x4::load(x + hop + i) * F32x4::load(w + hop + i)).store(tail + i);
+    }
+    for (; i < hop; ++i)
+    {
+        out[i] = tail[i] + x[i] * w[i];
+        tail[i] = 0.0f + x[hop + i] * w[hop + i];
+    }
+}
+
+void sum(float* out, const float* a, const float* b, int n) noexcept
+{
+    int i = 0;
+#if APP_STRETCH_ARMV7
+    if (n >= 8)
+    {
+        i = n & ~7;
+        addInto(out, a, b, i);
+    }
+#endif
+    for (; i + 4 <= n; i += 4)
+        (F32x4::load(a + i) + F32x4::load(b + i)).store(out + i);
+    scalar::sum(out + i, a + i, b + i, n - i);
+}
+
+void quarter(float* out, const float* x, int n) noexcept
+{
+#if APP_STRETCH_ARMV7
+    if (n > 0)
+        addFours(out, x, n);
+#else
+    for (int i = 0; i < n; i += 4, x += 16)
+        base::simd::laneSums(F32x4::load(x), F32x4::load(x + 4), F32x4::load(x + 8), F32x4::load(x + 12)).store(out + i);
+#endif
+}
+
+void windowPowers(float* out, const float* x, int window, int n) noexcept
+{
+    double power = static_cast<double>(dot(x, x, window));
+    *out++ = static_cast<float>(power);
+#if APP_STRETCH_ARMV7
+    if (n > 0)
+        slidePower(out, x + window, x, power, n);
+#else
+    for (int m = 0; m < n; m += 4)
+    {
+        const F32x4 enters = F32x4::load(x + window + m), leaves = F32x4::load(x + m);
+        float change[4];
+        (enters * enters - leaves * leaves).store(change);
+        for (const float c : change)
+        {
+            power += static_cast<double>(c);
+            *out++ = static_cast<float>(power);
+        }
+    }
+#endif
+}
+
+float steepest(const float* l, const float* r, int n) noexcept
+{
+    using base::simd::max;
+    F32x4 most = F32x4::zero(), more = F32x4::zero();
+#if APP_STRETCH_ARMV7
+    addSteps(most, more, l, r, n);
+#else
+    using base::simd::absDiff;
+    const float *l1 = l + 1, *r1 = r + 1;
+    for (const float* const end = l + n; l != end; l += 8, l1 += 8, r += 8, r1 += 8)
+    {
+        most = max(most, absDiff(F32x4::load(l1), F32x4::load(l)) + absDiff(F32x4::load(r1), F32x4::load(r)));
+        more = max(more, absDiff(F32x4::load(l1 + 4), F32x4::load(l + 4)) +
+                             absDiff(F32x4::load(r1 + 4), F32x4::load(r + 4)));
+    }
+#endif
+    return base::simd::horizontalMax(max(most, more));
 }
 
 void hermiteRun(float* const* dst, const float* const* x, int channels, std::int64_t pos, std::int64_t step,

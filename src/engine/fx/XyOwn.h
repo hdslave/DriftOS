@@ -61,6 +61,9 @@ float tapeStopSeconds(float v) noexcept; // TIME: 0.1 … 3 s exponentially
 float noiseSweepHz(float v) noexcept;    // FREQ: 100 Hz … 12 kHz exponentially
 float synthNote(float v) noexcept;       // PITCH: MIDI note 33 (A1) … 93 (A6), fractional
 float synthHz(float note) noexcept;      // a (fractional) MIDI note's frequency, A4 = 440 Hz
+// The next 64 frames of a saw at hz · ratio, -1 ... 1 with its jump smoothed (polyBLEP). phase: 0 ... 1, moved on; hz: the
+// pitch at each frame, which goes one way through the block.
+void sawBlock(double& phase, const float* hz, float ratio, double invRate, float* out) noexcept;
 
 // The options (XyField::Option, which 0–2) and the knobs' captions and defaults of an own effect.
 inline constexpr std::string_view kNoiseTypes[] = {"HPF", "BPF"};

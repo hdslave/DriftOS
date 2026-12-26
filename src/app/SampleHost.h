@@ -22,6 +22,7 @@
 #include "services/library/SampleLibrary.h"
 #include "services/library/SamplePool.h"
 #include "services/library/SampleStreamer.h"
+#include "services/library/StreamScheduler.h"
 #include "services/library/TrackSamples.h"
 #include "services/library/Workers.h"
 
@@ -92,6 +93,7 @@ public:
     services::library::Workers& edits();
     services::library::Workers& workers() noexcept { return *workers_; }
     const services::library::SampleStreamer& streamer() const noexcept { return *streamer_; }
+    services::library::StreamScheduler& scheduler() noexcept { return *scheduler_; }
     // BROWSE: the library tree ($Lib = the data root) and the preview feed (installed into the attached engine's
     // preview voice).
     services::library::SampleLibrary& library() noexcept { return *browser_; }
@@ -124,6 +126,7 @@ private:
     std::function<std::filesystem::path()> bundle_;
     base::threads::ThreadMap threadMap_;
     std::unique_ptr<services::library::Workers> workers_, edits_;
+    std::unique_ptr<services::library::StreamScheduler> scheduler_;
     std::unique_ptr<services::library::SampleStreamer> streamer_;
     std::unique_ptr<services::library::LongSamples> longSamples_;
     std::unique_ptr<services::library::SamplePool> pool_;

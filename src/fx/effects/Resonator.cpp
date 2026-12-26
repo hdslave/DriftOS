@@ -7,6 +7,7 @@
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -229,18 +230,36 @@ void Resonator::tune() noexcept
 
 void Resonator::process(float* left, float* right, const ProcessContext&) noexcept
 {
+    render(left, right, false);
+}
+void Resonator::processScalar(float* left, float* right) noexcept
+{
+    render(left, right, true);
+}
+
+void Resonator::render(float* left, float* right, bool reference) noexcept
+{
     namespace vm = dsp::vmath;
     targets(false);
     tune();
-    if (fill_ < len_)
-        run<true>(left, right);
-    else
-        run<false>(left, right);
-    fill_ = fill_ + kN < len_ ? fill_ + kN : len_;
+    const bool fresh = fill_ < len_;
 
     // ½ · the voices' sum, soft-clipped, four samples per vector (the rows transposed)
     namespace s = base::simd;
     const F half = F::splat(kOutGain);
+    const auto longer = [](const int (&ages)[kVoices]) { return *std::min_element(ages, ages + kVoices) >= 4; };
+    if (! reference && ! fresh && longer(age_[0]) && longer(age_[1]))
+    {
+        strings(0, left);
+        strings(1, right);
+        w_ = w_ + kN < len_ ? w_ + kN : 0;
+        for (float* const out : {left, right})
+            for (int i = 0; i < kN; i += 4)
+                vm::softClip(F::load(out + i) * half).store(out + i);
+        return;
+    }
+    fresh ? run<true>(left, right) : run<false>(left, right);
+    fill_ = fill_ + kN < len_ ? fill_ + kN : len_;
     for (int ch = 0; ch < 2; ++ch)
     {
         float* const out = ch == 0 ? left : right;
@@ -252,6 +271,123 @@ void Resonator::process(float* left, float* right, const ProcessContext&) noexce
             vm::softClip(((a + b) + (c + d)) * half).store(out + i);
         }
     }
+}
+
+namespace
+{
+// The next four samples of each voice's string, from[v] on (four floats apart): t[i] = the voices' samples i.
+APP_ALWAYS_INLINE void nextFour(const float* (&from)[4], F (&t)[4]) noexcept
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    F a, b, c, d;
+    constexpr int kStep = 4 * sizeof(float);
+    asm("vld1.32 {%e[a][0]}, [%[p0]], %[s]\n\t"
+        "vld1.32 {%e[b][0]}, [%[p0]], %[s]\n\t"
+        "vld1.32 {%e[c][0]}, [%[p0]], %[s]\n\t"
+        "vld1.32 {%e[d][0]}, [%[p0]], %[s]\n\t"
+        "vld1.32 {%e[a][1]}, [%[p1]], %[s]\n\t"
+        "vld1.32 {%e[b][1]}, [%[p1]], %[s]\n\t"
+        "vld1.32 {%e[c][1]}, [%[p1]], %[s]\n\t"
+        "vld1.32 {%e[d][1]}, [%[p1]], %[s]\n\t"
+        "vld1.32 {%f[a][0]}, [%[p2]], %[s]\n\t"
+        "vld1.32 {%f[b][0]}, [%[p2]], %[s]\n\t"
+        "vld1.32 {%f[c][0]}, [%[p2]], %[s]\n\t"
+        "vld1.32 {%f[d][0]}, [%[p2]], %[s]\n\t"
+        "vld1.32 {%f[a][1]}, [%[p3]], %[s]\n\t"
+        "vld1.32 {%f[b][1]}, [%[p3]], %[s]\n\t"
+        "vld1.32 {%f[c][1]}, [%[p3]], %[s]\n\t"
+        "vld1.32 {%f[d][1]}, [%[p3]], %[s]"
+        : [a] "=&w"(a.v), [b] "=&w"(b.v), [c] "=&w"(c.v), [d] "=&w"(d.v), [p0] "+&r"(from[0]), [p1] "+&r"(from[1]),
+          [p2] "+&r"(from[2]), [p3] "+&r"(from[3])
+        : [s] "r"(kStep)
+        : "memory");
+    t[0] = a;
+    t[1] = b;
+    t[2] = c;
+    t[3] = d;
+#else
+    for (int i = 0; i < 4; ++i)
+        t[i] = F::set(from[0][4 * i], from[1][4 * i], from[2][4 * i], from[3][4 * i]);
+    for (const float*& p : from)
+        p += 16;
+#endif
+}
+} // namespace
+
+// run<false>() for one channel, four samples at a time: no string is shorter than that, so what it reads is written
+// already. The voices' sums go where the input was. The same operations on every sample, in the same order.
+void Resonator::strings(int ch, float* io) noexcept
+{
+    using base::simd::addProduct;
+    float* const ring = buf_[ch].get();
+    alignas(16) float in[kN]; // DC-blocked
+    float x1 = dcX_[ch], y1 = dcY_[ch];
+    for (int i = 0; i < kN; ++i)
+    {
+        y1 = io[i] - x1 + dcR_ * y1;
+        x1 = io[i];
+        in[i] = y1;
+    }
+    dcX_[ch] = x1;
+    dcY_[ch] = y1;
+
+    int at[kVoices]; // each voice's place in the ring, at the newer neighbour
+    float before[kVoices];
+    for (int v = 0; v < kVoices; ++v)
+    {
+        at[v] = w_ - age_[ch][v] + (w_ < age_[ch][v] ? len_ : 0);
+        before[v] = ring[4 * (at[v] > 0 ? at[v] - 1 : len_ - 1) + v];
+    }
+    const F fraction = F::load(frac_[ch]), gain = F::load(gain_[ch]), inGain = F::load(inGain_[ch]);
+    const F bright = F::splat(static_cast<float>(bright_));
+    F prev = F::load(before), lp = F::load(lp_[ch]);
+    const float* x = in;
+    float* to = ring + 4 * w_;
+    const auto four = [&](const F (&t)[4]) {
+        F sum[4];
+        for (int i = 0; i < 4; ++i, to += 4)
+        {
+            const F between = addProduct(t[i], prev - t[i], fraction);
+            prev = t[i];
+            lp = addProduct(lp, between - lp, bright);
+            sum[i] = addProduct(F::splat(x[i]) * inGain, lp, gain);
+            sum[i].store(to);
+        }
+        x += 4;
+        base::simd::laneSums(sum[0], sum[1], sum[2], sum[3]).store(io);
+        io += 4;
+    };
+    for (int left = kN / 4; left > 0;)
+    {
+        int runs = left; // until the first voice comes to the ring's end
+        for (const int p : at)
+            runs = std::min(runs, (len_ - p) >> 2);
+        F t[4];
+        if (runs == 0) // one of them goes round in these four
+        {
+            const int mask = len_ - 1; // len_ is a power of two
+            const auto tap = [&](int i, int v) { return ring[4 * ((at[v] + i) & mask) + v]; };
+            for (int i = 0; i < 4; ++i)
+                t[i] = F::set(tap(i, 0), tap(i, 1), tap(i, 2), tap(i, 3));
+            four(t);
+            runs = 1;
+        }
+        else
+        {
+            const float* from[kVoices];
+            for (int v = 0; v < kVoices; ++v)
+                from[v] = ring + 4 * at[v] + v;
+            for (int i = 0; i < runs; ++i)
+            {
+                nextFour(from, t);
+                four(t);
+            }
+        }
+        for (int& p : at)
+            p = (p + 4 * runs) & (len_ - 1);
+        left -= runs;
+    }
+    lp.store(lp_[ch]);
 }
 
 // The strings over one block. Fresh: fewer than len_ samples written since the clear, so a read older than that

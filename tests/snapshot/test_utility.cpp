@@ -273,7 +273,7 @@ TEST_CASE("snapshot.utility: push on a › row opens its page, BACK returns thro
     REQUIRE(fx.shell->open("utility"));
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
-    shiftTurn(fx, 2); // a screenful of PADS, then TOUCH STRIP: USER1 SETTING
+    shiftTurn(fx, 1); // TOUCH STRIP: USER1 SETTING
     turn(fx, 1);      // USER2 SETTING
     push(fx);
     CHECK(fx.shell->current().id == "utility.touchStrip.user2");
@@ -329,7 +329,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"}},
         {"utility.system",
-         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "KEYBOARD MAP", "DEBUG"}},
+         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "SONG DATA", "KEYBOARD MAP", "DEBUG"}},
         {"utility.debug", {"EFFECTS REST BELOW"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
     };
@@ -358,6 +358,10 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     values.set("midi.syncSource", 0, 3); // AUDIO IN
     CHECK(u::rowLabels("utility.sync", values, &view) ==
           List {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "LINK SETTING"});
+    view.touchCalibration = true;
+    const auto displayRows = u::rowLabels("utility.display", values, &view);
+    REQUIRE_FALSE(displayRows.empty());
+    CHECK(displayRows.back() == "TOUCH PANEL CALIBRATION");
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
           List {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",
@@ -613,7 +617,7 @@ TEST_CASE("snapshot.utility: PITCH RANGE steps the ribbon's symmetric range", "[
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
-    shiftTurn(fx, 2); // a screenful of PADS, then TOUCH STRIP: USER1 SETTING
+    shiftTurn(fx, 1); // TOUCH STRIP: USER1 SETTING
     turn(fx, 2);      // PITCH RANGE: its list popup opens on ±2
     push(fx);
     CHECK(fx.shell->popupDepth() == 1);
@@ -697,7 +701,7 @@ TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by 
     view.backlight = view.standby = view.temperature = true;
     view.files = true;
     CHECK(u::rowLabels("utility.system", values, &view) ==
-          std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "FILES",
+          std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "SONG DATA", "FILES",
                                     "TRASH AUTO-EMPTY", "KEYBOARD MAP", "DEBUG"});
     const auto* s = u::findSetting("files.trashAutoEmpty");
     REQUIRE(s != nullptr);

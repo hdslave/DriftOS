@@ -9,10 +9,13 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
@@ -191,6 +194,86 @@ TEST_CASE("stretch kernels: the vector kernels match the scalar references bit f
     s::atan2(o1.data(), ys.data(), xs.data(), static_cast<int>(ys.size()));
     v::atan2(o2.data(), ys.data(), xs.data(), static_cast<int>(ys.size()));
     CHECK(same(o1, o2));
+}
+
+TEST_CASE("stretch kernels: the overlap, the sums, the powers and the steepest step match their references bit for bit",
+          "[stretch][kernels][simd]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    namespace s = k::scalar;
+    namespace v = k::vector;
+    constexpr float kUntouched = 7.0f;
+    const auto same = [](const std::vector<float>& a, const std::vector<float>& b) {
+        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+    };
+    for (int n = 0; n <= 67; ++n)
+        for (int offset = 0; offset <= 1; ++offset)
+        {
+            INFO("n = " << n << ", offset = " << offset);
+            const auto u = static_cast<unsigned>(n);
+            auto x = noise(2 * n + 1, 51u + u);
+            const auto w = noise(2 * n + 1, 53u + u), t = noise(n + 1, 57u + u), y = noise(n + 1, 59u + u);
+            if (n > 0) // a silent end: its products are zeros of either sign, and the tail never has a −0
+                std::fill(x.begin() + 2 * n - n / 2, x.end(), 0.0f);
+            std::vector<float> o1(t.size() + 1, kUntouched), o2 = o1, t1 = t, t2 = t;
+            s::overlapAdd(o1.data() + offset, t1.data() + offset, x.data() + offset, w.data() + offset, n);
+            v::overlapAdd(o2.data() + offset, t2.data() + offset, x.data() + offset, w.data() + offset, n);
+            CHECK(same(o1, o2));
+            CHECK(same(t1, t2));
+            CHECK(o2[static_cast<std::size_t>(n + offset)] == kUntouched);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto at = static_cast<std::size_t>(i + offset), later = at + static_cast<std::size_t>(n);
+                REQUIRE(o1[at] == t[at] + x[at] * w[at]);
+                REQUIRE(t1[at] == x[later] * w[later]);
+                REQUIRE((t2[at] != 0.0f || ! std::signbit(t2[at])));
+            }
+            s::sum(o1.data() + offset, t.data() + offset, y.data() + offset, n);
+            v::sum(o2.data() + offset, t.data() + offset, y.data() + offset, n);
+            CHECK(same(o1, o2));
+            CHECK(o2[static_cast<std::size_t>(n + offset)] == kUntouched);
+            for (int i = offset; i < n + offset; ++i)
+                REQUIRE(o1[static_cast<std::size_t>(i)] == t[static_cast<std::size_t>(i)] + y[static_cast<std::size_t>(i)]);
+        }
+    for (int n = 0; n <= 68; n += 4)
+        for (int offset = 0; offset <= 1; ++offset)
+        {
+            INFO("n = " << n << ", offset = " << offset);
+            const auto x = noise(4 * n + 1, 71u + static_cast<unsigned>(n));
+            std::vector<float> o1(static_cast<std::size_t>(n) + 2, kUntouched), o2 = o1;
+            s::quarter(o1.data() + offset, x.data() + offset, n);
+            v::quarter(o2.data() + offset, x.data() + offset, n);
+            CHECK(same(o1, o2));
+            CHECK(o2[static_cast<std::size_t>(n + offset)] == kUntouched);
+            for (int window : {4, 12, 32, 64, 128})
+            {
+                const auto y = noise(window + n + 1, 73u + static_cast<unsigned>(window));
+                std::vector<float> p1(static_cast<std::size_t>(n) + 3, kUntouched), p2 = p1;
+                s::windowPowers(p1.data() + offset, y.data() + offset, window, n);
+                v::windowPowers(p2.data() + offset, y.data() + offset, window, n);
+                CHECK(same(p1, p2));
+                CHECK(p2[static_cast<std::size_t>(n + offset) + 1] == kUntouched);
+                for (int m = 0; m <= n; ++m)
+                {
+                    const float* const from = y.data() + offset + m;
+                    REQUIRE(p1[static_cast<std::size_t>(offset + m)] ==
+                            Catch::Approx(s::dot(from, from, window)).epsilon(1e-5));
+                }
+            }
+        }
+    for (int n : {0, 8, 16, 64, 128})
+        for (int peak = 0; peak < n; ++peak) // the steepest step at every place in turn
+        {
+            INFO("n = " << n << ", peak = " << peak);
+            auto l = noise(n + 1, 61u, 0.1f), r = noise(n + 1, 67u, 0.1f);
+            for (int i = peak + 1; i <= n; ++i)
+                l[static_cast<std::size_t>(i)] += 1.0f;
+            float most = 0.0f;
+            for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i)
+                most = std::max(most, std::fabs(l[i + 1] - l[i]) + std::fabs(r[i + 1] - r[i]));
+            REQUIRE(s::steepest(l.data(), r.data(), n) == most);
+            REQUIRE(v::steepest(l.data(), r.data(), n) == most);
+        }
 }
 
 TEST_CASE("stretch kernels: dotRun is dot at every offset of the run, bit for bit", "[stretch][kernels][simd]")
@@ -443,6 +526,322 @@ TEST_CASE("stretch: the grouped resampler and search give the reference paths' o
         CHECK(differing == 0);
         CHECK(energy > 100.0); // it sounded
     }
+}
+
+// Spread mode (DECK tracks): the caller has resampled to the pitch already, `l` and `r` are at that.
+namespace
+{
+struct Spread
+{
+    std::vector<float> l, r;
+    int mostFed = 0;       // input frames in one call
+    std::size_t fed = 0;
+};
+
+// Fed what framesNeeded() and framesToSpare() say, or (late, after the start) only the first; now and then in odd blocks.
+Spread runSpread(const std::vector<float>& l, const std::vector<float>& r, double ratio, int tier, int frames,
+                 bool late = false, bool odd = false)
+{
+    dsp::stretch::WsolaStretcher s;
+    s.setSpread(true);
+    s.setQuality(tier);
+    s.prepare(44100.0, 64, 2);
+    s.setRatios(ratio, 1.0);
+    s.reset();
+    Spread out;
+    std::mt19937 cut(3);
+    for (int made = 0; made < frames;)
+    {
+        const int n = odd && cut() % 8 == 0 ? 1 + static_cast<int>(cut() % 64) : 64;
+        const auto fed = out.fed;
+        float a[64], b[64];
+        float* const to[2] = {a, b};
+        const auto give = [&](int count, bool ahead) {
+            CHECK(count <= s.maxInputFrames());
+            REQUIRE(out.fed + static_cast<std::size_t>(count) <= l.size());
+            const float* const in[2] = {l.data() + out.fed, r.data() + out.fed};
+            CHECK(std::abs(s.soundsIn() - (static_cast<double>(out.fed) * ratio - made)) < 1.0); // a mean pace of `ratio`
+            if (ahead)
+                s.feed(in, count);
+            else
+                REQUIRE(s.process(in, count, to, n) == n);
+            out.fed += static_cast<std::size_t>(count);
+        };
+        const bool most = late && ! s.starting();
+        give(s.framesNeeded(n), false);
+        made += n;
+        for (int more = most ? 0 : s.framesToSpare(); more > 0; more = s.framesToSpare())
+            give(more, true);
+        out.mostFed = std::max(out.mostFed, static_cast<int>(out.fed - fed));
+        out.l.insert(out.l.end(), a, a + n);
+        out.r.insert(out.r.end(), b, b + n);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("stretch: in spread mode the output does not depend on when the parts of a grain are made", "[stretch][wsola]")
+{
+    constexpr int kIn = 200000;
+    std::vector<float> l(kIn), r(kIn);
+    std::mt19937 rng(8);
+    std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
+    for (int i = 0; i < kIn; ++i)
+    {
+        // Bass alone, tones with drums, and opposite channels: the ways a grain's place is found.
+        const auto t = static_cast<float>(i);
+        const int what = (i / 20000) % 3;
+        const float hit = what == 1 ? std::exp(-static_cast<float>(i % 7000) / 600.0f) * uni(rng) : 0.0f;
+        const float x = 0.4f * std::sin((what == 0 ? 0.006f : 0.031f) * t) + 0.4f * hit;
+        l[static_cast<std::size_t>(i)] = x;
+        r[static_cast<std::size_t>(i)] = what == 2 ? -x : 0.8f * x + 0.1f * std::sin(0.047f * t);
+    }
+    for (const int tier : {0, 1})
+        for (const int key : {-12, -5, 1, 7, 12})
+        {
+            CAPTURE(tier, key);
+            const double ratio = std::exp2(key / 12.0);
+            const auto early = runSpread(l, r, ratio, tier, 90000, false, true);
+            const auto late = runSpread(l, r, ratio, tier, 90000, true, true);
+            CHECK(early.fed > late.fed);
+            CHECK(std::memcmp(early.l.data(), late.l.data(), late.l.size() * sizeof(float)) == 0);
+            CHECK(std::memcmp(early.r.data(), late.r.data(), late.r.size() * sizeof(float)) == 0);
+        }
+}
+
+TEST_CASE("stretch: in spread mode a start plays the input as it comes and goes on without a step", "[stretch][wsola]")
+{
+    constexpr int kIn = 20000;
+    std::vector<float> l(kIn), r(kIn);
+    for (int i = 0; i < kIn; ++i)
+    {
+        const auto t = static_cast<float>(i);
+        l[static_cast<std::size_t>(i)] = 0.3f * std::cos(0.04f * t) + 0.2f * std::sin(0.013f * t + 0.5f);
+        r[static_cast<std::size_t>(i)] = 0.3f * std::cos(0.04f * t + 1.0f) - 0.2f * std::sin(0.013f * t);
+    }
+    const auto steepest = [](const std::vector<float>& x) {
+        float step = 0.0f;
+        for (std::size_t i = 1; i < x.size(); ++i)
+            step = std::max(step, std::abs(x[i] - x[i - 1]));
+        return step;
+    };
+    const auto loudest = [](const std::vector<float>& x, std::size_t from) {
+        float peak = 0.0f;
+        for (std::size_t i = from; i < x.size(); ++i)
+            peak = std::max(peak, std::abs(x[i]));
+        return peak;
+    };
+    for (const int key : {-12, -7, -1, 1, 7, 12})
+    {
+        CAPTURE(key);
+        const double ratio = std::exp2(key / 12.0);
+        const auto out = runSpread(l, r, ratio, 0, 6400);
+        CHECK(std::memcmp(out.l.data(), l.data(), 512 * sizeof(float)) == 0);
+        CHECK(std::memcmp(out.r.data(), r.data(), 512 * sizeof(float)) == 0);
+        CHECK(steepest(out.l) < 1.15f * steepest(l));
+        CHECK(steepest(out.r) < 1.15f * steepest(r));
+        CHECK(loudest(out.l, 3000) > 0.9f * loudest(l, 0)); // both go on sounding
+        CHECK(loudest(out.r, 3000) > 0.9f * loudest(r, 0));
+        CHECK(out.mostFed <= 600); // of 1,540 to 3,080 for the first grain
+    }
+}
+
+TEST_CASE("stretch: in spread mode a reset() at any part of a grain leaves nothing of it", "[stretch][wsola]")
+{
+    // Tones with drums, which grains go by; and louder ones, with the drums elsewhere, before the reset().
+    std::vector<float> song[2], other[2];
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
+    for (int i = 0; i < 40000; ++i)
+    {
+        const auto t = static_cast<float>(i);
+        const auto drum = [&](int at) { return std::exp(-static_cast<float>((i + at) % 1900) / 200.0f) * uni(rng); };
+        for (int c = 0; c < 2; ++c)
+        {
+            const float x = std::sin((c == 0 ? 0.031f : 0.047f) * t) + 0.2f * uni(rng);
+            song[c].push_back(0.2f * x + 0.5f * drum(700));
+            other[c].push_back(0.5f * x + 0.9f * drum(1500));
+        }
+    }
+    const auto play = [](dsp::stretch::WsolaStretcher& s, const std::vector<float>* from, int calls) {
+        std::vector<float> out;
+        std::size_t fed = 0;
+        for (int call = 0; call < calls; ++call)
+        {
+            float a[64], b[64];
+            float* const to[2] = {a, b};
+            const auto give = [&](int n, bool ahead) {
+                const float* const in[2] = {from[0].data() + fed, from[1].data() + fed};
+                fed += static_cast<std::size_t>(n);
+                ahead ? s.feed(in, n) : static_cast<void>(s.process(in, n, to, 64));
+            };
+            give(s.framesNeeded(64), false);
+            for (int more = s.framesToSpare(); more > 0; more = s.framesToSpare())
+                give(more, true);
+            out.insert(out.end(), a, a + 64);
+            out.insert(out.end(), b, b + 64);
+        }
+        return out;
+    };
+    for (const bool reference : {false, true})
+        for (const int key : {-12, -7, -3, 3, 4, 7, 12}) // each with its parts at other calls
+        {
+            const auto ready = [&](dsp::stretch::WsolaStretcher& s) {
+                s.setSpread(true);
+                s.useReferencePaths(reference);
+                s.prepare(44100.0, 64, 2);
+                s.setRatios(std::exp2(key / 12.0), 1.0);
+                s.reset();
+            };
+            dsp::stretch::WsolaStretcher fresh, used;
+            ready(fresh);
+            ready(used);
+            const auto meant = play(fresh, song, 60);
+            for (int calls = 1; calls < 34; ++calls) // (a grain takes 8)
+            {
+                CAPTURE(reference, key, calls);
+                (void) play(used, other, calls);
+                used.reset();
+                CHECK(play(used, song, 60) == meant);
+                used.reset();
+            }
+        }
+}
+
+TEST_CASE("stretch: in spread mode a hit in the first hops sounds when the ratio says", "[stretch][wsola]")
+{
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
+    for (const int key : {-12, -5, -2, 2, 5, 12})
+        for (int k = 0; k < 46; ++k)
+        {
+            const double ratio = std::exp2(key / 12.0);
+            const int at = 40 + k / 2 * 97;
+            const bool high = k % 2 != 0; // the song starts at the top of a slow swell, which is no hit
+            CAPTURE(key, at, high);
+            std::vector<float> l(16000), r(16000);
+            for (int i = 0; i < static_cast<int>(l.size()); ++i)
+            {
+                const auto t = static_cast<float>(i);
+                const float hit = i < at ? 0.0f : std::exp(-static_cast<float>(i - at) / 300.0f) * uni(rng);
+                l[static_cast<std::size_t>(i)] = r[static_cast<std::size_t>(i)] =
+                    (high ? 0.1f * std::cos(0.002f * t) : 0.05f * std::sin(0.02f * t)) + 0.7f * hit;
+            }
+            const auto out = runSpread(l, r, ratio, 0, 6400);
+            // Once, and within 1 ms.
+            const auto hit = [&](std::size_t from) {
+                std::size_t i = from;
+                while (i < out.l.size() && std::abs(out.l[i]) < 0.12f)
+                    ++i;
+                return static_cast<double>(i);
+            };
+            const double first = hit(0);
+            CHECK(std::abs(first - at * ratio) < 44.0);
+            const double decayed = first + (high ? 1200.0 : 900.0) * std::max(1.0, ratio);
+            CHECK(hit(static_cast<std::size_t>(decayed)) >= static_cast<double>(out.l.size()));
+        }
+    // On a song that is loud from its first frame on. What it starts from is no hit.
+    std::vector<float> click(4000, 0.3f);
+    click[40] = 0.8f;
+    const auto out = runSpread(click, click, 2.0, 0, 640);
+    CHECK(std::max_element(out.l.begin(), out.l.end()) - out.l.begin() == 80);
+}
+
+TEST_CASE("stretch: in spread mode reading and the parts of grains are shared out evenly over the calls", "[stretch]")
+{
+    // Parts as unequal as WSOLA's; of the easy grains three in four turn out to need two only.
+    static constexpr int kWork[8] {45, 55, 25, 50, 50, 50, 75, 50};
+    struct Parts final : dsp::stretch::GrainStretcher
+    {
+        int made = 0, now = 0, grain = 0;
+        bool easy = false;
+        Geometry geometryFor(int, double) const noexcept override { return {1024, 512, 0, 0}; }
+        void allocateCore(int) override {}
+        void resetCore() noexcept override {}
+        void synthesise(std::int64_t, int) noexcept override { made += 400; }
+        int grainWork(std::int64_t, int, bool) const noexcept override { return 400; }
+        int partWork() const noexcept override { return kWork[began() ? now : 0]; }
+        int synthesisePart(int part, std::int64_t, int) noexcept override
+        {
+            now = part == 0 ? 0 : now;
+            grain += part == 0;
+            made += kWork[now++];
+            if (easy && grain % 4 != 0 && now == 2)
+                now = 7;
+            return std::accumulate(kWork + now, kWork + 8, 0);
+        }
+    };
+    const std::vector<float> silence(4096, 0.0f);
+    const float* const in[2] = {silence.data(), silence.data()};
+    float a[64], b[64];
+    float* const to[2] = {a, b};
+    for (const bool easy : {false, true})
+        for (const double ratio : {0.5, 0.75, 1.2, 1.5, 2.0})
+        {
+            CAPTURE(easy, ratio);
+            Parts s;
+            s.easy = easy;
+            s.setSpread(true);
+            s.prepare(44100.0, 64, 2);
+            s.setRatios(ratio, 1.0);
+            s.reset();
+            double first = 0.0, firstMost = 0.0, all = 0.0, most = 0.0;
+            for (int call = 0; call < 408; ++call)
+            {
+                s.made = 0;
+                const bool quick = s.starting();
+                int read = s.framesNeeded(64);
+                s.process(in, read, to, 64);
+                for (int more = s.framesToSpare(); more > 0; more = s.framesToSpare())
+                    s.feed(in, more), read += more;
+                const double work = read * (quick ? 0.21 : 0.6) + s.made;
+                (call < 8 ? first : all) += work;
+                (call < 8 ? firstMost : most) = std::max(call < 8 ? firstMost : most, work);
+            }
+            if (! easy)
+                CHECK(std::abs(all - 50.0 * (400.0 + 512.0 / ratio * 0.6)) < 800.0); // (a grain's: 512 frames out)
+            CHECK(most < all / 400.0 + (easy ? 40.0 : 60.0)); // (the largest part is 75)
+            CHECK(firstMost < first / 8.0 + 50.0); // the first call after a reset() too
+        }
+    // Without it a grain is made in the call that needs it.
+    Parts s;
+    s.prepare(44100.0, 64, 2);
+    int most = 0;
+    for (int call = 0; call < 40; ++call)
+    {
+        s.made = 0;
+        s.process(in, s.framesNeeded(64), to, 64);
+        most = std::max(most, s.made);
+    }
+    CHECK(most >= 400);
+}
+
+TEST_CASE("stretch: in spread mode the shares make room for other work of the caller's", "[stretch][wsola]")
+{
+    const std::vector<float> silence(4096, 0.0f);
+    const float* const in[2] = {silence.data(), silence.data()};
+    float a[64], b[64];
+    float* const to[2] = {a, b};
+    int read[2][8] {};
+    for (const int aside : {0, 1})
+    {
+        dsp::stretch::WsolaStretcher s;
+        s.setSpread(true);
+        s.prepare(44100.0, 64, 2);
+        s.setRatios(0.5, 1.0);
+        s.reset();
+        for (int call = 0; call < 8; ++call)
+        {
+            s.setAside(aside * std::max(0, 256 - 64 * call));
+            const int need = s.framesNeeded(64);
+            s.process(in, need, to, 64);
+            read[aside][call] = need;
+            for (int more = s.framesToSpare(); more > 0; more = s.framesToSpare())
+                s.feed(in, more), read[aside][call] += more;
+        }
+    }
+    CHECK(read[1][0] < read[0][0] - 60); // less while there is other work,
+    CHECK(read[1][4] > read[0][4] + 60); // more after it
 }
 
 TEST_CASE("stretch kernels: the division-free reciprocal", "[stretch][kernels]")

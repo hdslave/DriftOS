@@ -51,6 +51,7 @@ public:
     void setParam(int index, float value01) noexcept override;
     void setOption(int which, int value) noexcept override; // kClearState
     void process(float* left, float* right, const ProcessContext&) noexcept override;
+    void processScalar(float* left, float* right) noexcept; // the strings sample by sample: the tests' reference
 
     // The laws (the knob texts and the tests).
     static int note(float v) noexcept;       // 24 … 96
@@ -65,10 +66,12 @@ public:
     double period(int ch, int v) const noexcept { return period_[ch][v]; }
 
 private:
+    void render(float* left, float* right, bool reference) noexcept;
     void targets(bool snap) noexcept;
     void tune() noexcept;
     void clearState() noexcept;
     template <bool Fresh> void run(const float* left, const float* right) noexcept; // into rows_
+    void strings(int ch, float* io) noexcept; // the same for one channel of a full ring, every age ≥ 4; to its sums
 
     double fs_ = 44100.0;
     float v_[base::kKnobs]{1.0f / 3.0f, 2.0f / 7.0f, 0.5f, 0.7f, 0.3f, 0.4f};

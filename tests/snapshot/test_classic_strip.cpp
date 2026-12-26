@@ -70,8 +70,20 @@ TEST_CASE("snapshot.classic strip: every screen's tab joins the strip's divider,
             const bool lifted = skin == Skin::Classic;
             const auto& p = lifted ? classic : gui::tokens::dark;
             const float y = lifted ? tabY : L::stripY;
-            CHECK(hasFill(dl, {0, y, L::tabTopW, L::tabH}, p.surface2));
-            CHECK(hasFill(dl, {0, (lifted ? y + L::tabH : y) - 0.5f, L::canvasW, 1}, lifted ? p.surface2 : p.border));
+            const bool tab = hasFill(dl, {0, y, L::tabTopW, L::tabH}, p.surface2);
+            const bool divider = hasFill(dl, {0, (lifted ? y + L::tabH : y) - 0.5f, L::canvasW, 1},
+                                         lifted ? p.surface2 : p.border);
+            if (spec.id == "utility.touchCalibration")
+            {
+                CHECK(hasFill(dl, L::canvas, p.bg));
+                CHECK_FALSE(tab);
+                CHECK_FALSE(divider);
+            }
+            else
+            {
+                CHECK(tab);
+                CHECK(divider);
+            }
             ++shown;
         }
     CHECK(shown > 150); // both skins' screens

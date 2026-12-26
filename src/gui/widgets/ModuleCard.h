@@ -68,7 +68,8 @@ struct ModuleCardModel
     MidiMeter activity {};
     int port = 0;             // Port: CC page number
     // Where the card is drawn when not at its slot (w > 0): TRACK MENU's EXTERNAL MIDI row puts CC1–CC4 in 2 × 2
-    // tiles beside its DEVICE CHAIN. A card shorter than kH is a tile: its title at y + 16 and a smaller thumbnail.
+    // tiles beside its DEVICE CHAIN, and a DECK track's MIXER and LFO stand in a slim row. A card shorter than kH is a
+    // tile: its title at y + 16 and a smaller thumbnail, in which MIXER's meters lie on their side.
     RectF at {};
 };
 

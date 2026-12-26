@@ -65,6 +65,12 @@ public:
 
     // ---- message thread (single producer) ----
     bool post(const EngineMsg& m) noexcept;
+    // A producer retaining its own pending value can defer a control without reporting
+    // a lost message. Leave the project-program end marker's reserved slot alone.
+    bool roomForControl() const noexcept
+    {
+        return msgs_.sizeApprox() < msgs_.capacity() - (postingProjectPrograms_ ? 1u : 0u);
+    }
     // Reserve room for the end message so a partially queued load cannot leave bank/program output suspended.
     bool beginProjectPrograms() noexcept;
     bool finishProjectPrograms(int scene, int pattern, bool perPattern) noexcept;

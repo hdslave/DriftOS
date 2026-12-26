@@ -49,6 +49,7 @@ namespace model
 struct EffectSlot;
 struct PresetMark;
 struct Project;
+struct Track;
 } // namespace model
 
 namespace domain
@@ -57,6 +58,12 @@ namespace domain
 // `destination` in the same chain, or passes the device next to it (direction -1 = earlier, 1 = later). Its slot, and
 // so its settings, locks and links, stay. One undo step; false when nothing moves.
 bool placeFxDevice(edit::CommandBus&, int scene, int track, base::FxSlot slot, base::FxSlot destination);
+// How many devices the track's chain takes: a DECK track's fewer. They are the first places of its order; an edit that
+// would put a device on a later one is refused.
+int deviceRoom(const model::Track&) noexcept;
+// The track's chain cut to its first `room` devices (its type changes): the rest go as NONE would take them, `removed`
+// of them. Null: they all fit.
+std::unique_ptr<edit::Command> trimDevices(const model::Project&, int scene, int track, int room, int& removed);
 bool moveFxDevice(edit::CommandBus&, int scene, int track, base::FxSlot slot, int direction);
 // The fx::kSlot* bit of a slot (FxSlot order).
 std::uint8_t fxSlotBit(int slot) noexcept;

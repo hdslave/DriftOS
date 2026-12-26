@@ -562,6 +562,7 @@ private:
     void stepOutputs() noexcept;
     void stepTaps() noexcept;
     mix::SignalScope::Stereo meterSignal(mix::MeterSource source) noexcept; // a signal METER picks, at step 13
+    void nextBlock() noexcept; // the counters of ctx_
     ::fx::ProcessContext fxContext() const noexcept;
 
     EngineConfig config_ {};

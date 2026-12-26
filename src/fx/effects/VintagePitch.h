@@ -5,16 +5,15 @@
 //
 // Signal flow, per 64-frame block (stereo = two identical units in the two lanes of a NEON float32x2_t):
 //   S1  in·kTrim + g·fb        fb = the previous block's output (feedback enters before the compressor, as on the
-//                               hardware; one block of loop delay — 1.45 ms — next to a loop of ≥ 15 ms).
-//                               Fused into S2's sample loop (same per-sample operations, no separate passes).
+//                               hardware; one block of loop delay — 1.45 ms — next to a loop of ≥ 15 ms)
 //   S2  compressor → AA filter  pre-emphasis, 2:1 about a full-scale sine, 4-pole peaked low-pass at 12 kHz
 //   S3  the digital board       event-driven: FREF events sample (Hermite at the instant), convert (bow, acquisition,
 //                               gating noise, hard clip = LIMIT, dead LSBs) and write the RAM; FIN events (the pitch
 //                               clock, ratio × FREF) read tap A, swap it through the 1K echo region into tap B, step
-//                               the crossfade and update the D/As (zero-order hold, polyBLEP at the host rate)
-//   S4  reconstruction → expander → output buffer (coupling, slew, knee to the rails); the S5 make-up gain rides
-//                               the same sample loop (same per-sample order, no separate passes) → wet (the shell
-//                               mixes dry/wet: CrossfadeK5)
+//                               the crossfade and update the D/As (zero-order hold, polyBLEP at the host rate).
+//                               processScalar() takes them in the order of time, process() one kind after another
+//   S4  reconstruction → expander → output buffer (coupling, slew), then its knee to the rails and the make-up gain,
+//                               four samples at a time → wet (the shell mixes dry/wet: CrossfadeK5)
 //
 // Pointer law: the read tap runs at FIN, the write tap at FREF; when the read tap catches up (pitch up) or falls a
 // window behind (pitch down) it jumps one window (a SPLICE) and the crossfade starts; 512 read events later the
@@ -100,11 +99,14 @@ private:
         dsp::vpitch::Expand2<Vec> expand;
         dsp::vpitch::Out2<Vec> out;
         dsp::vpitch::Blep2<Vec> blep;
-        dsp::vpitch::V2<Vec> h0, h1, h2, h3; // the last four anti-aliased host samples (the A/D's S&H input)
-        dsp::vpitch::V2<Vec> held;           // the S&H capacitor (incomplete acquisition)
+        dsp::vpitch::V2<Vec> held;       // the S&H capacitor (incomplete acquisition)
         dsp::vpitch::Rng2<Vec> noise;
+        dsp::vpitch::Tally2<Vec> limits; // A/D frames of this block that clipped
         void reset(const dsp::vpitch::CompanderCoefs&) noexcept;
     };
+
+    template <bool Vec> struct Trims;
+    struct Events;
 
     void init() noexcept;          // the constructor state (prepare, kClearState)
     void applyParams() noexcept;   // knob changes → coefficients (control rate, only on change)
@@ -112,11 +114,13 @@ private:
     void control() noexcept;       // per block: VCO, clocks, smoothers, deferred DELAY change
     void clearMemory() noexcept;
     void splice() noexcept;
-    void xfadeStep() noexcept;
     template <bool Vec> Chain<Vec>& chain() noexcept;
     template <bool Vec> void run(float* left, float* right) noexcept;
-    template <bool Vec> void onFref(Chain<Vec>& c, float t) noexcept;
-    template <bool Vec> void onFin(Chain<Vec>& c, float t) noexcept;
+    template <bool Vec> void digitalBoard(Chain<Vec>& c) noexcept;
+    void digitalBoardInPasses(Chain<true>& c) noexcept; // the same, faster; not at every rate
+    void findEvents(Events& events) noexcept;
+    void findJumps(Events& events) const noexcept;
+    void findJumpsInTurn(Events& events) const noexcept;
 
     double fs_ = 44100.0;
     float v_[base::kKnobs] = {19.0f / 24.0f, 0.5f, 0.0f, 0.5f, 0.35f, 0.5f}; // stored knob fractions (the catalogue defaults)
@@ -139,25 +143,25 @@ private:
     std::int32_t codeMask_ = ~0;
     int deadLsbs_ = 0;
     float refBGain_ = 1.0f;
-    int xfSteps_ = 128, xfStart_ = 512;
-    float xfInvSteps_ = 1.0f / 128.0f;
+    int xfStart_ = 512;
 
     // the digital board
     float incRef_ = 0.76f, invIncRef_ = 1.3f, incIn_ = 0.76f, invIncIn_ = 1.3f, phRef_ = 0.0f, phIn_ = 0.0f;
     float finGrid_ = 291.0f, invFinGrid_ = 1.0f / 291.0f, jitter_ = 0.0f;
-    std::uint32_t w_ = 0, readPos_ = 0, e_ = 0, splices_ = 0, limitHits_ = 0, blockLimits_ = 0;
+    std::uint32_t w_ = 0, readPos_ = 0, e_ = 0, splices_ = 0, limitHits_ = 0;
     int preset_ = 0;
-    int xfCountdown_ = -1, xfCount_ = -1;
-    float refA_ = 0.0f;
+    dsp::vpitch::Crossfade xfade_;
     float lutA_[1024]{}, lutB_[1024]{}, errA_[1024]{}, errB_[1024]{};
-    std::int16_t ram_[dsp::vpitch::kRamWords][2]{};
-    std::int16_t echo_[dsp::vpitch::kEchoWords][2]{};
+    std::uint32_t ram_[dsp::vpitch::kRamWords]{}; // see wordOf()
+    std::uint32_t echo_[dsp::vpitch::kEchoWords]{};
 
     Chain<false> scalar_;
     Chain<true> vector_; // the state of processVector() / process()
 
-    alignas(16) float xL_[base::kBlockFrames]{}, xR_[base::kBlockFrames]{};   // S1/S2 work
-    alignas(16) float dL_[base::kBlockFrames]{}, dR_[base::kBlockFrames]{};   // S3 D/A output
-    alignas(16) float fbL_[base::kBlockFrames]{}, fbR_[base::kBlockFrames]{}; // S4 output = next block's feedback
+    // (L, R) pairs, as the lanes take them.
+    static constexpr int kPast = 3; // of the block before: the A/D reads between two of four host samples
+    alignas(16) float x_[2 * (kPast + base::kBlockFrames)]{}; // S1/S2 work
+    alignas(16) float d_[2 * base::kBlockFrames]{};           // S3 D/A output
+    alignas(16) float fb_[2 * base::kBlockFrames]{};          // S4 output = next block's feedback
 };
 } // namespace fx

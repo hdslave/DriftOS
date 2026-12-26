@@ -428,6 +428,10 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
             sample_[idx(t)].push(e);
             return;
         case notes::TrackType::Thru: return; // no notes: the input plays
+        case notes::TrackType::Deck: // the pad starts and pauses the song
+            if (auto* inst = instruments_[idx(t)]; inst != nullptr)
+                inst->push(e);
+            return;
         case notes::TrackType::Midi:
         case notes::TrackType::As1:
         case notes::TrackType::Plugin:
@@ -675,6 +679,8 @@ void SourceBank::setType(int track, notes::TrackType type) noexcept
         instruments_[idx(track)]->allNotesOff(0); // its release tail still renders (render: sounding)
         forgetPluginNotes(track);
     }
+    else if (current == notes::TrackType::Deck && instruments_[idx(track)] != nullptr)
+        instruments_[idx(track)]->allNotesOff(0); // the song fades out and pauses
     else if (notes::isNoteTrack(current))
         if (auto* sink = noteSinks_[idx(track)]; sink != nullptr)
             sink->allNotesOff(0);
@@ -940,7 +946,8 @@ bool SourceBank::render(int track, const float* const* in, int numIn, float* l, 
     static const BlockContext kIdle {};
     const BlockContext& ctx = ctx_ != nullptr ? *ctx_ : kIdle;
     if (auto* inst = instruments_[t];
-        inst != nullptr && (types_[t] == notes::TrackType::Plugin || inst->sounding()))
+        inst != nullptr && (types_[t] == notes::TrackType::Plugin || types_[t] == notes::TrackType::Deck ||
+                            inst->sounding()))
     {
         // Never keep an outgoing scene, a replaced track or a frozen tail alive with fresh input.
         LineInput input;

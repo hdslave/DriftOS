@@ -19,15 +19,14 @@
 // ribbon.pitchBottom) and AUDIO INTERFACE (the view's options) are resolved here. A row whose key the ParamSource does
 // not know is disabled and shows "—".
 //
-// Input: turn = row focus (headers and disabled rows skipped); SHIFT + turn = a screenful on, stopping at the first
-// row of each section (UID-170, gui/core/FastScroll.h); push on a value = edit: turn = change, live for preferences
-// (BACK restores the value), shown only for project values (written on commit, one undo step); push = commit; BACK =
-// cancel (a LeaveGuard: BACK stays on the page). v1 opened a ListPopup for a list of more than eight values (UID-878);
-// PITCH RANGE opens its popup by id
-// (utility.touchStrip.pitchRange), the other long lists edit inline until the popup layer takes list requests. Push on
-// a › row opens its page (the focus is remembered: BACK returns to that row, UID-879); on an action row asks the
-// popup layer (Commands.md); on an info row does nothing. Touch: tap a row = focus; tap the focused row = push; in
-// editing, tap ‹ / › = step, elsewhere = commit.
+// Input: turn = row focus (headers and disabled rows skipped); SHIFT + turn = the first row of the next section,
+// or a screenful on where there is none (UID-170, gui/core/FastScroll.h); push on a value = edit: turn = change, live
+// for preferences (BACK restores the value), shown only for project values (written on commit, one undo step); push =
+// commit; BACK = cancel (a LeaveGuard: BACK stays on the page). v1 opened a ListPopup for a list of more than eight
+// values (UID-878); PITCH RANGE opens its popup by id (utility.touchStrip.pitchRange), the other long lists edit inline
+// until the popup layer takes list requests. Push on a › row opens its page (the focus is remembered: BACK returns to
+// that row, UID-879); on an action row asks the popup layer (Commands.md); on an info row does nothing. Touch: tap a
+// row = focus; tap the focused row = push; in editing, tap ‹ / › = step, elsewhere = commit.
 #include "gui/screens/utility/SettingsList.h"
 
 #include "base/BarSelection.h"
@@ -42,6 +41,7 @@
 #include "gui/popups/SourcePicker.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/utility/SongDataView.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
@@ -235,6 +235,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "SCROLL NAMES", "ui.scrollNames"},
     {kValue, "BOOT FILM", "ui.bootFilm", {}, "needs:film"},
     {kValue, "TOUCH BUTTON RESPONSE", "ui.touchRelease"},
+    {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};
 
@@ -245,6 +246,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "SAVE TO", "storage.saveTo", {}, "needs:savePlace"}, // new projects, samples, renders and presets
     {kAction, "DATE & TIME", {}, "utility.dateTime"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
+    {kAction, "SONG DATA", {}, kSongDataScreen}, // of the DECK tracks (SongDataScreen.cpp)
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
     {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},
@@ -557,6 +559,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue; // the unit has a fixed filter loop
             if (spec.info == "needs:keyboard" && view != nullptr && ! view->keyboard)
                 continue; // KEYBOARD MAP on a platform without a keyboard (the hardware)
+            if (spec.info == "needs:touchCalibration" && (view == nullptr || ! view->touchCalibration))
+                continue;
             if (spec.info == "needs:backlight" && (view == nullptr || ! view->backlight))
                 continue; // LCD BRIGHTNESS: only where the platform drives the backlight (the unit)
             if (spec.info == "needs:screen" && (view == nullptr || ! (view->backlight || view->standby)))
@@ -1570,8 +1574,7 @@ private:
     {
         const auto takesFocus = [this](int i) { return focusable(i); };
         const auto header = [this](int i) { return isHeader(i); };
-        focusRow(fastScroll(focus_, detents, 0, static_cast<int>(rows_.size()), kPageRows, takesFocus,
-                            [&](int i) { return firstUnderHeader(i, takesFocus, header); }));
+        focusRow(scrollSections(focus_, detents, static_cast<int>(rows_.size()), kPageRows, takesFocus, header));
         scroll();
     }
     void numberRows()

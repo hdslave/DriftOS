@@ -132,7 +132,7 @@ private:
 
     void drawPad(DrawList& dl, const UiContext& ctx, const View& v, int t, bool pressed) const
     {
-        static constexpr std::array<std::string_view, 5> kTypes {"SAMPLE", "THRU", "MIDI", "MIDI", "PLUGIN"}; // "track.type"
+        static constexpr std::array<std::string_view, 6> kTypes {"SAMPLE", "THRU", "MIDI", "MIDI", "PLUGIN", "DECK"}; // "track.type"
         const auto& p = ctx.palette;
         const auto r = padCell(t);
         const auto what = pad(v, t);
@@ -146,7 +146,7 @@ private:
         ShortText number;
         number.format("%d", t + 1);
         dl.text(r.x + 26, CapMid {r.y + r.h / 2}, Align::Centre, TextStyleId::ValueS, open ? p.text1 : p.text3, number.view());
-        const auto type = kTypes[static_cast<std::size_t>(std::clamp(what.type, 0, 4))];
+        const auto type = kTypes[static_cast<std::size_t>(std::clamp(what.type, 0, static_cast<int>(kTypes.size()) - 1))];
         const auto name = t == v.track ? "THIS TRACK" : what.type != 0 ? type : what.empty ? "EMPTY" : what.sample;
         drawFitted(dl, ctx, r.x + 50 + (r.w - 58) / 2, r.y + r.h / 2, r.w - 58, {TextStyleId::BodyStrong, TextStyleId::Body},
                    open ? p.text2 : p.text3, name);

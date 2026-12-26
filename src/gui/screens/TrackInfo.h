@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <iterator>
 #include <string_view>
 
 namespace gui::screens
@@ -55,7 +56,7 @@ inline std::uint32_t padInk(ScreenHost& host, int track, bool dim = false) noexc
     return theme::trackColour(theme::palette(host.state().skin), padColour(host, track), dim);
 }
 
-// Track mode in v1's order (Sample 0, External MIDI 1, Thru 2, Plugin 4; v1's 3 was its AS-1 type) — the screens'
+// Track mode in v1's order (Sample 0, External MIDI 1, Thru 2, Plugin 4, Deck 5; v1's 3 was its AS-1 type) — the screens'
 // branches were written against it — from the catalogue's track.type when not SAMPLE, else from the HOME summary's
 // type badge (v1: a track.mode of 0 fell back to the badge). MIDI and AS-1, the two stored types, are one here.
 inline constexpr int kExternalMidi = 1;
@@ -63,13 +64,13 @@ inline int trackMode(ScreenHost& host, int track) noexcept
 {
     if (host.values().spec("track.type") != nullptr)
     {
-        static constexpr int kFromType[] = {0, 2, kExternalMidi, kExternalMidi, 4}; // PLUGIN: mode 4 (PR #16's TrackMode::Plugin)
+        static constexpr int kFromType[] = {0, 2, kExternalMidi, kExternalMidi, 4, 5}; // PLUGIN: mode 4, DECK: mode 5
         const int t = static_cast<int>(std::lround(trackParam(host, "track.type", track)));
         if (t > 0) // SAMPLE (0) falls through to the badge, as v1's m1::trackMode did
-            return t < 5 ? kFromType[t] : 0;
+            return t < static_cast<int>(std::size(kFromType)) ? kFromType[t] : 0;
     }
     const auto badge = host.state().tracks[static_cast<std::size_t>((track - 1) & (base::kTracks - 1))].typeBadge;
-    return badge == "MIDI" ? kExternalMidi : badge == "THRU" ? 2 : badge == "PLUG" ? 4 : 0;
+    return badge == "MIDI" ? kExternalMidi : badge == "THRU" ? 2 : badge == "PLUG" ? 4 : badge == "DECK" ? 5 : 0;
 }
 
 // The MIDI mixer (midi.mix.*) rather than the track's own audio mixer: an EXTERNAL MIDI track while its AUDIO IN is

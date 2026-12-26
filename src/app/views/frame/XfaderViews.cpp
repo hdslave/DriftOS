@@ -14,6 +14,7 @@
 // engine's own moves (AUTO, the touch strip) come back through the feed. The groups are the project's, per pattern
 // (model::Pattern::xfadeB): the view shows the playing pattern's and toggles a track through
 // domain::scenes::setXfadeGroup (one undo step). TOUCH STRIP = XFADE takes the strip from the ribbon.
+#include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
@@ -181,8 +182,13 @@ public:
             setAt_ = now_;
         if (i == kPos || (i == kEnabled && v < 0.5f))
             values_[kAuto] = 0.0f; // a hand on the fader (or OFF) stops AUTO (the engine does the same)
-        if (key == "xf.strip" && v >= 0.5f && router_.values().get("xy.strip", 0) >= 0.5f)
-            router_.values().set("xy.strip", 0, 0.0f);
+        if (key == "xf.strip" && v >= 0.5f) // one at a time has the strip
+        {
+            if (router_.values().get("xy.strip", 0) >= 0.5f)
+                router_.values().set("xy.strip", 0, 0.0f);
+            if (ctx_.decks != nullptr)
+                ctx_.decks->setStrip(-1, DeckHost::Strip::Off);
+        }
         post(i);
     }
     bool lockOf(std::string_view, std::uint16_t, int, float&) const override { return false; }

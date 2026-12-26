@@ -2,12 +2,15 @@
 // v1's "empty engine (16 silent tracks) ≤ 15 k cycles per block", a voice ≤ 6 k). Budgets in A9 cycles per 64-frame
 // block; the unit measures them (HIL), host / qemu runs rank and guard regressions only.
 //
+//   deck_block*                a DECK track's song: at its own speed (a straight copy), with TEMPO, from 48 kHz, and at
+//                              the dearest speed (192 kHz, +50 %)
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   engine_stopped_project     16 loaded samples, played, stopped and rung out: what a waiting unit runs
 //   plugin_scale_roll          16 held plug-in SCALE pads at 1/64 and 300 BPM through the touch strip and router
 //   sample_retrigger_tail      one stereo track over a retrigger, its release tail and steady playback
 //   sampling_input_meter      stereo line input metering before the capture ring is allocated
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
+//   live_target_bar_capture    forward live sampling with a numbered REC START and a fixed REC LENGTH
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_cue       all 16 dry taps with stereo line input in PHONES
 //   engine_16_voices_cue_switch  the same voices while changing the cue input every block
@@ -86,7 +89,9 @@
 #include "bench/harness/Bench.h"
 
 #include "dsp/SampleBuffer.h"
+#include "dsp/SongWindow.h"
 #include "engine/Engine.h"
+#include "engine/sources/DeckSource.h"
 #include "engine/taps/TrackTap.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/scene/SceneImage.h"
@@ -544,6 +549,45 @@ void voices(Engine& e, engine::bridge::EngineBridge& b, const dsp::SampleBuffer*
 }
 } // namespace
 
+namespace
+{
+// The whole song is in the window: a run renders one block of it, back at the start each time it nears the end.
+void deckBlocks(bench::State& state, double rate, double tempo)
+{
+    constexpr int kBits = 18; // lint-ok: ring size
+    constexpr std::int64_t kFrames = (std::int64_t {1} << kBits) * 3 / 4;
+    const auto window = std::make_shared<dsp::SongWindow>(kBits);
+    auto* deck = new engine::sources::DeckSource(window, kFrames, rate);
+    std::int64_t frame = 0;
+    std::uint32_t serial = 0;
+    if (window->asked(frame, serial))
+        window->restart(frame, serial);
+    std::vector<std::int16_t> piece(2 * 4096);
+    for (std::size_t i = 0; i < piece.size(); ++i)
+        piece[i] = static_cast<std::int16_t>((i * 7919) % 20000);
+    for (std::int64_t at = 0; at < kFrames; at += 4096)
+        window->append(piece.data(), 4096);
+    window->finish();
+    deck->setTempo(tempo);
+    deck->setPlaying(true);
+    engine::StereoBlock block;
+    const engine::BlockContext ctx;
+    const auto last = kFrames - 2048;
+    state.run([&] {
+        if (deck->state().position > last)
+            deck->seek(0);
+        deck->render(ctx, block.l, block.r);
+        bench::doNotOptimize(block.l[3]);
+    });
+    deck->release();
+}
+} // namespace
+
+BENCH(deck_block, 3000) { deckBlocks(state, 44100, 0); }
+BENCH(deck_block_tempo, 12000) { deckBlocks(state, 44100, 4); }
+BENCH(deck_block_48k, 12000) { deckBlocks(state, 48000, 0); }
+BENCH(deck_block_dearest, 30000) { deckBlocks(state, 192000, 50); }
+
 BENCH(engine_empty, 15000)
 {
     auto e = std::make_unique<Engine>();
@@ -621,7 +665,7 @@ BENCH(sampling_input_meter, 1500)
     });
 }
 
-BENCH(live_retro_capture, 2500)
+static void liveCapture(bench::State& state, bool retro)
 {
     base::capture::CaptureHub hub;
     if (! hub.ring.allocate(static_cast<std::int64_t>(base::kEngineRate)))
@@ -631,11 +675,16 @@ BENCH(live_retro_capture, 2500)
     stage.install(&hub);
     stage.setSource(engine::taps::kSourceResample);
     stage.setLiveMode(true);
-    stage.setLiveRetro(true);
+    stage.setLiveRetro(retro);
+    if (! retro)
+        stage.setLiveStart(static_cast<int>(base::capture::LiveStart::Bar1) + 4); // BAR 5
     stage.setLiveLength(2);
     stage.setLiveInput(0, engine::taps::kSourceResample);
     engine::seq::ScenePatternSwitcher sw;
     sw.setUnit(engine::seq::SwitchUnit::Beat);
+    const int patternSteps = retro ? base::kStepsPerBar : base::kStepsPerPattern;
+    const double pass = patternSteps * engine::seq::kQuartersPerStep;
+    sw.setPatternLength(0, 0, patternSteps);
     auto b = std::make_unique<engine::BlockBuffers>();
     engine::BlockContext ctx;
     ctx.playing = true;
@@ -648,12 +697,22 @@ BENCH(live_retro_capture, 2500)
             stage.liveArm(0, 0, 0, false);
         ctx.ppqStart = ctx.ppqEnd;
         ctx.ppqEnd += step;
-        if (ctx.ppqStart >= b->timing.patternStartPpq + 4.0)
-            b->timing.patternStartPpq += 4.0;
+        if (ctx.ppqStart >= b->timing.patternStartPpq + pass)
+            b->timing.patternStartPpq += pass;
         stage.schedule(ctx, b->timing, sw, nullptr);
         stage.capture(ctx, *b, tap.data(), tap.data(), 0);
         bench::doNotOptimize(hub.ring.head());
     });
+}
+
+BENCH(live_retro_capture, 2500)
+{
+    liveCapture(state, true);
+}
+
+BENCH(live_target_bar_capture, 2500)
+{
+    liveCapture(state, false);
 }
 
 BENCH(sequencer_sparse, 12000)

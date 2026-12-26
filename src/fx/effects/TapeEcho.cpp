@@ -243,7 +243,15 @@ template <bool Vector> void TapeEcho::run(float* left, float* right, const Proce
     if (snap_)
         dCur_ = dTgt_;
 
-    const float fbT = clamp01(v_[1]) * 1.1f, fb0 = fbCur_;
+    const float fb0 = fbCur_;
+    float fbT = clamp01(v_[1]) * 1.1f;
+    if (! asleep_ && fbT < fb0)
+    {
+        // Give circulating audio a few passes to fade after a fast cut. Never prolong
+        // self-oscillation or hold a long delay at high feedback after the knob moves.
+        const float release = std::clamp(4.0f * dCur_, 0.08f * fs_, 0.75f * fs_);
+        fbT = std::max(fbT, std::min(0.85f, fb0 - static_cast<float>(n) / release));
+    }
     const float dfb = (fbT - fb0) * (1.0f / static_cast<float>(n));
 
     // idle gate: the input level

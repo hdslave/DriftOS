@@ -11,6 +11,7 @@ namespace gui::screens
 {
 void registerHome(ScreenRegistry&, BodyRegistry&);
 void registerTrackMenu(ScreenRegistry&, BodyRegistry&);
+void registerDeck(ScreenRegistry&, BodyRegistry&); // DECK, a DECK track's full page (trackmenu/DeckScreen.cpp)
 void registerPlayback(ScreenRegistry&, BodyRegistry&);
 void registerLfo(ScreenRegistry&, BodyRegistry&);
 void registerMidiFx(ScreenRegistry&, BodyRegistry&); // MIDI FX (gui/screens/midifx)
@@ -28,6 +29,7 @@ void registerSetSlice(ScreenRegistry&, BodyRegistry&);
 void registerSamplingEdit(ScreenRegistry&, BodyRegistry&);
 void registerLiveSampling(ScreenRegistry&, BodyRegistry&);
 void registerUtility(ScreenRegistry&, BodyRegistry&);      // UTILITY and its list pages (utility/SettingsList.cpp)
+void registerSongData(ScreenRegistry&, BodyRegistry&);     // SONG DATA, what is kept of the decks' songs (utility/)
 void registerControllers(ScreenRegistry&, BodyRegistry&);  // CONTROLLERS, KEYBOARD MAP (controllers/)
 void registerTouchStrip(ScreenRegistry&, BodyRegistry&);   // TOUCH STRIP SETTING (USER1 / USER2) (touchstrip/)
 void registerTouchCalibration(ScreenRegistry&, BodyRegistry&); // TOUCH PANEL CALIBRATION (touchcal/)

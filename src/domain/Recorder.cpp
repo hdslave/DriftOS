@@ -183,6 +183,9 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     const base::TrackIndex t {e.track % base::kTracks};
     const int step = e.step % base::kStepsPerPattern;
     const edit::StepAt at {s, p, t, step};
+    if (e.kind == Kind::RecordedHit && bus_.project().scenes[static_cast<std::size_t>(s.value())]
+                                               .tracks[static_cast<std::size_t>(t.value())].type == model::TrackType::Deck)
+        return true; // its pad started or paused the song: a step would not
     begin();
     if (e.kind == Kind::ErasedStep)
     {

@@ -4,6 +4,7 @@
 // BPM/QUANTIZE; PROJECT (app/views/frame/ProjectViews.cpp) and RENDER AUDIO (app/views/frame/RenderViews.cpp). The
 // edits are domain:: operations through the CommandBus; this file only translates UiCommand ↔ domain and fills views.
 #include "app/AnalogFilterCv.h"
+#include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/MidiHost.h"
 #include "app/SettingsValues.h"
@@ -507,7 +508,8 @@ struct FrameState
             for (int t = 0; t < base::kTracks; ++t)
             {
                 const auto& track = scene.tracks[at(t)];
-                if (track.type != model::TrackType::Sample || ! track.playback.sample.empty())
+                if (track.type == model::TrackType::Deck      ? ! track.deck.song.empty()
+                    : track.type != model::TrackType::Sample || ! track.playback.sample.empty())
                     slot.loadedTracks |= static_cast<std::uint16_t>(1u << t);
                 if (track.type == model::TrackType::Sample && track.playback.loop)
                     slot.loopingTracks |= static_cast<std::uint16_t>(1u << t);
@@ -804,19 +806,21 @@ struct StripTaker
     std::string_view label, key, also;
 };
 constexpr StripTaker kStripTakers[] = {{"XFADER", "xf.strip", "xf.enabled"}, {"XY FX", "xy.strip", {}}};
-static_assert(std::size(kStripTakers) <= gui::TouchStripView::kMaxOwners);
+static_assert(std::size(kStripTakers) + 1 <= gui::TouchStripView::kMaxOwners); // … and a deck
 
 // View "touchStrip": the takers whose STRIP is on (the status row's STRIP chips).
-void registerTouchStrip(UiRouter& router)
+void registerTouchStrip(UiRouter& router, const AppContext& context)
 {
     auto view = std::make_shared<gui::TouchStripView>();
     router.addView(gui::kTouchStripView,
-                   [view, &router]
+                   [view, &router, decks = context.decks]
                    {
                        auto& values = router.values();
                        const auto on = [&values](std::string_view key)
                        { return key.empty() || (values.spec(key) != nullptr && values.get(key, 0) >= 0.5f); };
                        view->count = 0;
+                       if (decks != nullptr && decks->stripPlace() >= 0) // before the engine hears of it
+                           view->owners[static_cast<std::size_t>(view->count++)] = "DECK";
                        for (const auto& t : kStripTakers)
                            if (values.spec(t.key) != nullptr && on(t.key) && on(t.also))
                                view->owners[static_cast<std::size_t>(view->count++)] = t.label;
@@ -836,7 +840,7 @@ void registerFrameArea(UiRouter& router, AppContext& context)
     frame::registerProjectViews(router, context);
     frame::registerRenderViews(router, context);
     frame::registerXyFxViews(router, context);
-    registerTouchStrip(router);
+    registerTouchStrip(router, context);
     frame::registerXfaderViews(router, context);
     frame::registerMasterMeterViews(router, context);
     frame::registerScopeViews(router, context);

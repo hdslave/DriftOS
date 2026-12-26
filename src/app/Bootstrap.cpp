@@ -3,6 +3,7 @@
 #include "app/AnalogFilterCv.h"
 
 #include "app/ControllerHost.h"
+#include "app/DeckHost.h"
 #include "app/DevConsole.h"
 #include "app/Document.h"
 #include "app/DriftNetRoute.h"
@@ -648,11 +649,20 @@ int run(hal::PlatformSettings settings)
         keys->restore(utility.text("keyboard.map"));
     std::uint64_t keysSaved = keys != nullptr ? keys->revision() : 0;
 
-    // A track exchange moves the two tracks' plug-ins with them (the engine moves their instruments in the same block).
-    int pluginExchange = 0;
-    if (plugins)
-        pluginExchange = engine->sync().addExchangeHook(
-            [p = plugins.get()](int scene, int a, int b) { p->exchange(scene, a, b); });
+    // The songs of the DECK tracks. A plug-in that still holds the track's place in the engine leaves it first.
+    auto decks = std::make_unique<DeckHost>(
+        bus, engine->bridge(), samples.workers(), map, [&samples] { return samples.tracks().roots(); },
+        [p = plugins.get()](int scene, int track) { return p != nullptr && p->tracks().mounted(scene, track); },
+        std::filesystem::path(paths.data) / "System" / "Songs", &samples.scheduler());
+
+    // A track exchange moves the two tracks' plug-ins and decks with them (the engine moves their instruments in the
+    // same block).
+    const int instrumentExchange =
+        engine->sync().addExchangeHook([p = plugins.get(), d = decks.get()](int scene, int a, int b) {
+            if (p != nullptr)
+                p->exchange(scene, a, b);
+            d->exchange(scene, a, b);
+        });
 
     startLog.step("MIDI");
     // The GUI (gui=0: none, the loop's plain frame).
@@ -706,6 +716,7 @@ int run(hal::PlatformSettings settings)
         context.power = &power;
         context.webDisplay = &web;
         context.plugins = plugins.get();
+        context.decks = decks.get();
         context.fxPresetsFolder = presetsRoot(shared, savePlace, "FX");
         context.analogLoop = filterBoard;
         context.analogCv = hasCvWriter ? &filterCv : nullptr;
@@ -1042,21 +1053,27 @@ int run(hal::PlatformSettings settings)
             utilitySync.frame();
             if (ethernet && ! networkOverride)
                 ethernet->frame(utility, networkOverride);
+            const auto feed = engine->feed();
+            decks->follow(feed.scene, feed.pendingScene);
             if (plugins)
-            {
-                const auto f = engine->feed();
-                plugins->frame(static_cast<std::uint32_t>(static_cast<std::uint64_t>(nowMs)), f.scene, f.pendingScene);
-            }
+                plugins->frame(static_cast<std::uint32_t>(static_cast<std::uint64_t>(nowMs)), feed.scene,
+                               feed.pendingScene);
+            decks->install();
             if (! gui)
                 engine->collect(); // the GUI's frame collects otherwise
             if (nowMs - volumesAtMs >= 2000.0)
             {
                 volumesAtMs = nowMs;
-                samples.setVolumes(volumeLocations(), &bus.project());
+                if (samples.setVolumes(volumeLocations(), &bus.project()))
+                    decks->retry();
                 samples.followPlace();
             }
+            if (audio)
+            {
+                const auto stats = audio->stats();
+                samples.scheduler().observeAudioStats(stats.load, stats.xruns);
+            }
             samples.frame();
-            const auto feed = engine->feed();
             samples.followStarts(bus.project(), bus.generation(), feed.scene, feed.pendingScene);
             waveTables.frame(bus);
             if (pass == 0)
@@ -1126,8 +1143,8 @@ int run(hal::PlatformSettings settings)
         gui->reportFrameStats();
     gui.reset();      // first: the page on screen sends its last commands, which reach the hosts below
     extAudio.reset(); // the master is stopped: the bridges can go, then the secondaries close
-    if (engine)
-        engine->sync().removeExchangeHook(pluginExchange);
+    engine->sync().removeExchangeHook(instrumentExchange);
+    decks.reset();
     plugins.reset();  // nothing renders them now
     converter.reset();
     midi.reset(); // the port threads end before the engine's MIDI hub goes

@@ -4,6 +4,7 @@
 #include "base/NearMath.h"
 #include "base/simd/F32x4.h"
 #include "engine/Block.h"
+#include "engine/fx/SweepKernels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -48,7 +49,7 @@ struct Sweep
     }
 };
 
-enum class SvfMode { Band, High, Low };
+enum class SvfMode { Band, High };
 template <SvfMode Mode> float svfTick(float& ic1, float& ic2, const XyFilterCoefficients& c, float v0) noexcept
 {
     const float v3 = v0 - ic2;
@@ -62,8 +63,6 @@ template <SvfMode Mode> float svfTick(float& ic1, float& ic2, const XyFilterCoef
         ic2 = 0.0f;
     if constexpr (Mode == SvfMode::High)
         return v0 - c.k * v1 - v2;
-    else if constexpr (Mode == SvfMode::Low)
-        return v2;
     else
         return c.k * v1;
 }
@@ -103,10 +102,8 @@ float spiralFeedback(float x) noexcept
 // The room: Freeverb's comb and all-pass lengths (samples at 44.1 kHz), a short decay, some damping, a little wet.
 constexpr double kRoomCombs[] = {1116.0, 1188.0, 1277.0, 1356.0};
 constexpr double kRoomAllpasses[] = {556.0, 441.0};
-constexpr float kRoomFeedback = 0.78f, kRoomDamp = 0.35f, kRoomWet = 0.12f;
-// SUPERSAW's seven saws: detune in semitones and pan (−1 left … 1 right); the centre one unspread.
+// SUPERSAW's seven saws: detune in semitones (their pan: sweep::kPan).
 constexpr float kDetune[] = {0.0f, -0.11f, 0.11f, -0.23f, 0.23f, -0.37f, 0.37f};
-constexpr float kPan[] = {0.0f, -0.35f, 0.35f, -0.7f, 0.7f, -1.0f, 1.0f};
 double beatFrames(const XyOwnBlock& b) noexcept
 {
     return 60.0 / (b.bpm > 0.0 ? b.bpm : 120.0) * b.sampleRate;
@@ -129,6 +126,32 @@ float synthNote(float v) noexcept
 float synthHz(float note) noexcept
 {
     return 440.0f * std::exp2((note - 69.0f) / 12.0f);
+}
+
+// A saw at hz · ratio. Away from the jump the correction is 0 and the phase cannot wrap, so whole runs need neither
+// test: the values are those of the plain loop.
+void sawBlock(double& phase, const float* hz, float ratio, double invRate, float* out) noexcept
+{
+    const double highest = static_cast<double>(std::max(hz[0] * ratio, hz[kBlockFrames - 1] * ratio));
+    const double most = highest * invRate * 1.000001, perStep = 1.0 / most; // rounded up: a run never reaches the jump
+    double t = phase;
+    for (int n = 0; n < kBlockFrames;)
+    {
+        const double room = 1.0 - most - t; // t > 1 - dt is where the jump begins
+        if (t >= most && room >= 2.0 * most)
+        {
+            const int run = std::min(kBlockFrames - n, static_cast<int>(room * perStep));
+            t = sweep::saw(t, hz + n, ratio, invRate, out + n, run);
+            n += run;
+            continue;
+        }
+        const double dt = static_cast<double>(hz[n] * ratio) * invRate;
+        out[n++] = static_cast<float>(2.0 * t - 1.0) - polyBlep(t, dt);
+        t += dt;
+        if (t >= 1.0)
+            t -= 1.0;
+    }
+    phase = t;
 }
 
 void XyOwnFx::prepare(double sampleRate)
@@ -231,46 +254,60 @@ void XyOwnFx::synthBlock(float* l, float* r, const XyOwnBlock& b) noexcept
     synthHz_ = to;
     // CUTOFF: from the fundamental to 48 harmonics, following the pitch, so every note is heard at every Y.
     const float y = clamp01(b.knob[1]);
-    Sweep sweep(cutoff_, svfCoef(static_cast<double>(to) * std::pow(48.0, static_cast<double>(y)), 1.6f, b.sampleRate));
+    const Sweep cutoff(cutoff_, svfCoef(static_cast<double>(to) * std::pow(48.0, static_cast<double>(y)), 1.6f,
+                                        b.sampleRate));
     const float level = 0.35f * clamp01(b.knob[2]) * clamp01(b.knob[2]);
     const int voices = wave == 0 ? kVoices : 1;
     const float norm = wave == 0 ? 0.42f : 1.0f; // seven saws' sum at about one saw's level
-    float gl[kBlockFrames], gr[kBlockFrames];
+    using base::simd::F32x4;
+    static_assert(kVoices == sweep::kSaws);
+    alignas(16) float gl[kBlockFrames], gr[kBlockFrames], hz[kBlockFrames], osc[kVoices][kBlockFrames];
+    alignas(16) float pairs[2 * kBlockFrames];
     const double invRate = 1.0 / b.sampleRate;
-    float gain = level_ < 0.0f ? level : level_;
-    const float increment = (level - gain) / kBlockFrames;
-    level_ = level;
-    for (int n = 0; n < kBlockFrames; ++n)
+    const auto start = F32x4::splat(from), way = F32x4::splat(to - from), part = F32x4::splat(1.0f / kBlockFrames);
+    auto place = F32x4::set(1.0f, 2.0f, 3.0f, 4.0f);
+    for (int n = 0; n < kBlockFrames; n += 4, place = place + F32x4::splat(4.0f))
+        (start + way * place * part).store(hz + n);
+    for (int v = 0; v < voices; ++v)
     {
-        const float hz = from + (to - from) * static_cast<float>(n + 1) / static_cast<float>(kBlockFrames);
-        float sl = 0.0f, sr = 0.0f;
-        for (int v = 0; v < voices; ++v)
+        const float ratio = ratios_[static_cast<std::size_t>(v)];
+        auto& t = phase_[static_cast<std::size_t>(v)];
+        if (wave != 2)
         {
-            auto& t = phase_[static_cast<std::size_t>(v)];
-            const double dt = static_cast<double>(hz * ratios_[static_cast<std::size_t>(v)]) * invRate;
-            float o = 0.0f;
-            if (wave == 2) // SQUARE: two steps a cycle
-            {
-                o = t < 0.5 ? 1.0f : -1.0f;
-                o += polyBlep(t, dt);
-                o -= polyBlep(base::fmodNear(t + 0.5, 1.0), dt); // std::fmod's value, no call (base/NearMath.h)
-            }
-            else
-                o = static_cast<float>(2.0 * t - 1.0) - polyBlep(t, dt);
+            sawBlock(t, hz, ratio, invRate, osc[v]);
+            continue;
+        }
+        for (int n = 0; n < kBlockFrames; ++n) // SQUARE: two steps a cycle
+        {
+            const double dt = static_cast<double>(hz[n] * ratio) * invRate;
+            float o = t < 0.5 ? 1.0f : -1.0f;
+            o += polyBlep(t, dt);
+            o -= polyBlep(base::fmodNear(t + 0.5, 1.0), dt); // std::fmod's value, no call (base/NearMath.h)
+            osc[v][n] = o;
             t += dt;
             if (t >= 1.0)
                 t -= 1.0;
-            const float pan = kPan[v]; // equal-ish power: the centre at 0.71 each side
-            sl += o * (0.5f - 0.5f * pan) * 1.41f;
-            sr += o * (0.5f + 0.5f * pan) * 1.41f;
         }
-        const auto& c = sweep.next();
-        sl = svfTick<SvfMode::Low>(svf_[0].ic1, svf_[0].ic2, c, sl * norm);
-        sr = svfTick<SvfMode::Low>(svf_[1].ic1, svf_[1].ic2, c, sr * norm);
-        gain += increment;
-        gl[n] = gain * sl;
-        gr[n] = gain * sr;
     }
+    if (voices == sweep::kSaws)
+        sweep::mix(osc[0], kBlockFrames, norm, pairs, kBlockFrames);
+    else
+        for (int n = 0; n < kBlockFrames; n += 4)
+        {
+            const auto o = F32x4::zero() + F32x4::load(osc[0] + n) * 0.5f * sweep::kPanned; // the centre alone
+            base::simd::storePairs(pairs + 2 * n, o * norm, o * norm);
+        }
+    const float before = level_ < 0.0f ? level : level_, step = (level - before) / kBlockFrames;
+    level_ = level;
+    sweep::LowPass filter {{cutoff.current.a1, cutoff.current.a2, cutoff.current.a3, 0.0f},
+                           {cutoff.step.a1, cutoff.step.a2, cutoff.step.a3, 0.0f},
+                           {svf_[0].ic1, svf_[1].ic1},
+                           {svf_[0].ic2, svf_[1].ic2},
+                           {before, before},
+                           {step, step}};
+    sweep::lowPass(filter, pairs, gl, gr, kBlockFrames);
+    svf_[0] = {filter.ic1[0], filter.ic2[0]};
+    svf_[1] = {filter.ic1[1], filter.ic2[1]};
     generatorEcho(l, r, gl, gr, b);
 }
 
@@ -285,9 +322,8 @@ void XyOwnFx::addWithRoom(float* l, float* r, const float* gl, const float* gr) 
         }
         return;
     }
-    // Work up to the first line that wraps. The combs advance together so
-    // their independent damping filters can run in parallel. On the first
-    // lap of each line, read silence instead of the preceding play's tail.
+    // Work up to the first line that wraps. On the first lap of each line, read silence instead of the preceding play's
+    // tail.
     static constexpr float silence[kBlockFrames] {};
     float* out[2] = {l, r};
     const float* in[2] = {gl, gr};
@@ -296,7 +332,9 @@ void XyOwnFx::addWithRoom(float* l, float* r, const float* gl, const float* gr) 
         auto& comb = combs_[ch];
         auto& pass = allpasses_[ch];
         Line* lines[] = {&comb[0], &comb[1], &comb[2], &comb[3], &pass[0], &pass[1]};
-        float lp[] = {comb[0].lp, comb[1].lp, comb[2].lp, comb[3].lp};
+        sweep::Room state;
+        for (std::size_t j = 0; j < std::size(state.damped); ++j)
+            state.damped[j] = comb[j].lp;
         int first = 0;
         while (first < kBlockFrames)
         {
@@ -311,24 +349,17 @@ void XyOwnFx::addWithRoom(float* l, float* r, const float* gl, const float* gr) 
                 dst[j] = line.buf.data() + line.pos;
                 src[j] = elapsed_ + first < static_cast<std::int64_t>(size) ? silence : dst[j];
             }
-            for (int i = 0; i < count; ++i)
+            const int fours = count & ~3;
+            if (fours > 0)
+                sweep::room(state, in[ch] + first, src, dst, out[ch] + first, fours);
+            if (fours < count)
             {
-                const float x = in[ch][first + i] * 0.25f;
-                float y = 0.0f;
-                for (std::size_t j = 0; j < std::size(lp); ++j)
+                for (std::size_t j = 0; j < std::size(lines); ++j)
                 {
-                    const float o = src[j][i];
-                    lp[j] = o + (lp[j] - o) * kRoomDamp;
-                    dst[j][i] = x + lp[j] * kRoomFeedback;
-                    y += o;
+                    src[j] += fours;
+                    dst[j] += fours;
                 }
-                for (std::size_t j = std::size(lp); j < std::size(lines); ++j)
-                {
-                    const float o = src[j][i];
-                    dst[j][i] = y + o * 0.5f;
-                    y = o - y;
-                }
-                out[ch][first + i] += in[ch][first + i] + kRoomWet * y;
+                sweep::plain::room(state, in[ch] + first + fours, src, dst, out[ch] + first + fours, count - fours);
             }
             first += count;
             for (auto* line : lines)
@@ -338,8 +369,8 @@ void XyOwnFx::addWithRoom(float* l, float* r, const float* gl, const float* gr) 
                     line->pos = 0;
             }
         }
-        for (std::size_t j = 0; j < std::size(lp); ++j)
-            comb[j].lp = lp[j];
+        for (std::size_t j = 0; j < std::size(state.damped); ++j)
+            comb[j].lp = state.damped[j];
     }
     elapsed_ += kBlockFrames;
 }

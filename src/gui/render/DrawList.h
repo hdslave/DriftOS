@@ -168,7 +168,10 @@ struct ImageRect
 // changes whenever the pixels do; `dirty` lists what changed from serial − 1 to serial (empty = everything).
 // `persistent`: the pixels stay at this address for the life of the program and change only with the serial (static
 // theme art), so a renderer may keep a copy of its own between frames. An image whose buffer can be freed and reused
-// (a plug-in's screen) is not persistent: another image could take its address with the same size and serial.
+// (a plug-in's screen) is not persistent: another image could take its address with the same size and serial (one whose
+// serials nobody else ever has may be, all the same).
+// `turn`: the image is a ring, and its column `turn` is shown at the left edge, so a picture that moves sideways changes
+// only the columns that come in.
 struct Image
 {
     const std::uint32_t* pixels = nullptr;
@@ -176,6 +179,7 @@ struct Image
     std::uint64_t serial = 0;
     std::span<const ImageRect> dirty {};
     bool persistent = false;
+    std::uint16_t turn = 0; // below width
 };
 
 // One of the rectangles of an Op::Fills.

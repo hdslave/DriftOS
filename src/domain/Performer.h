@@ -94,6 +94,18 @@ struct TrackLook
     bool noteTrack = false;    // MIDI / AS-1 / PLUGIN: no SLICE mode (manual p.49)
 };
 
+// Something else that the touch strip works while it says so (a deck: app/DeckHost).
+class StripTaker
+{
+public:
+    // The strip was touched, moved or let go. False: it is the ribbon's.
+    virtual bool stripMoved(int position, bool contact) = 0;
+    virtual int stripPlace() const = 0; // the place its lights show, 0…127; −1: the ribbon has the strip
+
+protected:
+    ~StripTaker() = default;
+};
+
 class Performer
 {
 public:
@@ -199,6 +211,8 @@ public:
     void toggleScratchMode() noexcept;
     void toggleStripHold() noexcept;
     void strip(int position, bool contact) noexcept; // position 0…127 (bottom → top)
+    void setStripTaker(StripTaker* taker) noexcept { stripTaker_ = taker; } // null: none
+    bool stripTaken() const noexcept { return stripTaker_ != nullptr && stripTaker_->stripPlace() >= 0; }
     void setStripApplyTo(int applyTo) noexcept;      // model::ribbon::ApplyTo; posted when it changes
     void setStripRepeatZones(int zones) noexcept;   // panel LEDs; UtilitySync sends the setting to the engine
     void setMainVolume(int value) noexcept;          // 0–1023: PHONES + OUT 3–8 level, the MAIN gate
@@ -335,6 +349,7 @@ private:
     int stripMode_ = 0, stripPos_ = 0, stripLatched_ = -1, stripApplyTo_ = -1, mainVolume_ = -1;
     int stripRepeatZones_ = 0;
     bool stripHold_ = false, stripContact_ = false;
+    StripTaker* stripTaker_ = nullptr;
     std::uint16_t armMute_ = 0, armUnmute_ = 0; // mute latch: armed in the engine (cleared by its MuteLatch events)
     model::mutes::Memory memory_ = model::mutes::Memory::Scene;
     model::BarMode barMode_ = model::kDefaultBarMode;

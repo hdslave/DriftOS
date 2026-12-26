@@ -1,4 +1,5 @@
 #include "app/TouchCalibrate.h"
+#include "gui/screens/touchcal/TouchCalibrationView.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -14,6 +15,22 @@ Point apply(const hal::TouchCalibration& m, Point p)
 }
 constexpr std::array<Point, 3> kTargets {{{64, 112}, {736, 112}, {400, 368}}};
 } // namespace
+
+TEST_CASE("Touch calibration: an independent raw centre tap must agree with the new full-panel fit", "[app][touch]")
+{
+    namespace cal = gui::screens::touchcal;
+    std::array<Point, 3> targets {};
+    for (std::size_t i = 0; i < targets.size(); ++i)
+        targets[i] = {static_cast<float>(cal::kTargets[i].x), static_cast<float>(cal::kTargets[i].y)};
+    const hal::TouchCalibration factory {-0.83f, 0, 820, 0, 0.52f, -16};
+    const std::array<Point, 3> raw {{{940, 100}, {72, 100}, {506, 884}}};
+    const auto fit = app::touchcal::fromRaw(factory, raw, targets);
+    REQUIRE(fit);
+    constexpr Point centre {cal::kCheck.x, cal::kCheck.y};
+    CHECK(app::touchcal::matches(*fit, {506, 492}, centre));
+    CHECK_FALSE(app::touchcal::matches(*fit, {556, 492}, centre));
+    CHECK_FALSE(app::touchcal::matches(*fit, {506, 542}, centre));
+}
 
 TEST_CASE("Touch calibration: the correction sends every touched point to its target", "[app][touch]")
 {

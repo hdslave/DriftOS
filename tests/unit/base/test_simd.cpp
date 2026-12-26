@@ -1,4 +1,5 @@
 #include "base/os/Fpu.h"
+#include "base/simd/F32x2.h"
 #include "base/simd/F32x4.h"
 #include "base/simd/Stream.h"
 #include "base/simd/U16x4.h"
@@ -133,6 +134,57 @@ TEST_CASE("F32x4: abs, horizontal max and the 4x4 transpose")
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j)
             REQUIRE(rows[i].lane(j) == m[4 * j + i]);
+}
+
+TEST_CASE("F32x4: a product added in two roundings, the size of a difference, and four vectors' lane sums")
+{
+    std::mt19937 rng(71);
+    std::uniform_real_distribution<float> d(-3.0f, 3.0f);
+    for (int k = 0; k < 2000; ++k)
+    {
+        float v[4][4];
+        for (auto& row : v)
+            for (float& x : row)
+                x = d(rng);
+        const auto a = F32x4::load(v[0]), b = F32x4::load(v[1]), c = F32x4::load(v[2]), e = F32x4::load(v[3]);
+        const auto product = addProduct(a, b, c), apart = absDiff(a, b), sums = laneSums(a, b, c, e);
+        for (int i = 0; i < 4; ++i)
+        {
+            const volatile float rounded = v[1][i] * v[2][i]; // on its own first
+            REQUIRE(product.lane(i) == v[0][i] + rounded);
+            REQUIRE(apart.lane(i) == std::fabs(v[0][i] - v[1][i]));
+            const volatile float low = v[i][0] + v[i][1], high = v[i][2] + v[i][3];
+            REQUIRE(sums.lane(i) == low + high);
+        }
+    }
+    REQUIRE_FALSE(std::signbit(absDiff(F32x4::splat(1.5f), F32x4::splat(1.5f)).lane(0)));
+}
+
+TEST_CASE("F32x4: pairs in and out of memory; F32x2: a product with one lane")
+{
+    const float p[10] = {1.0f, -2.0f, 3.5f, -0.0f, 5.0f, 6.0f, -7.25f, 8.0f, 99.0f, 98.0f};
+    F32x4 even, odd;
+    loadPairs(p, even, odd);
+    float q[10] {};
+    q[8] = 42.0f;
+    storePairs(q, even, odd);
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(even.lane(i) == p[2 * i]);
+        CHECK(odd.lane(i) == p[2 * i + 1]);
+    }
+    CHECK(std::equal(p, p + 8, q));
+    CHECK(q[8] == 42.0f);
+    CHECK(q[9] == 0.0f);
+
+    const auto a = F32x2::set(1.1f, -2.3f);
+    const auto b = F32x4::set(0.7f, 1.9f, -3.3f, 0.01f);
+    const F32x2 products[4] = {mulLane<0>(a, b), mulLane<1>(a, b), mulLane<2>(a, b), mulLane<3>(a, b)};
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(products[i].lo() == 1.1f * b.lane(i));
+        CHECK(products[i].hi() == -2.3f * b.lane(i));
+    }
 }
 
 TEST_CASE("F32x4: comparisons, select, integer lanes, truncation and gather match scalar code")

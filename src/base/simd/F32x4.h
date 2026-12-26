@@ -248,6 +248,27 @@ APP_ALWAYS_INLINE F32x4 abs(F32x4 a) noexcept
 #endif
 }
 
+// sum + a·b in two roundings. ARMv7's VMLA rounds the product before it adds (ARM ARM A8.8.338), so it gives the same
+// bits with an instruction less; where the processor would fuse the two, they stay apart.
+APP_ALWAYS_INLINE F32x4 addProduct(F32x4 sum, F32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    return {vmlaq_f32(sum.v, a.v, b.v)};
+#else
+    return sum + a * b;
+#endif
+}
+
+// |a − b| per lane.
+APP_ALWAYS_INLINE F32x4 absDiff(F32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {vabdq_f32(a.v, b.v)};
+#else
+    return abs(a - b);
+#endif
+}
+
 // The largest lane (ordinary values; exact).
 APP_ALWAYS_INLINE float horizontalMax(F32x4 a) noexcept
 {
@@ -280,6 +301,21 @@ APP_ALWAYS_INLINE void transpose4(F32x4& a, F32x4& b, F32x4& c, F32x4& d) noexce
 #endif
 }
 
+// Each vector's lanes added up, as (x[0] + x[1]) + (x[2] + x[3]).
+APP_ALWAYS_INLINE F32x4 laneSums(F32x4 a, F32x4 b, F32x4 c, F32x4 d) noexcept
+{
+#if APP_SIMD_NEON
+    const auto pairs = [](F32x4 x, F32x4 y) {
+        return vpadd_f32(vpadd_f32(vget_low_f32(x.v), vget_high_f32(x.v)),
+                         vpadd_f32(vget_low_f32(y.v), vget_high_f32(y.v)));
+    };
+    return {vcombine_f32(pairs(a, b), pairs(c, d))};
+#else
+    transpose4(a, b, c, d);
+    return (a + b) + (c + d);
+#endif
+}
+
 // {a1 a0 a3 a2}: swap the lanes of each pair (vrev64q_f32). Moves only: exact.
 APP_ALWAYS_INLINE F32x4 swapPairs(F32x4 a) noexcept
 {
@@ -301,6 +337,52 @@ APP_ALWAYS_INLINE F32x4 swapHalves(F32x4 a) noexcept
     return {_mm_shuffle_ps(a.v, a.v, _MM_SHUFFLE(1, 0, 3, 2))};
 #else
     return {{a.v[2], a.v[3], a.v[0], a.v[1]}};
+#endif
+}
+
+// a0 b0 a1 b1 a2 b2 a3 b3 to memory, and back (vst2q_f32, vld2q_f32). Moves only: exact.
+APP_ALWAYS_INLINE void storePairs(float* p, F32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    vst2q_f32(p, (float32x4x2_t{{a.v, b.v}}));
+#elif APP_SIMD_SSE2
+    _mm_storeu_ps(p, _mm_unpacklo_ps(a.v, b.v));
+    _mm_storeu_ps(p + 4, _mm_unpackhi_ps(a.v, b.v));
+#else
+    for (int i = 0; i < 4; ++i)
+    {
+        p[2 * i] = a.v[i];
+        p[2 * i + 1] = b.v[i];
+    }
+#endif
+}
+APP_ALWAYS_INLINE void loadPairs(const float* p, F32x4& a, F32x4& b) noexcept
+{
+#if APP_SIMD_NEON
+    const float32x4x2_t pairs = vld2q_f32(p);
+    a.v = pairs.val[0];
+    b.v = pairs.val[1];
+#else
+    const float* const q = p + 4;
+    a = F32x4::set(p[0], p[2], q[0], q[2]);
+    b = F32x4::set(p[1], p[3], q[1], q[3]);
+#endif
+}
+
+// The last N lanes of `before`, then the first 4 - N of `a`: a series of values, N places earlier.
+template <int N> APP_ALWAYS_INLINE F32x4 earlier(F32x4 before, F32x4 a) noexcept
+{
+    static_assert(N > 0 && N < 4);
+#if APP_SIMD_NEON
+    return {vextq_f32(before.v, a.v, 4 - N)};
+#elif APP_SIMD_SSE2
+    return {_mm_castsi128_ps(_mm_or_si128(_mm_srli_si128(_mm_castps_si128(before.v), 4 * (4 - N)),
+                                          _mm_slli_si128(_mm_castps_si128(a.v), 4 * N)))};
+#else
+    F32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = i < N ? before.v[4 - N + i] : a.v[i - N];
+    return r;
 #endif
 }
 

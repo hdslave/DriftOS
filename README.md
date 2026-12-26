@@ -29,7 +29,8 @@ the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which s
 
 In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and a pale outline marks the other unmuted tracks.
 
-- Sixteen tracks: Sample, Thru (the audio input through the track's effects), External MIDI and PLUGIN tracks.
+- Sixteen tracks: Sample, Thru (the audio input through the track's effects), External MIDI, PLUGIN and DECK
+  tracks. A DECK plays a whole song from the stick, two at once, with scratching, hot cues, beat sync, key and an XY pad.
 - Up to 128 steps per pattern, with a piano roll, parameter locks, retriggers, micro-offsets, swing and live recording.
 - 16 scenes of 16 patterns, pattern chains and an arranger.
 - A mixer with sends, separate outputs, headphone cue and the analog-filter loop.
@@ -289,8 +290,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
-- **Long lists**. Hold SHIFT and turn the selector to go a screenful of rows for each click. It works in the lists of
-  every menu and stops at each section on the way. In TRACK MENU it goes from line to line.
+- **Long lists**. Hold SHIFT and turn the selector to go faster. Each click goes to the next folder, preset group or
+  section, however long it is. Folders in a row go a screenful at a time. So do lists without groups, such as OPEN
+  PROJECT, and the rows of the last group. In TRACK MENU it goes from line to line, and in the SOURCE list from device to
+  device. In ARRANGER it moves the row.
 - **Loading**. A moving waveform shows when DriftOS is reading a folder, searching, or opening a project.
   Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
   it finishes in the background and your current project stays open. Sample loads leave BROWSE available.
@@ -936,8 +939,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   use standard MIDI CC. Set MIDI CONTROL LoPage to CONTR on older models or Page A to Controller Data on the TI series.
   Type any part of the manufacturer or device name on the on-screen keyboard. Separate terms with spaces to
   narrow the results. The app uses a bundled search index and highlights the best match while you type. Press ENTER
-  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to go a screenful at a
-  time, stopping at each manufacturer while the search field is empty.
+  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to jump between
+  manufacturers with the search field empty.
   A preset fills CC1–CC4 and names the assigned controls. Tap a CC page in TRACK MENU to put its controls on the
   bottom strip. Tap it again for controller settings and ACTIVE switches. To change an assignment, use SHIFT plus
   the selector (or tap a focused parameter card) and choose SYNTH PARAMETERS. CC3 and CC4 also take 14-bit CC and
@@ -1748,12 +1751,17 @@ The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its A
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
 Use the individual release links below to add or update a plug-in on an existing stick.
 
+**Upgrading Fonic on DriftOS 0.0.7** — That release includes Fonic 0.1.15 as `Plugins/minitonic.clap`.
+The standalone Fonic ZIP leaves the old file in place. Back up the stick, install `Fonic.clap` and move
+`minitonic.clap` off the stick before starting DriftOS. Both files use the same plug-in ID. Keep your user presets.
+Save a project copy before using the new controls, since older versions cannot recall those settings.
+
 | Plug-in | SP-16 release | Type |
 |---|---|---|
 | Anvil | [0.11.10](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.10) | Percussion synth |
 | Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
 | Echelon | [0.4.10](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.10) | Synth and sequencer |
-| Fonic | [0.1.15](https://github.com/hdslave/Fonic/releases/tag/v0.1.15) | Monophonic drum synth |
+| Fonic | [0.2.0](https://github.com/hdslave/Fonic/releases/tag/v0.2.0) | Monophonic drum synth with Morph and 462 presets |
 | Foundry | [0.7.2-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.4) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |

@@ -54,6 +54,9 @@
 //            audio thread to deliver them, and if it does not (detached, nothing renders), a temporary inactive
 //            instance of the plug-in takes the state and the undelivered values by a main-thread flush (as CLAP
 //            allows for an inactive plug-in; PR #16's state editor) and its state is the one saved.
+//            The value cache holds whichever came last: a value the plug-in reports, or gives at a rescan, counts only
+//            once it has taken the host's edits of that parameter (queuedAfter). One passed over is read again then
+//            (readBack_): the plug-in may have changed the value in the block that took the edit.
 #pragma once
 
 #include "base/PluginClips.h"
@@ -426,6 +429,12 @@ private:
         // What automation sent last, and before that (NaN: nothing yet).
         std::atomic<double> effective {0}, before {std::numeric_limits<double>::quiet_NaN()};
         std::atomic<bool> played {false}, active {false};
+        // A release is scheduled in syncClips before the plug-in receives it in process.
+        std::atomic<std::uint64_t> release {0};
+        bool playingAt(std::uint64_t completed) const noexcept
+        {
+            return active.load(std::memory_order_acquire) || release.load(std::memory_order_acquire) > completed;
+        }
         std::atomic<std::uint8_t> rest {0}; // MotionRest bits (main → audio)
         // The plug-in's gestures of it, counted by the audio thread: odd while one is open. The main thread settles
         // each once it has taken its values; automation plays again from there.
@@ -466,6 +475,9 @@ private:
     bool playerGesture(const OutputEvents::Param&) noexcept; // audio: a BEGIN or END the plug-in reported (else false)
     std::uint64_t clipRevision_ = 0;
     bool clipSynced_ = false;
+    std::uint64_t nextRelease_ = 1; // audio thread, one ticket for all releases in a block
+    bool releasing_ = false;
+    std::atomic<std::uint64_t> released_ {0}; // published after the plug-in takes that block
     bool clipActive(clap_id id) const noexcept;
     void cacheValue(std::size_t index, double value) noexcept;
     std::vector<ParamValue> clipBases() const;
@@ -508,7 +520,9 @@ private:
     void queryNotePorts();
     void readNoteNames();
     void queryLatency();
-    void refreshParams();
+    // Reads the parameters and their values again. `keepQueued`: a host edit still queued is the value (a rescan, a
+    // restart); without it the plug-in's is (a load).
+    void refreshParams(bool keepQueued = false);
     void publishSnapshot() noexcept;
     void pruneRetiredSnapshots() noexcept;
     bool waitForAudioQuiesce() noexcept;
@@ -533,6 +547,8 @@ private:
     void discardClearedParamEdits();
     void pumpTimers(std::uint32_t nowMs);
     bool queueParam(OutputEvents::Param::Kind kind, clap_id id, double value) noexcept;
+    void report(const OutputEvents::Param& p) noexcept; // to the main thread (audio)
+    void flushQueuedEdits() noexcept; // main, if inactive: what a failed restart left queued, before anything newer
     void prepareGestureReplay() noexcept; // main, before publishing the restarted activation
     void replayGestureBegins(std::uint32_t room) noexcept; // audio, before consuming the host edit queue
     // audio side
@@ -661,10 +677,16 @@ private:
     std::atomic<std::uint8_t> audio_ {Detached}; // Idle once active
     std::atomic<bool> processing_ {false};
     base::rt::SpscQueue<OutputEvents::Param, 512> toAudio_;
-    base::rt::SpscQueue<OutputEvents::Param, 512> fromAudio_;
+    struct Report
+    {
+        OutputEvents::Param param;
+        std::uint64_t after; // the host edits delivered before it
+    };
+    base::rt::SpscQueue<Report, 512> fromAudio_;
     // Delivery of host edits (State): events pushed to toAudio_ (main) / taken by a process() or flush() that has
     // returned (audio; toAudio_ is FIFO, so the first `delivered_` pushed are the delivered ones). The values pushed
-    // and not known delivered, in order, for saveThroughCopy (main; reserved at creation, pruned as they go).
+    // that a report still to be read may be older than, in order, the undelivered ones among them (main; reserved at
+    // creation, pruned as they go).
     struct Queued
     {
         std::uint64_t seq; // queued_ after its push
@@ -673,7 +695,14 @@ private:
     };
     std::uint64_t queued_ = 0;
     std::atomic<std::uint64_t> delivered_ {0};
-    std::vector<Queued> undelivered_;
+    std::uint64_t reportsRead_ = 0; // every report from before this many deliveries has been read (main)
+    std::vector<Queued> queuedValues_;
+    // The last value queued for `id` after the first `edits` events, or null (also for a cleared parameter: it never
+    // arrives, discardClearedParamEdits).
+    const Queued* queuedAfter(clap_id id, std::uint64_t edits) const noexcept;
+    std::vector<Queued> readBack_; // edits that a value of the plug-in was passed over for (main)
+    void readBackAfter(const Queued& edit);
+    void readBack(std::uint64_t delivered);
     std::atomic<bool> releasedAndQuiet_ {false}; // a quiet block after the last voice's NOTE_END
     // The queue sequences of a gesture's begin and end. A restart replays a delivered begin if its end is
     // still pending, including an end already queued. Main retains the records until the audio thread delivers them.

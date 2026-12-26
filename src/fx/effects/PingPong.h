@@ -63,6 +63,7 @@ public:
 
 private:
     void init() noexcept; // the constructor state (prepare, kClearState)
+    void clearHistory() noexcept;
     void applyParams(float bpm) noexcept;
     float tap(const std::vector<float>& ring, std::uint32_t age) const noexcept;
 
@@ -74,6 +75,7 @@ private:
 
     std::vector<float> ringL_, ringR_;
     std::uint32_t mask_ = 0, w_ = 0, written_ = 0, maxDelay_ = 0;
+    std::uint64_t lastBlock_ = 0;
 
     float d_ = 441.0f, dTarget_ = 441.0f, glide_ = 0.0005f; // delay in samples and its glide coefficient
     float g_ = 0.0f, gTarget_ = 0.0f, wid_ = 1.0f, widTarget_ = 1.0f, smooth_ = 0.002f;

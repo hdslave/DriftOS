@@ -9,6 +9,7 @@ struct Target
 {
     int x = 0, y = 0; // logical 800 × 480
 };
-// Top left, top right, bottom centre: inside the body (canvas y 136–624 = logical 85–390), far apart.
-inline constexpr std::array<Target, 3> kTargets {{{64, 112}, {736, 112}, {400, 368}}};
+// Span the whole panel, leaving room for the cross and a fingertip near the bezel.
+inline constexpr std::array<Target, 3> kTargets {{{40, 36}, {760, 36}, {400, 444}}};
+inline constexpr Target kCheck {400, 240};
 } // namespace gui::screens::touchcal

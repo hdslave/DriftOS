@@ -95,6 +95,22 @@ APP_ALWAYS_INLINE F32x2 operator- (F32x2 a, F32x2 b) noexcept { return sub(a, b)
 APP_ALWAYS_INLINE F32x2 operator* (F32x2 a, F32x2 b) noexcept { return mul(a, b); }
 APP_ALWAYS_INLINE F32x2 operator* (F32x2 a, float s) noexcept { return mul(a, F32x2::splat(s)); }
 
+// a times lane `Lane` of b.
+template <int Lane> APP_ALWAYS_INLINE F32x2 mulLane(F32x2 a, F32x4 b) noexcept
+{
+    static_assert(Lane >= 0 && Lane < 4);
+#if APP_SIMD_NEON
+    if constexpr (Lane < 2)
+        return {vmul_lane_f32(a.v, vget_low_f32(b.v), Lane)};
+    else
+        return {vmul_lane_f32(a.v, vget_high_f32(b.v), Lane - 2)};
+#elif APP_SIMD_SSE2
+    return {_mm_mul_ps(a.v, _mm_shuffle_ps(b.v, b.v, _MM_SHUFFLE(Lane, Lane, Lane, Lane)))};
+#else
+    return {{a.v[0] * b.v[Lane], a.v[1] * b.v[Lane]}};
+#endif
+}
+
 // Two F32x2 as the low (lanes 0, 1) and high (lanes 2, 3) halves of one F32x4, and back.
 APP_ALWAYS_INLINE F32x4 join(F32x2 low, F32x2 high) noexcept
 {

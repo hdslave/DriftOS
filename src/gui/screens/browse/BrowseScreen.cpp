@@ -1,8 +1,8 @@
 // BROWSE (07-ui-design/screens/browse.md; UI-310…315, UI-346, UID-675…686; v1 ui/screens/browse). Template
 // rail+content with the compact five-item rail, context bar trackContext. ListTable tree of the library's locations
 // (virtualised, 9 rows); push on a folder expands / collapses, push on a file loads it onto the selected track (inline
-// progress, never blocking, UID-686); SHIFT + turn goes a screenful on and stops at the folders before and after a
-// run of files (LIB-017, gui/core/FastScroll.h); PREVIEW on plays the focused file (UI-313); the assigned file is
+// progress, never blocking, UID-686); SHIFT + turn jumps folder to folder, a screenful of them at a time where they
+// follow each other (LIB-017, gui/core/FastScroll.h); PREVIEW on plays the focused file (UI-313); the assigned file is
 // accent with ✓; USB marks removable files; UNLOAD acts at once with a toast, undoable (UID-683). FILTER TYPE = TEXT
 // opens the search dialog. The BACK key goes up a folder (closes the focused row's folder, or the open folder under
 // the focus; a search goes back to FOLDER) and leaves the screen only from the closed roots; the context bar's BACK
@@ -189,8 +189,7 @@ public:
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             if (host_->state().shift)
-                setFocus(fastScroll(focus_, e.value, 0, rowCount(), ListTable::kVisible, [](int) { return true; },
-                                    [this](int i) { return besideFiles(i); }));
+                moveFast(e.value);
             else
                 setFocus(focus_ + e.value);
             return true;
@@ -349,11 +348,33 @@ private:
         const auto k = view()->rows[static_cast<std::size_t>(i)].kind;
         return k == TreeRowModel::Kind::ClosedFolder || k == TreeRowModel::Kind::OpenFolder;
     }
-    // A folder with a file right above or below it: where SHIFT + turn stops. Folders in a row are passed by the
-    // screenful, since a plain turn goes through those one by one.
-    bool besideFiles(int i) const noexcept
+    // SHIFT + turn goes from folder to folder, past all the files between them. Folders in a row are passed by the
+    // screenful, since a plain turn goes through those one by one. Where no folder is left (the last one's files, the
+    // results of a search), it goes through the rows by the screenful.
+    void moveFast(int detents)
     {
-        return isFolder(i) && ((i > 0 && ! isFolder(i - 1)) || (i + 1 < rowCount() && ! isFolder(i + 1)));
+        const auto* v = view(); // read once: each read brings the whole view up to date
+        if (v == nullptr)
+            return;
+        using RowKind = TreeRowModel::Kind;
+        const int n = static_cast<int>(v->rows.size());
+        const auto is = [&](int i, RowKind kind)
+        { return i >= 0 && i < n && v->rows[static_cast<std::size_t>(i)].kind == kind; };
+        const auto folder = [&](int i) { return is(i, RowKind::ClosedFolder) || is(i, RowKind::OpenFolder); };
+        const auto besideFiles = [&](int i) { return is(i - 1, RowKind::File) || is(i + 1, RowKind::File); };
+        const int dir = detents > 0 ? 1 : -1;
+        int at = focus_;
+        for (int left = detents * dir; left > 0; --left)
+        {
+            const int from = at;
+            at = fastScroll(from, dir, 0, n, ListTable::kVisible, folder, besideFiles);
+            if (at == from)
+                at = fastScroll(from, dir, 0, n, ListTable::kVisible, [](int) { return true; },
+                                [](int) { return false; });
+            if (at == from)
+                break;
+        }
+        setFocus(at);
     }
     bool loadable(int i) const noexcept
     {

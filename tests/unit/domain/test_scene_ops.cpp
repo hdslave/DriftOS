@@ -470,6 +470,12 @@ TEST_CASE("scenes: tracks with and without their sequence, the pool check")
     Clipboard foreign;
     REQUIRE(foreign.copyTrack(*other, 0, 2, false));
     CHECK_FALSE(foreign.pasteTrack(bus.project(), 0, 4, false));
+
+    // Nor a deck's song: UNDO of its loading may have taken it from the pool since the copy.
+    other = sample();
+    other->scenes[0].tracks[2].deck.song = "song:unknown";
+    REQUIRE(foreign.copyTrack(*other, 0, 2, false));
+    CHECK_FALSE(foreign.pasteTrack(bus.project(), 0, 4, false));
 }
 
 TEST_CASE("scenes: name and selection")

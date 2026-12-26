@@ -1,6 +1,7 @@
 #include "app/GuiHost.h"
 #include "params/Params.h"
 
+#include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/PluginHost.h"
 #include "app/MidiMap.h"
@@ -181,8 +182,9 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
             shell_->showMessage(std::move(message));
         };
     surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform,
-                                             context_.document, context_.samples, context_.plugins);
+                                             context_.document, context_.samples, context_.plugins, context_.decks);
     context_.performer = &surface_->performer();
+    context_.performer->setStripTaker(context_.decks);
     context_.stripMode = [this](int mode)
     {
         auto& performer = surface_->performer();
@@ -210,6 +212,11 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         surface_->motionGesture(key, scope, value);
     };
     values_.motionGesture = context_.motionGesture;
+    values_.devicesRemoved = [this](int n) {
+        char text[64];
+        std::snprintf(text, sizeof text, "A deck takes %d devices: %d removed", model::DeckTrack::kMaxDevices, n);
+        shell_->showToast(text);
+    };
     values_.generatePart = [this] { return shell_->state().generatePart; };
     values_.muteMemory = [this] {
         return model::mutes::memoryOf(static_cast<int>(std::lround(context_.settings->get("seq.muteMemory", 0))));
@@ -324,6 +331,8 @@ void GuiHost::control(const hal::ControlEvent& e, double nowMs)
 {
     if (! admit(e, nowMs))
         return;
+    if (context_.decks != nullptr)
+        context_.decks->inputAt(e.timeNs);
     midiMap_->control(e, nowMs);
     surface_->control(e, nowMs); // the physical UI decides what reaches the engine and the shell
 }
@@ -344,6 +353,8 @@ void GuiHost::touch(const hal::TouchEvent& t, double nowMs)
     e.source = hal::kSourceVirtual;
     if (! admit(e, nowMs))
         return;
+    if (context_.decks != nullptr)
+        context_.decks->inputAt(e.timeNs);
     midiMap_->control(e, nowMs);
     surface_->control(e, nowMs); // update direct-pad capture as soon as a touch opens or closes an editor
 }

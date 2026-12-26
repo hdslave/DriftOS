@@ -54,7 +54,8 @@ int audioIn(const model::Track& t) noexcept
     return t.type == TrackType::As1 ? t.synthInput : 0;
 }
 
-std::unique_ptr<edit::Command> changeType(const model::Project& p, int scene, int track, TrackType type, int& dropped)
+std::unique_ptr<edit::Command> changeType(const model::Project& p, int scene, int track, TrackType type, int& dropped,
+                                          int* devices)
 {
     dropped = 0;
     const auto* now = find(p, scene, track);
@@ -67,7 +68,7 @@ std::unique_ptr<edit::Command> changeType(const model::Project& p, int scene, in
             return {};
         type = now->midi.synthPreset.empty() ? TrackType::Midi : TrackType::As1;
     }
-    auto change = scenes::changeTrackType(p, scene, track, static_cast<double>(type), dropped);
+    auto change = scenes::changeTrackType(p, scene, track, static_cast<double>(type), dropped, devices);
     if (! change)
         change = param(params::ParamId::TrackType, scene, track, static_cast<double>(type), edit::Coalesce::Yes);
     // Leaving: the key says what the track comes back as. The stock AS-1's is empty in a stock project, and a

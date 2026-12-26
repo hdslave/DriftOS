@@ -183,6 +183,66 @@ bool assignSample(edit::CommandBus& bus, int scene, int track, const SampleLoad&
     return assignTrackSamples(bus, scene & (base::kScenes - 1), {&item, 1}, "LOAD SAMPLE");
 }
 
+static std::unique_ptr<edit::Command> deckValue(int scene, int track, model::DeckTrack deck, std::string_view label,
+                                                std::uint64_t control)
+{
+    const edit::ExchangeSlot<model::DeckTrack> value {
+        [](model::Project& project, const edit::StructuralChange& where) noexcept -> model::DeckTrack& {
+            return slots::trackOf(project, where).deck;
+        },
+        slots::trackChange(edit::Structure::DeckSong, scene, track)};
+    return edit::makeSetValue(label, value, std::move(deck), control != 0 ? edit::Coalesce::Yes : edit::Coalesce::No,
+                              control);
+}
+
+bool setDeck(edit::CommandBus& bus, int scene, int track, model::DeckTrack deck, std::string_view label,
+             std::uint64_t control)
+{
+    scene &= base::kScenes - 1;
+    track &= base::kTracks - 1;
+    const auto& now = trackOf(bus.project(), scene, track);
+    if (now.type != model::TrackType::Deck || now.deck == deck)
+        return false;
+    return bus.execute(deckValue(scene, track, std::move(deck), label, control));
+}
+
+bool assignSong(edit::CommandBus& bus, int scene, int track, const model::SampleRef& song,
+                const model::DeckTrack& cues)
+{
+    scene &= base::kScenes - 1;
+    track &= base::kTracks - 1;
+    const auto& p = bus.project();
+    const auto& now = trackOf(p, scene, track);
+    if (now.type != model::TrackType::Deck)
+        return false;
+    const auto* known = p.sample(song.id);
+    const bool isNew = ! song.id.empty() && known == nullptr, moved = known != nullptr && known->path != song.path;
+    if (now.deck.song == song.id && ! moved)
+        return false;
+    constexpr std::string_view label = "LOAD SONG";
+    auto group = std::make_unique<edit::CommandGroup>(std::string(label));
+    if (isNew || moved)
+    {
+        auto pool = p.samples;
+        if (isNew)
+            pool.push_back(song);
+        else
+            std::ranges::find(pool, song.id, &model::SampleRef::id)->path = song.path;
+        auto slot = samplePoolValue();
+        slot.where.kind = edit::Structure::SamplePoolAppend; // no SAMPLE track names a song's id
+        group->add(edit::makeSetValue(label, slot, std::move(pool), edit::Coalesce::No));
+    }
+    if (now.deck.song != song.id)
+    {
+        auto deck = now.deck;
+        deck.song = song.id;
+        deck.cue = cues.cue;
+        deck.hotCues = cues.hotCues;
+        group->add(deckValue(scene, track, std::move(deck), label, 0));
+    }
+    return bus.execute(std::move(group));
+}
+
 static bool assignRegion(edit::CommandBus& bus, int scene, int track, const SampleLoad& load, std::int64_t start,
                          std::int64_t sourceFrames, std::int64_t length, bool stretch)
 {

@@ -48,6 +48,7 @@ class Platform;
 
 namespace app
 {
+class DeckHost;
 class Document;
 class EngineHost;
 class PluginHost;
@@ -59,7 +60,7 @@ class SurfaceHost
 public:
     SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* engine, SettingsValues* settings,
                 hal::Platform* platform, const Document* document = nullptr, SampleHost* samples = nullptr,
-                const PluginHost* plugins = nullptr);
+                const PluginHost* plugins = nullptr, const DeckHost* decks = nullptr);
     ~SurfaceHost();
 
     void control(const hal::ControlEvent& e, double nowMs);
