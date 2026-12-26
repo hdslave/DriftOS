@@ -1742,10 +1742,11 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-All plug-ins are in `Plugins/` at the root of the stick. DriftOS comes with thirteen instruments and one dedicated
-effect, and the launcher puts them there. An update replaces a plug-in only when the file is an unchanged version from an
-earlier DriftOS ZIP or release, and keeps the old one in `data/bootmenu/replaced/` until the next update. Any other plug-in
-stays as it is. A bundled plug-in that you delete stays deleted. To get it back, put its own ZIP in `updates/`.
+All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs fifteen plug-ins.
+Cirrus works as a granular effect and as an instrument you can play from the pads.
+An update replaces a plug-in only if it matches an unchanged copy from an earlier DriftOS ZIP or release.
+The launcher keeps that copy in `data/bootmenu/replaced/` until the next update. Other plug-ins stay as they are.
+A bundled plug-in that you delete stays deleted. To get it back, put its own ZIP in `updates/`.
 
 The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its ARM binary.
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
@@ -1759,6 +1760,7 @@ Save a project copy before using the new controls, since older versions cannot r
 | Plug-in | SP-16 release | Type |
 |---|---|---|
 | Anvil | [0.11.10](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.10) | Percussion synth |
+| Cirrus | [0.1.0](https://github.com/hdslave/Cirrus/releases/tag/v0.1.0) | Granular effect and playable instrument |
 | Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
 | Echelon | [0.4.10](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.10) | Synth and sequencer |
 | Fonic | [0.2.0](https://github.com/hdslave/Fonic/releases/tag/v0.2.0) | Monophonic drum synth with Morph and 462 presets |
@@ -1776,7 +1778,7 @@ Save a project copy before using the new controls, since older versions cannot r
 The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`, which lists the versions. Nothing of
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
-Fonic and Zilla include their own notices. The remaining eleven use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+Cirrus, Fonic and Zilla include their own notices. The remaining eleven use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
 To add a plug-in made for the SP-16, put its ZIP, unopened, in `updates/`. The launcher puts it in `Plugins/` at the next
 start and leaves its manual out. Or copy its `.clap` file into `Plugins/` yourself, with the folder beside it if there is

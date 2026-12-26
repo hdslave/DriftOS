@@ -1112,7 +1112,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-These fourteen plug-ins come with DriftOS. The launcher puts them in **Plugins/** when it installs a version. Any other plug-in stays as it is. Their manuals and the list of versions are a separate download on the release page, the file that ends in **-docs.zip**. In 0.0.7 they are on the stick, in **driftos-data/driftos-docs/** and **PluginDocs/**.
+On main, the launcher installs these fifteen plug-ins in **Plugins/**. Find the manuals in **-docs.zip**. The updated 0.0.7 stick has fourteen plug-ins without Cirrus. Its manuals are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
