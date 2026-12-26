@@ -1,8 +1,9 @@
 // SHIFT + turn in a list. scrollSections: where a list has sections (preset groups, the sections of a settings page),
 // each detent goes to the start of the next one, however long they are. fastScroll: by the screenful, with a stop at
 // chosen rows; lists without sections go this way. Neither wraps. BROWSE goes from folder to folder. Pages that give
-// SHIFT + turn another job keep it: ARRANGER moves the row, SCENE MANAGER changes the tab, the SOURCE picker goes from
-// device to device, SELECT FX from line to line of its tiles.
+// SHIFT + turn another job keep it, for example ARRANGER and the effect rack (move the row or device), SCENE MANAGER
+// (change the tab), the SOURCE picker (device to device), GENERATE (group to group), and SELECT FX and UTILITY's tiles
+// (line to line).
 #pragma once
 
 namespace gui

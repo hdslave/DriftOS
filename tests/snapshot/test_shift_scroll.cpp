@@ -167,6 +167,36 @@ TEST_CASE("snapshot.fastscroll: CONTROLLERS goes from port to port", "[snapshot]
     rig.push();
     CHECK(rig.id == "controllers.setRole");
     CHECK(rig.a == 2);
+    rig.turn(3);
+    rig.fast(-1); // the port's own first row, then the one before it
+    rig.push();
+    CHECK(rig.id == "controllers.setRole");
+    CHECK(rig.a == 2);
+    rig.fast(-1);
+    rig.push();
+    CHECK(rig.id == "controllers.setRole");
+    CHECK(rig.a == 1);
+}
+
+TEST_CASE("snapshot.fastscroll: a UTILITY page goes from section to section", "[snapshot][fast-scroll]")
+{
+    Rig rig;
+    rig.open("utility.pads");
+    const auto opens = [&](std::string_view page)
+    {
+        rig.push();
+        CHECK(rig.fx.shell->current().id == page);
+        rig.fx.shell->back();
+        rig.fx.settle();
+        REQUIRE(rig.fx.shell->current().id == "utility.pads");
+    };
+    rig.turn(-40);
+    rig.fast(1); // past all of PADS
+    opens("utility.touchStrip.user1");
+    rig.turn(1);
+    opens("utility.touchStrip.user2");
+    rig.fast(-1); // the section's own first row
+    opens("utility.touchStrip.user1");
 }
 
 TEST_CASE("snapshot.fastscroll: MOTION and MOTION LANES go four lanes at a time", "[snapshot][fast-scroll]")
@@ -248,10 +278,11 @@ TEST_CASE("snapshot.fastscroll: MATRIX goes a page of what it shows", "[snapshot
         CHECK(selected() == "16");
         rig.fast(1);
         CHECK(selected() == "30");
-        rig.fast(1); // the last link, as the plain turn ends
-        CHECK(selected() == "35");
-        rig.fast(1);
-        CHECK(selected() == "35");
+        rig.fast(1); // the last destination
+        CHECK(selected() == "33");
+        rig.turn(1);
+        rig.fast(1); // no way on: the selection stays
+        CHECK(selected() == "34");
         rig.fast(-1);
         CHECK(selected() == "18");
         rig.fast(-9);
@@ -261,6 +292,40 @@ TEST_CASE("snapshot.fastscroll: MATRIX goes a page of what it shows", "[snapshot
         CHECK(selected() == "5");
         rig.fast(9);
         CHECK(selected() == "35");
+    }
+    SECTION("the last link belongs to the first destination")
+    {
+        for (int i = 0; i < 12; ++i)
+            links.add(i, 0);
+        links.add(0, 4);
+        rig.open("track.motion");
+        rig.tap(382, 112);
+        rig.fast(2);
+        CHECK(selected() == "10");
+        rig.fast(1); // no wrap
+        CHECK(selected() == "11");
+        rig.fast(1);
+        CHECK(selected() == "11");
+        CHECK(rig.shows("3 / 3"));
+        rig.fast(-1);
+        CHECK(selected() == "6");
+        rig.turn(20);
+        CHECK(selected() == "12"); // link by link ends on the last link
+        rig.fast(-1); // on the first line already: to its first link
+        CHECK(selected() == "0");
+    }
+    SECTION("destinations that have only clips")
+    {
+        for (int i = 0; i < 12; ++i)
+            links.add(i, -1);
+        rig.open("track.motion");
+        rig.tap(382, 112);
+        rig.fast(1);
+        CHECK(selected() == "5");
+        rig.fast(5);
+        CHECK(selected() == "11");
+        rig.turn(1); // no link to go to
+        CHECK(selected() == "11");
     }
     SECTION("a turn from a destination that has only a clip goes to the link beside it")
     {

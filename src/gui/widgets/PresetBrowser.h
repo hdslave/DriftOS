@@ -19,9 +19,9 @@
 //                  RENAME…   the selected user preset (RENAME PRESET dialog).
 //                  DELETE…   the selected user preset, after DELETE PRESET (CANCEL is the default).
 //
-// Input: turn moves the selection and loads it (SHIFT + turn: by group, or a screenful on where there
-// is none, gui/core/FastScroll.h); push loads it; a tap on a row loads it; arrow keys move, PgUp / PgDn go by group too,
-// ← → / Tab walk the buttons, Return activates; BACK / Esc / ✕ / a tap outside closes. With the side-panel focus, push
+// Input: turn moves the selection and loads it (SHIFT + turn: by group, or a screenful on where there is
+// none, gui/core/FastScroll.h); push loads it; a tap on a row loads it; arrow keys move, PgUp / PgDn go by group too, ← →
+// / Tab walk the buttons, Return activates; BACK / Esc / ✕ / a tap outside closes. With the side-panel focus, push
 // activates the focused button. The source is asked again after every action: the list follows the drive and the slot,
 // and a re-list that fails while the list is shown (the slot mid-replacement after a load) keeps the rows instead of
 // emptying the browser. The popup stays valid while dialogs it opened are above it; their results reach it only while

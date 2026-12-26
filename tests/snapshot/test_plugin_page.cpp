@@ -923,7 +923,8 @@ TEST_CASE("preset browser: the list scrolls by lpx, a row of context flush with 
     CHECK(b.rows()[static_cast<std::size_t>(rowOf(b, 2) - 1)].item < 0);
 }
 
-TEST_CASE("preset browser: SHIFT + turn jumps by group, and by the screenful in the last one", "[snapshot][presets][fast-scroll]")
+TEST_CASE("preset browser: SHIFT + turn jumps by group, and by the screenful in the last one",
+          "[snapshot][presets][fast-scroll]")
 {
     ManyPresets source;
     gui::PresetBrowser b(&source);

@@ -290,9 +290,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
 - **Long lists**. Hold SHIFT and turn the selector to go faster. Each click goes to the next folder, preset group or
-  section, however long it is. Lists without them, such as OPEN PROJECT, go a screenful of rows at a time, and so do the
-  rows of the last one. In TRACK MENU it goes from line to line, and in the SOURCE list from device to device. In
-  ARRANGER it moves the row.
+  section, however long it is. Folders in a row go a screenful at a time. So do lists without groups, such as OPEN
+  PROJECT, and the rows of the last group. In TRACK MENU it goes from line to line, and in the SOURCE list from device to
+  device. In ARRANGER it moves the row.
 - **Loading**. A moving waveform shows when DriftOS is reading a folder, searching, or opening a project.
   Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
   it finishes in the background and your current project stays open. Sample loads leave BROWSE available.

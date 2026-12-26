@@ -19,14 +19,14 @@
 // ribbon.pitchBottom) and AUDIO INTERFACE (the view's options) are resolved here. A row whose key the ParamSource does
 // not know is disabled and shows "—".
 //
-// Input: turn = row focus (headers and disabled rows skipped); SHIFT + turn = the first row of the next
-// section, or a screenful on where there is none (UID-170, gui/core/FastScroll.h); push on a value = edit: turn = change, live for preferences
-// (BACK restores the value), shown only for project values (written on commit, one undo step); push = commit; BACK =
-// cancel (a LeaveGuard: BACK stays on the page). v1 opened a ListPopup for a list of more than eight values (UID-878);
-// PITCH RANGE opens its popup by id (utility.touchStrip.pitchRange), the other long lists edit inline until the popup
-// layer takes list requests. Push on a › row opens its page (the focus is remembered: BACK returns to that row,
-// UID-879); on an action row asks the popup layer (Commands.md); on an info row does nothing. Touch: tap a row =
-// focus; tap the focused row = push; in editing, tap ‹ / › = step, elsewhere = commit.
+// Input: turn = row focus (headers and disabled rows skipped); SHIFT + turn = the first row of the next section,
+// or a screenful on where there is none (UID-170, gui/core/FastScroll.h); push on a value = edit: turn = change, live
+// for preferences (BACK restores the value), shown only for project values (written on commit, one undo step); push =
+// commit; BACK = cancel (a LeaveGuard: BACK stays on the page). v1 opened a ListPopup for a list of more than eight
+// values (UID-878); PITCH RANGE opens its popup by id (utility.touchStrip.pitchRange), the other long lists edit inline
+// until the popup layer takes list requests. Push on a › row opens its page (the focus is remembered: BACK returns to
+// that row, UID-879); on an action row asks the popup layer (Commands.md); on an info row does nothing. Touch: tap a
+// row = focus; tap the focused row = push; in editing, tap ‹ / › = step, elsewhere = commit.
 #include "gui/screens/utility/SettingsList.h"
 
 #include "base/BarSelection.h"

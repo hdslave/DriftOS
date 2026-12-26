@@ -132,7 +132,8 @@ TEST_CASE("browse: the focus landing on another file at the previewed row's inde
     CHECK(rig.previews.size() == sent + 1);
 }
 
-TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files between them", "[browse][preview][fast-scroll]")
+TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files between them",
+          "[browse][preview][fast-scroll]")
 {
     BrowseRig rig;
     using RowKind = gui::TreeRowModel::Kind;

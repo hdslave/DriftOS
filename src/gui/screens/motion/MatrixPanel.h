@@ -76,26 +76,31 @@ class MatrixPanel
     // The selector goes link by link, SHIFT a page of the open tab for each detent. Both stop at the ends.
     void turnSelection(int detents, bool shift)
     {
-        if (visible_.empty() || selected_ < 0)
+        if (selected_ < 0)
             return;
-        const auto& all = shift ? items() : visible_;
-        int to;
         if (shift)
-            to = place(selected_) + detents * kRows;
-        else
         {
-            // A destination that has only a clip is no link: the turn goes on to the link beside it.
-            const auto next = std::ranges::lower_bound(visible_, selected_);
-            to = static_cast<int>(next - visible_.begin()) + detents;
-            if (detents > 0 && (next == visible_.end() || *next != selected_))
-                --to;
+            // By the tab's lines: the links are in the order of their sources, so the last one can be on any line.
+            const auto& all = items();
+            const int at = place(selected_);
+            const int to = std::clamp(at + detents * kRows, 0, static_cast<int>(all.size()) - 1);
+            if (to != at || detents < 0)
+                select(all[static_cast<unsigned>(to)]);
+            return;
         }
+        if (visible_.empty())
+            return;
+        // A destination that has only a clip is no link: the turn goes on to the link beside it.
+        const auto next = std::ranges::lower_bound(visible_, selected_);
+        int to = static_cast<int>(next - visible_.begin()) + detents;
+        if (detents > 0 && (next == visible_.end() || *next != selected_))
+            --to;
         if (to < 0)
-            select(std::min({selected_, all.front(), visible_.front()}));
-        else if (to >= static_cast<int>(all.size()))
-            select(std::max({selected_, all.back(), visible_.back()}));
+            select(std::min(selected_, visible_.front()));
+        else if (to >= static_cast<int>(visible_.size()))
+            select(std::max(selected_, visible_.back()));
         else
-            select(all[static_cast<unsigned>(to)]);
+            select(visible_[static_cast<unsigned>(to)]);
     }
     void rebuild()
     {
