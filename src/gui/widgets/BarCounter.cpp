@@ -28,24 +28,38 @@ Inks inks(const theme::tk::Palette& p) noexcept
     const bool dark = draw::flatFaces(p) && ! p.noir;
     return dark ? Inks {p.borderStrong, p.text3} : Inks {p.border, p.borderStrong};
 }
-} // namespace
+struct Grid
+{
+    int w;
+    bool wide;
+    float left;
+    float top;
 
-RectF BarCounter::cell(RectF slot, int bars, int bar) noexcept
+    RectF cellAt(int bar) const noexcept
+    {
+        const int x = wide ? bar * (w + kWideGap) : bar * (w + kGap) + bar / kGroup * (kGroupGap - kGap);
+        return {(left + static_cast<float>(x)) * px, top * px, static_cast<float>(w) * px, kCellH * px};
+    }
+};
+
+Grid makeGrid(RectF slot, int bars) noexcept
 {
     const int room = static_cast<int>(slot.w / px);
     const int gaps = (base::kBarsPerPattern - 2) * kGap + kGroupGap;
     const int narrow = std::clamp((room - gaps) / base::kBarsPerPattern, 1, kCellW);
     const int total = base::kBarsPerPattern * narrow + gaps;
-    int w = narrow, x = bar * (narrow + kGap) + bar / kGroup * (kGroupGap - kGap);
-    if (bars <= kGroup)
-    {
-        w = (total - (kGroup - 1) * kWideGap) / kGroup;
-        x = bar * (w + kWideGap);
-    }
+    const bool wide = bars <= kGroup;
+    const int w = wide ? (total - (kGroup - 1) * kWideGap) / kGroup : narrow;
     const float left = std::round((slot.x + slot.w / 2) / px - static_cast<float>(total) / 2);
     // The mark ends a pixel above the slot's lower edge.
     const float top = std::round(slot.bottom() / px) - 1 - kMarkH - kMarkGap - kCellH;
-    return {(left + static_cast<float>(x)) * px, top * px, static_cast<float>(w) * px, kCellH * px};
+    return {w, wide, left, top};
+}
+} // namespace
+
+RectF BarCounter::cell(RectF slot, int bars, int bar) noexcept
+{
+    return makeGrid(slot, bars).cellAt(bar);
 }
 
 RectF BarCounter::viewMark(RectF c) noexcept
@@ -56,6 +70,10 @@ RectF BarCounter::viewMark(RectF c) noexcept
 float BarCounter::filled(RectF c, int steps, int bar) noexcept
 {
     const int inBar = std::clamp(steps - bar * base::kStepsPerBar, 0, base::kStepsPerBar);
+    if (inBar <= 0)
+        return 0.0f;
+    if (inBar >= base::kStepsPerBar)
+        return c.w;
     // Whole pixels, and at least one of them for a bar that plays at all.
     return std::ceil(c.w / px * static_cast<float>(inBar) / base::kStepsPerBar - 0.01f) * px;
 }
@@ -63,9 +81,10 @@ float BarCounter::filled(RectF c, int steps, int bar) noexcept
 void BarCounter::build(DrawList& dl, const theme::tk::Palette& p, RectF slot, const BarCounterModel& m)
 {
     const auto ink = inks(p);
+    const auto grid = makeGrid(slot, m.bars);
     for (int bar = 0; bar < m.bars; ++bar)
     {
-        const auto c = cell(slot, m.bars, bar);
+        const auto c = grid.cellAt(bar);
         const float w = filled(c, m.steps, bar);
         if (w < c.w)
             dl.fill({c.x + w, c.y + px, c.w - w, px}, ink.past);
