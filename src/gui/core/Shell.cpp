@@ -171,7 +171,6 @@ Shell::Shell(ShellConfig cfg)
     }
     nav_.setPresenter(this);
     rail_.reserve(L::railCompactMax);
-    slideList_.reserve(2048, 16384);
     stack_.reserve(4);
     closing_.reserve(4);
     state_.tracks[0].hasContent = false;
@@ -229,7 +228,6 @@ void Shell::enterScreen(double nowMs)
     const auto& s = nav_.current();
     screenSinceMs_ = nowMs;
     restartTrackText_ = true;
-    screenDirection_ = nav_.lastDirection();
     stripOverride_ = nullptr;
     focus_.screen = s.id;
     focus_.stripBound = false;
@@ -1051,61 +1049,25 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     if (base.driftos) // the panel-sized backdrop under everything, never faded
         theme::drawFlare(dl, L::canvas);
 
-    // Body, with the screen push/pop transition: cross-fade + 16 lpx slide in the direction of travel (motion.slow).
+    // Body: a new screen fades in over motion.slow, in place in every theme.
     const double slowMs = state_.reduceMotion ? 0 : tk::motionSlowMs;
     const float t = theme::ease(theme::progress(nowMs, screenSinceMs_, slowMs));
     const auto bodyPalette = t < 1 ? theme::faded(base, t) : base;
     auto bodyCtx = context(bodyPalette, nowMs);
-    // During the transition the body is built into a scratch list and re-appended shifted by the slide offset (the
-    // DrawList has no transform); otherwise it is built in place.
-    const float slide =
-        t < 1 && screenDirection_ != 0 ? L::screenSlide * (1 - t) * static_cast<float>(screenDirection_) : 0;
-    auto& target = slide != 0 ? slideList_ : dl;
-    if (slide != 0)
-    {
-        slideList_.clear();
-        slideList_.setTextFace(face);
-    }
     for (std::size_t i = 0; i < rail_.size(); ++i)
     {
         const auto& item = rail_[i];
         if (isRailHole(*item.spec()))
             continue;
         if (railOwner_ == nullptr ||
-            ! railOwner_->railDraw(static_cast<int>(i), *item.spec(), item.state(), target, bodyCtx))
-            item.build(target, bodyCtx);
+            ! railOwner_->railDraw(static_cast<int>(i), *item.spec(), item.state(), dl, bodyCtx))
+            item.build(dl, bodyCtx);
     }
     if (meter_)
-        meter_->build(target, bodyCtx);
+        meter_->build(dl, bodyCtx);
     if (body_)
-        body_->build(target, bodyCtx);
+        body_->build(dl, bodyCtx);
     updateStripModel(nowMs); // a body can bind the strip it needs while building
-    if (slide != 0)
-    {
-        for (const auto& c : slideList_.commands())
-        {
-            const RectF r{c.rect.x + slide, c.rect.y, c.rect.w, c.rect.h};
-            if (c.op == DrawCmd::Op::Fill)
-                dl.fill(r, c.argb, c.radius);
-            else if (c.op == DrawCmd::Op::Stroke)
-                dl.stroke(r, c.argb, c.strokeWidth, c.radius);
-            else if (c.op == DrawCmd::Op::Image)
-                dl.image(r, *c.image, c.argb);
-            else if (c.op == DrawCmd::Op::Fills)
-            {
-                const DrawList::Together one(dl);
-                for (const auto& bar : slideList_.barsOf(c))
-                    dl.fill({bar.rect.x + slide, bar.rect.y, bar.rect.w, bar.rect.h}, bar.argb);
-            }
-            else
-            {
-                const auto clip =
-                    c.textClip.active() ? TextClip{c.textClip.left + slide, c.textClip.right + slide} : TextClip{};
-                dl.text(r.x, r.y, c.align, c.style, c.argb, slideList_.textOf(c), c.tracking, clip, c.scrollPixels,
-                        c.marquee, c.scrollTravelPixels);
-            }
-        }
-    }
 
     // Chrome stays fixed during navigation. NOIR animates only the figures inside its readouts.
     auto headerCtx = state_.skin == theme::Skin::Classic && focus_.screen == "home"

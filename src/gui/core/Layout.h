@@ -189,5 +189,4 @@ inline constexpr float toastX = notifyX0, toastY = 2, toastH = 36, toastMaxW = 4
 inline constexpr float chipH = 28, chipY = 6;
 inline constexpr float nestedOffset = tk::space[5]; // 24: a nested ListPopup sits 24 lpx lower and right
 inline constexpr float popupRise = tk::space[2];    // 8: popup open "fade + 8 lpx rise"
-inline constexpr float screenSlide = tk::space[4];  // 16: screen push/pop slide
 } // namespace gui::layout

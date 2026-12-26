@@ -49,6 +49,16 @@ public:
     void process(const float* in, std::int64_t inFrames, float* out, std::int64_t outFrames,
                  Kernel kernel = Kernel::Simd) const noexcept;
 
+    // The same output a part at a time, for a sample too long to hold: output [first, first + count) from the input
+    // frames that partNeeds() names, `in` holding them from input frame `inFirst` on. The bits do not depend on the parts.
+    struct Part
+    {
+        std::int64_t first, end; // input frames
+    };
+    Part partNeeds(std::int64_t first, std::int64_t count, std::int64_t inFrames) const noexcept;
+    void processPart(const float* in, std::int64_t inFirst, std::int64_t inFrames, float* out, std::int64_t first,
+                     std::int64_t count, Kernel kernel = Kernel::Simd) const noexcept;
+
 private:
     const float* phase(int k) const noexcept { return table_.data() + static_cast<std::size_t>(k) * taps_; }
 

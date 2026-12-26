@@ -641,6 +641,8 @@ Choose sounds in **BROWSE** and manage files in **FILES**. Both use the same pre
 
 Browse Samples, Recordings, RenderedAudio and other mounted locations. Preview or load WAV, AIFF, FLAC and MP3. Hidden files stay hidden. You can browse during loading.
 
+Samples longer than 40 seconds play from the drive. See **Library and USB storage**.
+
 > **UNLOAD TRACK** in SAMPLE ACTIONS clears a pad for a new take. **MOVE TO TRASH** acts on the file itself.
 
 ## Set the part that plays {playback}
@@ -1517,6 +1519,10 @@ SYSTEM marks protected items. **LIBRARY LOCATIONS** adds folders to BROWSE.
 **Copy, move and rename.** Mark files for a batch. Review affected native projects before applying relinks. Connect other drives that use the file first. BROWSE sample rename keeps the tempo file with it. A stock project or recovery copy can block a rename.
 
 **Trash and cleanup.** MOVE TO TRASH checks references and offers a confirmation. Restore files to their original paths from Trash. FIND UNUSED SAMPLES checks the working project, saved projects and stock projects on mounted storage. An absent drive cannot be checked. TRASH AUTO-EMPTY at 7 or 30 days removes older entries when FILES opens.
+
+### Long samples
+
+Samples of up to 40 seconds load into memory. A longer one plays from the drive and takes a few megabytes at most, however long it is. All long samples in use can be 1 GB together, about 100 minutes in 16-bit stereo. One more is loaded into memory if it fits. A WAV on the boot stick or the internal disk plays as it is when it has 44.1 kHz, one or two channels, and 16, 24 or 32-bit float samples. DriftOS copies any other long sample to **System/LongSamples/** in its own data folder first, which takes a while the first time you load it. The copies take 2 GB at most, and the ones not used for longest go first. You can delete them while DriftOS is off.
 
 ### Eject a drive or leave DriftOS
 

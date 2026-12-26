@@ -91,7 +91,7 @@ constexpr TextFace textFace(const tokens::Palette& p) noexcept
     return p.noir ? TextFace::Noir : (p.classic && ! p.driftos ? TextFace::Classic : TextFace::Base);
 }
 
-// A slide replays already styled commands. Only remap a base style.
+// Only a base style is remapped: one that already has its face keeps it.
 constexpr TextStyleId faceTextStyle(TextFace face, TextStyleId s) noexcept
 {
     const auto i = static_cast<std::uint8_t>(s);

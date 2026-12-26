@@ -11,6 +11,7 @@ namespace
 {
 thread_local bool realtimeThread = false;
 thread_local bool allocationAllowed = false;
+thread_local bool deadline = false;
 std::atomic<std::size_t> violations {0};
 std::atomic<bool> abortOnViolation {true};
 } // namespace
@@ -18,6 +19,8 @@ std::atomic<bool> abortOnViolation {true};
 bool isRealtimeThread() noexcept { return realtimeThread && ! allocationAllowed; }
 std::size_t violationCount() noexcept { return violations.load(); }
 void setAbortOnViolation(bool on) noexcept { abortOnViolation.store(on); }
+bool hasDeadline() noexcept { return deadline; }
+void setDeadline(bool on) noexcept { deadline = on; }
 
 ScopedRealtimeThread::ScopedRealtimeThread() noexcept : previous_(realtimeThread) { realtimeThread = true; }
 ScopedRealtimeThread::~ScopedRealtimeThread() { realtimeThread = previous_; }

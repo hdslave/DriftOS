@@ -50,15 +50,15 @@ float dotSimd(const float* x, const float* c, int n) noexcept
     return base::simd::horizontalSum(acc);
 }
 
-// Dot product with the input read as zero outside [0, frames): the edges of the sample.
-float dotEdge(const float* in, std::int64_t frames, std::int64_t start, const float* c, int n) noexcept
+// Dot product with the input read as zero outside [0, frames): the edges of the sample. in[0] is frame `first`.
+float dotEdge(const float* in, std::int64_t first, std::int64_t frames, std::int64_t start, const float* c, int n) noexcept
 {
     float acc = 0;
     for (int j = 0; j < n; ++j)
     {
         const std::int64_t i = start + j;
         if (i >= 0 && i < frames)
-            acc += in[i] * c[j];
+            acc += in[i - first] * c[j];
     }
     return acc;
 }
@@ -126,26 +126,43 @@ std::int64_t Resampler::outputFrames(std::int64_t inFrames) const noexcept
 void Resampler::process(const float* in, std::int64_t inFrames, float* out, std::int64_t outFrames,
                         Kernel kernel) const noexcept
 {
+    processPart(in, 0, inFrames, out, 0, outFrames, kernel);
+}
+
+Resampler::Part Resampler::partNeeds(std::int64_t first, std::int64_t count, std::int64_t inFrames) const noexcept
+{
+    const auto at = [this](std::int64_t o) {
+        return exact_ ? o * step_ / phases_ : static_cast<std::int64_t>(std::floor(static_cast<double>(o) * ratio_));
+    };
+    const int lead = taps_ / 2 - 1;
+    return {std::clamp<std::int64_t>(at(first) - lead, 0, inFrames),
+            std::clamp<std::int64_t>(at(first + count - 1) - lead + taps_, 0, inFrames)};
+}
+
+void Resampler::processPart(const float* in, std::int64_t inFirst, std::int64_t inFrames, float* out, std::int64_t first,
+                            std::int64_t count, Kernel kernel) const noexcept
+{
     const auto dot = kernel == Kernel::Simd ? dotSimd : dotScalar;
     const int n = taps_;
     const int lead = n / 2 - 1;
     if (exact_)
     {
-        std::int64_t i0 = 0, k = 0;
-        for (std::int64_t o = 0; o < outFrames; ++o)
+        std::int64_t i0 = first * step_ / phases_, k = first * step_ % phases_;
+        for (std::int64_t o = 0; o < count; ++o)
         {
             const std::int64_t start = i0 - lead;
             const float* c = phase(static_cast<int>(k));
-            out[o] = start >= 0 && start + n <= inFrames ? dot(in + start, c, n) : dotEdge(in, inFrames, start, c, n);
+            out[o] = start >= 0 && start + n <= inFrames ? dot(in + (start - inFirst), c, n)
+                                                         : dotEdge(in, inFirst, inFrames, start, c, n);
             k += step_;
             i0 += k / phases_;
             k %= phases_;
         }
         return;
     }
-    for (std::int64_t o = 0; o < outFrames; ++o)
+    for (std::int64_t o = 0; o < count; ++o)
     {
-        const double t = static_cast<double>(o) * ratio_;
+        const double t = static_cast<double>(first + o) * ratio_;
         const auto i0 = static_cast<std::int64_t>(std::floor(t));
         const double f = (t - static_cast<double>(i0)) * phases_;
         const int k = std::min(static_cast<int>(f), phases_ - 1);
@@ -155,9 +172,9 @@ void Resampler::process(const float* in, std::int64_t inFrames, float* out, std:
         const float* c1 = phase(k + 1);
         float a, b;
         if (start >= 0 && start + n <= inFrames)
-            a = dot(in + start, c0, n), b = dot(in + start, c1, n);
+            a = dot(in + (start - inFirst), c0, n), b = dot(in + (start - inFirst), c1, n);
         else
-            a = dotEdge(in, inFrames, start, c0, n), b = dotEdge(in, inFrames, start, c1, n);
+            a = dotEdge(in, inFirst, inFrames, start, c0, n), b = dotEdge(in, inFirst, inFrames, start, c1, n);
         out[o] = a + (b - a) * w;
     }
 }

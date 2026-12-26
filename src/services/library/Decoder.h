@@ -47,6 +47,7 @@ struct DecodeReport
     AudioFileInfo source {};
     std::vector<std::string> notes; // user-facing notes: mixdown, resampling, truncation, length warning
     bool mixedDown = false, resampled = false, truncated = false, longSample = false, partial = false;
+    bool tooManyOpen = false; // LongSamples: it could play from the drive if fewer other long samples were open
 };
 
 struct DecodedAudio
@@ -73,5 +74,11 @@ public:
     // The storage a decode of `info` at `engineRate` starts with: Int16 for 8- / 16-bit PCM and Int24 for 24-bit PCM
     // at that rate with ≤ 2 channels (unless keepFloat), else Float32.
     static dsp::SampleFormat storageFor(const AudioFileInfo& info, double engineRate, bool keepFloat = false) noexcept;
+
+    // What every way to load a file reports: the facts first, the notes for the user once it is loaded (`bytes`: the
+    // memory it takes, 0 when it plays from the drive), and the file's loop in the buffer's frames.
+    static void describe(DecodeReport&, const AudioFileInfo&, std::int64_t frames, double engineRate);
+    static void addNotes(DecodeReport&, std::int64_t frames, double engineRate, std::size_t bytes);
+    static DecodedAudio finish(SampleBufferPtr, const AudioFileInfo&, std::int64_t frames, double engineRate);
 };
 } // namespace services::library

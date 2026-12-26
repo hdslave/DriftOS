@@ -15,6 +15,11 @@
 //                                  loops that should not branch per sample; toFloat(T) converts one value exactly
 //   b.floats(c) / b.int16s(c) / b.int24s(c)   the typed channel, nullptr when the buffer holds another format
 //
+// A long sample is not loaded: its buffer reads the file it plays from (the File… formats, SampleStream.h). The frames are
+// as the file has them, the channels side by side, with no padding before or after. The reader API gives the same floats
+// as for a loaded sample, on any thread; on the audio device's threads a part that is not in memory yet reads as 0. There,
+// readFrames is the only reader that may be used for one: the others would wait for the storage.
+//
 // Life cycle (one immutable object shared by the library pool, the swap slots and the voices):
 //   worker          allocateSampleBuffer → fill writableChannel / writableInt16 / writableInt24 → contentId → hand
 //                   to the pool
@@ -28,6 +33,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <memory>
 
 namespace dsp
 {
@@ -35,8 +42,22 @@ enum class SampleFormat : std::uint8_t
 {
     Float32, // float, nominally −1 … 1
     Int16,   // std::int16_t, value v reads as v / 32768
-    Int24    // Int24 (three bytes, little-endian, two's complement), value v reads as v / 8388608
+    Int24,   // Int24 (three bytes, little-endian, two's complement), value v reads as v / 8388608
+    FileFloat32, // the same three, read from the file the sample plays from
+    FileInt16,
+    FileInt24
 };
+class SampleStream;
+// What a value is, whether the sample is loaded or plays from its file.
+constexpr SampleFormat valueFormat(SampleFormat f) noexcept
+{
+    return f < SampleFormat::FileFloat32
+               ? f
+               : static_cast<SampleFormat>(static_cast<int>(f) - static_cast<int>(SampleFormat::FileFloat32));
+}
+static_assert(valueFormat(SampleFormat::FileInt16) == SampleFormat::Int16 &&
+              valueFormat(SampleFormat::FileInt24) == SampleFormat::Int24 &&
+              valueFormat(SampleFormat::FileFloat32) == SampleFormat::Float32);
 
 inline constexpr float kInt16Scale = 1.0f / 32768.0f; // a power of two: v · 2^−15 is exact for every int16
 
@@ -49,6 +70,21 @@ struct Int24
 };
 static_assert(sizeof(Int24) == 3 && alignof(Int24) == 1, "packed: three bytes a value, no padding");
 inline constexpr float kInt24Scale = 1.0f / 2147483648.0f; // 2^−31, applied to the value in the top 24 bits
+
+// A float as it lies in a file: many programs write headers after which floats do not start at a multiple of four.
+struct FileFloat
+{
+    std::uint8_t b[sizeof(float)];
+};
+static_assert(sizeof(FileFloat) == sizeof(float) && alignof(FileFloat) == 1);
+
+// One channel's value in a stereo frame of a file. A pointer to the first one steps from frame to frame of its channel.
+template <typename T>
+struct Interleaved
+{
+    T v, other;
+};
+static_assert(sizeof(Interleaved<Int24>) == 2 * sizeof(Int24) && alignof(Interleaved<Int24>) == 1, "two values a frame, no padding");
 
 struct SampleBuffer
 {
@@ -65,7 +101,9 @@ struct SampleBuffer
     // Only buffers owned by the allocator can publish a playback view. It stays
     // valid until the buffer's owner frees it. All ordinary readers keep using data[].
     mutable std::atomic<const float*> stereoView {nullptr};
+    const SampleStream* stream = nullptr; // the file it plays from (File… formats); owned by the allocation
 
+    bool streamed() const noexcept { return stream != nullptr; }
     const float* floats(int c) const noexcept
     {
         return format == SampleFormat::Float32 ? static_cast<const float*>(data[c & 1]) : nullptr;
@@ -82,13 +120,26 @@ struct SampleBuffer
 
 inline float toFloat(float v) noexcept { return v; }
 inline float toFloat(std::int16_t v) noexcept { return static_cast<float>(v) * kInt16Scale; }
-inline float toFloat(Int24 v) noexcept
+inline float toFloat(const Int24& v) noexcept
 {
     const auto top = static_cast<std::int32_t>(static_cast<std::uint32_t>(v.b[2]) << 24 |
                                                static_cast<std::uint32_t>(v.b[1]) << 16 |
                                                static_cast<std::uint32_t>(v.b[0]) << 8);
     return static_cast<float>(top) * kInt24Scale;
 }
+inline float toFloat(const FileFloat& v) noexcept
+{
+    float f;
+    std::memcpy(&f, &v, sizeof f);
+    return f;
+}
+template <typename T>
+inline float toFloat(const Interleaved<T>& f) noexcept
+{
+    return toFloat(f.v); // never the other one: the right channel's would lie past the last frame
+}
+
+float streamedSampleAt(const SampleBuffer& b, int c, std::int64_t i) noexcept;
 
 // One frame of channel c (0 or 1) as float. i in [−pad, frames + pad).
 inline float sampleAt(const SampleBuffer& b, int c, std::int64_t i) noexcept
@@ -97,12 +148,32 @@ inline float sampleAt(const SampleBuffer& b, int c, std::int64_t i) noexcept
         return toFloat(static_cast<const std::int16_t*>(b.data[c & 1])[i]);
     if (b.format == SampleFormat::Int24)
         return toFloat(static_cast<const Int24*>(b.data[c & 1])[i]);
+    if (b.streamed())
+        return streamedSampleAt(b, c, i);
     return static_cast<const float*>(b.data[c & 1])[i];
 }
 
-// f(const T* left, const T* right) on the typed channels (right == left for mono); returns what f returns.
+// f(const T* left, const T* right) on the typed channels (right == left for mono); returns what f returns. For a streamed
+// sample T may be Interleaved, and only the frames of the sample may be read.
 template <typename F> decltype(auto) visitChannels(const SampleBuffer& b, F&& f)
 {
+    const auto from = [&]<typename T>(const T*) -> decltype(auto) {
+        return f(static_cast<const T*>(b.data[0]), static_cast<const T*>(b.data[1]));
+    };
+    if (b.streamed() && b.channels == 2)
+    {
+        if (b.format == SampleFormat::FileInt16)
+            return from(static_cast<const Interleaved<std::int16_t>*>(nullptr));
+        if (b.format == SampleFormat::FileInt24)
+            return from(static_cast<const Interleaved<Int24>*>(nullptr));
+        return from(static_cast<const Interleaved<FileFloat>*>(nullptr));
+    }
+    if (b.format == SampleFormat::FileInt16)
+        return from(static_cast<const std::int16_t*>(nullptr));
+    if (b.format == SampleFormat::FileInt24)
+        return from(static_cast<const Int24*>(nullptr));
+    if (b.format == SampleFormat::FileFloat32)
+        return from(static_cast<const FileFloat*>(nullptr));
     if (b.format == SampleFormat::Int16)
         return f(static_cast<const std::int16_t*>(b.data[0]), static_cast<const std::int16_t*>(b.data[1]));
     if (b.format == SampleFormat::Int24)
@@ -136,6 +207,11 @@ void release(const SampleBuffer*) noexcept; // RT-safe; never frees
 // nullptr when out of memory or the size overflows. Non-real-time threads only.
 SampleBuffer* allocateSampleBuffer(std::int64_t frames, int channels, double sampleRate,
                                    SampleFormat format = SampleFormat::Float32) noexcept;
+// A buffer that plays `frames` frames from a file, the first of them `offset` bytes into it (even for
+// 16-bit values). `format`: one of the File… formats. nullptr as above, or when the file is
+// too short.
+SampleBuffer* streamedSampleBuffer(std::shared_ptr<const SampleStream> stream, std::size_t offset, std::int64_t frames,
+                                   int channels, double sampleRate, SampleFormat format) noexcept;
 // The writable channel c of a buffer this module allocated (before it is published); nullptr when the buffer holds
 // another format or c is not one of its channels.
 float* writableChannel(SampleBuffer* buffer, int c) noexcept;

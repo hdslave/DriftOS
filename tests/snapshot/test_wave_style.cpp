@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -248,6 +249,41 @@ TEST_CASE("wave style: TWO TONE draws the envelope muted and the RMS band strong
     gui::WaveformEditor::drawColumns(dl, bare.o, 0, frames, 64, 10, 3, 1.8f, kCy, kH, 0, bare.o.frames, kInk, kTwoTone);
     CHECK(fills(dl, muted).size() == 64);
     CHECK(fills(dl, strong).empty());
+}
+
+TEST_CASE("wave style: a sample on the drive is drawn from its levels down to 64 frames a column", "[snapshot][wavestyle]")
+{
+    const Sample s(sine(64 * 1024, 0.8f, 64));
+    const std::vector<float> silence(s.x.size()); // what reading the drive gives here: it shows which one was drawn
+    const void* raw[1] {silence.data()};
+    WaveOverview o = s.o;
+    o.data = raw;
+    o.onDrive = true;
+    o.levels = std::span<const WaveOverview::Level>(s.levels).subspan(1); // a long one: no bins of 64 frames
+    REQUIRE(o.levels.front().framesPerBin == 256);
+    const auto heights = [&](double framesPerColumn, const WaveLook& look, std::uint32_t colour) {
+        gui::DrawList dl;
+        gui::WaveformEditor::drawColumns(dl, o, 0, framesPerColumn * 64, 64, 0, 3, 1.8f, kCy, kH, 0, o.frames, kInk, look);
+        std::vector<float> out;
+        for (const auto* c : fills(dl, colour))
+            out.push_back(c->rect.h);
+        return out;
+    };
+    std::uint32_t muted = 0, strong = 0;
+    gui::waveTones(kInk, false, muted, strong);
+    for (const double per : {64.0, 100.0, 256.0, 1000.0})
+    {
+        INFO("frames a column " << per);
+        const auto columns = heights(per, WaveLook {}, kInk);
+        REQUIRE(columns.size() == 64);
+        CHECK(std::all_of(columns.begin(), columns.end(), [](float h) { return h > 1.59f * kH; }));
+        const auto band = heights(per, kTwoTone, strong);
+        REQUIRE(band.size() == 64);
+        CHECK(std::all_of(band.begin(), band.end(), [](float h) { return h > 1.1f * kH && h < 1.2f * kH; }));
+    }
+    const auto close = heights(63.0, WaveLook {}, kInk);
+    REQUIRE(close.size() == 64);
+    CHECK(std::all_of(close.begin(), close.end(), [](float h) { return h < 0.1f * kH; }));
 }
 
 TEST_CASE("wave style: the band is exact where columns cut bins, fades in from 4 to 16 frames, the curve below 4",
