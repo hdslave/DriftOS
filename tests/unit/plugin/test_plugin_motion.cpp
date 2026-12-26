@@ -7,6 +7,8 @@
 
 #include "fixtures/clap/Screen1Introspect.h"
 
+#include <clap/ext/params.h>
+
 #include <catch_amalgamated.hpp>
 
 using plugin::clap::Instance;
@@ -71,6 +73,58 @@ TEST_CASE("plug-in motion: a lane sends one value a block at most and gives the 
     h.lanes.clear();
     h.run();
     CHECK(h.held(PadRig::Mode) == 0.0);
+}
+
+TEST_CASE("plug-in motion: a turn still queued at a rescan is the own value the lane gives back", "[plugin][motion]")
+{
+    PadRig h;
+    REQUIRE(h.inst->setValue(kX, 0.3)); // no block has run since: the plug-in still holds its default
+    const auto* host = h.inst->host();
+    const auto* params = static_cast<const clap_host_params_t*>(host->get_extension(host, CLAP_EXT_PARAMS));
+    REQUIRE(params != nullptr);
+    params->rescan(host, CLAP_PARAM_RESCAN_TEXT);
+    h.inst->idle(0);
+    CHECK(h.own(X) == 0.3);
+
+    h.lane(X, 0.8); // plays from the block that would have taken the turn
+    h.run(2);
+    CHECK(h.held(X) == 0.8);
+    params->rescan(host, CLAP_PARAM_RESCAN_TEXT); // the plug-in reports the lane's value now
+    h.run();
+    CHECK(h.own(X) == 0.3);
+    h.stop(X);
+    h.run();
+    CHECK(h.held(X) == 0.3);
+}
+
+TEST_CASE("plug-in motion: a lane's value is not read back as the own one", "[plugin][motion]")
+{
+    const bool ends = GENERATE(false, true);
+    CAPTURE(ends);
+    PadRig h;
+    REQUIRE(h.inst->setValue(kX, 0.3));
+    const auto* host = h.inst->host();
+    const auto* params = static_cast<const clap_host_params_t*>(host->get_extension(host, CLAP_EXT_PARAMS));
+    REQUIRE(params != nullptr);
+    params->rescan(host, CLAP_PARAM_RESCAN_VALUES); // passed over for the turn: to be read again
+    h.inst->idle(0);
+    h.lane(X, 0.8);
+    plugintest::Block out;
+    h.audio.run([&] {
+        base::ClipBlock clips;
+        clips.motion = h.lanes;
+        h.inst->syncClips(clips, -1);
+        h.inst->process(h.ctx, nullptr, nullptr, out.l.data(), out.r.data());
+        if (ends)
+            h.inst->syncClips({}, -1); // the next block, which gives the own value back, has only begun
+    });
+    REQUIRE(h.held(X) == 0.8);
+    h.inst->idle(h.now += 16);
+    CHECK(h.own(X) == 0.3);
+    h.stop(X);
+    h.run();
+    CHECK(h.held(X) == 0.3);
+    CHECK(h.own(X) == 0.3);
 }
 
 TEST_CASE("plug-in motion: only the lane of this plug-in in this insert with this range plays", "[plugin][motion]")

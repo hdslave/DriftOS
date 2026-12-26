@@ -524,12 +524,16 @@ bool Instance::automate(clap_id id, double value, int frame) noexcept
     const auto t = static_cast<std::uint32_t>(std::clamp(frame, 0, static_cast<int>(maxFrames_) - 1));
     if (! events_.paramValue(t, id, value, known ? info.cookie : nullptr))
         return false;
-    if (! fromAudio_.push({OutputEvents::Param::Value, true, id, value}))
-    {
-        ++droppedFromAudio_;
-        rescanParams_.store(true, std::memory_order_release);
-    }
+    report({OutputEvents::Param::Value, true, id, value});
     return true;
+}
+
+void Instance::report(const OutputEvents::Param& p) noexcept
+{
+    if (fromAudio_.push({p, delivered_.load(std::memory_order_relaxed)}))
+        return;
+    ++droppedFromAudio_; // full: the cache catches up on the next rescan
+    rescanParams_.store(true, std::memory_order_release);
 }
 
 bool Instance::modulate(clap_id id, double amount, int frame) noexcept
@@ -628,7 +632,7 @@ bool Instance::warmUp(int blocks)
             const clap_process_status st = call(offline_, [&] { return plugin_->process(plugin_, &proc); });
             for (std::uint32_t p = 0; p < out_.paramCount(); ++p)
             {
-                fromAudio_.push(out_.param(p));
+                fromAudio_.push({out_.param(p), delivered_.load(std::memory_order_relaxed)});
                 if (out_.param(p).kind == OutputEvents::Param::Value)
                     pluginEdited_.store(true, std::memory_order_relaxed);
             }
@@ -702,11 +706,7 @@ void Instance::flushInstead() noexcept
         {
             if (playerGesture(out_.param(k)))
                 continue;
-            if (! fromAudio_.push(out_.param(k)))
-            {
-                ++droppedFromAudio_;
-                rescanParams_.store(true, std::memory_order_release);
-            }
+            report(out_.param(k));
             pluginEdited_.store(true, std::memory_order_relaxed);
         }
         out_.clear();
@@ -1009,7 +1009,8 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     const clap_process_status st = call(offline_, [&] { return plugin_->process(plugin_, &proc); });
     if (timed)
         processTiming_.add(base::os::monotonicNs() - callStart);
-    delivered_.fetch_add(taken, std::memory_order_release); // the plug-in has them now (Instance.h "State")
+    if (taken != 0)
+        delivered_.fetch_add(taken, std::memory_order_release); // the plug-in has them now (Instance.h "State")
     steadyTime_ = proc.steady_time + frames;
     events_.clear();
     // The releases the full list had no room for open the next block, for which sleepCheck() keeps it awake.
@@ -1024,11 +1025,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
             continue; // a finger on the plug-in's own control: automation keeps off it from here on
         if (clipActive(out_.param(k).id))
             continue; // do not learn an echo of the temporary value as the preset
-        if (! fromAudio_.push(out_.param(k))) // full: the cache catches up on the next rescan
-        {
-            ++droppedFromAudio_;
-            rescanParams_.store(true, std::memory_order_release);
-        }
+        report(out_.param(k));
         pluginEdited_.store(true, std::memory_order_relaxed);
     }
     if (const auto ended = out_.noteEnds(); ended > 0)

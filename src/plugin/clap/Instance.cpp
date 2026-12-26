@@ -67,7 +67,7 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
     inst->role_ = role;
     inst->hostInfo_ = host;
     inst->mainToken_ = base::rt::threadToken();
-    inst->undelivered_.reserve(2 * inst->toAudio_.capacity()); // the queue plus one block's worth being processed
+    inst->queuedValues_.reserve(2 * inst->toAudio_.capacity()); // the queue plus one block's worth being processed
     inst->gestures_.reserve(inst->toAudio_.capacity());
     initHost(inst->host_, *inst, inst->hostInfo_);
 
@@ -536,7 +536,7 @@ void Instance::takeLoadedValues(std::span<const double> held) noexcept
     loads_.fetch_add(1, std::memory_order_acq_rel);
 }
 
-void Instance::refreshParams()
+void Instance::refreshParams(bool keepQueued)
 {
     checkMain("params.get_info");
     params_.clear();
@@ -548,6 +548,9 @@ void Instance::refreshParams()
         publishSnapshot();
         return;
     }
+    // A host edit still queued: the plug-in gives the value before it. Counted before its values are read, so an edit
+    // delivered meanwhile is in one of the two.
+    const std::uint64_t delivered = keepQueued ? delivered_.load(std::memory_order_acquire) : queued_;
     const std::uint32_t n = paramsExt_->count(plugin_);
     for (std::uint32_t k = 0; k < n; ++k)
     {
@@ -570,6 +573,11 @@ void Instance::refreshParams()
         if (const auto* old = snapshot_ ? snapshot_->find(p.id) : nullptr;
             old && old->base->active.load(std::memory_order_acquire))
             v = old->base->value.load(std::memory_order_acquire);
+        else if (const auto* q = p.readOnly() ? nullptr : queuedAfter(p.id, delivered))
+        {
+            v = std::clamp(q->value, p.minValue, p.maxValue);
+            readBackAfter(*q);
+        }
         paramIndex_[p.id] = params_.size();
         params_.push_back(std::move(p));
         values_.push_back(v);
@@ -689,7 +697,7 @@ void Instance::advanceRestart()
     deactivate();
     queryExtensions();
     queryNotePorts();
-    refreshParams();
+    refreshParams(true);
     if (activateAgain)
     {
         // The audio side is detached: whichever thread renders next takes the queues, and its first block fades in.
@@ -733,7 +741,7 @@ void Instance::idle(std::uint32_t nowMs)
     }
     if (rescanParams_.exchange(false, std::memory_order_acq_rel))
     {
-        refreshParams();
+        refreshParams(true);
         if (stateExt_ == nullptr)
             noteStateChange(); // its values may have moved: the host keeps them
     }
@@ -874,12 +882,19 @@ void Instance::drainFromAudio()
     // The audio thread pushes a plug-in's values before it raises the flag: the flag first, so a value pushed after
     // the queue was emptied leaves the flag raised for the next drain.
     const bool edited = pluginEdited_.exchange(false, std::memory_order_acq_rel);
-    OutputEvents::Param p {};
+    const std::uint64_t delivered = delivered_.load(std::memory_order_acquire); // every report before it is queued
+    Report r {};
+    const auto& p = r.param;
     bool any = false, own = false, ownEdit = false;
-    while (fromAudio_.pop(p))
+    while (fromAudio_.pop(r))
         if (p.kind == OutputEvents::Param::Value && std::isfinite(p.value))
             if (auto it = paramIndex_.find(p.id); it != paramIndex_.end())
             {
+                if (const auto* q = queuedAfter(p.id, r.after))
+                {
+                    readBackAfter(*q);
+                    continue;
+                }
                 const double before = values_[it->second];
                 const bool changed = ! params_[it->second].readOnly() && before != p.value;
                 own = own || changed;
@@ -898,6 +913,8 @@ void Instance::drainFromAudio()
                         touch->moved = true;
                 }
             }
+    reportsRead_ = delivered;
+    readBack(delivered);
     if (any)
         ++paramsSerial_;
     // CLAP: a parameter the plug-in changed changes its state, with clap.state or without (counted; the flag below
@@ -910,6 +927,51 @@ void Instance::drainFromAudio()
     // state is out of date.
     if (edited && stateExt_ == nullptr)
         noteStateChange();
+}
+
+void Instance::readBackAfter(const Queued& edit)
+{
+    if (const auto it = std::ranges::find(readBack_, edit.id, &Queued::id); it != readBack_.end())
+        *it = edit;
+    else
+        readBack_.push_back(edit);
+}
+
+void Instance::readBack(std::uint64_t delivered)
+{
+    std::size_t waiting = 0;
+    for (const auto edit : readBack_)
+    {
+        const auto* later = queuedAfter(edit.id, delivered);
+        if (later != nullptr || edit.seq > delivered)
+        {
+            readBack_[waiting++] = later != nullptr ? *later : edit;
+            continue;
+        }
+        const auto it = paramIndex_.find(edit.id);
+        double v = 0.0;
+        if (it == paramIndex_.end() || paramsExt_->get_value == nullptr ||
+            ! paramsExt_->get_value(plugin_, edit.id, &v) || ! std::isfinite(v))
+            continue;
+        const auto& p = params_[it->second];
+        const double near = 1.0e-6 * std::max(p.maxValue - p.minValue, std::fabs(v)); // it may keep it as a float
+        const auto holds = [v, near](double x) { return std::fabs(v - x) <= near; };
+        if (holds(values_[it->second]))
+            continue;
+        // What automation plays, or played until this block, is not the parameter's own value: the plug-in is given
+        // the cached one when it ends.
+        const auto* e = snapshot_ ? snapshot_->find(edit.id) : nullptr;
+        if (e != nullptr && e->base->played.load(std::memory_order_acquire) &&
+            (e->base->active.load(std::memory_order_acquire) ||
+             holds(e->base->effective.load(std::memory_order_acquire)) ||
+             holds(e->base->before.load(std::memory_order_acquire))))
+            continue;
+        cacheValue(it->second, v);
+        ++paramsSerial_;
+        if (stateExt_ == nullptr)
+            noteStateChange(); // the host keeps its values
+    }
+    readBack_.resize(waiting);
 }
 
 void Instance::discardClearedParamEdits()
@@ -941,7 +1003,7 @@ void Instance::discardClearedParamEdits()
     }
     clearedParamIds_.clear();
     delivered_.store(queued_, std::memory_order_release);
-    undelivered_.clear();
+    queuedValues_.clear();
     for (std::size_t k = 0; k < count; ++k)
     {
         const auto& [edit, previousSequence] = kept[k];
@@ -959,10 +1021,47 @@ void Instance::discardClearedParamEdits()
         if (edit.kind == OutputEvents::Param::Value)
         {
             cacheValue(found->second, edit.value);
-            undelivered_.push_back({queued_, edit.id, edit.value});
+            queuedValues_.push_back({queued_, edit.id, edit.value});
         }
     }
     toAudio_.releaseOwnership();
+}
+
+void Instance::flushQueuedEdits() noexcept
+{
+    if (activated_ || delivered_.load(std::memory_order_acquire) == queued_ || paramsExt_ == nullptr ||
+        paramsExt_->flush == nullptr)
+        return;
+    discardClearedParamEdits();
+    toAudio_.releaseOwnership();
+    OutputEvents::Param p {};
+    for (bool more = true; more;)
+    {
+        InputEvents in;
+        OutputEvents out;
+        while (more && in.size() < InputEvents::kCapacity)
+        {
+            more = toAudio_.pop(p);
+            const auto* info = more ? param(p.id) : nullptr;
+            if (info != nullptr && p.kind == OutputEvents::Param::Value)
+                in.paramValue(0, p.id, p.value, info->cookie);
+            else if (info != nullptr)
+                in.paramGesture(p.kind == OutputEvents::Param::Begin ? CLAP_EVENT_PARAM_GESTURE_BEGIN
+                                                                     : CLAP_EVENT_PARAM_GESTURE_END,
+                                0, p.id);
+        }
+        paramsExt_->flush(plugin_, in.list(), out.list());
+    }
+    delivered_.store(queued_, std::memory_order_release);
+    toAudio_.releaseOwnership();
+}
+
+const Instance::Queued* Instance::queuedAfter(clap_id id, std::uint64_t edits) const noexcept
+{
+    for (auto q = queuedValues_.rbegin(); q != queuedValues_.rend() && q->seq > edits; ++q)
+        if (q->id == id)
+            return std::ranges::find(clearedParamIds_, id) == clearedParamIds_.end() ? &*q : nullptr;
+    return nullptr;
 }
 
 const ParamInfo* Instance::param(clap_id id) const noexcept
@@ -1044,6 +1143,7 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
         v = std::clamp(v, p.minValue, p.maxValue);
         if (p.stepped())
             v = std::round(v);
+        flushQueuedEdits();
     }
     if (activated_ && ! toAudio_.push({kind, false, id, v}))
         return false;
@@ -1068,14 +1168,16 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
     ++queued_;
     if (kind == OutputEvents::Param::Value)
     {
-        // Forget the values the audio thread has delivered (a prefix: the queue is FIFO); the rest stay for
-        // saveThroughCopy. The reserve covers every undelivered value: no allocation here.
-        const std::uint64_t delivered = delivered_.load(std::memory_order_acquire);
-        const auto keep = std::find_if(undelivered_.begin(), undelivered_.end(),
-                                       [delivered](const Queued& q) { return q.seq > delivered; });
-        undelivered_.erase(undelivered_.begin(), keep);
-        if (undelivered_.size() < undelivered_.capacity())
-            undelivered_.push_back({queued_, id, v});
+        // Forget the values no report still to be read is older than (a prefix: the queue is FIFO), or, with no room
+        // left, all that were delivered. The reserve covers every undelivered value: no allocation here.
+        const std::uint64_t past = queuedValues_.size() < queuedValues_.capacity()
+                                       ? reportsRead_
+                                       : delivered_.load(std::memory_order_acquire);
+        const auto keep = std::find_if(queuedValues_.begin(), queuedValues_.end(),
+                                       [past](const Queued& q) { return q.seq > past; });
+        queuedValues_.erase(queuedValues_.begin(), keep);
+        if (queuedValues_.size() < queuedValues_.capacity())
+            queuedValues_.push_back({queued_, id, v});
     }
     processRequested_.store(true, std::memory_order_release);
     return true;
@@ -1172,6 +1274,7 @@ base::Result<void> Instance::loadPreset(std::uint32_t kind, const std::string& l
     if (ext == nullptr || ext->from_location == nullptr)
         return base::Result<void>::failure("The plug-in cannot load presets", info_.id);
     presetError_.clear();
+    flushQueuedEdits();
     const auto held = valuesUnderAutomation();
     const char* loc = kind == CLAP_PRESET_DISCOVERY_LOCATION_FILE ? location.c_str() : nullptr;
     if (! ext->from_location(plugin_, kind, loc, loadKey.empty() ? nullptr : loadKey.c_str()))
@@ -1252,7 +1355,7 @@ base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const s
                      r.error().message.c_str());
         return r.error();
     }
-    for (const auto& q : undelivered_)
+    for (const auto& q : queuedValues_)
         if (q.seq > delivered)
             c.queueParam(OutputEvents::Param::Value, q.id, q.value); // inactive: a main-thread flush
     for (const auto& v : finalValues)
@@ -1316,6 +1419,7 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
         rd.pos += n;
         return static_cast<std::int64_t>(n);
     };
+    flushQueuedEdits();
     const auto held = valuesUnderAutomation();
     if (! stateExt_->load(plugin_, &is))
         return base::Result<void>::failure("The plug-in rejected the saved state", info_.id);
@@ -1373,6 +1477,7 @@ base::Result<void> Instance::loadParamsState(std::span<const std::byte> bytes)
     {
         // Not active: one main-thread flush, as CLAP allows (bringUp loads the state before activate()), in lists
         // the event list holds.
+        flushQueuedEdits();
         for (std::size_t from = 0; from < apply.size(); from += InputEvents::kCapacity)
         {
             InputEvents in;

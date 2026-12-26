@@ -698,6 +698,8 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
     }
     for (; next < n; ++next)
         applyEvent(p, pr->in_events->get(pr->in_events, next), pr->out_events);
+    if (const double g = s.offline ? -1.0 : gInfo.quietGain.exchange(-1.0); g >= 0.0)
+        s.gain = g;
     if (sequence)
         s.played += pr->frames_count;
     switch (gInfo.statusMode.load())
