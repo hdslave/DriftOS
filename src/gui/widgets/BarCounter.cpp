@@ -19,33 +19,61 @@ constexpr int kMarkGap = 1, kMarkH = 2;
 
 struct Inks
 {
-    std::uint32_t past, inside;
+    std::uint32_t past;
+    std::uint32_t greenDim, greenActive;
+    std::uint32_t blueDim, blueActive;
 };
-// About 2:1 and 4:1 against the background in every theme. DARK's borders are quieter than the others', so it takes the
-// next step up for both.
+
+std::uint32_t muted(std::uint32_t surface, std::uint32_t ink, float f) noexcept
+{
+    return (surface & 0xFF000000u) | (theme::mix(surface, ink, f) & 0x00FFFFFFu);
+}
+
+// 4-bar mode uses blue; 8-bar mode uses green for bars 1–4 and blue for bars 5–8 (NOIR stays monochrome).
+// Enabled bars use a muted bank colour on surface1; the playing bar uses the full bank colour.
 Inks inks(const theme::tk::Palette& p) noexcept
 {
     const bool dark = draw::flatFaces(p) && ! p.noir;
-    return dark ? Inks {p.borderStrong, p.text3} : Inks {p.border, p.borderStrong};
+    const std::uint32_t past = dark ? p.borderStrong : p.border;
+    if (p.noir)
+        return {past, p.borderStrong, p.play, p.borderStrong, p.play};
+    const std::uint32_t green = p.play;
+    const std::uint32_t blue = p.driftos ? theme::trackColour(p, 11) : p.accent;
+    constexpr float kDimMix = 0.55f;
+    return {past, muted(p.surface1, green, kDimMix), green, muted(p.surface1, blue, kDimMix), blue};
 }
-} // namespace
+struct Grid
+{
+    int w;
+    bool wide;
+    float left;
+    float top;
 
-RectF BarCounter::cell(RectF slot, int bars, int bar) noexcept
+    RectF cellAt(int bar) const noexcept
+    {
+        const int x = wide ? bar * (w + kWideGap) : bar * (w + kGap) + bar / kGroup * (kGroupGap - kGap);
+        return {(left + static_cast<float>(x)) * px, top * px, static_cast<float>(w) * px, kCellH * px};
+    }
+};
+
+Grid makeGrid(RectF slot, int bars) noexcept
 {
     const int room = static_cast<int>(slot.w / px);
     const int gaps = (base::kBarsPerPattern - 2) * kGap + kGroupGap;
     const int narrow = std::clamp((room - gaps) / base::kBarsPerPattern, 1, kCellW);
     const int total = base::kBarsPerPattern * narrow + gaps;
-    int w = narrow, x = bar * (narrow + kGap) + bar / kGroup * (kGroupGap - kGap);
-    if (bars <= kGroup)
-    {
-        w = (total - (kGroup - 1) * kWideGap) / kGroup;
-        x = bar * (w + kWideGap);
-    }
+    const bool wide = bars <= kGroup;
+    const int w = wide ? (total - (kGroup - 1) * kWideGap) / kGroup : narrow;
     const float left = std::round((slot.x + slot.w / 2) / px - static_cast<float>(total) / 2);
-    // The mark ends a pixel above the keys' lower edge.
-    const float top = std::floor(slot.bottom() / px) - 1 - kMarkH - kMarkGap - kCellH;
-    return {(left + static_cast<float>(x)) * px, top * px, static_cast<float>(w) * px, kCellH * px};
+    // The mark ends a pixel above the slot's lower edge.
+    const float top = std::round(slot.bottom() / px) - 1 - kMarkH - kMarkGap - kCellH;
+    return {w, wide, left, top};
+}
+} // namespace
+
+RectF BarCounter::cell(RectF slot, int bars, int bar) noexcept
+{
+    return makeGrid(slot, bars).cellAt(bar);
 }
 
 RectF BarCounter::viewMark(RectF c) noexcept
@@ -56,6 +84,10 @@ RectF BarCounter::viewMark(RectF c) noexcept
 float BarCounter::filled(RectF c, int steps, int bar) noexcept
 {
     const int inBar = std::clamp(steps - bar * base::kStepsPerBar, 0, base::kStepsPerBar);
+    if (inBar <= 0)
+        return 0.0f;
+    if (inBar >= base::kStepsPerBar)
+        return c.w;
     // Whole pixels, and at least one of them for a bar that plays at all.
     return std::ceil(c.w / px * static_cast<float>(inBar) / base::kStepsPerBar - 0.01f) * px;
 }
@@ -63,14 +95,18 @@ float BarCounter::filled(RectF c, int steps, int bar) noexcept
 void BarCounter::build(DrawList& dl, const theme::tk::Palette& p, RectF slot, const BarCounterModel& m)
 {
     const auto ink = inks(p);
+    const auto grid = makeGrid(slot, m.bars);
     for (int bar = 0; bar < m.bars; ++bar)
     {
-        const auto c = cell(slot, m.bars, bar);
+        const auto c = grid.cellAt(bar);
         const float w = filled(c, m.steps, bar);
+        const bool greenBank = m.bars > kGroup && bar < kGroup;
+        const std::uint32_t dim = greenBank ? ink.greenDim : ink.blueDim;
+        const std::uint32_t active = greenBank ? ink.greenActive : ink.blueActive;
         if (w < c.w)
             dl.fill({c.x + w, c.y + px, c.w - w, px}, ink.past);
         if (w > 0)
-            dl.fill({c.x, c.y, w, c.h}, bar != m.play ? ink.inside : m.playing ? p.play : p.text1);
+            dl.fill({c.x, c.y, w, c.h}, bar != m.play ? dim : m.playing ? active : p.text1);
         if (bar == m.shown)
             dl.fill(viewMark(c), p.accent);
     }

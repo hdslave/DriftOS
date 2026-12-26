@@ -18,7 +18,7 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 **Tap** the display. **Press** a physical button. **SHIFT + BACK** means hold SHIFT, press and release BACK, then release SHIFT. In a menu path like **PROJECT > SAVE**, choose the items in order. Number the six knobs below the screen from left to right.
 
-> **About this edition.** This guide covers DriftOS 0.0.7. The GENERATE chapter describes main, which is newer. The screenshots show SP-16 CLASSIC on development revision 4a1e4eec, and those of TRACK MENU, TRACK TYPE, SEQUENCE and GENERATE are newer. Check **UTILITY > INFORMATION > Version No.** on your sampler.
+> **About this edition.** This guide covers DriftOS 0.0.7. The GENERATE chapter describes main, which is newer. The screenshots show SP-16 CLASSIC on main at revision 0c5ecb8e, so they can show details that 0.0.7 does not have. Check **UTILITY > INFORMATION > Version No.** on your sampler.
 
 ## Prepare the stick {install}
 
@@ -1746,7 +1746,7 @@ hdslave and the [DriftOS contributors](https://github.com/hdslave/DriftOS#contri
 
 ### How the examples were checked
 
-The screenshots use the SP-16 CLASSIC software renderer at revision 4a1e4eec with generated sounds. Those of TRACK MENU, SEQUENCE, GENERATE and DRUM MACHINE are newer. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
+The screenshots use the SP-16 CLASSIC software renderer on main at revision 0c5ecb8e with generated sounds. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
 
 ### More listening practice
 

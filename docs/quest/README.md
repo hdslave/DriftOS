@@ -901,9 +901,9 @@ tools do not generate. `img/caustics.svg`, `img/wave.svg` and `img/wave-lime.svg
 `img/home-themes.gif` is a copy of `.github/screenshots/home-themes.gif`. The `img/shot-*.webp` files show SP-16 CLASSIC
 at 1280 × 768. They were captured with `GuiHost::writeScreenshot` on a Linux headless build of main at `f85a1dd8` with pull requests
 101, 102 and 105 added. `shot-track-menu.webp`, `shot-randomize-slices.webp` and the three GENERATE pictures, `img/generate-*.png` (scaled down to
-800 × 480), come from main at `4db4fb79` with 102 and 105 added. The theme animation comes from main at `6a7830e7`, and HOME still
-looks the same. `shot-chord-mode.webp` shows a new MIDI track after step 3 of the Am9 walkthrough. TRACK MENU has four
-effects on track 1 with LO-FI bypassed. To take the frames again on the desktop,
+800 × 480), come from main at `4db4fb79` with 102 and 105 added. The theme animation comes from main at `0c5ecb8e`. The other
+pictures are older than the header's bar counter. `shot-chord-mode.webp` shows a new MIDI track after step 3 of the Am9
+walkthrough. TRACK MENU has four effects on track 1 with LO-FI bypassed. To take the frames again on the desktop,
 choose SP-16 CLASSIC under UTILITY › DISPLAY › THEME and use a window scale of 1.6.
 
 ```bash

@@ -82,21 +82,63 @@ TEST_CASE("snapshot.bars: the counter stays clear of the readout; only NOIR drop
             const auto digits = snapshot::render(fx.dl, 800, 480);
             fx.shell->state().position.set("888:08:08");
             const auto wide = snapshot::render(fx.settle(), 800, 480);
-            // The lowest pixel row the figures touch ends at least two pixels above the cells.
+            // The lowest pixel row the figures touch ends at least three pixels above the cells.
             int lowest = 0;
             for (int y = 0; y < 90; ++y)
                 for (int x = 0; x < digits.w; ++x)
                     if (const auto i = static_cast<std::size_t>(y * digits.w + x); digits.px[i] != wide.px[i])
                         lowest = y;
             CHECK(lowest > top - 20);
-            CHECK(lowest <= top - 3);
+            CHECK(lowest <= top - 4);
+        }
+}
+
+TEST_CASE("snapshot.bars: every header's caption and bars stand two pixels above the keys' rows, the readout three",
+          "[snapshot][theme][bar-counter]")
+{
+    for (const auto skin : kSkins)
+        for (const std::string_view screen : {"home", "track.menu", "shift"})
+        {
+            CAPTURE(static_cast<int>(skin), screen);
+            snapshot::ShellFixture fx;
+            const NoRoutes routes;
+            fx.views["mod.quick"] = &routes;
+            auto& st = fx.shell->state();
+            st.skin = skin;
+            st.position.set("003:02:04");
+            if (screen == "track.menu")
+                REQUIRE(fx.shell->open(screen));
+            st.shift = screen == "shift";
+            const auto& dl = fx.settle();
+            // The middle of a header text's capitals, in the panel's pixels.
+            const auto line = [&](std::string_view text)
+            {
+                for (const auto& c : dl.commands())
+                    if (c.op == DrawCmd::Op::Text && c.rect.y < L::bodyY && dl.textOf(c) == text)
+                        return (c.rect.y - gui::capMidAboveCentre(c.style)) / kPixel;
+                return -1.0f;
+            };
+            REQUIRE(line("BPM") > 0);
+            REQUIRE(line("120.0") > 0);
+            CHECK(line("120.0") - line("003:02:04") == Catch::Approx(3).margin(0.01));
+            if (skin != Skin::Noir)
+                CHECK(line("BPM") - line("BAR:BEAT:STEP") == Catch::Approx(2).margin(0.01));
+            // The bar in view is marked below the readout, three pixels above the keys' lower edge.
+            const auto accent = gui::theme::palette(skin).accent;
+            const float bottom = L::ctlY + L::ctlH - 3 * kPixel;
+            CHECK(std::any_of(dl.commands().begin(), dl.commands().end(),
+                              [&](const DrawCmd& c) {
+                                  return c.op == DrawCmd::Op::Fill && c.argb == accent && c.rect.h < 2.5f * kPixel &&
+                                         std::abs(c.rect.bottom() - bottom) < 0.01f;
+                              }));
         }
 }
 
 TEST_CASE("snapshot.bars: the cells stand apart on whole pixels inside every header layout", "[snapshot][bar-counter]")
 {
     // The menu's and the track screens' slot, then both while SHIFT shows the AT and LFO keys (ContextBar.cpp).
-    const gui::RectF slots[] = {L::menuPosition, L::slotD, {475, L::ctlY, 122, L::ctlH}, {523, L::ctlY, 138, L::ctlH}};
+    const gui::RectF slots[] = {
+        L::menuPosition, L::slotD, {475, L::positionY, 122, L::ctlH}, {523, L::positionY, 138, L::ctlH}};
     for (const auto& slot : slots)
         for (const int bars : {base::kStockBarsPerPattern, base::kBarsPerPattern})
         {
@@ -154,18 +196,29 @@ TEST_CASE("snapshot.bars: length, the bar heard and the bar in view read apart o
 
         setBars(st, 80, 3, 1); // five bars, bar 4 in view, bar 2 heard
         auto img = picture();
-        const auto inside = inkAt(img, cell(0));
+        const auto greenDim = inkAt(img, cell(0));
+        const auto blueDim = inkAt(img, cell(4));
+        const auto blueActive = rgb(skin == Skin::Noir ? p.play : skin == Skin::DriftOS ? gui::theme::trackColour(p, 11) : p.accent);
         CHECK(inkAt(img, cell(1)) == rgb(p.play));
-        CHECK(inside != rgb(p.play));
-        for (const int bar : {2, 3, 4})
-            CHECK(inkAt(img, cell(bar)) == inside);
+        CHECK(greenDim != rgb(p.play));
+        if (skin != Skin::Noir)
+            CHECK(greenDim != blueDim);
+        CHECK(blueDim != rgb(p.bg));
+        CHECK(blueDim != blueActive);
+        for (const int bar : {2, 3})
+            CHECK(inkAt(img, cell(bar)) == greenDim);
         for (const int bar : {5, 6, 7})
         {
-            CHECK(inkAt(img, cell(bar)) != inside);
+            CHECK(inkAt(img, cell(bar)) != greenDim);
+            CHECK(inkAt(img, cell(bar)) != blueDim);
             CHECK(inkAt(img, cell(bar)) != rgb(p.bg)); // still counted
         }
+        CHECK(blueDim != inkAt(img, cell(5)));
         for (int bar = 0; bar < base::kBarsPerPattern; ++bar)
             CHECK((inkAt(img, mark(bar)) == rgb(p.accent)) == (bar == 3));
+
+        setBars(st, 80, 4, 4); // playing bar 5 (blue bank)
+        CHECK(inkAt(picture(), cell(4)) == blueActive);
 
         setBars(st, 80, 1, 1); // the bar in view is the one heard: both marks
         img = picture();
@@ -176,14 +229,17 @@ TEST_CASE("snapshot.bars: length, the bar heard and the bar in view read apart o
         const auto paused = skin == Skin::Classic ? p.text2 : p.text1; // SP-16 CLASSIC mutes HOME's header
         CHECK(inkAt(picture(), cell(1)) == rgb(paused));
         setBars(st, 80, 1, -1); // stopped
-        CHECK(inkAt(picture(), cell(1)) == inside);
+        CHECK(inkAt(picture(), cell(1)) == greenDim);
 
-        setBars(st, 48, 0, 2, base::kStockBarsPerPattern); // 4 BARS: four cells, three of them in the pattern
+        setBars(st, 48, 0, 2, base::kStockBarsPerPattern); // 4 BARS: four blue cells, three of them in the pattern
         img = picture();
-        CHECK(inkAt(img, cell(0)) == inside);
-        CHECK(inkAt(img, cell(1)) == inside);
-        CHECK(inkAt(img, cell(2)) == rgb(p.play));
-        CHECK(inkAt(img, cell(3)) != inside);
+        CHECK(inkAt(img, cell(0)) == blueDim);
+        CHECK(inkAt(img, cell(1)) == blueDim);
+        if (skin != Skin::Noir)
+            CHECK(inkAt(img, cell(0)) != greenDim);
+        CHECK(inkAt(img, cell(2)) == blueActive);
+        CHECK(inkAt(img, cell(3)) != blueDim);
+        CHECK(inkAt(img, cell(3)) != rgb(p.bg));
     }
 }
 

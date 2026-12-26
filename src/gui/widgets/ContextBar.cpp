@@ -28,10 +28,12 @@ constexpr HeaderLayout headerLayout(const ContextBarModel& model) noexcept
     if (model.showSources)
     {
         const bool menu = model.kind == ContextBarKind::Menu && ! model.preset;
-        const auto rect = [](float x, float w) { return RectF{x, L::ctlY, w, L::ctlH}; };
+        const auto rect = [](float x, float w, float y = L::ctlY) { return RectF{x, y, w, L::ctlH}; };
         if (menu)
-            return {project, rect(152, 173), rect(330, 145), rect(475, 122), rect(597, 70), rect(673, 70)};
-        return {project, rect(152, 195), rect(354, 169), rect(523, 138), rect(661, 74), rect(741, 74)};
+            return {project,       rect(152, 173), rect(330, 145), rect(475, 122, L::positionY),
+                    rect(597, 70), rect(673, 70)};
+        return {project,       rect(152, 195), rect(354, 169), rect(523, 138, L::positionY),
+                rect(661, 74), rect(741, 74)};
     }
     if (model.kind != ContextBarKind::Menu || model.preset)
         return {project, L::slotB, L::slotC, L::slotD};
@@ -324,8 +326,8 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
               m.animateNumbers);
     splitItem(dl, ctx, slots.scene, scene, type, m.sceneSelected, m.sceneDimmed,
               m.pressed == Scene || m.pressed == Pattern, scene_, m.animateNumbers);
-    // BAR:BEAT:STEP: no key, its two lines on the keys' rows and one axis, the readout no larger than theirs. NOIR shows
-    // the readout without its caption.
+    // BAR:BEAT:STEP: no key, its two lines on one axis, the readout no larger than the keys' and a pixel nearer its
+    // caption, clear of the bars. NOIR shows the readout without its caption.
     const float readoutCx = slots.position.x + slots.position.w / 2, readoutW = slots.position.w;
     if (! p.noir)
         dl.text(readoutCx, CapMid{slots.position.y + rows.captionMid}, Align::Centre,
@@ -335,8 +337,9 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     const auto positionStyle =
         smaller(type.value, fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS},
                                      m.position, readoutW));
-    position_.centred(dl, ctx, readoutCx, CapMid{slots.position.y + rows.valueMid}, positionStyle,
-                      m.playing ? p.play : p.text1, m.position, m.animateNumbers && m.playing, noir::Glide::Position);
+    position_.centred(dl, ctx, readoutCx, CapMid{slots.position.y + rows.valueMid - L::positionReadoutUp},
+                      positionStyle, m.playing ? p.play : p.text1, m.position, m.animateNumbers && m.playing,
+                      noir::Glide::Position);
     BarCounter::build(dl, p, slots.position, m.bars); // its bars, below the readout
 
     if (m.showSources)
