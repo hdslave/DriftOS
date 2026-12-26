@@ -6,8 +6,8 @@
 // - AS-1: v1's default (−1, no AS-1 bank or program chosen) is the v2 state "MSB not 0 / program past P99", which
 //   draws the same list without a current row.
 // - MIDI: v2 shows "000" where v1 showed "---".
-// - TRACK TYPE lists v1's four types and PLUGIN (a CLAP instrument, freesp16 PR #16) last; the rows are also checked
-//   by name.
+// - TRACK TYPE lists v1's types and PLUGIN (a CLAP instrument, freesp16 PR #16) in hdslave's order; the rows are also
+//   checked by name.
 #include "gui/core/Layout.h"
 #include "gui/core/PluginLabel.h"
 #include "gui/core/Touch.h"

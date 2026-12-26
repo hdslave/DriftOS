@@ -1657,7 +1657,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | Held step, then SHIFT + tap a locked readout | Take that lock off. |
 | SLICE: held step then pad | Put that slice on the step. |
 | SCALE: held step then pad | Put that pitch on the step. |
-| SHIFT + turn the selector in a list | Go a screenful at a time. It stops at each section and at the ends. |
+| SHIFT + turn the selector in a list | Go a screenful at a time. It stops at each section and at the ends. In ARRANGER, move the row. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / SLICE screen. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |

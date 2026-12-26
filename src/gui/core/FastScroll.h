@@ -1,6 +1,8 @@
 // SHIFT + turn in a list: each detent goes a screenful of rows on, and stops at the first row of every section it
 // comes to, so a long list takes a few detents and no section is jumped over. It ends on the last (first) row, without
-// a wrap. Lists without sections go by the screenful alone. The same rule in every list, so SHIFT + turn always moves.
+// a wrap. Lists without sections go by the screenful alone. Pages that give SHIFT + turn another job keep it: ARRANGER
+// moves the row, SCENE MANAGER changes the tab, the SOURCE picker goes from device to device, SELECT FX from line to
+// line of its tiles.
 #pragma once
 
 namespace gui

@@ -749,6 +749,28 @@ TEST_CASE("snapshot.track_menu: SHIFT + turn goes from line to line", "[snapshot
     CHECK(c.fx.values.get("track.muteMode", scope) != before);
 }
 
+TEST_CASE("snapshot.track_menu: SHIFT + turn goes back to the chain's start where it begins the line",
+          "[snapshot][device-rack][fast-scroll]")
+{
+    ChainFixture c(1); // THRU: no card before the DEVICE CHAIN
+    REQUIRE(c.toFirstDevice());
+    c.turn(2);
+    REQUIRE(c.tab() == "DEVICE 3 \xC2\xB7 CHORUS");
+    c.fx.shell->state().shift = true;
+    c.turn(-1);
+    CHECK(c.tab() == "DEVICE 1 \xC2\xB7 DELAY");
+    c.turn(-1); // the actions
+    const auto actions = c.tab();
+    CHECK(c.cursors().empty());
+    c.turn(1);
+    CHECK(c.tab() == "DEVICE 1 \xC2\xB7 DELAY");
+    c.fx.shell->state().shift = false;
+    c.turn(2);
+    c.fx.shell->state().shift = true;
+    c.turn(-2);
+    CHECK(c.tab() == actions);
+}
+
 TEST_CASE("snapshot.track_menu: a held step hides the chain's cursor", "[snapshot][device-rack]")
 {
     ChainFixture c;

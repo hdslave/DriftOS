@@ -189,8 +189,7 @@ public:
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             if (host_->state().shift)
-                setFocus(fastScroll(focus_, e.value, 0, rowCount(), ListTable::kVisible, [](int) { return true; },
-                                    [this](int i) { return besideFiles(i); }));
+                moveFast(e.value);
             else
                 setFocus(focus_ + e.value);
             return true;
@@ -349,11 +348,23 @@ private:
         const auto k = view()->rows[static_cast<std::size_t>(i)].kind;
         return k == TreeRowModel::Kind::ClosedFolder || k == TreeRowModel::Kind::OpenFolder;
     }
-    // A folder with a file right above or below it: where SHIFT + turn stops. Folders in a row are passed by the
+    // SHIFT + turn stops at a folder with a file right above or below it. Folders in a row are passed by the
     // screenful, since a plain turn goes through those one by one.
-    bool besideFiles(int i) const noexcept
+    void moveFast(int detents)
     {
-        return isFolder(i) && ((i > 0 && ! isFolder(i - 1)) || (i + 1 < rowCount() && ! isFolder(i + 1)));
+        const auto* v = view(); // read once: each read brings the whole view up to date
+        if (v == nullptr)
+            return;
+        using RowKind = TreeRowModel::Kind;
+        const int n = static_cast<int>(v->rows.size());
+        const auto is = [&](int i, RowKind kind)
+        { return i >= 0 && i < n && v->rows[static_cast<std::size_t>(i)].kind == kind; };
+        setFocus(fastScroll(focus_, detents, 0, n, ListTable::kVisible, [](int) { return true; },
+                            [&](int i)
+                            {
+                                return (is(i, RowKind::ClosedFolder) || is(i, RowKind::OpenFolder)) &&
+                                       (is(i - 1, RowKind::File) || is(i + 1, RowKind::File));
+                            }));
     }
     bool loadable(int i) const noexcept
     {

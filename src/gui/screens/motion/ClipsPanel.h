@@ -1,6 +1,7 @@
 // The plug-in tab of Automation. Tapping a cell selects it. Only movement writes points.
 #pragma once
 
+#include "gui/core/FastScroll.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
@@ -308,7 +309,10 @@ public:
         using Kind = hal::ControlEvent::Kind;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            selected_ = std::clamp(selected_ + e.value * (shift ? kRows : 1), 0, std::max(0, total() - 1));
+            const int rows = total(), native = filter_ == -2 ? editor_->count() : rows;
+            selected_ = shift ? fastScroll(selected_, e.value, 0, rows, kRows, [](int) { return true; },
+                                           [native](int row) { return row == 0 || row == native; })
+                              : std::clamp(selected_ + e.value, 0, std::max(0, rows - 1));
             return true;
         }
         const bool push = e.control == hal::Control::SelectorPush && e.kind == Kind::Press;

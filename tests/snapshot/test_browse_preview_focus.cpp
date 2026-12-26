@@ -135,7 +135,8 @@ TEST_CASE("browse: the focus landing on another file at the previewed row's inde
 TEST_CASE("browse: SHIFT + turn goes by the screenful and stops at the folders beside the files",
           "[browse][preview][fast-scroll]")
 {
-    // Three closed folders, an open one with 20 files (rows 4-23), then twelve closed folders (rows 24-35).
+    // Three closed folders, an open one with 20 files (rows 4-23), then twelve folders (rows 24-36): the fourth is
+    // open and empty, and its "Empty" row (28) is no file.
     BrowseRig rig;
     const auto add = [&](gui::TreeRowModel::Kind kind, const char* name, bool file)
     {
@@ -149,7 +150,11 @@ TEST_CASE("browse: SHIFT + turn goes by the screenful and stops at the folders b
     for (int i = 0; i < 20; ++i)
         add(RowKind::File, "kick.wav", true);
     for (int i = 0; i < 12; ++i)
-        add(RowKind::ClosedFolder, "Folder", false);
+    {
+        add(i == 3 ? RowKind::OpenFolder : RowKind::ClosedFolder, "Folder", false);
+        if (i == 3)
+            add(RowKind::Message, "Empty", false);
+    }
     rig.view.rows = rig.rows;
     rig.view.info = rig.info;
     rig.view.focusRow = 0;
@@ -183,7 +188,7 @@ TEST_CASE("browse: SHIFT + turn goes by the screenful and stops at the folders b
     rig.turn(1);
     CHECK(row() == 33);
     rig.turn(3); // the end, no wrap
-    CHECK(row() == 35);
+    CHECK(row() == 36);
     rig.turn(-2);
     CHECK(row() == 24);
     rig.turn(-9);

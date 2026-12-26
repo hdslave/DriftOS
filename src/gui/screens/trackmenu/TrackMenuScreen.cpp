@@ -775,14 +775,20 @@ private:
         int at = 0;
         while (at < n - 1 && kFocusOrder[at] != focus_)
             ++at;
-        at = fastScroll(at, d, 0, n, n, takesFocus,
-                        [&](int item)
-                        {
-                            for (int k = item - 1; k >= 0 && line(k) == line(item); --k)
-                                if (takesFocus(k))
-                                    return false;
-                            return true;
-                        });
+        const auto begins = [&](int item)
+        {
+            for (int k = item - 1; k >= 0 && line(k) == line(item); --k)
+                if (takesFocus(k))
+                    return false;
+            return true;
+        };
+        if (d < 0 && rackFocused() && rackCursor_ > 0 && begins(at)) // the chain is its line's first card (THRU)
+        {
+            rackCursor_ = 0;
+            revealRackCursor();
+            ++d;
+        }
+        at = fastScroll(at, d, 0, n, n, takesFocus, begins);
         if (focus_ == kFocusOrder[at])
             return;
         focus_ = kFocusOrder[at];

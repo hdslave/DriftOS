@@ -289,8 +289,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
-- **Long lists**. Hold SHIFT and turn the selector to go a screenful of rows for each click. It works in the lists of
-  every menu and stops at each section on the way. In TRACK MENU it goes from line to line.
+- **Long lists**. Hold SHIFT and turn the selector to go a screenful of rows for each click. It works in the menus, the
+  file and project lists and the preset lists, and stops at each section on the way. In TRACK MENU it goes from line to
+  line, and in the SOURCE list from device to device. In ARRANGER it moves the row.
 - **Loading**. A moving waveform shows when DriftOS is reading a folder, searching, or opening a project.
   Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
   it finishes in the background and your current project stays open. Sample loads leave BROWSE available.
