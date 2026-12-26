@@ -562,6 +562,7 @@ TEST_CASE("app: SONG DATA lists what is kept and deletes it for good", "[app][de
     rig.run(8);
     rig.bus.replaceProject(std::make_unique<model::Project>()); // both are kept as they leave
     rig.run(4);
+    rig.samples.workers().drain();
     fs::remove(rig.lib / "Samples" / "two.wav");
     REQUIRE(listed());
     REQUIRE(view().songs.size() == 2);

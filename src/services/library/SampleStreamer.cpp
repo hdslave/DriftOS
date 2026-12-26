@@ -441,10 +441,12 @@ bool SampleStreamer::cycle(std::int64_t nowMs)
     adopt(nowMs);
     seenLate_ = feed_->lateMark();
     const auto late = seenLate_;
-    if (serveAhead(nowMs) && feed_->lateMark() != late)
-        return true;
-    if (servePrewarm(nowMs) && feed_->lateMark() != late)
-        return true;
+    while (serveAhead(nowMs))
+        if (feed_->lateMark() != late)
+            return true;
+    while (servePrewarm(nowMs))
+        if (feed_->lateMark() != late)
+            return true;
     const bool dropping = idleCleanup(nowMs);
     return dropping || wantsPoll(nowMs);
 }
