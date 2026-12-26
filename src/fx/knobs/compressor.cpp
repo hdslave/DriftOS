@@ -4,20 +4,29 @@
 // (the DSP uses the same step law, engine/fx/effects/Compressor.cpp qmap = fx::stepIndex); the neutral defaults
 // in every slot kind (FX-092: threshold 0 dB, 1:1, 0.05 ms, 10 ms, 0 dB, Mix 100 %).
 //
+// Parameters (internal index k, FX-060): Ratio, Attack, Release, Threshold, Gain, Mix, and SHIFT SC HPF (k = 6:
+// OFF, 20 … 600 Hz detector-only 12 dB/oct high-pass).
 // Options (model fields, core::model::EffectSlot): type1 Knee (Bool: Hard / Soft 18 dB), type2 Detect (PEAK / RMS),
 // lookAhead on Send/Master only: no fx1/fx2 ParamSpec, so the Insert panel's cell 1 stays empty (OQ-15, UID-827). The
 // engine honours the option on an Insert too (FX-1163, P3, flag fx.compressor.insertLookAhead, off by default); its
 // ParamSpec waits for the model and the panel to honour feature-flagged option specs.
 #include "fx/Knobs.h"
+#include "fx/effects/Compressor.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace fx
 {
 namespace
 {
-constexpr Grid kThreshold{-52, 1}, kRatio{10, 301}, kAttack{1, 1020}, kRelease{10, 4001}, kGain{0, 51}, kMix{0, 101};
+constexpr Grid kThreshold{-52, 1}, kRatio{10, 301}, kAttack{1, 1020}, kRelease{10, 4001}, kGain{0, 51}, kMix{0, 101},
+    kScHpf{0, 101};
 
+int put(int n, int len) noexcept
+{
+    return n <= 0 ? 0 : std::clamp(len, 0, n - 1);
+}
 int formatThreshold(float v, char* b, int n) noexcept
 {
     return std::snprintf(b, static_cast<std::size_t>(n), "%d dB", stepIndex(v, kThreshold));
@@ -45,6 +54,13 @@ int formatGain(float v, char* b, int n) noexcept
 int formatMix(float v, char* b, int n) noexcept
 {
     return std::snprintf(b, static_cast<std::size_t>(n), "%d %%", stepIndex(v, kMix));
+}
+int formatScHpf(float v, char* b, int n) noexcept
+{
+    const double hz = effects::Compressor::scHpfHz(v);
+    if (hz <= 0.0)
+        return put(n, std::snprintf(b, static_cast<std::size_t>(n), "OFF"));
+    return put(n, std::snprintf(b, static_cast<std::size_t>(n), "%.0f Hz", hz));
 }
 
 constexpr EffectParamDef kParams[] = {
@@ -75,6 +91,15 @@ constexpr EffectParamDef kParams[] = {
      .defSend = 1.0f,
      .defMaster = 1.0f,
      .format = &formatMix},
+    {.key = "scHpf",
+     .label = "SC HPF",
+     .shortLabel = "SC HPF",
+     .k = 6,
+     .free = kScHpf,
+     .defInsert = 0.0f,
+     .defSend = 0.0f,
+     .defMaster = 0.0f,
+     .format = &formatScHpf},
 };
 
 constexpr std::string_view kDetectLabels[] = {"PEAK", "RMS"};
