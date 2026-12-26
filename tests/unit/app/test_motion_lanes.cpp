@@ -426,9 +426,12 @@ TEST_CASE("AUTOMATION: drawn SEND points play across rests", "[app][motion-lanes
     auto project = model::newProject();
     auto& initial = project->scenes[0].patterns[0];
     initial.length = base::kStepsPerBar;
-    const bool prepared = GENERATE(false, true);
-    CAPTURE(prepared);
-    if (prepared)
+    enum class Setup { Rests, Param, Recorded };
+    const auto setup = GENERATE(Setup::Rests, Setup::Param, Setup::Recorded);
+    CAPTURE(setup);
+    if (setup == Setup::Recorded)
+        project->scenes[0].tracks[0].motion.push_back(lane("send.amount", 0, {{0, 36, {}}, {4, 36, {}}}));
+    if (setup == Setup::Param)
         for (auto& cell : initial.cells[0])
             cell.trig = model::Trig::Param;
     bus.replaceProject(std::move(project));
@@ -438,7 +441,8 @@ TEST_CASE("AUTOMATION: drawn SEND points play across rests", "[app][motion-lanes
     double now = 1000;
     gui::DrawList draw;
     shell.frame(draw, ++now);
-    REQUIRE(host.router().command({"motion.addLane", 0, static_cast<int>(Slot::SendAmount)}));
+    if (setup != Setup::Recorded)
+        REQUIRE(host.router().command({"motion.addLane", 0, static_cast<int>(Slot::SendAmount)}));
     draw.clear();
     shell.frame(draw, now += 20);
     host.touch({Touch::Down, 175, 145}, ++now);
@@ -448,6 +452,17 @@ TEST_CASE("AUTOMATION: drawn SEND points play across rests", "[app][motion-lanes
     const auto& pattern = bus.project().scenes[0].patterns[0];
     Blocks blocks {engine};
     blocks.run(12);
+    if (setup == Setup::Recorded)
+    {
+        // A recorded curve still controls the strip until turned off. The swipe edits only the locks.
+        REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+        blocks.run(40);
+        CHECK(engine.engine().mixer().applied(0).send == 36);
+        REQUIRE(engine.bridge().transport(engine::TransportCmd::Stop));
+        blocks.run(12);
+        REQUIRE(host.router().command({"motion.lanes.toggle", 0, 0}));
+        blocks.run(12);
+    }
     REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
     blocks.run(4);
     for (int step = 0; step < 3; ++step)
