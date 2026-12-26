@@ -386,7 +386,8 @@ public:
             {
                 const int current = static_cast<int>(std::ranges::find(visible_, selected_) - visible_.begin());
                 select(visible_[static_cast<unsigned>(
-                    std::clamp(current + e.value, 0, static_cast<int>(visible_.size()) - 1))]);
+                    std::clamp(current + e.value * (host.state().shift ? kRows : 1), 0,
+                               static_cast<int>(visible_.size()) - 1))]);
             }
             return true;
         }

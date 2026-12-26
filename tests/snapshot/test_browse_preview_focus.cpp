@@ -132,6 +132,64 @@ TEST_CASE("browse: the focus landing on another file at the previewed row's inde
     CHECK(rig.previews.size() == sent + 1);
 }
 
+TEST_CASE("browse: SHIFT + turn goes by the screenful and stops at the folders beside the files",
+          "[browse][preview][fast-scroll]")
+{
+    // Three closed folders, an open one with 20 files (rows 4-23), then twelve closed folders (rows 24-35).
+    BrowseRig rig;
+    const auto add = [&](gui::TreeRowModel::Kind kind, const char* name, bool file)
+    {
+        rig.rows.push_back({file ? 1 : 0, kind, name});
+        rig.info.push_back(file ? gui::screens::BrowseRowInfo {true, 0.1f} : gui::screens::BrowseRowInfo {});
+    };
+    using RowKind = gui::TreeRowModel::Kind;
+    for (int i = 0; i < 3; ++i)
+        add(RowKind::ClosedFolder, "Folder", false);
+    add(RowKind::OpenFolder, "Drums", false);
+    for (int i = 0; i < 20; ++i)
+        add(RowKind::File, "kick.wav", true);
+    for (int i = 0; i < 12; ++i)
+        add(RowKind::ClosedFolder, "Folder", false);
+    rig.view.rows = rig.rows;
+    rig.view.info = rig.info;
+    rig.view.focusRow = 0;
+    ++rig.view.focusSerial;
+    REQUIRE(rig.shell->open("track.browse"));
+    rig.settle();
+    // A push on a folder says which row holds the focus; a file's row is the one previewed.
+    const auto row = [&]
+    {
+        rig.settle();
+        const bool shift = std::exchange(rig.shell->state().shift, false); // SHIFT + push is the metronome
+        const auto toggled = rig.toggles.size();
+        const int loads = rig.loads;
+        rig.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++rig.now);
+        rig.settle();
+        rig.shell->state().shift = shift;
+        if (rig.loads != loads)
+            return rig.previews.empty() ? -1 : rig.previews.back();
+        return rig.toggles.size() > toggled ? rig.toggles.back() : -1;
+    };
+    REQUIRE(row() == 0);
+    rig.shell->state().shift = true;
+    rig.turn(1);
+    CHECK(row() == 3); // the folder right above the files
+    rig.turn(1);
+    CHECK(row() == 12); // nine rows on
+    rig.turn(1);
+    CHECK(row() == 21);
+    rig.turn(1);
+    CHECK(row() == 24); // the folder right below them
+    rig.turn(1);
+    CHECK(row() == 33);
+    rig.turn(3); // the end, no wrap
+    CHECK(row() == 35);
+    rig.turn(-2);
+    CHECK(row() == 24);
+    rig.turn(-9);
+    CHECK(row() == 0);
+}
+
 TEST_CASE("browse: opened for a plug-in it hands the file over, says what it cannot take and has no LOAD TO",
           "[browse][sample-menu]")
 {

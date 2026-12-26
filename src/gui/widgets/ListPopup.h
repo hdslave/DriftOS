@@ -1,10 +1,11 @@
 // ListPopup (components/controls.md "ListPopup"; popups-and-feedback.md; UID-902, UID-904, UI-004, UI-341): 640 wide
 // (or ListRequest::width), title band 48 + rows of 44 (max 8 visible, then a Scrollbar), centred (UID-901). Opens with
 // the current value focused (accent + ✓); turn moves the focus one row (no wrap, skipping group headers and disabled
-// rows, auto-scroll with one row of context); SHIFT + turn jumps by group; push or a click on the focused row chooses
-// and closes; BACK, ✕ or a click outside closes without change. An editor's page (ListRequest::leave) stays open under
-// what its rows do (ListItem::stays) and lets the pads play (onPad). Keyboard: ↑ ↓ PgUp PgDn Home End, letters jump,
-// Return, Esc. Rows may carry a TrackChip before the label (ListRequest::chips, UID-842: the SOURCE list).
+// rows, auto-scroll with one row of context); SHIFT + turn goes a screenful on and stops at each group
+// (gui/core/FastScroll.h); push or a click on the focused row chooses and closes; BACK, ✕ or a click outside closes
+// without change. An editor's page (ListRequest::leave) stays open under what its rows do (ListItem::stays) and lets
+// the pads play (onPad). Keyboard: ↑ ↓ PgUp PgDn Home End, letters jump, Return, Esc. Rows may carry a TrackChip
+// before the label (ListRequest::chips, UID-842: the SOURCE list).
 // Group headers take one 44 lpx slot inside popups, as the spec's mockups draw them (lfo-destination); the
 // 36 lpx header of controls.md is used by inline lists.
 #pragma once
@@ -51,7 +52,7 @@ private:
         return item >= 0 && item < static_cast<int>(req_.chips.size()) &&
                req_.chips[static_cast<std::size_t>(item)].track > 0;
     }
-    void moveFocus(int detents, bool byGroup);
+    void moveFocus(int detents, bool fast);
     void scrollToFocus();
     void notifyFocus(int before);
     void focusItem(int item);

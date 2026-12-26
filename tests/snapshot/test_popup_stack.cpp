@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -102,7 +103,7 @@ TEST_CASE("popup stack: a ListPopup opens on the current value, chooses on push,
     CHECK(chosen == 2);
 }
 
-TEST_CASE("popup stack: group headers are skipped and SHIFT + turn jumps by group (UID-904)", "[gui][shell][popup]")
+TEST_CASE("popup stack: group headers are skipped and SHIFT + turn stops at each group (UID-904)", "[gui][shell][popup]")
 {
     Harness h;
     gui::ListRequest r;
@@ -125,6 +126,57 @@ TEST_CASE("popup stack: group headers are skipped and SHIFT + turn jumps by grou
     h.release(Control::Shift);
     h.frame();
     CHECK(list->firstVisibleRow() > 0); // scrolled with one row of context
+}
+
+TEST_CASE("popup stack: SHIFT + turn goes through a long list by the screenful, searched or not",
+          "[gui][shell][popup][fast-scroll]")
+{
+    Harness h;
+    gui::ListRequest r;
+    r.title = "LONG LIST";
+    std::vector<std::string> names(30); // the items refer to them
+    for (int i = 0; i < 30; ++i)
+    {
+        names[static_cast<std::size_t>(i)] = "ROW " + std::to_string(i + 1);
+        r.items.push_back({names[static_cast<std::size_t>(i)], {}, {}, i});
+    }
+    int rows = 8;
+    SECTION("a plain list") {}
+    SECTION("searched")
+    {
+        // Every second row answers the search; its panel shows seven.
+        r.search = [](std::string_view, std::vector<int>& found)
+        {
+            found.clear();
+            for (int i = 0; i < 30; i += 2)
+                found.push_back(i);
+        };
+        rows = 7;
+    }
+    h.shell->showList(r);
+    h.frame();
+    auto* list = dynamic_cast<gui::ListPopup*>(h.shell->topPopup());
+    REQUIRE(list != nullptr);
+    if (r.search)
+    {
+        list->text("R");
+        h.frame();
+        REQUIRE(list->rowCount() == 15);
+    }
+    const int step = r.search ? 2 : 1;
+    REQUIRE(list->focusedItem() == 0);
+    h.press(Control::Shift);
+    h.turn(Control::Selector, 1);
+    CHECK(list->focusedItem() == rows * step);
+    h.turn(Control::Selector, 1);
+    CHECK(list->focusedItem() == 2 * rows * step);
+    h.turn(Control::Selector, 9); // the end, no wrap
+    CHECK(list->focusedItem() == (list->rowCount() - 1) * step);
+    h.turn(Control::Selector, -1);
+    CHECK(list->focusedItem() == (list->rowCount() - 1 - rows) * step);
+    h.release(Control::Shift);
+    h.turn(Control::Selector, 1); // without SHIFT: the next row
+    CHECK(list->focusedItem() == (list->rowCount() - rows) * step);
 }
 
 TEST_CASE("popup stack: a SettingPopup edits with push, turn, push; BACK restores (UID-903, UI-004)",
@@ -479,7 +531,7 @@ TEST_CASE("popup stack: a registered list popup writes its bound parameter; a cl
     Harness h;
     REQUIRE(h.shell->open("track.type"));
     h.frame();
-    h.turn(Control::Selector, 2); // SAMPLE → THRU → EXTERNAL MIDI
+    h.turn(Control::Selector, 2); // SAMPLE → PLUGIN → EXTERNAL MIDI
     h.press(Control::SelectorPush);
     CHECK(h.value("track.type") == 2.0f);
     CHECK(h.shell->popupDepth() == 0);
