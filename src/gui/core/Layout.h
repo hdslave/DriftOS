@@ -40,10 +40,12 @@ inline constexpr float indicatorsRight = canvasW - pad, indicatorPitch = 48;
 
 // HOME, TRACK SETTING and MIXER align the first key with the pad grid. Other screens extend it to the body margin.
 inline constexpr float ctlY = 58, ctlH = 78;
+// BAR:BEAT:STEP is no key: its caption and bars stand two panel pixels above the keys' rows, its readout three.
+inline constexpr float positionY = ctlY - 2 * 1.6f, positionReadoutUp = 1.6f;
 inline constexpr RectF slotA{pad, ctlY, 142 - pad, ctlH}, padSlotA{29, ctlY, 113, ctlH};
 inline constexpr RectF slotB{152, ctlY, 236, ctlH}, menuTempo{152, ctlY, 228, ctlH};
 inline constexpr RectF slotC{398, ctlY, 236, ctlH}, menuScene{390, ctlY, 192, ctlH};
-inline constexpr RectF slotD{644, ctlY, 161, ctlH}, menuPosition{592, ctlY, 151, ctlH};
+inline constexpr RectF slotD{644, positionY, 161, ctlH}, menuPosition{592, positionY, 151, ctlH};
 inline constexpr RectF slotE{824, ctlY, 440, ctlH};
 // Menu: TRACKS, MIXER, XY FX (freesp16), ARRANGER, UTILITY — five 96-wide buttons on 8 lpx gaps ending at the right margin:
 // 752, 856, 960, 1064, 1168.

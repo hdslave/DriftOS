@@ -82,21 +82,63 @@ TEST_CASE("snapshot.bars: the counter stays clear of the readout; only NOIR drop
             const auto digits = snapshot::render(fx.dl, 800, 480);
             fx.shell->state().position.set("888:08:08");
             const auto wide = snapshot::render(fx.settle(), 800, 480);
-            // The lowest pixel row the figures touch ends at least two pixels above the cells.
+            // The lowest pixel row the figures touch ends at least three pixels above the cells.
             int lowest = 0;
             for (int y = 0; y < 90; ++y)
                 for (int x = 0; x < digits.w; ++x)
                     if (const auto i = static_cast<std::size_t>(y * digits.w + x); digits.px[i] != wide.px[i])
                         lowest = y;
             CHECK(lowest > top - 20);
-            CHECK(lowest <= top - 3);
+            CHECK(lowest <= top - 4);
+        }
+}
+
+TEST_CASE("snapshot.bars: every header's caption and bars stand two pixels above the keys' rows, the readout three",
+          "[snapshot][theme][bar-counter]")
+{
+    for (const auto skin : kSkins)
+        for (const std::string_view screen : {"home", "track.menu", "shift"})
+        {
+            CAPTURE(static_cast<int>(skin), screen);
+            snapshot::ShellFixture fx;
+            const NoRoutes routes;
+            fx.views["mod.quick"] = &routes;
+            auto& st = fx.shell->state();
+            st.skin = skin;
+            st.position.set("003:02:04");
+            if (screen == "track.menu")
+                REQUIRE(fx.shell->open(screen));
+            st.shift = screen == "shift";
+            const auto& dl = fx.settle();
+            // The middle of a header text's capitals, in the panel's pixels.
+            const auto line = [&](std::string_view text)
+            {
+                for (const auto& c : dl.commands())
+                    if (c.op == DrawCmd::Op::Text && c.rect.y < L::bodyY && dl.textOf(c) == text)
+                        return (c.rect.y - gui::capMidAboveCentre(c.style)) / kPixel;
+                return -1.0f;
+            };
+            REQUIRE(line("BPM") > 0);
+            REQUIRE(line("120.0") > 0);
+            CHECK(line("120.0") - line("003:02:04") == Catch::Approx(3).margin(0.01));
+            if (skin != Skin::Noir)
+                CHECK(line("BPM") - line("BAR:BEAT:STEP") == Catch::Approx(2).margin(0.01));
+            // The bar in view is marked below the readout, three pixels above the keys' lower edge.
+            const auto accent = gui::theme::palette(skin).accent;
+            const float bottom = L::ctlY + L::ctlH - 3 * kPixel;
+            CHECK(std::any_of(dl.commands().begin(), dl.commands().end(),
+                              [&](const DrawCmd& c) {
+                                  return c.op == DrawCmd::Op::Fill && c.argb == accent && c.rect.h < 2.5f * kPixel &&
+                                         std::abs(c.rect.bottom() - bottom) < 0.01f;
+                              }));
         }
 }
 
 TEST_CASE("snapshot.bars: the cells stand apart on whole pixels inside every header layout", "[snapshot][bar-counter]")
 {
     // The menu's and the track screens' slot, then both while SHIFT shows the AT and LFO keys (ContextBar.cpp).
-    const gui::RectF slots[] = {L::menuPosition, L::slotD, {475, L::ctlY, 122, L::ctlH}, {523, L::ctlY, 138, L::ctlH}};
+    const gui::RectF slots[] = {
+        L::menuPosition, L::slotD, {475, L::positionY, 122, L::ctlH}, {523, L::positionY, 138, L::ctlH}};
     for (const auto& slot : slots)
         for (const int bars : {base::kStockBarsPerPattern, base::kBarsPerPattern})
         {

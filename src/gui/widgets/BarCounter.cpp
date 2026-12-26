@@ -43,8 +43,8 @@ RectF BarCounter::cell(RectF slot, int bars, int bar) noexcept
         x = bar * (w + kWideGap);
     }
     const float left = std::round((slot.x + slot.w / 2) / px - static_cast<float>(total) / 2);
-    // The mark ends a pixel above the keys' lower edge.
-    const float top = std::floor(slot.bottom() / px) - 1 - kMarkH - kMarkGap - kCellH;
+    // The mark ends a pixel above the slot's lower edge.
+    const float top = std::round(slot.bottom() / px) - 1 - kMarkH - kMarkGap - kCellH;
     return {(left + static_cast<float>(x)) * px, top * px, static_cast<float>(w) * px, kCellH * px};
 }
 
