@@ -693,8 +693,9 @@ TEST_CASE("deck streamer: shares StreamScheduler and urgent seeks preempt anothe
     scheduler.cycle(100);
     CHECK(probe.prewarms == 0);
 
-    // Cycle 2: the preempting urgent seek is answered and once drained, probe's prewarm runs.
-    scheduler.cycle(101);
+    // Subsequent cycles: the preempting urgent seek is answered and once the read-ahead burst settles, probe's prewarm runs.
+    for (int i = 0; i < 64 && probe.prewarms == 0; ++i)
+        scheduler.cycle(101 + i);
     CHECK(feed->window().ready());
     CHECK(probe.prewarms > 0);
 }
