@@ -61,7 +61,7 @@ bool PluginInstrument::renderWithInput(const engine::BlockContext& ctx, engine::
             choke.kind = engine::notes::NoteKind::Choke;
             instance_->pushNote(choke);
         }
-        return instance_->process(ctx, input.left, input.right, l, r);
+        return instance_->process(ctx, input.left, input.right, l, r, input.tracks);
     }
     if (! choked_)
     {

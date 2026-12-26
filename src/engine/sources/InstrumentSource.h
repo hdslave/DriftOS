@@ -13,6 +13,7 @@
 #pragma once
 
 #include "base/PluginClips.h"
+#include "base/TrackFeed.h"
 
 #include "engine/BlockContext.h"
 #include "engine/notes/NoteEvent.h"
@@ -24,6 +25,7 @@ struct LineInput
 {
     const float* left = nullptr;
     const float* right = nullptr;
+    base::TrackInputs tracks; // the other tracks it may listen to
 };
 
 class InstrumentSource : public notes::NoteSink
@@ -32,7 +34,7 @@ public:
     // One block (ctx.frames frames) into l/r (overwritten). The notes pushed since the last render are this block's,
     // in frame order. false = silent block (l/r untouched).
     virtual bool render(const BlockContext& ctx, float* l, float* r) noexcept = 0;
-    // Only the current instrument gets the live pair. Older instruments ignore it.
+    // Only the current instrument gets the live pair and the tracks. Older instruments ignore them.
     virtual bool renderWithInput(const BlockContext& ctx, LineInput, float* l, float* r) noexcept
     {
         return render(ctx, l, r);

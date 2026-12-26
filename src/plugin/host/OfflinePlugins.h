@@ -71,7 +71,8 @@ public:
 private:
     base::Result<std::unique_ptr<clap::Instance>> make(const std::string& path, const std::string& pluginId,
                                                        clap::Role role, std::span<const std::byte> state,
-                                                       const std::string& presetRef, bool strictState = false);
+                                                       const std::string& presetRef, int track,
+                                                       bool strictState = false);
 
     clap::DsoRegistry& registry_;
     engine::bridge::EngineBridge& bridge_;

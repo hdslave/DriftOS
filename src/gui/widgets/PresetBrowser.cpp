@@ -268,8 +268,7 @@ void PresetBrowser::moveSelection(int detents, bool fast)
     if (fast)
     {
         const auto header = [&](int r) { return ! preset(r); };
-        selected_ = fastScroll(selected_, detents, 0, n, static_cast<int>(kListH / L::rowH), preset,
-                               [&](int r) { return firstUnderHeader(r, preset, header); });
+        selected_ = scrollSections(selected_, detents, n, static_cast<int>(kListH / L::rowH), preset, header);
     }
     else
     {

@@ -41,6 +41,11 @@ constexpr base::FxSlot busAddress(int slot) noexcept
     return static_cast<base::FxSlot>(slot - kExtraBusFirst + static_cast<int>(base::FxSlot::Send2));
 }
 
+constexpr int trackOf(int slot) noexcept // the track of an insert slot, −1 for a SEND or MASTER one
+{
+    return slot < kInsertSlots ? slot / kInsertUnits : -1;
+}
+
 constexpr int insertSlot(int track, int unit) noexcept
 {
     return kInsertUnits * track + unit;

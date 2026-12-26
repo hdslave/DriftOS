@@ -307,21 +307,22 @@ std::unique_ptr<PopupWidget> makeSelectFx(const PopupSpec&, ScreenHost& h)
     return std::make_unique<GridPopup>(grouped ? groupGrid(h, pick) : effectGrid(h, pick, -1));
 }
 
-// SELECT EFFECT PLUGIN (v1 PluginScreen's effect picker): NONE, then the effect plug-ins ("name · vendor", then
-// "version · format"); a row while the scan runs (the list is built again when it has finished: ScanList) or finds
-// none. The labels live as long as the list (its onChoose owns them). Opened from SELECT FX's PLUGIN, BACK returns to
-// SELECT FX (onBack).
+// SELECT EFFECT PLUGIN (v1 PluginScreen's effect picker): NONE, then the effect plug-ins ("name · vendor", what it
+// is, then "version · format"); a row while the scan runs (the list is built again when it has finished: ScanList) or
+// finds none. The labels live as long as the list (its onChoose owns them). Opened from SELECT FX's PLUGIN, BACK
+// returns to SELECT FX (onBack).
 ListRequest selectFxPluginList(ScreenHost& h, FxSlot slot, int scope, const std::function<void()>& onBack)
 {
     const auto* view = h.viewAs<FxPluginSelectView>("fx.pluginSelect");
     auto labels = std::make_shared<std::vector<std::string>>();
     const std::size_t n = view != nullptr ? view->plugins.size() : 0;
-    labels->reserve(2 * n + 1); // the items view them: never moved
+    labels->reserve(3 * n + 1); // the items view them: never moved
     for (std::size_t i = 0; i < n; ++i)
     {
         const auto& p = view->plugins[i];
         labels->push_back(pluginLabel(p.id, p.name, p.vendor));
         labels->push_back(pluginDetail(p.version, p.format));
+        labels->emplace_back(p.description);
     }
     ListRequest req;
     req.title = "SELECT EFFECT PLUGIN";
@@ -329,7 +330,10 @@ ListRequest selectFxPluginList(ScreenHost& h, FxSlot slot, int scope, const std:
     req.fitDetail = true;
     req.items.push_back({"NONE", {}, {}, -1});
     for (std::size_t i = 0; i < n; ++i)
-        req.items.push_back({(*labels)[2 * i], {}, {}, static_cast<int>(i), true, (*labels)[2 * i + 1]});
+    {
+        const std::string* text = &(*labels)[3 * i];
+        req.items.push_back({text[0], {}, {}, static_cast<int>(i), true, text[1], false, text[2]});
+    }
     if (view == nullptr)
         req.items.push_back({"NO PLUG-IN HOST", {}, {}, -2, false});
     else if (view->scanning)

@@ -288,6 +288,9 @@ void PluginTracks::exchange(int scene, int a, int b) noexcept
     if (! valid(scene, a) || ! valid(scene, b) || a == b)
         return;
     std::swap(at(scene, a), at(scene, b));
+    for (const int track : {a, b}) // one that is not live yet is told as it comes up
+        if (auto* node = at(scene, track).node)
+            node->instance().setTrack(track + 1);
 }
 
 void PluginTracks::unmount(int scene, int track)
@@ -369,6 +372,7 @@ void PluginTracks::bringUp(int scene, int track)
             APP_LOG_WARN(kTag, "%d/%d %s: preset %s not loaded: %s", scene, track, s.pluginId.c_str(),
                          s.presetRef.c_str(), r.error().message.c_str());
     }
+    inst.setTrack(track + 1);
     if (auto r = inst.activate(sampleRate_); ! r)
     {
         // Not retried every frame (a plug-in that refuses to start would be created and dropped for ever).

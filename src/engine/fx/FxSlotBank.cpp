@@ -201,6 +201,12 @@ void FxSlotBank::refreshHostedInserts(int track) noexcept
         }
 }
 
+void FxSlotBank::giveTracks(int s) noexcept
+{
+    if (auto* node = plugins_[static_cast<std::size_t>(s)])
+        node->setTracks({feed_, trackOf(s) + 1});
+}
+
 void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
 {
     if (! validSlot(s))
@@ -212,6 +218,7 @@ void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
     cell = node;
     if (s < kInsertSlots)
         refreshHostedInserts(s / kInsertUnits);
+    giveTracks(s);
     attachPlugin(s);
     if (old != nullptr)
         old->drop(ctx_); // never run again here
@@ -595,6 +602,8 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
         setGliding(static_cast<int>(sa), gb);
         setGliding(static_cast<int>(sb), ga);
         std::swap(plugins_[sa], plugins_[sb]); // a PLUGIN insert's hosted effect stays with its processor's Plugin
+        giveTracks(static_cast<int>(sa));
+        giveTracks(static_cast<int>(sb));
     }
     refreshHostedInserts(a);
     refreshHostedInserts(b);

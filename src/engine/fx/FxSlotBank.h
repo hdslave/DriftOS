@@ -133,6 +133,8 @@ public:
     {
         return validSlot(s) ? plugins_[static_cast<std::size_t>(s)] : nullptr;
     }
+    // Message thread, before any setPlugin(): what the hosted effects hear the tracks through.
+    void setTrackFeed(base::TrackFeed* feed) noexcept { feed_ = feed; }
     // Message thread, the engine stopped (teardown): forgets every hosted effect without calling it.
     void clearPlugins() noexcept;
 
@@ -159,8 +161,10 @@ public:
         for (int unit = 0; unit < kInsertUnits; ++unit)
         {
             const auto& p = slot(insertSlot(track, unit));
-            // A hit on another track can wake a sleeping insert before its own voice starts.
-            if (insertProcessesAudio(p) && (! p.asleep() || (ctx_.triggerMask != 0 && p.needsSilentInput(ctx_))))
+            // A hit on another track can wake a sleeping insert before its own voice starts, and the sound of a track
+            // it listens to can wake a sleeping plug-in.
+            const bool listens = ctx_.triggerMask != 0 || (hostedInserts_ >> track & 1u) != 0;
+            if (insertProcessesAudio(p) && (! p.asleep() || (listens && p.needsSilentInput(ctx_))))
                 return true;
         }
         return false;
@@ -285,6 +289,7 @@ private:
     ::fx::effects::Plugin* pluginEffect(int s) const noexcept; // the slot's PLUGIN instance (null: none held)
     void selectAnalogController() noexcept;
     void attachPlugin(int s) noexcept;                         // gives it plugins_[s]
+    void giveTracks(int s) noexcept; // plugins_[s] learns which track it is on
     void retype(int s, int type) noexcept;      // a type change: effective := stored of the new type, locks off
     static bool validSlot(int s) noexcept { return s >= 0 && s < kFxSlots; }
     bool ringable(int type) const noexcept { return type != pluginType_[0] && type != analogControlType_; }
@@ -402,6 +407,7 @@ private:
     std::array<SlotParams, kFxSlots> state_{};
     std::array<::fx::HostedEffect*, kFxSlots> plugins_{};
     std::uint32_t hostedInserts_ = 0;
+    base::TrackFeed* feed_ = nullptr;
     void refreshHostedInserts(int track) noexcept;
     std::array<std::int8_t, 3> pluginType_{-1, -1, -1}; // PLUGIN's type index per slot kind (Insert, Send, Master)
     std::vector<const ::fx::EffectDescriptor*> insertTypes_, sendTypes_, masterTypes_;

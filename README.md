@@ -290,8 +290,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
-- **Long lists**. Hold SHIFT and turn the selector to go a screenful of rows for each click. It works in the lists of
-  every menu and stops at each section on the way. In TRACK MENU it goes from line to line.
+- **Long lists**. Hold SHIFT and turn the selector to go faster. Each click goes to the next folder, preset group or
+  section, however long it is. Folders in a row go a screenful at a time. So do lists without groups, such as OPEN
+  PROJECT, and the rows of the last group. In TRACK MENU it goes from line to line, and in the SOURCE list from device to
+  device. In ARRANGER it moves the row.
 - **Loading**. A moving waveform shows when DriftOS is reading a folder, searching, or opening a project.
   Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
   it finishes in the background and your current project stays open. Sample loads leave BROWSE available.
@@ -555,6 +557,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   extension receive LINE IN L/R alongside pad, sequencer and MIDI notes. Choose the input channel in the
   instrument. A separate THRU track can double the dry signal. As a chain effect the same plug-in receives
   the track audio. Other instruments keep silent inputs.
+- **Listening to other tracks.** A plug-in that supports the optional `org.sixteen.track-input/1` extension, such as
+  a vocoder, can take the sound of any other track on its own inputs. Choose the track in the plug-in. It works on a
+  PLUGIN track, as a chain effect and in the SEND and MASTER slots. The plug-in hears the track after its effects, pan
+  and mute and before its fader, one 64-frame block (1.5 ms) late, so turn the track down with its fader to hear it
+  through the plug-in alone. A muted track gives nothing. FREEZE and INDIVIDUAL TRACKS renders print one track by
+  itself, so the plug-in hears no other track there.
 - **TRANSPOSE on PLUGIN tracks.** An instrument that supports the optional `org.sixteen.transpose/1` extension
   adds the track's TRANSPOSE itself: to the steps, to the notes you play live and, while it runs, to a sequence of
   its own. Any other instrument gets the steps' keys transposed.
@@ -931,8 +939,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   use standard MIDI CC. Set MIDI CONTROL LoPage to CONTR on older models or Page A to Controller Data on the TI series.
   Type any part of the manufacturer or device name on the on-screen keyboard. Separate terms with spaces to
   narrow the results. The app uses a bundled search index and highlights the best match while you type. Press ENTER
-  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to go a screenful at a
-  time, stopping at each manufacturer while the search field is empty.
+  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to jump between
+  manufacturers with the search field empty.
   A preset fills CC1–CC4 and names the assigned controls. Tap a CC page in TRACK MENU to put its controls on the
   bottom strip. Tap it again for controller settings and ACTIVE switches. To change an assignment, use SHIFT plus
   the selector (or tap a focused parameter card) and choose SYNTH PARAMETERS. CC3 and CC4 also take 14-bit CC and
@@ -1801,6 +1809,8 @@ Choose **PLUGIN** as the track type, use **TRACK MENU › SELECT PLUGIN**, then 
 to edit the instrument. **SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
 **Chord Lock** on to play the selected chord set while editing the instrument.
 For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
+A second STOP silences it as it does DriftOS's own effects, its tail and a frozen sound included, and so does letting go
+of PLAY in GATE PLAY. LV2 has no command to end a tail, so an LV2 effect can still ring out.
 
 Both pickers show each plug-in's version on the right, exactly as the plug-in reports it. An LV2 bundle's is its
 `lv2:minorVersion` and `lv2:microVersion`. No number there means the plug-in reports none. Include the version when you

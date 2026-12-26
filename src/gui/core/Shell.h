@@ -76,7 +76,10 @@ public:
     // Something lay over the whole screen until now (the boot film): what is open is there at once, and a toast's time
     // starts again.
     void uncovered(double nowMs);
-    bool textScrollPending() const noexcept { return animateTrackText_ && trackTextWakeStep_ != kNoTextWake; }
+    bool textScrollPending() const noexcept
+    {
+        return (animateTrackText_ && trackTextWakeStep_ != kNoTextWake) || popupTextWakeStep_ != kNoTextWake;
+    }
 
     Navigator& navigator() noexcept { return nav_; }
     FocusState& focus() noexcept { return focus_; }
@@ -215,6 +218,7 @@ private:
     std::uint64_t trackTextStep_ = 0, trackTextLastTick_ = 0, trackTextWakeStep_ = kNoTextWake;
     unsigned trackTextHoldSteps_ = 0;
     int trackTextTravelPixels_ = 0;
+    std::uint64_t popupTextWakeStep_ = kNoTextWake; // UiContext::popupTextWake, in display steps
     float textScale_ = 0.625f;
     bool animateTrackText_ = false, restartTrackText_ = true;
     bool changedSinceFrame_ = true;

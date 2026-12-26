@@ -12,6 +12,7 @@
 //     "motion.lanes" view (MotionLanesView.h).
 #include "gui/screens/motion/MotionLanesView.h"
 
+#include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
@@ -106,7 +107,9 @@ public:
         const bool shift = host_->state().shift;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            focus_ = std::clamp(focus_ + e.value * (shift ? kVisibleRows : 1), kRecItem, n);
+            focus_ = shift ? fastScroll(focus_, e.value, kRecItem, n + 1, kVisibleRows, [](int) { return true; },
+                                        [n](int item) { return item == 0 || item == n; })
+                           : std::clamp(focus_ + e.value, kRecItem, n);
             keepVisible(n);
             return true;
         }

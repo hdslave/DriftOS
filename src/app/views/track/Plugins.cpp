@@ -28,7 +28,7 @@ struct Part
 
     struct Owned
     {
-        std::string id, name, vendor, version;
+        std::string id, name, vendor, version, description;
     };
     std::uint64_t generation = ~std::uint64_t {0};
     std::vector<Owned> owned;
@@ -51,7 +51,7 @@ struct Part
                     if (std::any_of(owned.begin(), owned.end(), [&](const Owned& o) { return o.id == p.info.id; }))
                         continue; // the first binary that has it, as the scanner's plugin() lookup
                     owned.push_back({p.info.id, p.info.name.empty() ? p.info.id : p.info.name, p.info.vendor,
-                                     p.info.version});
+                                     p.info.version, gui::pluginDescription(p.info.id, p.info.description)});
                 }
             }
         std::stable_sort(owned.begin(), owned.end(), [](const Owned& a, const Owned& b) {
@@ -59,7 +59,7 @@ struct Part
         });
         choices.clear();
         for (const auto& o : owned)
-            choices.push_back({o.id, o.name, o.vendor, o.version});
+            choices.push_back({o.id, o.name, o.vendor, o.version, o.description});
     }
 
     const gui::popups::PluginSelectView* fill()

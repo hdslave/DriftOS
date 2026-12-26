@@ -10,6 +10,7 @@
 #include <clap/ext/params.h>
 #include <clap/ext/tail.h>
 #include <clap/process.h>
+#include <sixteen/track-input.h>
 #include <sixteen/transpose.h>
 
 #include <algorithm>
@@ -817,8 +818,41 @@ int Instance::tailFrames() const noexcept
     return tailFrames_ >= static_cast<std::uint32_t>(INT32_MAX) ? INT32_MAX : static_cast<int>(tailFrames_);
 }
 
-bool Instance::process(const engine::BlockContext& ctx, const float* inL, const float* inR, float* outL,
-                       float* outR) noexcept
+bool Instance::routeTracks(const base::TrackInputs& tracks, int offset, int frames) noexcept
+{
+    const auto* ext = trackExt_.load(std::memory_order_acquire);
+    audioToken_.store(base::rt::threadToken(), std::memory_order_release); // asleep, no start marked this thread
+    bool sounds = false;
+    for (std::size_t k = 0; k < routed_.size(); ++k)
+    {
+        routed_[k] = {};
+        const auto channels = ports_.inputs[k];
+        if (static_cast<int>(k) == ports_.declaredIn || channels < 1 || channels > 2)
+            continue;
+        const auto port = static_cast<std::uint32_t>(k);
+        const auto track = call(offline_, [&] { return ext->wanted(plugin_, port); });
+        if (track < 1 || track > static_cast<std::uint32_t>(base::kTracks) || static_cast<int>(track) == tracks.own)
+            continue;
+        tracks.feed->want(static_cast<int>(track) - 1);
+        const auto* sound = tracks.heard ? tracks.feed->sound(static_cast<int>(track) - 1) : nullptr;
+        if (sound == nullptr)
+            continue;
+        routed_[k] = {sound->l + offset, sound->r + offset};
+        sounds = sounds || ! silent(routed_[k].left, frames) || ! silent(routed_[k].right, frames);
+    }
+    return sounds;
+}
+
+bool Instance::hearsTracks(const base::TrackInputs& tracks) noexcept
+{
+    if (tracks.feed == nullptr || trackExt_.load(std::memory_order_acquire) == nullptr)
+        return false;
+    ScopedAudioCall callGuard(inAudioCall_);
+    return audio_.load(std::memory_order_seq_cst) != Detached && routeTracks(tracks, 0, engine::kBlockFrames);
+}
+
+bool Instance::process(const engine::BlockContext& ctx, const float* inL, const float* inR, float* outL, float* outR,
+                       const base::TrackInputs& tracks) noexcept
 {
     const auto frames = static_cast<std::uint32_t>(std::clamp(ctx.frames, 0, static_cast<int>(maxFrames_)));
     ScopedAudioCall callGuard(inAudioCall_);
@@ -840,7 +874,9 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     const bool transportStarted = ctx.startedThisBlock || (ctx.playing && ! transportPlaying_);
     transportPlaying_ = ctx.playing;
     const bool hasInput = ports_.inChannels > 0;
-    const bool inputActive = hasInput && (! silent(inL, frames) || ! silent(inR, frames));
+    const bool listens = tracks.feed != nullptr && trackExt_.load(std::memory_order_acquire) != nullptr;
+    const bool routedActive = listens && routeTracks(tracks, ctx.offset, static_cast<int>(frames));
+    const bool inputActive = (hasInput && (! silent(inL, frames) || ! silent(inR, frames))) || routedActive;
     const bool flush = flushRequested_.exchange(false, std::memory_order_acq_rel);
     if (! processing_.load(std::memory_order_relaxed))
     {
@@ -924,23 +960,27 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
                           ? call(offline_, [this] { return tailExt_->get(plugin_); })
                           : 0;
 
-    // Port buffers: the main input gets the track or live pair (mono: the L+R average), every other input silence.
+    // Port buffers: the main input gets the track or live pair (mono: the L+R average), the others the track they ask
+    // for (routeTracks) or silence.
     for (std::size_t k = 0; k < inBufs_.size(); ++k)
     {
         auto& b = inBufs_[k];
-        const bool main = hasInput && static_cast<int>(k) == ports_.mainIn && (inL != nullptr || inR != nullptr);
-        b.constant_mask = main ? 0u : (std::uint64_t {1} << b.channel_count) - 1;
+        const bool main = hasInput && static_cast<int>(k) == ports_.mainIn;
+        const Routed from = main ? Routed {inL, inR} : listens ? routed_[k] : Routed {};
+        const bool fed = from.left != nullptr || from.right != nullptr;
+        b.constant_mask = fed ? 0u : (std::uint64_t {1} << b.channel_count) - 1;
         for (std::uint32_t c = 0; c < b.channel_count; ++c)
         {
             float* d = b.data32[c];
-            if (! main)
+            if (! fed)
                 std::memset(d, 0, frames * sizeof(float));
             else if (b.channel_count == 1)
                 for (std::uint32_t i = 0; i < frames; ++i)
-                    d[i] = 0.5f * ((inL != nullptr ? inL[i] : 0.0f) + (inR != nullptr ? inR[i] : 0.0f));
+                    d[i] = 0.5f * ((from.left != nullptr ? from.left[i] : 0.0f) +
+                                   (from.right != nullptr ? from.right[i] : 0.0f));
             else
             {
-                const auto* input = c == 0 ? inL : inR;
+                const auto* input = c == 0 ? from.left : from.right;
                 if (input != nullptr)
                     std::memcpy(d, input, frames * sizeof(float));
                 else

@@ -42,6 +42,7 @@ struct FxPluginChoice
 {
     std::string_view id, name, vendor, format{};
     std::string_view version{}; // as the plug-in reports it; "" = it reports none
+    std::string_view description{}; // what it is, in a few words (gui::pluginDescription); "" = it does not say
 };
 struct FxPluginSelectView
 {
