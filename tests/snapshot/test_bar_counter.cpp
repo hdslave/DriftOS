@@ -196,18 +196,29 @@ TEST_CASE("snapshot.bars: length, the bar heard and the bar in view read apart o
 
         setBars(st, 80, 3, 1); // five bars, bar 4 in view, bar 2 heard
         auto img = picture();
-        const auto inside = inkAt(img, cell(0));
+        const auto greenDim = inkAt(img, cell(0));
+        const auto blueDim = inkAt(img, cell(4));
+        const auto blueActive = rgb(skin == Skin::Noir ? p.play : skin == Skin::DriftOS ? gui::theme::trackColour(p, 11) : p.accent);
         CHECK(inkAt(img, cell(1)) == rgb(p.play));
-        CHECK(inside != rgb(p.play));
-        for (const int bar : {2, 3, 4})
-            CHECK(inkAt(img, cell(bar)) == inside);
+        CHECK(greenDim != rgb(p.play));
+        if (skin != Skin::Noir)
+            CHECK(greenDim != blueDim);
+        CHECK(blueDim != rgb(p.bg));
+        CHECK(blueDim != blueActive);
+        for (const int bar : {2, 3})
+            CHECK(inkAt(img, cell(bar)) == greenDim);
         for (const int bar : {5, 6, 7})
         {
-            CHECK(inkAt(img, cell(bar)) != inside);
+            CHECK(inkAt(img, cell(bar)) != greenDim);
+            CHECK(inkAt(img, cell(bar)) != blueDim);
             CHECK(inkAt(img, cell(bar)) != rgb(p.bg)); // still counted
         }
+        CHECK(blueDim != inkAt(img, cell(5)));
         for (int bar = 0; bar < base::kBarsPerPattern; ++bar)
             CHECK((inkAt(img, mark(bar)) == rgb(p.accent)) == (bar == 3));
+
+        setBars(st, 80, 4, 4); // playing bar 5 (blue bank)
+        CHECK(inkAt(picture(), cell(4)) == blueActive);
 
         setBars(st, 80, 1, 1); // the bar in view is the one heard: both marks
         img = picture();
@@ -218,14 +229,17 @@ TEST_CASE("snapshot.bars: length, the bar heard and the bar in view read apart o
         const auto paused = skin == Skin::Classic ? p.text2 : p.text1; // SP-16 CLASSIC mutes HOME's header
         CHECK(inkAt(picture(), cell(1)) == rgb(paused));
         setBars(st, 80, 1, -1); // stopped
-        CHECK(inkAt(picture(), cell(1)) == inside);
+        CHECK(inkAt(picture(), cell(1)) == greenDim);
 
-        setBars(st, 48, 0, 2, base::kStockBarsPerPattern); // 4 BARS: four cells, three of them in the pattern
+        setBars(st, 48, 0, 2, base::kStockBarsPerPattern); // 4 BARS: four blue cells, three of them in the pattern
         img = picture();
-        CHECK(inkAt(img, cell(0)) == inside);
-        CHECK(inkAt(img, cell(1)) == inside);
-        CHECK(inkAt(img, cell(2)) == rgb(p.play));
-        CHECK(inkAt(img, cell(3)) != inside);
+        CHECK(inkAt(img, cell(0)) == blueDim);
+        CHECK(inkAt(img, cell(1)) == blueDim);
+        if (skin != Skin::Noir)
+            CHECK(inkAt(img, cell(0)) != greenDim);
+        CHECK(inkAt(img, cell(2)) == blueActive);
+        CHECK(inkAt(img, cell(3)) != blueDim);
+        CHECK(inkAt(img, cell(3)) != rgb(p.bg));
     }
 }
 

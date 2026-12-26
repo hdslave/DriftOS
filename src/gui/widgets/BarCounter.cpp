@@ -19,14 +19,28 @@ constexpr int kMarkGap = 1, kMarkH = 2;
 
 struct Inks
 {
-    std::uint32_t past, inside;
+    std::uint32_t past;
+    std::uint32_t greenDim, greenActive;
+    std::uint32_t blueDim, blueActive;
 };
-// About 2:1 and 4:1 against the background in every theme. DARK's borders are quieter than the others', so it takes the
-// next step up for both.
+
+std::uint32_t muted(std::uint32_t surface, std::uint32_t ink, float f) noexcept
+{
+    return (surface & 0xFF000000u) | (theme::mix(surface, ink, f) & 0x00FFFFFFu);
+}
+
+// 4-bar mode uses blue; 8-bar mode uses green for bars 1–4 and blue for bars 5–8 (NOIR stays monochrome).
+// Enabled bars use a muted bank colour on surface1; the playing bar uses the full bank colour.
 Inks inks(const theme::tk::Palette& p) noexcept
 {
     const bool dark = draw::flatFaces(p) && ! p.noir;
-    return dark ? Inks {p.borderStrong, p.text3} : Inks {p.border, p.borderStrong};
+    const std::uint32_t past = dark ? p.borderStrong : p.border;
+    if (p.noir)
+        return {past, p.borderStrong, p.play, p.borderStrong, p.play};
+    const std::uint32_t green = p.play;
+    const std::uint32_t blue = p.driftos ? theme::trackColour(p, 11) : p.accent;
+    constexpr float kDimMix = 0.55f;
+    return {past, muted(p.surface1, green, kDimMix), green, muted(p.surface1, blue, kDimMix), blue};
 }
 struct Grid
 {
@@ -86,10 +100,13 @@ void BarCounter::build(DrawList& dl, const theme::tk::Palette& p, RectF slot, co
     {
         const auto c = grid.cellAt(bar);
         const float w = filled(c, m.steps, bar);
+        const bool greenBank = m.bars > kGroup && bar < kGroup;
+        const std::uint32_t dim = greenBank ? ink.greenDim : ink.blueDim;
+        const std::uint32_t active = greenBank ? ink.greenActive : ink.blueActive;
         if (w < c.w)
             dl.fill({c.x + w, c.y + px, c.w - w, px}, ink.past);
         if (w > 0)
-            dl.fill({c.x, c.y, w, c.h}, bar != m.play ? ink.inside : m.playing ? p.play : p.text1);
+            dl.fill({c.x, c.y, w, c.h}, bar != m.play ? dim : m.playing ? active : p.text1);
         if (bar == m.shown)
             dl.fill(viewMark(c), p.accent);
     }

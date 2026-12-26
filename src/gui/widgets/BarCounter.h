@@ -1,8 +1,10 @@
 // The pattern's bars at a glance: a thin strip below the context bar's BAR:BEAT:STEP readout, one cell a bar, in fours.
+// In 4-bar mode, bars 1–4 use the blue bank. In 8-bar mode, bars 1–4 use the green bank and bars 5–8 use the blue
+// bank (NOIR stays monochrome).
 //
-//   filled        inside the pattern's LENGTH (a last bar cut short is filled as far as it plays)
+//   muted bank    inside the pattern's LENGTH, not playing (a last bar cut short is filled as far as it plays)
 //   a thin line   past the pattern's end
-//   play colour   the bar being heard (text-1 while the transport is paused in it)
+//   bright bank   the bar being heard (text-1 while the transport is paused in it)
 //   accent mark   under the bar in view: the one the step keys and SEQUENCE show (base::BarSelection)
 //
 // BAR MODE's 4 BARS shows four wider cells over the same width.
