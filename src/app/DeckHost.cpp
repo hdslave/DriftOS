@@ -653,6 +653,14 @@ void DeckHost::retry()
     }
 }
 
+bool DeckHost::openFrom(const std::filesystem::path& folder) const
+{
+    return std::ranges::any_of(decks_, [&](const auto& deck) {
+        return (deck->feed != nullptr || deck->load == DeckStatus::Load::Loading) &&
+               lib::sampleUnderRoot(deck->file.string(), folder.string());
+    });
+}
+
 // ---- the controls ----
 
 DeckStatus DeckHost::status(int scene, int track) const

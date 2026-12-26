@@ -887,10 +887,12 @@ TEST_CASE("SLICE copy page: one tap copies to an empty pad; a pad with a sample 
     Screen s("slice-screen-copy");
     s.track(4).type = model::TrackType::Midi;
     s.track(5).playback.sample = "plain";
+    s.track(9).type = model::TrackType::Deck;
     s.push(sliceKey(4));
     s.push(kReverse);
     s.push(kCopy);
     CHECK(s.shows("THIS TRACK"));
+    CHECK(s.shows("DECK"));
     CHECK(s.shows("plain.wav"));
     s.push(pad(6));
     CHECK_FALSE(s.shell().popupOpen());

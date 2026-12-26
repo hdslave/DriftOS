@@ -702,3 +702,46 @@ TEST_CASE("snapshot.deck: SONG DATA keeps its keys when the list gets shorter un
     fx.shell->dispatch(e, fx.now += 200);
     CHECK(fx.sentOf(kSongDataMark).empty()); // no row that is not there
 }
+
+TEST_CASE("snapshot.deck: SHIFT + turn goes through SONG DATA by the screenful and stops at its keys",
+          "[snapshot][deck][fast-scroll]")
+{
+    using namespace gui::screens;
+    DeckScreen fx(gui::theme::Skin::Classic);
+    SongDataView data;
+    fx.views[std::string(kSongDataView)] = &data;
+    data.ready = true;
+    for (int i = 0; i < 11; ++i)
+        data.songs.push_back({.name = "Song " + std::to_string(i + 1), .seconds = 200, .bytes = 90'000, .found = true});
+    ++data.changes;
+    REQUIRE(fx.shell->open(kSongDataScreen));
+    fx.settle();
+    const auto send = [&](hal::ControlEvent::Kind kind, hal::Control control, int value) {
+        hal::ControlEvent e;
+        e.kind = kind;
+        e.control = control;
+        e.value = static_cast<std::int16_t>(value);
+        fx.shell->dispatch(e, fx.now += 200);
+    };
+    const auto turn = [&](int detents) {
+        send(hal::ControlEvent::Kind::Press, hal::Control::Shift, 1);
+        send(hal::ControlEvent::Kind::Turn, hal::Control::Selector, detents);
+        send(hal::ControlEvent::Kind::Release, hal::Control::Shift, 0);
+    };
+    const auto marked = [&] { // the row that a push selects, -1 = none
+        fx.sent.clear();
+        send(hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1);
+        const auto sent = fx.sentOf(kSongDataMark);
+        return sent.empty() ? -1 : sent[0].a;
+    };
+    CHECK(marked() == 0);
+    turn(1);
+    CHECK(marked() == 8); // eight rows on
+    turn(1);
+    CHECK(marked() == -1);
+    CHECK(fx.sentOf(kSongDataMarkAll).size() == 1); // the first key, SELECT ALL
+    turn(-1);
+    CHECK(marked() == 3);
+    turn(-3);
+    CHECK(marked() == 0); // the first row: no wrap
+}

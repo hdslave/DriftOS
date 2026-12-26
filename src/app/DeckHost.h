@@ -118,6 +118,8 @@ public:
     void exchange(int scene, int a, int b);
     // A stick came or went: songs that could not be opened or read on are tried again, and so is what could not be kept.
     void retry();
+    // A song below this folder is open, or being opened: its stick cannot be unmounted.
+    bool openFrom(const std::filesystem::path& folder) const;
 
     // 0-based scene and track.
     DeckStatus status(int scene, int track) const;

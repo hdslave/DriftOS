@@ -1,7 +1,8 @@
 // UTILITY › SYSTEM › SONG DATA: one row for each song DriftOS keeps something of (SongDataView.h) with its length, BPM,
 // hot cues and what it takes on the disk; a song whose file is not there now says so. A tap or the rotary's push selects
-// rows; under the list SELECT ALL / NONE, SELECT NOT FOUND and DELETE, which asks first. SHIFT and a turn go between the
-// list and those keys.
+// rows; under the list SELECT ALL / NONE, SELECT NOT FOUND and DELETE, which asks first. SHIFT + turn = a screenful on,
+// stopping at those keys (gui/core/FastScroll.h).
+#include "gui/core/FastScroll.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/ScreenSpec.h"
@@ -124,8 +125,9 @@ public:
         const int n = count();
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            if (host_->state().shift && n > 0)
-                focus_ = e.value > 0 ? n + kAllKey : std::min(first_, n - 1);
+            if (host_->state().shift)
+                focus_ = fastScroll(focus_, e.value, 0, n + kKeys, kRows, [](int) { return true; },
+                                    [n](int i) { return i == n; }); // the keys
             else
                 focus_ = std::clamp(focus_ + e.value, 0, n + kKeys - 1);
             if (focus_ < n)

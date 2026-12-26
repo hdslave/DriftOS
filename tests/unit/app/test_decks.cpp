@@ -369,6 +369,21 @@ TEST_CASE("app: a song whose file is missing says so and is opened once it is ba
     REQUIRE(rig.ready(1));
 }
 
+TEST_CASE("app: a deck says which stick it needs while its song is open", "[app][deck]")
+{
+    Rig r("deck_stick");
+    CHECK_FALSE(r.decks->openFrom(r.lib));
+    r.project({{2, "one"}});
+    r.run(1);
+    CHECK(r.decks->openFrom(r.lib)); // from the moment it is being opened
+    REQUIRE(r.ready(2));
+    CHECK(r.decks->openFrom(r.lib));
+    CHECK_FALSE(r.decks->openFrom(r.lib / "Songs"));
+    CHECK_FALSE(r.decks->openFrom(r.lib.parent_path() / "deck_sti")); // a folder, not the start of a name
+    r.bus.replaceProject(std::make_unique<model::Project>());
+    CHECK(r.wait([&] { return ! r.decks->openFrom(r.lib); }));
+}
+
 TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and jumps", "[app][deck][track-menu]")
 {
     Rig rig("decks-screen");

@@ -263,7 +263,7 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
         // push = TRACK MENU of the selected track (UI-401); SHIFT + push = its BROWSE (UI-403; a track without
         // BROWSE — THRU, MIDI — opens its TRACK MENU)
         if (home)
-            {
+        {
             const int mode = trackMode(*host_, state.selectedTrack);
             host_->open(state.shift && (mode == 0 || mode == 5) ? "track.browse" : "track.menu");
         }
