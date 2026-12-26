@@ -725,9 +725,9 @@ static void compressorBench(bench::State& state, int detect, float scHpf, bool m
         bench::doNotOptimize(l[5]);
     });
 }
-BENCH(fx_compressor_rms, 8000) { compressorBench(state, 1, 0.0f, false, false); }
-BENCH(fx_compressor_sc_hpf_peak, 8000) { compressorBench(state, 0, 0.53f, false, false); }
-BENCH(fx_compressor_sc_hpf_rms, 8000) { compressorBench(state, 1, 0.53f, false, false); }
+BENCH(fx_compressor_rms, 10000) { compressorBench(state, 1, 0.0f, false, false); }
+BENCH(fx_compressor_sc_hpf_peak, 12000) { compressorBench(state, 0, 0.53f, false, false); }
+BENCH(fx_compressor_sc_hpf_rms, 14000) { compressorBench(state, 1, 0.53f, false, false); }
 BENCH(fx_compressor_metered, 8000) { compressorBench(state, 0, 0.0f, true, false); }
 BENCH(fx_compressor_idle_below_thr, 8000) { compressorBench(state, 0, 0.0f, false, true); }
 

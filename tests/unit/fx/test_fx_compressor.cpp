@@ -834,3 +834,58 @@ TEST_CASE("fx.compressor: table log2Fast/exp2Fast match libm levelDb and targetG
         }
     }
 }
+
+TEST_CASE("fx.compressor: needsSilentInput stays active during release and look-ahead fade",
+          "[fx][compressor][quality]")
+{
+    fx::ProcessContext ctx{44100.0, 120.0, false, 0u, {}, 0};
+    ctx.triggerOffset.fill(-1);
+
+    Compressor c;
+    c.prepare(44100.0, N);
+    c.setParam(0, thr(-30));
+    c.setParam(1, ratio(8));
+    c.setParam(2, 0.0f);
+    c.setParam(3, 0.5f); // slow release
+    c.setParam(5, 1.0f);
+    c.setOption(Compressor::kOptLookAhead, 0);
+    c.reset();
+
+    alignas(16) float l[N], r[N];
+    CHECK_FALSE(c.needsSilentInput(ctx));
+
+    // Compress a loud block so gain drops well below 0.99.
+    std::fill_n(l, N, 0.85f);
+    std::fill_n(r, N, 0.85f);
+    c.processVector(l, r);
+    REQUIRE(c.gain() < 0.99f);
+    CHECK(c.needsSilentInput(ctx));
+
+    // Feed silence until release returns to unity.
+    bool released = false;
+    for (int b = 0; b < 4000; ++b)
+    {
+        std::fill_n(l, N, 0.0f);
+        std::fill_n(r, N, 0.0f);
+        c.processVector(l, r);
+        if (c.gain() >= 0.99f)
+        {
+            released = true;
+            break;
+        }
+        CHECK(c.needsSilentInput(ctx));
+    }
+    REQUIRE(released);
+    CHECK_FALSE(c.needsSilentInput(ctx));
+
+    // Toggle look-ahead from 0 -> 1: stays awake until crossfade finishes.
+    c.setOption(Compressor::kOptLookAhead, 1);
+    CHECK(c.needsSilentInput(ctx));
+    for (int b = 0; b < 4; ++b)
+    {
+        std::fill_n(l, N, 0.0f);
+        std::fill_n(r, N, 0.0f);
+        c.processVector(l, r);
+    }
+    CHECK_FALSE(c.needsSilentInput(ctx));
+}

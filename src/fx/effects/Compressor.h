@@ -106,6 +106,10 @@ public:
 
     // Test access (state after the last block).
     float gain() const noexcept { return gain_; }
+    bool needsSilentInput(const ProcessContext& ctx) const noexcept override
+    {
+        return needsQuietInput(0.0f, ctx);
+    }
     bool needsQuietInput(float, const ProcessContext&) const noexcept override
     {
         return gain_ < 0.99f || lookAhead_ != lookAheadParam_ || (lookAhead_ ? laFade_ > 0.0f : laFade_ < 1.0f);

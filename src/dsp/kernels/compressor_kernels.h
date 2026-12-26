@@ -545,6 +545,9 @@ inline void crossfade(float* a, const float* d, const float* x, const float* c, 
     APP_FX_NOFUSE
     using base::simd::F32x4;
     const int nv = vectorEnd(n);
+#if defined(__GNUC__) && ! defined(__clang__)
+#pragma GCC unroll 2
+#endif
     for (int i = 0; i < nv; i += 4)
     {
         const F32x4 p = F32x4::load(d + i) * F32x4::load(c + i);

@@ -211,6 +211,9 @@ APP_NOINLINE void applyConstGain(float constGain, const float* pl, const float* 
         static_assert(base::kBlockFrames % 4 == 0);
         auto peakL = F32x4::zero(), peakR = F32x4::zero();
         const auto g = F32x4::splat(constGain);
+#if defined(__GNUC__) && ! defined(__clang__)
+#pragma GCC unroll 2
+#endif
         for (int i = 0; i < base::kBlockFrames; i += 4)
         {
             const auto l = g * F32x4::load(pl + i), r = F32x4::load(pr + i) * g;
