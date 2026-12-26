@@ -130,7 +130,8 @@ public:
 
     std::vector<ProjectEntry> list(ProjectSort sort) override
     {
-        return scanProjects(doc_.projectFolders(), stockVolumes(), sort);
+        recoverSticks();
+        return scanProjects(doc_.projectFolders(), doc_.place().inside(), stockVolumes(), sort);
     }
 
     void requestList(ProjectSort sort, bool scenes, Listed done) override
@@ -144,14 +145,16 @@ public:
             return done({});
         }
 
+        if (! scenes)
+            recoverSticks(); // here: on the worker it could meet a save
         // Snapshot the locations here. The worker owns its paths and never touches the document,
         // the platform's volume list, or a screen that may have closed by the time it finishes.
         auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
         samples_->workers().run([rows, sort, scenes, folders = scenes ? sceneFolders() : doc_.projectFolders(),
-                                 volumes = stockVolumes()] {
+                                 inside = doc_.place().inside(), volumes = stockVolumes()] {
             try
             {
-                rows->emplace(scenes ? scanScenes(folders, volumes) : scanProjects(folders, volumes, sort));
+                rows->emplace(scenes ? scanScenes(folders, volumes) : scanProjects(folders, inside, volumes, sort));
             }
             catch (...)
             {
@@ -167,8 +170,8 @@ public:
         });
     }
 
-    // `folders`: Document::projectFolders().
-    static std::vector<ProjectEntry> scanProjects(const std::vector<fs::path>& folders,
+    // `folders`: Document::projectFolders(). `inside`: SavePlace::inside().
+    static std::vector<ProjectEntry> scanProjects(const std::vector<fs::path>& folders, const fs::path& inside,
                                                   const std::vector<hal::Volume>& volumes, ProjectSort sort)
     {
         std::vector<ProjectEntry> out;
@@ -177,6 +180,7 @@ public:
         {
             if (! listed.insert(local.lexically_normal()).second)
                 continue;
+            const bool internal = ! inside.empty() && local.parent_path().parent_path() == inside;
             for (auto& info : pj::list(local))
             {
                 ProjectEntry e;
@@ -189,6 +193,8 @@ public:
                     e.v1 = true;
                     e.location = "V1";
                 }
+                else if (internal)
+                    e.location = "INTERNAL";
                 else if (local != folders.front())
                     e.location = local == folders.back() ? "LIBRARY" : "OLDER";
                 out.push_back(std::move(e));
@@ -224,17 +230,17 @@ public:
     }
     bool wouldReplace(SaveTarget target, std::string_view name) override
     {
-        auto folder = doc_.projectsDir();
-        if (target == SaveTarget::SaveTo)
-        {
-            const auto usb = usbTarget();
-            if (! usb)
-                return false;
-            folder = projectsOn(*usb);
-        }
-        const auto bundle = pj::bundleFor(folder, name);
+        replaceOn_.reset();
+        const auto place = placeOf(target);
+        if (! place)
+            return false;
+        const auto bundle = pj::bundleFor(place->folder, name);
+        recover(bundle);
         std::error_code ec;
-        return fs::exists(bundle, ec) && ! doc_.isCurrentBundle(bundle);
+        if (! fs::exists(bundle, ec) || doc_.isCurrentBundle(bundle))
+            return false;
+        replaceOn_ = Asked {bundle, place->usb, Document::seenAt(bundle)};
+        return true;
     }
     std::vector<std::string> usbTargets(std::string& why) override
     {
@@ -252,6 +258,11 @@ public:
         usbChoice_ = index >= 0 && static_cast<std::size_t>(index) < usbChoices_.size()
                          ? std::optional<UsbStick>(usbChoices_[static_cast<std::size_t>(index)])
                          : std::nullopt;
+    }
+    std::string saveProblem() override
+    {
+        const auto& place = doc_.place();
+        return place.insideReady() ? std::string(place.problem()) : std::string {};
     }
     std::string validateName(std::string_view utf8) const override
     {
@@ -276,13 +287,23 @@ public:
 
     void create(const std::string& name, std::function<void(bool, std::string)> done) override
     {
+        createIn(SaveTarget::SaveAs, name, std::move(done));
+    }
+    void createIn(SaveTarget target, const std::string& name, std::function<void(bool, std::string)> done) override
+    {
         if (auto why = validateName(name); ! why.empty())
             return done(false, why);
-        if (exists(name))
+        auto place = placeOf(target);
+        if (! place)
+            return done(false, place.error().message);
+        const auto bundle = pj::bundleFor(place->folder, name);
+        recover(bundle);
+        std::error_code ec;
+        if (fs::exists(bundle, ec))
             return done(false, "A project named " + name + " already exists");
         if (auto why = blocked(); ! why.empty())
             return done(false, why);
-        const auto r = doc_.create(pj::bundleFor(doc_.projectsDir(), name));
+        const auto r = doc_.create(bundle, place->volume());
         ++revision_;
         done(r.ok(), r ? std::string() : r.error().message);
     }
@@ -301,7 +322,12 @@ public:
     void frame(double nowMs)
     {
         if (! preparing_)
+        {
+            if (samples_ != nullptr && context_.host != nullptr)
+                if (auto text = samples_->differentSamples(); ! text.empty())
+                    context_.host->showToast(std::move(text));
             return;
+        }
         auto& job = *preparing_;
         if (! job.started)
             job.started = nowMs;
@@ -337,20 +363,39 @@ public:
         if (samples_ && ! samples_->workers().threads())
             return done(false, "No project worker available", {});
         const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
-        auto load = [entry, folders = doc_.projectFolders(), disk = sampleDisk(),
-                     unsavedFolder = importFolder(), projectsDisk = projectsDisk(),
+        std::string noPlace; // why there is none for the copy that an import makes
+        Place place;
+        if (entry.foreign || entry.v1)
+        {
+            auto there = placeOf(SaveTarget::SaveAs);
+            if (there)
+                place = std::move(there).value();
+            else
+                noPlace = there.error().message;
+        }
+        else
+            place.folder = doc_.projectsDir();
+        auto load = [entry, folders = doc_.projectFolders(), disks = doc_.disks(), place, noPlace,
+                     disk = sampleDisk(), unsavedFolder = importFolder(), projectsDisk = projectsDisk(),
                      volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
                      roots = sampleRoots()]() mutable
             -> base::Result<LoadedProject> {
             Unsaved unsaved {std::move(unsavedFolder), projectsDisk};
-            auto path = projectToRead(entry, folders, volumes, roots, disk, unsaved);
+            unsaved.why = std::move(noPlace);
+            if (place.usb)
+                if (const auto there = openStick(*place.usb); ! there)
+                    return there.error();
+            auto path = projectToRead(entry, folders, place.folder, volumes, roots, disk, unsaved);
             if (! path)
                 return path.error();
             // The temporary folder counts as a projects folder: it is not a USB volume.
             folders.push_back(unsaved.folder);
-            auto prepared = Document::readProject(path.value(), folders);
+            auto prepared = Document::readProject(path.value(), folders, disks);
             if (! prepared)
                 return prepared.error();
+            if (place.usb)
+                if (const auto still = openStick(*place.usb); ! still)
+                    return still.error();
             prepared->temporary = std::move(unsaved.owner);
             roots.bundle = path.value();
             auto missing = domain::libraryFiles::missingSamples(*prepared->opened.project, roots);
@@ -441,28 +486,30 @@ public:
     void save(SaveTarget target, const std::string& name, std::function<void(float)> progress,
               std::function<void(bool, std::string)> done) override
     {
+        const auto asked = std::exchange(replaceOn_, std::nullopt);
         fs::path bundle; // empty: the current file
         std::optional<Document::UsbVolume> volume;
         if (target != SaveTarget::Save || ! hasFile())
         {
             if (auto why = validateName(name); ! why.empty())
                 return done(false, why);
-            fs::path folder = doc_.projectsDir();
-            if (target == SaveTarget::SaveTo) // SAVE TO USB (PRJ-060): the bundle on the stick becomes the open file
+            auto place = placeOf(target); // on a stick, the bundle there becomes the open file
+            if (! place)
+                return done(false, place.error().message);
+            volume = place->volume();
+            bundle = pj::bundleFor(place->folder, name); // an existing one: the screen asked to replace
+            const bool replace = isAsked(asked, bundle, place->usb);
+            if (volume)
+                volume->over = replace ? asked->seen : Document::seenAt(bundle);
+            if (! replace)
             {
-                const auto usb = usbTarget();
-                if (! usb)
-                {
-                    if (usbChoice_)
-                        return done(false, "The selected USB stick is no longer available");
-                    return done(false, "No USB stick: insert one to save to it");
-                }
-                if (usb->readOnly)
-                    return done(false, "The USB stick is read-only");
-                folder = projectsOn(*usb);
-                volume = Document::UsbVolume {usb->root, usb->identity};
+                if (asked && asked->file == bundle && asked->stick) // another stick is in its place
+                    if (const auto still = openStick(*asked->stick); ! still)
+                        return done(false, still.error().message);
+                std::error_code ec;
+                if (! doc_.isCurrentBundle(bundle) && (fs::exists(bundle, ec) || ec))
+                    return done(false, "There is a project with this name already");
             }
-            bundle = pj::bundleFor(folder, name); // an existing one: the screen asked to replace
         }
         if (progress)
             progress(0.0f);
@@ -475,7 +522,9 @@ public:
                                       progress(1.0f);
                                   ++revision_;
                                   if (r)
-                                      return done(true, replacedMessage(doc_.replacedByLastSave()));
+                                      return done(true, doc_.leftByLastSave()
+                                                            ? "Saved without the files that only the missing USB stick has."
+                                                            : replacedMessage(doc_.replacedByLastSave()));
                                   const auto& error = r.error();
                                   APP_LOG_WARN("project", "could not save %s: %s (%s)", what.c_str(),
                                                error.message.c_str(), error.detail.c_str());
@@ -486,14 +535,23 @@ public:
                               std::move(volume));
     }
 
-    bool wouldReplaceUsbPackage(std::string_view name) override
+    bool wouldReplacePackage(PackageTarget target, std::string_view name) override
     {
-        if (const auto usb = usbTarget())
-        {
-            std::error_code ec;
-            return fs::exists(packageFolder(usb->root) / (std::string(name) + std::string(sp::kPackageExtension)), ec);
-        }
-        return false;
+        replaceOn_.reset();
+        std::optional<UsbStick> usb;
+        if (target == PackageTarget::Usb)
+            usb = usbTarget();
+        else if (auto saving = savingStick(doc_.place()))
+            usb = std::move(saving).value();
+        if (target == PackageTarget::Usb && ! usb)
+            return false;
+        const auto folder = target == PackageTarget::Usb ? packageFolder(usb->root) : doc_.projectsDir();
+        const auto file = folder / (std::string(name) + std::string(sp::kPackageExtension));
+        std::error_code ec;
+        if (folder.empty() || ! fs::exists(file, ec))
+            return false;
+        replaceOn_ = Asked {file, usb, Document::seenAt(file)};
+        return true;
     }
 
     void savePackage(const std::string& name, std::function<void(bool, std::string)> done,
@@ -503,8 +561,17 @@ public:
             return done(false, std::move(why));
         if (auto why = validateName(name); ! why.empty())
             return done(false, why);
+        const auto asked = std::exchange(replaceOn_, std::nullopt);
+        const bool toUsb = target == PackageTarget::Usb || target == PackageTarget::ReplaceUsb;
         std::optional<UsbStick> usb;
-        if (target != PackageTarget::Projects)
+        if (! toUsb)
+        {
+            auto saving = savingStick(doc_.place());
+            if (! saving)
+                return done(false, saving.error().message);
+            usb = std::move(saving).value();
+        }
+        else
         {
             usb = usbTarget();
             if (! usb)
@@ -513,9 +580,13 @@ public:
             if (usb->readOnly)
                 return done(false, "The USB stick is read-only");
         }
+        const auto file = (toUsb ? packageFolder(usb->root) : doc_.projectsDir()) / (name + std::string(sp::kPackageExtension));
+        const bool replace = (target == PackageTarget::ReplaceProjects || target == PackageTarget::ReplaceUsb) &&
+                             isAsked(asked, file, usb); // else the question was about another file
+        const auto over = replace ? asked->seen : std::string {};
         if (samples_ != nullptr)
             doc_.setFileEditInProgress(true);
-        auto pack = [name, target, usb, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
+        auto pack = [name, over, usb, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
                      roots = sampleRoots()](
                         const model::Project& project) -> base::Result<domain::packages::Saved> {
             auto output = folder;
@@ -538,15 +609,9 @@ public:
                 if (! acquired)
                     return acquired.error();
                 lock.emplace(std::move(acquired).value());
-                if (target == PackageTarget::Usb)
-                {
-                    std::error_code ec;
-                    if (fs::exists(output / (name + std::string(sp::kPackageExtension)), ec))
-                        return base::Result<domain::packages::Saved>::failure("A package with this name is already on the stick");
-                    if (ec)
-                        return base::Result<domain::packages::Saved>::failure("Cannot check the package on the stick");
-                }
             }
+            if (const auto still = stillThere(output / (name + std::string(sp::kPackageExtension)), over, "package"); ! still)
+                return still.error();
             auto saved = domain::packages::savePackage(
                 project, name, output,
                 [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); },
@@ -591,17 +656,61 @@ public:
         const auto& name = p.scenes[static_cast<std::size_t>(s)].name;
         return name.empty() ? "SCENE " + std::to_string(s + 1) : name;
     }
-    void exportScene(const std::string& name, std::function<void(bool, std::string)> done, int scene) override
+    bool wouldReplaceScene(std::string_view name) override
+    {
+        replaceOn_.reset();
+        const auto usb = savingStick(doc_.place());
+        const auto scenes = scenesFolder();
+        const auto file = scenes / (std::string(name) + std::string(sp::kScenePackExtension));
+        std::error_code ec;
+        if (! usb || scenes.empty() || ! fs::exists(file, ec))
+            return false;
+        replaceOn_ = Asked {file, usb.value(), Document::seenAt(file)};
+        return true;
+    }
+    void exportScene(const std::string& name, std::function<void(bool, std::string)> done, int scene,
+                     bool replace) override
     {
         if (scene < 0)
             scene = currentScene();
         if (auto why = fileBusy(); ! why.empty())
             return done(false, std::move(why));
+        auto saving = savingStick(doc_.place());
+        if (! saving)
+            return done(false, saving.error().message);
+        auto scenes = scenesFolder();
+        if (scenes.empty())
+            return done(false, SavePlace::kNoInternal);
+        const auto asked = std::exchange(replaceOn_, std::nullopt); // else the question was about another file
+        replace = replace && isAsked(asked, scenes / (name + std::string(sp::kScenePackExtension)), saving.value());
         auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
-        auto pack = [snapshot, scene, name, roots = sampleRoots(), folder = sceneFolders().front()] {
-            return domain::packages::exportScene(
-                *snapshot, scene, name, folder,
+        auto pack = [snapshot, scene, name, over = replace ? asked->seen : std::string {}, roots = sampleRoots(),
+                     usb = std::move(saving).value(),
+                     folder = std::move(scenes)]() -> base::Result<domain::packages::Saved> {
+            auto output = folder;
+            std::optional<base::os::OpenDirectory> held; // the write stays on this stick if another one takes its place
+            if (usb)
+            {
+                auto mounted = openStick(*usb);
+                if (! mounted)
+                    return mounted.error();
+                output = base::stick::player(mounted->path(), base::stick::kScenes);
+                held.emplace(std::move(mounted).value());
+            }
+            if (const auto still = stillThere(output / (name + std::string(sp::kScenePackExtension)), over, "scene"); ! still)
+                return still.error();
+            auto saved = domain::packages::exportScene(
+                *snapshot, scene, name, output,
                 [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
+            if (saved && usb)
+            {
+                for (const auto& made : {output.parent_path(), output.parent_path().parent_path()}) // may be new
+                    if (auto synced = base::os::syncDirectory(made.string()); ! synced)
+                        return synced.error();
+                if (const auto still = openStick(*usb); ! still)
+                    return still.error();
+            }
+            return saved;
         };
         runFileJob<domain::packages::Saved>("Could not export the scene", std::move(pack),
             [done = std::move(done)](DocumentProjects& self, base::Result<domain::packages::Saved> report) {
@@ -655,6 +764,24 @@ public:
         gui::screens::sortProjects(out, ProjectSort::Sequence);
         return out;
     }
+    // Worker thread: the package's scene, its samples unpacked below `root`.
+    template <class Disks>
+    static base::Result<sp::ImportedScene> readScene(const ProjectEntry& entry, const fs::path& root, const Disks& disks)
+    {
+        using R = base::Result<sp::ImportedScene>;
+        if (entry.mount.empty())
+            return sp::importScenePackageFile(entry.path, root, disks);
+        auto mount = base::os::OpenDirectory::open(entry.mount);
+        if (! mount)
+            return mount.error();
+        const auto id = mount->identity();
+        if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
+            return R::failure("The USB stick changed. Refresh the scene list.");
+        const auto path = fs::path(entry.path).lexically_relative(entry.mount);
+        if (path.empty() || *path.begin() == "..")
+            return R::failure("The scene is outside the selected USB stick");
+        return sp::importScenePackageFile(fs::path(mount->path()) / path, root, disks);
+    }
     void importScene(const ProjectEntry& entry, std::function<void(bool, std::string)> done, int scene) override
     {
         if (scene < 0)
@@ -663,24 +790,21 @@ public:
             return done(false, "Invalid scene");
         if (auto why = importBlocked(scene); ! why.empty())
             return done(false, std::move(why));
+        if (const auto why = doc_.place().problem(); ! why.empty())
+            return done(false, std::string(why));
+        const SaveFolder to(doc_.place(), sampleDisk()); // its samples go there
         const auto& bus = doc_.bus();
         const auto generation = bus.generation();
         const auto history = bus.history().state();
         runFileJob<sp::ImportedScene>("Could not import the scene",
-            [entry, root = sampleDisk(), volumes = stockVolumes()]() -> base::Result<sp::ImportedScene> {
-                const auto disks = stockDisksOf(entry.path, volumes);
-                if (entry.mount.empty())
-                    return sp::importScenePackageFile(entry.path, root, disks);
-                auto mount = base::os::OpenDirectory::open(entry.mount);
-                if (! mount)
-                    return mount.error();
-                const auto id = mount->identity();
-                if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
-                    return base::Result<sp::ImportedScene>::failure("The USB stick changed. Refresh the scene list.");
-                const auto path = fs::path(entry.path).lexically_relative(entry.mount);
-                if (path.empty() || *path.begin() == "..")
-                    return base::Result<sp::ImportedScene>::failure("The scene is outside the selected USB stick");
-                return sp::importScenePackageFile(fs::path(mount->path()) / path, root, disks);
+            [entry, root = sampleDisk(), to, volumes = stockVolumes()]() -> base::Result<sp::ImportedScene> {
+                if (const auto there = to.check(); ! there)
+                    return there.error();
+                auto scenePack = readScene(entry, root, stockDisksOf(entry.path, volumes));
+                if (scenePack)
+                    if (const auto still = to.check(); ! still)
+                        return still.error();
+                return scenePack;
             },
             [done = std::move(done), scene, name = entry.name, generation, history](
                 DocumentProjects& self, base::Result<sp::ImportedScene> imported) {
@@ -717,7 +841,14 @@ public:
         const fs::path path = pathOf(entry);
         if (path == doc_.bundle() || doc_.isCurrentBundle(path))
             return fail(error, "The open project cannot be deleted");
-        const auto r = pj::remove(path, doc_.systemDir() / "trash");
+        // Into the Trash of its own disk, where FILES lists it: never a copy across disks.
+        const auto& inside = doc_.place().inside();
+        const auto disk = entry.external ? fs::path(entry.mount)
+                          : ! doc_.place().startedInside() && Document::isIn(path, {base::stick::player(inside, base::stick::kProjects)})
+                              ? base::stick::listed(inside, base::stick::kPlayer)
+                              : fs::path {};
+        const auto r = disk.empty() ? pj::remove(path, doc_.systemDir() / "trash")
+                                    : domain::libraryFiles::trashProject(disk, path);
         ++revision_;
         return r ? true : fail(error, r.error().message);
     }
@@ -764,7 +895,7 @@ public:
                     return root.error();
                 const auto id = root->identity();
                 if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
-                    return base::Result<fs::path>::failure("The USB stick changed. Refresh the project list.");
+                    return base::Result<fs::path>::failure(kChanged);
                 return pj::duplicate(fs::path(root->path()) / path.lexically_relative(entry.mount));
             }, [done = std::move(done)](DocumentProjects& self, base::Result<fs::path> copied) {
                 ++self.revision_;
@@ -774,6 +905,37 @@ public:
     std::uint32_t revision() const override { return revision_; }
 
 private:
+    // Only the player's REPLACE writes over a file, and only over the one the question was about. `over`: that one, as
+    // Document::seenAt() gave it; empty: none.
+    static base::Result<void> stillThere(const fs::path& file, const std::string& over, const std::string& what)
+    {
+        std::error_code ec;
+        const bool there = fs::exists(file, ec);
+        if (ec)
+            return base::Result<void>::failure("Cannot check for a " + what + " with this name", ec.message());
+        if (there && over.empty())
+            return base::Result<void>::failure("There is a " + what + " with this name already");
+        if (! over.empty() && Document::seenAt(file) != over)
+            return base::Result<void>::failure("The " + what + " to replace changed. Try again.");
+        return {};
+    }
+    static constexpr const char* kChanged = "The USB stick changed. Refresh the project list.";
+    // A save that was cut off is put right at the start, on the disks that are in then. A stick can come in later: before
+    // its projects are listed, and before a name on it counts as free. Not while a save or a file operation writes.
+    void recover(const fs::path& bundle) const
+    {
+        if (fileBusy().empty())
+            services::store::AtomicWriter::recover(bundle);
+    }
+    void recoverSticks() const
+    {
+        if (! fileBusy().empty())
+            return;
+        for (const auto& usb : usbVolumes())
+            if (! usb.readOnly)
+                for (const auto& folder : foldersOn(usb))
+                    services::store::AtomicWriter::recoverLeftovers(folder);
+    }
     // Where SAVE TO USB and SAVE AS PACKAGE put a project on a stick: the one place the stock software opens a package
     // from, found whatever its case. Loose packages at the root of the stick would need moving there by hand.
     static fs::path packageFolder(const fs::path& mount)
@@ -797,12 +959,23 @@ private:
         const auto roots = sampleRoots();
         return roots.library.empty() ? doc_.dataDir() : roots.library;
     }
-    // Where scene packages go, then the folders earlier versions used on the stick.
+    // Where scene packages go.
+    fs::path scenesFolder() const
+    {
+        if (doc_.bootUsbRoot().empty())
+            return doc_.dataDir() / base::stick::kScenes;
+        const auto root = doc_.place().root();
+        return root.empty() ? root : base::stick::player(root, base::stick::kScenes);
+    }
+    // The scene packages of DriftOS's own disk and of the internal storage, with the folders earlier versions used. A
+    // stick's own come with its volume.
     std::vector<fs::path> sceneFolders() const
     {
         std::vector<fs::path> folders;
         if (! doc_.bootUsbRoot().empty())
             folders.push_back(base::stick::player(doc_.bootUsbRoot(), base::stick::kScenes));
+        if (doc_.place().offered() && ! doc_.place().startedInside())
+            folders.push_back(base::stick::player(doc_.place().inside(), base::stick::kScenes));
         folders.push_back(doc_.dataDir() / base::stick::kScenes);
         for (const auto& data : doc_.olderData())
             folders.push_back(data / base::stick::kScenes);
@@ -811,10 +984,59 @@ private:
     // What messages call the disk with the projects folder, and the one `bundle` is saved to: more than one stick can
     // be in, and a project opened from INTERNAL must not seem to blame INTERNAL.
     static constexpr std::string_view kBootStick = "the DriftOS stick";
-    std::string_view projectsDisk() const { return doc_.bootUsbRoot().empty() ? "the disk" : kBootStick; }
+    static constexpr std::string_view kInternal = "the internal storage";
+    std::string_view ownDisk() const
+    {
+        return doc_.bootUsbRoot().empty() ? "the disk" : doc_.place().startedInside() ? kInternal : kBootStick;
+    }
+    std::string_view projectsDisk() const { return diskOf(pj::bundleFor(doc_.projectsDir(), "")); }
     std::string_view diskOf(const fs::path& bundle) const
     {
-        return Document::isIn(bundle, doc_.projectFolders()) ? projectsDisk() : "the USB stick";
+        const auto& inside = doc_.place().inside();
+        if (! inside.empty() && bundle.parent_path().parent_path().parent_path() == inside)
+            return kInternal;
+        return Document::isIn(bundle, doc_.projectFolders()) ? ownDisk() : "the USB stick";
+    }
+    // Where a project saved to `target` goes.
+    struct Place
+    {
+        fs::path folder;
+        std::optional<UsbStick> usb {}; // when it is a stick that can come out while DriftOS runs
+        std::optional<Document::UsbVolume> volume() const
+        {
+            return usb ? std::optional(Document::UsbVolume {usb->root, usb->identity}) : std::nullopt;
+        }
+    };
+    base::Result<Place> placeOf(SaveTarget target) const
+    {
+        using R = base::Result<Place>;
+        const auto& place = doc_.place();
+        std::optional<UsbStick> usb;
+        if (target == SaveTarget::Internal)
+            return place.insideReady() ? R(Place {base::stick::player(place.inside(), base::stick::kProjects)})
+                                       : R::failure(SavePlace::kInsideGone);
+        if (target == SaveTarget::SaveTo) // SAVE TO USB (PRJ-060)
+        {
+            usb = usbTarget();
+            if (! usb)
+                return R::failure(usbChoice_ ? "The selected USB stick is no longer available"
+                                             : "No USB stick: insert one to save to it");
+        }
+        else
+        {
+            auto saving = savingStick(place);
+            if (! saving)
+                return saving.error();
+            usb = std::move(saving).value();
+            if (! usb)
+            {
+                auto folder = doc_.projectsDir();
+                return folder.empty() ? R::failure(SavePlace::kNoInternal) : R(Place {std::move(folder)});
+            }
+        }
+        if (usb->readOnly)
+            return R::failure(SavePlace::kReadOnly);
+        return Place {projectsOn(*usb), usb};
     }
     services::library::SampleRoots sampleRoots() const
     {
@@ -887,7 +1109,13 @@ private:
 
     std::vector<UsbStick> usbVolumes() const { return usbSticks(stockVolumes()); }
     static fs::path projectsOn(const UsbStick& usb) { return packageFolder(usb.root); }
-    // A row may outlive its stick, even if a new one appears at the same path.
+    static std::array<fs::path, 4> foldersOn(const UsbStick& usb) // that, and those of earlier versions
+    {
+        return {projectsOn(usb), usb.root / pj::kUsbProjectsFolder, usb.root / pj::kPreviousUsbProjectsFolder,
+                usb.root / pj::kLegacyUsbProjectsFolder};
+    }
+    // A row may outlive its stick, even if a new one appears at the same path. Before a change, the project itself has to
+    // be the one that was listed.
     std::string unavailable(const ProjectEntry& entry, bool write) const
     {
         if (entry.foreign)
@@ -897,10 +1125,13 @@ private:
         for (const auto& usb : usbVolumes())
         {
             const auto& id = usb.identity;
-            if (usb.root == entry.mount && entry.volumeId == std::array {id.device, id.inode, id.mount})
-                return write && usb.readOnly ? "The USB stick is read-only" : "";
+            if (usb.root != entry.mount || entry.volumeId != std::array {id.device, id.inode, id.mount})
+                continue;
+            if (write && usb.readOnly)
+                return "The USB stick is read-only";
+            return write && Document::seenAt(entry.path) != entry.seen ? kChanged : "";
         }
-        return "The USB stick changed. Refresh the project list.";
+        return kChanged;
     }
     std::optional<UsbStick> usbTarget() const // the one chosen (chooseUsbTarget), else the first
     {
@@ -920,9 +1151,7 @@ private:
         std::vector<ProjectEntry> out;
         for (const auto& usb : usbSticks(volumes))
         {
-            for (const auto& folder : {projectsOn(usb), usb.root / pj::kUsbProjectsFolder,
-                                       usb.root / pj::kPreviousUsbProjectsFolder,
-                                       usb.root / pj::kLegacyUsbProjectsFolder})
+            for (const auto& folder : foldersOn(usb))
             {
                 if (! listed.insert(folder.lexically_normal()).second)
                     continue;
@@ -936,6 +1165,7 @@ private:
                     e.external = true;
                     e.mount = usb.root.string();
                     e.volumeId = {usb.identity.device, usb.identity.inode, usb.identity.mount};
+                    e.seen = Document::seenAt(info.path);
                     e.v1 = info.v1.has_value();
                     e.location = info.v1 ? std::string("V1") : usb.badge;
                     out.push_back(std::move(e));
@@ -1029,6 +1259,7 @@ private:
         std::string_view disk;              // the one that refused, for the notice
         Document::TemporaryFolder owner {}; // set when the import went there
         std::string notice {};              // what the user should know about it
+        std::string why {};                 // there is no projects folder now (SavePlace::problem())
     };
     // Every open has its own temporary folder (in RAM on the unit): the project open now can still be in the last one.
     fs::path importFolder()
@@ -1038,11 +1269,10 @@ private:
     }
 
     static base::Result<fs::path> projectToRead(const ProjectEntry& entry, const std::vector<fs::path>& folders,
-                                               const std::vector<hal::Volume>& volumes,
+                                               const fs::path& projectsDir, const std::vector<hal::Volume>& volumes,
                                                const services::library::SampleRoots& roots, const fs::path& disk,
                                                Unsaved& unsaved)
     {
-        const auto& projectsDir = folders.front();
         fs::path path = entry.path.empty() ? pj::bundleFor(projectsDir, entry.name) : fs::path(entry.path);
         if (! entry.foreign && ! entry.v1)
         {
@@ -1052,7 +1282,7 @@ private:
             return path;
         }
 
-        const auto bundle = newBundle(projectsDir, entry.name);
+        const auto bundle = newBundle(unsaved.why.empty() ? projectsDir : unsaved.folder, entry.name);
         if (entry.v1)
         {
             auto stock = v1Source(entry, folders, volumes);
@@ -1060,6 +1290,8 @@ private:
                 return stock.error();
             return importStock(stock.value(), bundle, volumes, unsaved);
         }
+        if (! unsaved.why.empty() && ! pj::extensionIs(path, ".prj")) // these bring files that need a place
+            return base::Result<fs::path>::failure(unsaved.why);
         if (pj::extensionIs(path, sp::kPackageExtension))
         {
             const auto imported = sp::openPackageFile(path, disk, bundle);
@@ -1128,7 +1360,8 @@ private:
     {
         sp::PrjBundleOptions options;
         options.disk.volumes = stockDisksOf(path, volumes);
-        const auto imported = sp::importPrjFile(path, bundle, options);
+        const auto imported = unsaved.why.empty() ? sp::importPrjFile(path, bundle, options)
+                                                  : base::Result<sp::PrjBundleImport>::failure(unsaved.why);
         if (imported)
         {
             addNotices(unsaved.notice, imported->report);
@@ -1138,7 +1371,7 @@ private:
         const auto temporary = unsaved.folder / bundle.filename();
         const auto opened = sp::importPrjFile(path, temporary, options);
         if (! opened)
-            return imported.error();
+            return unsaved.why.empty() ? imported.error() : opened.error();
         const auto& error = imported.error();
         APP_LOG_WARN("project", "opened %s unsaved: %s (%s)", path.c_str(), error.message.c_str(),
                      error.detail.c_str());
@@ -1250,6 +1483,18 @@ private:
     std::uint32_t revision_ = 1;
     std::vector<UsbStick> usbChoices_;
     std::optional<UsbStick> usbChoice_;
+    struct Asked // what the REPLACE question is about: one file, on the stick that was in
+    {
+        fs::path file;
+        std::optional<UsbStick> stick;
+        std::string seen; // the file (Document::seenAt)
+    };
+    static bool isAsked(const std::optional<Asked>& asked, const fs::path& file, const std::optional<UsbStick>& stick)
+    {
+        return asked && asked->file == file && asked->stick.has_value() == stick.has_value() &&
+               (! stick || asked->stick->identity == stick->identity);
+    }
+    std::optional<Asked> replaceOn_; // until the next save
 };
 
 struct ProjectState

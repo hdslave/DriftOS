@@ -105,6 +105,10 @@ public:
                             const model::Project* project = nullptr) const;
 
     std::function<void(base::SceneIndex, base::TrackIndex, const dsp::SampleBuffer*)> onInstalled;
+    // True: compare the file at this model path with the content id that the project has of the sample. It costs a read
+    // of the file. One that differs is loaded all the same (the player may have changed it) and named to onDifferent.
+    std::function<bool(const std::string& modelPath)> verify;
+    std::function<void(const std::string& name)> onDifferent;
 
 private:
     struct Slot
@@ -143,7 +147,7 @@ private:
         return sl.request != 0 && sl.fileLoad && wanted == sl.replaces;
     }
     void start(base::SceneIndex, base::TrackIndex, std::string modelPath, std::filesystem::path file,
-               double engineRate, bool needContentId, Done done);
+               double engineRate, bool needContentId, Done done, std::string expected = {});
     void fail(base::SceneIndex, base::TrackIndex, const base::Error&, const LoadInfo&, const Done&);
     void install(base::SceneIndex, base::TrackIndex, SampleHandle);
 

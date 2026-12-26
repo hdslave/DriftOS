@@ -622,6 +622,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             return {};
         return sh.ctx.samples->recordingsDirectory();
     }
+    // A recording or an edit makes a file. Where SAVE TO's stick is missing it does not start, and says why.
+    bool nowhereToSave() const
+    {
+        const auto why = sh.ctx.samples != nullptr ? sh.ctx.samples->cannotSave() : std::string();
+        if (! why.empty())
+            sh.toast(why);
+        return ! why.empty();
+    }
 
     // A live take's file, named as the stock unit's LIVE SAMPLING names its takes: bpm<tempo>_<length>_<n>.wav, the
     // tempo rounded to a whole BPM (120.3 → 120, 121.5 → 122), the length Qbeat (1/4 beat), Hbeat (1/2 beat), 1beat …
@@ -810,9 +818,53 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     fs::path writeTake(int scene, int track, std::int64_t from, std::int64_t frames, int channels,
                        const cap::FinishedTake* live = nullptr, int side = 0)
     {
-        const auto dir = recordings();
-        if (dir.empty() || frames <= 0)
+        if (frames <= 0)
             return {};
+        for (const auto& place : takePlaces())
+        {
+            const auto file = place.write([&](const fs::path& dir) {
+                using Made = base::Result<fs::path>;
+                auto made = writeTakeIn(dir, scene, track, from, frames, channels, live, side);
+                return made.empty() ? Made::failure("The recording could not be saved") : Made(std::move(made));
+            });
+            if (! file)
+                continue;
+            if (file->parent_path() != recordings())
+            {
+                keptInside = file.value();
+                sh.toast(noStick() + ": the take is on INTERNAL");
+            }
+            return file.value();
+        }
+        return {};
+    }
+
+    // Where a take goes: SAVE TO's place, then the internal storage when DriftOS was started there, so that a stick that
+    // went out since the recording started, or is full, does not cost the take.
+    std::vector<SaveFolder> takePlaces() const
+    {
+        std::vector<SaveFolder> places;
+        if (sh.ctx.samples == nullptr)
+            return places;
+        auto& samples = *sh.ctx.samples;
+        const bool ready = samples.cannotSave().empty();
+        const auto dir = recordings();
+        if (ready && ! dir.empty())
+            places.push_back(samples.folder(dir));
+        if (const auto inside = samples.recordingsInside(); ! inside.empty() && inside != dir)
+            places.push_back(samples.folder(inside));
+        return places;
+    }
+    fs::path keptInside; // the last take that is on the internal storage for want of a stick
+    std::string noStick() const
+    {
+        const auto why = sh.ctx.samples->cannotSave();
+        return why.empty() ? "The USB stick could not be written" : why == SavePlace::kNoStick ? "No USB stick" : why;
+    }
+
+    fs::path writeTakeIn(const fs::path& dir, int scene, int track, std::int64_t from, std::int64_t frames, int channels,
+                         const cap::FinishedTake* live, int side)
+    {
         std::error_code ec;
         fs::create_directories(dir, ec);
         const auto file = live != nullptr ? liveName(dir, *live) : freeName(dir, scene, track);
@@ -928,17 +980,39 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         // Copy the take's own selection into the async request. Another take may finish before decoding does.
         assignFile(scene, track, file, true, false, live != nullptr ? std::optional {*live} : std::nullopt);
         // Closing a WAV makes it readable immediately. Large media flushes must not stall taps or the next take.
-        sh.ctx.samples->workers().run([file] {
+        auto written = std::make_shared<bool>(true);
+        sh.ctx.samples->workers().run([file, written] {
             std::error_code ec;
             const auto flush = [&](const fs::path& path) {
-                if (! base::os::syncFile(path.string()) && fs::exists(path, ec))
+                if (base::os::syncFile(path.string()))
+                    return true;
+                if (fs::exists(path, ec))
                     APP_LOG_WARN("sampling", "Could not sync %s", path.c_str());
+                return false;
             };
-            flush(file);
-            flush(file.string() + ".dat");
+            *written = flush(file);
+            flush(file.string() + ".dat"); // not every take has one
             if (! base::os::syncDirectory(file.parent_path().string()))
+            {
+                *written = false;
                 APP_LOG_WARN("sampling", "Could not sync the recordings folder");
+            }
+        }, [weak = weak_from_this(), file, written] {
+            const auto part = weak.lock();
+            if (part && ! *written && std::ranges::find(part->takes, file, &Take::file) != part->takes.end())
+                part->sh.toast(file.filename().string() + kNotWritten);
         });
+    }
+
+    // The stick went out before a take was on it: the sound is still on its track, and EDIT writes it again.
+    static constexpr const char* kNotWritten = " is not on the disk. SAVE it in EDIT to keep it";
+    bool onDisk(const fs::path& take) const // else says so
+    {
+        std::error_code ec;
+        if (fs::is_regular_file(take, ec))
+            return true;
+        sh.toast(take.filename().string() + kNotWritten);
+        return false;
     }
 
     // ---- SAMPLING/EDIT's selection ----
@@ -1065,13 +1139,13 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     }
 
     // SAMPLING/EDIT's take is on its track: said where the user does not see it.
-    void sayLanded(int scene, int track) const
+    void sayLanded(int scene, int track, const fs::path& file) const
     {
         const bool here = scene == sh.scene();
         if (samplingOpen && here && track == sh.track())
             return;
         sh.toast("Take finished on " + (here ? std::string() : "scene " + std::to_string(scene + 1) + " ") + "track " +
-                 std::to_string(track + 1));
+                 std::to_string(track + 1) + (file == keptInside ? ". " + noStick() + ": it is on INTERNAL" : ""));
     }
 
     // A file onto a track: decode on the workers, then the model edit (one undo step). live: the LiveSampler hears
@@ -1137,7 +1211,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 {
                     take->sample = load.ref.id;
                     if (! live)
-                        part->sayLanded(s.value(), tr2.value());
+                        part->sayLanded(s.value(), tr2.value(), file);
                 }
                 if (ours)
                 {
@@ -1277,7 +1351,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             return false;
         }
         const auto file = lib::resolveSamplePath(ref->path, sh.ctx.samples->tracks().roots());
-        if (! file || (! live && take->file != *file))
+        if (! file || (! live && take->file != *file) || ! onDisk(*file))
             return false;
         const auto weak = weak_from_this();
         auto current = [weak, scene, track, id = *id, live, generation = sh.bus().generation(), path = ref->path] {
@@ -1320,6 +1394,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const base::SceneIndex scene {slot.scene};
         const base::TrackIndex track {t};
         auto& samples = *sh.ctx.samples;
+        if (nowhereToSave())
+            return false;
         auto buffer = lib::SampleHandle::retain(samples.tracks().current(scene, track));
         const auto dir = recordings();
         if (! buffer || dir.empty() || slot.length <= 0 || samples.tracks().loading(scene, track))
@@ -1415,7 +1491,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (sh.ctx.samples == nullptr || take == nullptr || ! unsaved(*take) || editing || namingLive || pendingAt(scene, track) ||
             ! gui::popups::sampleNameError(name).empty())
             return false;
-        if (take->file.stem().string() == name)
+        if (std::error_code ec; take->file.stem().string() == name && fs::is_regular_file(take->file, ec)) // else written again
             return keep(scene, track);
 
         const base::SceneIndex s {scene};
@@ -1424,10 +1500,17 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         auto buffer = lib::SampleHandle::retain(tracks.current(s, t));
         if (! buffer || tracks.loading(s, t))
             return false;
+        auto dir = take->file.parent_path();
+        if (! sh.ctx.samples->folder(dir).problem().empty()) // the take's stick is out
+        {
+            if (nowhereToSave())
+                return false;
+            dir = recordings();
+        }
         const auto& playback = sh.project().scenes[static_cast<std::size_t>(scene)]
                                    .tracks[static_cast<std::size_t>(track)].playback;
         auto job = std::make_shared<EditJob>(SampleRender {Edit::Save, buffer, 0, buffer->frames},
-                                             scene, track, sh.bus().generation(), playback, take->file.parent_path());
+                                             scene, track, sh.bus().generation(), playback, dir);
         job->saveRecording = true;
         job->replace = replace;
         job->bpm = playback.sourceBpm > 0 ? playback.sourceBpm : tracks.tempo(s, t).bpm;
@@ -1443,7 +1526,6 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         }
         scene &= base::kScenes - 1;
         track &= base::kTracks - 1;
-        const auto dir = op == Edit::Save ? savedSelections() : recordings();
         if (sh.ctx.samples != nullptr && sh.ctx.samples->tracks().loading(base::SceneIndex {scene}, base::TrackIndex {track}))
         {
             sh.toast("The last edit is still loading"); // this one would start from the audio before it
@@ -1452,7 +1534,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto* b = sh.ctx.samples != nullptr
                             ? sh.ctx.samples->tracks().current(base::SceneIndex {scene}, base::TrackIndex {track})
                             : nullptr;
-        if (dir.empty() || b == nullptr || b->frames <= 0)
+        if (b == nullptr || b->frames <= 0)
         {
             sh.toast("No sample on this track");
             return false;
@@ -1480,6 +1562,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (pendingAt(scene, track) || (op == Edit::Paul && protects(scene, track)))
         {
             sh.toast("Save or finish the take on that track first");
+            return false;
+        }
+        if (nowhereToSave())
+            return false;
+        const auto dir = op == Edit::Save ? savedSelections() : recordings();
+        if (dir.empty())
+        {
+            sh.toast("There is no folder to save it in");
             return false;
         }
         auto job = std::make_shared<EditJob>(SampleRender {op, lib::SampleHandle::retain(b), start, length},
@@ -1641,20 +1731,27 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             sh.toast("No sample edit worker available");
             return false;
         }
+        const auto folder = sh.ctx.samples->folder(job->dir); // chosen before the dialogs: its stick may be out by now
+        if (! folder.problem().empty())
+        {
+            sh.toast(folder.problem());
+            return false;
+        }
         if (job->render.op != Edit::Save && job->render.op != Edit::NormalizeTake)
             job->editName = name;
         beginProgress(job, job->render.op == Edit::Paul ? "PAUL STRETCH" : "SAVE SAMPLE", name);
-        workers.run([job, name = std::move(name)] {
+        workers.run([job, folder, name = std::move(name)] {
             try
             {
-                job->result = job->render.write(job->dir, name, job->progress);
-                if (job->result)
-                {
+                job->result = folder.write([&](const fs::path& dir) {
                     const auto& render = job->render;
+                    auto made = job->render.write(dir, name, job->progress);
                     // A stretched selection keeps its bar count and takes longer to play.
-                    const double bpm = render.op == Edit::Paul ? job->bpm / render.paul.ratio : job->bpm;
-                    writeTempo(job->result.value(), bpm, render.frames(), render.sample->sampleRate);
-                }
+                    if (made)
+                        writeTempo(made.value(), render.op == Edit::Paul ? job->bpm / render.paul.ratio : job->bpm,
+                                   render.frames(), render.sample->sampleRate);
+                    return made;
+                });
             }
             catch (...)
             {
@@ -1714,7 +1811,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     {
                         part->keepEditedTake(*job);
                         auto& slot = part->liveSlots[static_cast<std::size_t>(job->track)];
-                        if (job->saveRecording && slot.scene == job->scene && slot.sample == job->playback.sample)
+                        if (job->saveRecording && slot.scene == job->scene && slot.sample == job->playback.sample &&
+                            slot.sample != load.ref.id)
                         {
                             slot.versions.push_back({load.ref.id, job->result.value()});
                             part->selectLiveVersion(job->track, slot.versions.back());
@@ -1744,6 +1842,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto& r = job.render;
         if (job.saveRecording)
         {
+            if (load.ref.id == job.playback.sample) // a lost take's own file again: the track plays it already
+                return true;
             load.keepRegion = true;
             load.resetSlices = false;
             const domain::TrackSampleLoad item {job.track, load, {}};
@@ -2010,83 +2110,105 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const base::SceneIndex scene {slot.scene};
         const base::TrackIndex track {t};
         auto sample = lib::SampleHandle::retain(samples.tracks().current(scene, track));
-        const auto dir = recordings();
+        const auto places = takePlaces();
+        if (places.empty())
+        {
+            if (! nowhereToSave())
+                sh.toast("Overdub capture could not be saved");
+            return;
+        }
         const auto start = slot.margin + nudge;
-        if (! sample || start < 0 || slot.length > sample->frames - start || dir.empty())
+        if (! sample || start < 0 || slot.length > sample->frames - start)
             return;
         const auto original = slot.sample;
-        const auto file = freeFile(dir, "LIVE OVERDUB");
-        if (file.empty())
-            return sh.toast("Could not choose an overdub name");
         const auto length = slot.length;
         const auto generation = sh.bus().generation();
         const auto ticket = ++overdubTicket;
         enum class Result { Failed, Silent, Written };
-        auto result = std::make_shared<Result>(Result::Failed);
+        struct Pass
+        {
+            Result result = Result::Failed;
+            fs::path file;
+        };
+        auto pass = std::make_shared<Pass>();
         overdubBuilding = true;
         overdubTrack = t;
         hub->retain();
         std::shared_ptr<const cap::CaptureHub> capture(hub, [](const cap::CaptureHub* held) { held->release(); });
         samples.workers().run(
-            [capture, sample, file, result, captureStart, start, length, channels, side, bpm = slot.bpm] {
+            [capture, sample, places, pass, captureStart, start, length, channels, side, bpm = slot.bpm] {
+                using Made = base::Result<fs::path>;
                 const auto& base = *sample.get();
                 const auto outChannels = std::max(channels, static_cast<int>(base.channels));
-                bool audible = false;
                 const auto edge = std::max<std::int64_t>(
                     1, std::min<std::int64_t>(length / 2, std::llround(base.sampleRate * 0.002)));
-                const auto written = writeWav(file, base.sampleRate, outChannels, base.frames,
-                    [&](std::int64_t at, int n, float* l, float* r) {
-                        const auto first = std::max(at, start), last = std::min(at + n, start + length);
-                        if (first < last && ! capture->ring.read(captureStart + first - start, static_cast<int>(last - first),
-                                                                 l + (first - at), r + (first - at)))
-                            return false;
-                        if (first < last && channels == 1) // a mono input: its channel on both sides
-                            std::copy_n(side == 1 ? r + (first - at) : l + (first - at), last - first,
-                                        side == 1 ? l + (first - at) : r + (first - at));
-                        for (int i = 0; i < n; ++i)
-                        {
-                            const auto frame = at + i;
-                            const auto a = dsp::sampleAt(base, 0, frame);
-                            const auto b = dsp::sampleAt(base, base.channels - 1, frame);
-                            if (frame < first || frame >= last)
+                const auto mix = [&](const fs::path& dir) -> Made {
+                    bool audible = false;
+                    const auto file = freeFile(dir, "LIVE OVERDUB");
+                    const auto written = ! file.empty() && writeWav(file, base.sampleRate, outChannels, base.frames,
+                        [&](std::int64_t at, int n, float* l, float* r) {
+                            const auto first = std::max(at, start), last = std::min(at + n, start + length);
+                            if (first < last &&
+                                ! capture->ring.read(captureStart + first - start, static_cast<int>(last - first),
+                                                     l + (first - at), r + (first - at)))
+                                return false;
+                            if (first < last && channels == 1) // a mono input: its channel on both sides
+                                std::copy_n(side == 1 ? r + (first - at) : l + (first - at), last - first,
+                                            side == 1 ? l + (first - at) : r + (first - at));
+                            for (int i = 0; i < n; ++i)
                             {
-                                l[i] = a;
-                                r[i] = b;
-                                continue;
+                                const auto frame = at + i;
+                                const auto a = dsp::sampleAt(base, 0, frame);
+                                const auto b = dsp::sampleAt(base, base.channels - 1, frame);
+                                if (frame < first || frame >= last)
+                                {
+                                    l[i] = a;
+                                    r[i] = b;
+                                    continue;
+                                }
+                                const auto distance = std::min(frame - start, start + length - 1 - frame);
+                                const float gain = static_cast<float>(std::min(distance, edge)) / static_cast<float>(edge);
+                                const float left = l[i] * gain, right = r[i] * gain;
+                                audible |= left != 0.0f || right != 0.0f;
+                                l[i] = left == 0.0f ? a : std::clamp(a + left, -1.0f, 1.0f);
+                                r[i] = right == 0.0f ? b : std::clamp(b + right, -1.0f, 1.0f);
                             }
-                            const auto distance = std::min(frame - start, start + length - 1 - frame);
-                            const float gain = static_cast<float>(std::min(distance, edge)) / static_cast<float>(edge);
-                            const float left = l[i] * gain, right = r[i] * gain;
-                            audible |= left != 0.0f || right != 0.0f;
-                            l[i] = left == 0.0f ? a : std::clamp(a + left, -1.0f, 1.0f);
-                            r[i] = right == 0.0f ? b : std::clamp(b + right, -1.0f, 1.0f);
-                        }
-                        return true;
-                    }, platform::shared::WavSampleFormat::Float32);
-                if (written && ! audible)
+                            return true;
+                        }, platform::shared::WavSampleFormat::Float32);
+                    if (! written)
+                        return Made::failure("Overdub capture could not be saved");
+                    pass->result = audible ? Result::Written : Result::Silent;
+                    if (audible)
+                        writeTempo(file, bpm, base.frames, base.sampleRate); // the take's tempo, as its own file's
+                    else
+                        removeTake(file);
+                    return file;
+                };
+                for (const auto& place : places)
                 {
-                    removeTake(file);
-                    *result = Result::Silent;
-                }
-                else if (written)
-                {
-                    *result = Result::Written;
-                    writeTempo(file, bpm, base.frames, base.sampleRate); // the take's tempo, as its own file's
+                    if (auto made = place.write(mix))
+                    {
+                        pass->file = std::move(made).value();
+                        return;
+                    }
+                    pass->result = Result::Failed; // also a file that went out with its stick
                 }
             },
-            [weak = weak_from_this(), result, file, scene, track, original, ticket, generation] {
+            [weak = weak_from_this(), pass, scene, track, original, ticket, generation] {
                 const auto owner = weak.lock();
+                const auto& file = pass->file;
                 if (! owner || owner->overdubTicket != ticket)
                 {
-                    if (*result == Result::Written)
+                    if (pass->result == Result::Written)
                         removeTake(file);
                     return;
                 }
-                if (*result != Result::Written)
+                if (pass->result != Result::Written)
                 {
                     owner->overdubBuilding = false;
                     owner->overdubTrack = -1;
-                    owner->sh.toast(*result == Result::Silent ? "The overdub was silent" : "Overdub capture could not be saved");
+                    owner->sh.toast(pass->result == Result::Silent ? "The overdub was silent"
+                                                                   : "Overdub capture could not be saved");
                     return;
                 }
                 owner->sh.ctx.samples->pool().request({file, base::kEngineRate, true},
@@ -2119,7 +2241,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                                                                now.slices, true, part->snapshotSerial(), load.ref.id});
                                     now.unsaved = true;
                                     part->selectLiveVersion(track.value(), now.versions.back());
-                                    part->sh.toast("Overdub added");
+                                    part->sh.toast(file.parent_path() == part->recordings()
+                                                       ? "Overdub added"
+                                                       : "Overdub added. " + part->noStick() + ": it is on INTERNAL");
                                     return;
                                 }
                                 part->sh.ctx.samples->keepLiveVoiceFor(-1, -1, {});
@@ -2406,6 +2530,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto* take = takeOf(scene, track);
         if (take == nullptr || ! unsaved(*take))
             return false;
+        if (! onDisk(take->file))
+            return true;
         const auto id = take->sample;
         kept(scene, track, id);
         sh.toast("Saved to Recordings/");
@@ -2497,7 +2623,7 @@ void registerSampling(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("sampling.record", [part](const gui::UiCommand& c) {
-        if (part->takeBusy() || part->takeEnded() || ! part->ready())
+        if (part->takeBusy() || part->takeEnded() || ! part->ready() || part->nowhereToSave())
             return false;
         if (part->sh.auditionTrack >= 0) // it would sound through the take, and into it with RESAMPLE
         {
@@ -2630,7 +2756,7 @@ void registerSampling(UiRouter& r, Shared& sh)
         const int scene = c.a & (base::kScenes - 1), track = c.b & (base::kTracks - 1);
         const auto t = static_cast<std::size_t>(track);
         if (part->overdubActive(track) || (part->overdubBuilding && part->overdubTrack == track) || part->takeBusy() ||
-            ! part->ready())
+            ! part->ready() || part->nowhereToSave())
             return false;
         const int input = part->liveSources[t];
         if (part->otherPairBusy(track, input))
@@ -2709,7 +2835,7 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("live.undoLayer", [part](const gui::UiCommand& c) { return part->undoLayer(part->targetOf(c.a)); });
     r.addCommand("live.saveAll", [part](const gui::UiCommand&) {
         const auto saved = std::erase_if(part->takes, [&](const Take& t) {
-            return t.live && ! t.sample.empty() && part->unsaved(t);
+            return t.live && ! t.sample.empty() && part->unsaved(t) && part->onDisk(t.file);
         });
         if (saved == 0)
             return false;
@@ -2731,6 +2857,8 @@ void registerSampling(UiRouter& r, Shared& sh)
             return false;
         // The take is already in Recordings/ (every live take is written there): it is no longer unsaved.
         auto& slot = part->liveSlots[static_cast<std::size_t>(part->newest)];
+        if (const auto* take = part->takeOf(slot.scene, part->newest); take != nullptr && take->live && ! part->onDisk(take->file))
+            return true;
         std::erase_if(part->takes, [&](const Take& t) {
             return t.live && t.scene == slot.scene && t.track == part->newest;
         });

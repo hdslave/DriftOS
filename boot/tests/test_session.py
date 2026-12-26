@@ -490,6 +490,60 @@ class Session(unittest.TestCase):
         self.assertEqual(len(self.stocks()), 1)
         self.assertEqual(sh("pgrep -f [t]uner.sh"), "")
 
+    def test_the_stick_is_pulled_before_a_program_gets_its_folder(self):
+        """The unit's own software is started then, and nothing may come over its data."""
+        # The session goes on only once that software runs, and leaves what it did there for a moment.
+        self.edit_runner("  bind_data || return\n",
+                         f"  touch {TEST}/late; while [ ! -f {TEST}/started ]; do nap; done; touch {TEST}/reached\n"
+                         "  bind_data || return\n  sleep 1\n")
+        self.program("tuner")
+        write(STICK / "bootmenu.next", "tuner\n")  # without the menu
+        self.start()
+        self.until(lambda: (TEST / "late").exists())
+        # Each look on a line of its own: an empty folder over its data counts too.
+        self.write_stock(f"while :; do echo \"[$(ls /root/data)]\" >> {TEST}/stock-saw; sleep 0.05; done\n")
+        (TEST / "stock-saw").unlink(missing_ok=True)
+        self.pull()
+        self.until(lambda: text(TEST / "stock-saw"))
+        write(TEST / "started", "")
+        self.until(lambda: (TEST / "reached").exists() and self.ended())
+        self.assertEqual(set(text(TEST / "stock-saw").splitlines()), {"[units-own]"})
+        self.assertEqual(len(self.stocks()), 1)
+
+    def test_no_room_to_note_a_programs_folder(self):
+        """Nothing would take the folder away again."""
+        self.program("tuner")
+        self.start()
+        self.until(lambda: text(TEST / "menus"))
+        (STAGE / "mounts").mkdir()  # cannot be written, like a full /dev
+        run(STAGE / "ctl.sh", "run", "tuner")
+        self.until(lambda: "tuner cannot start: there is no room in RAM" in text(TEST / "menus"))
+        self.assertEqual(sh("grep -c ' /root/data ' /proc/mounts"), "0")
+        self.assertFalse((STICK / "tuner.env").exists())
+        (STAGE / "mounts").rmdir()
+
+    def test_the_units_software_does_not_stop(self):
+        """No second one, and no program, beside it."""
+        write(STICK / "apps/own/app.ini", "exe=official\nname=Own\n")
+        self.program("tuner")
+        self.wrap('[ "$1" != stop-stock ] || exit 1')
+        self.start()
+        self.until(lambda: text(TEST / "menus"))
+        self.until(lambda: not self.stocks())
+        self.write_stock(f"echo started >> {TEST}/starts\n{LOOP}\n")
+        for name in ("own", "tuner"):
+            with self.subTest(name):
+                self.kill_stock()
+                (TEST / "starts").unlink(missing_ok=True)
+                self.stock = subprocess.Popen([STOCK])
+                self.until(lambda: text(TEST / "starts"))
+                run(STAGE / "ctl.sh", "run", name)
+                says = f"{'Own' if name == 'own' else name} cannot start: the unit's own software does not stop"
+                self.until(lambda says=says: says in text(TEST / "menus"))
+                self.assertEqual(text(TEST / "starts"), "started\n")
+                self.assertFalse((STICK / "tuner.env").exists())
+                self.until(lambda: not self.stocks())  # the menu's own way
+
     def test_only_the_menu_writes_the_stick_while_it_renames_an_update(self):
         self.stand_in("runner.sh", "sync", f"echo x >> {TEST}/syncs")
         plan = STICK / "data/bootmenu/update/plan.txt"

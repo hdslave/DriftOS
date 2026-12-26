@@ -96,17 +96,29 @@ public:
         const bool toTrack = req.destination == 2;
         if (toTrack && c_.samples == nullptr)
             return refuse("Samples are not available");
+        std::optional<UsbStick> target;
         std::optional<RenderFiles::Stick> stick;
         if (req.destination == 1)
         {
             if (! choice_)
                 return refuse(kNoStick);
-            auto there = openStick(*choice_); // the folder a stick is mounted on: nothing is read from it
+            target = choice_;
+        }
+        else if (c_.document != nullptr)
+        {
+            auto saving = savingStick(c_.document->place()); // SAVE TO's, for a DriftOS started inside
+            if (! saving)
+                return refuse(saving.error().message);
+            target = std::move(saving).value();
+        }
+        if (target)
+        {
+            auto there = openStick(*target); // the folder a stick is mounted on: nothing is read from it
             if (! there)
                 return refuse(there.error().message);
-            if (choice_->readOnly)
-                return refuse("The USB stick is read-only");
-            stick.emplace(RenderFiles::Stick {*choice_, std::move(there.value())});
+            if (target->readOnly)
+                return refuse(SavePlace::kReadOnly);
+            stick.emplace(RenderFiles::Stick {*target, std::move(there.value())});
         }
         const auto dir = stick ? fs::path {} : folder(); // the one on a stick is looked for on it, by RenderFiles
         if (! stick && dir.empty())
@@ -186,8 +198,12 @@ public:
     {
         if (external)
             return "USB / RenderedAudio";
-        const bool stick = c_.document != nullptr && ! c_.document->bootUsbRoot().empty();
-        return stick ? "This stick / RenderedAudio" : "Library / RenderedAudio";
+        if (c_.document == nullptr || c_.document->bootUsbRoot().empty())
+            return "Library / RenderedAudio";
+        const auto& place = c_.document->place(); // SAVE TO
+        return place.toInternal()       ? "Internal / RenderedAudio"
+               : place.startedInside() ? "USB / RenderedAudio"
+                                       : "This stick / RenderedAudio";
     }
     std::vector<std::string> usbTargets(std::string& why) override
     {

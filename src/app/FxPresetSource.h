@@ -39,6 +39,7 @@ public:
     bool info(gui::PresetInfo& out) const override;
     bool list(std::vector<gui::PresetItem>& out, std::uint64_t& token) override;
     std::string validateName(std::string_view utf8) const override;
+    bool savesInPlace(std::uint64_t token, const std::string& name) override;
     Saved save(std::uint64_t token, const std::string& name, bool replace, std::string& message) override;
     bool load(std::uint64_t token, std::size_t index, std::string& message) override;
     bool remove(std::uint64_t token, std::size_t index, std::string& message) override;
@@ -51,6 +52,7 @@ private:
     {
         gui::PresetKind kind = gui::PresetKind::User;
         std::string name, payload; // payload: factory (its keys) and INIT ("")
+        std::string file {};       // User: which file it is (PresetFiles::Listed)
     };
     gui::PresetSource* plugin() const;                           // the plug-in's source while the slot is PLUGIN
     bool bound(std::uint64_t token, std::string& message) const; // the listed slot still holds the listed effect
@@ -65,5 +67,6 @@ private:
     int scene_ = 0, track_ = 0;
     std::string family_;
     std::vector<Entry> entries_;
+    presets::SaveCheck check_;
 };
 } // namespace app

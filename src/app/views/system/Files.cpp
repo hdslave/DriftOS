@@ -10,6 +10,7 @@
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "base/Log.h"
+#include "base/StickFolders.h"
 #include "base/ZeroCrossing.h"
 #include "base/os/File.h"
 #include "domain/LibraryFiles.h"
@@ -114,6 +115,8 @@ public:
         const auto root = ctx_.document->dataDir();
         emptyOldTrash();
         std::vector<Entry> entries {{"LIBRARY", [this, root] { folder(root, root, false); }}};
+        if (const auto inside = insideRoot(); ! inside.empty())
+            entries.push_back({"SAVED TO INTERNAL", [this, inside] { folder(inside, inside, false); }});
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
             {
@@ -199,6 +202,15 @@ private:
                    : libfiles::DriveKind::Usb;
     }
 
+    // What DriftOS saved on the internal storage (SAVE TO), which is not in the sampler folder that the volume shows.
+    fs::path insideRoot() const
+    {
+        const auto& place = ctx_.document->place();
+        std::error_code ec;
+        const auto root = place.insideReady() ? base::stick::listed(place.inside(), base::stick::kPlayer) : fs::path {};
+        return ! root.empty() && fs::is_directory(fs::symlink_status(root, ec)) ? root : fs::path {};
+    }
+
     libfiles::DriveKind driveKind(const fs::path& root) const
     {
         if (ctx_.platform != nullptr)
@@ -211,7 +223,7 @@ private:
     bool canChange(const fs::path& root, const fs::path& path, const fs::path& source = {}) const
     {
         const auto data = ctx_.document->dataDir();
-        bool available = root == data;
+        bool available = root == data || (! root.empty() && root == insideRoot());
         auto kind = libfiles::DriveKind::Library;
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
@@ -267,6 +279,7 @@ private:
                 roots.push_back(root);
         };
         add(ctx_.document->dataDir());
+        add(insideRoot());
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
                 if (! volume.readOnly)
@@ -305,6 +318,8 @@ private:
         const auto data = ctx_.document->dataDir();
         if (canChange(data, file))
             return data;
+        if (const auto inside = insideRoot(); canChange(inside, file))
+            return inside;
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
             {
@@ -1884,9 +1899,19 @@ private:
 
     void renderChop(const fs::path& file, chop::Options options, const Load& batch, const Session& session)
     {
+        if (const auto why = ctx_.samples ? ctx_.samples->cannotSave() : std::string(); ! why.empty())
+            return ctx_.host->showToast(why);
         const auto directory = ctx_.samples ? ctx_.samples->samplesDirectory() : ctx_.document->dataDir() / "Samples";
-        job<chop::Output>("EXPORT CHOPS", [directory, file, options](chop::Progress& progress) {
-            return chop::exportSlices(file, directory, options, progress);
+        const SaveFolder place(ctx_.document->place(), directory);
+        job<chop::Output>("EXPORT CHOPS", [directory, place, file, options](chop::Progress& progress) {
+            using R = base::Result<chop::Output>;
+            if (const auto there = place.check(); ! there)
+                return R(there.error());
+            auto output = chop::exportSlices(file, directory, options, progress);
+            if (output)
+                if (const auto still = place.check(); ! still) // it went out meanwhile
+                    return R(still.error());
+            return output;
         }, [this, file, options, batch, session](auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
@@ -2166,9 +2191,23 @@ private:
         ctx_.host->showDialog(std::move(request));
     }
 
+    static constexpr const char* kSticksUnseen = "Projects on a USB stick that is out are not checked";
+    // Projects on a stick can use samples of the internal storage: nobody knows which while it is out.
+    bool sticksUnseen(const fs::path& path) const
+    {
+        if (! ctx_.document->place().offered() || ctx_.platform == nullptr)
+            return false;
+        const auto volumes = ctx_.platform->storage().volumes();
+        return std::none_of(volumes.begin(), volumes.end(), [&](const hal::Volume& volume) {
+            const auto below = path.lexically_relative(volume.mountPoint);
+            return volume.removable && ! below.empty() && *below.begin() != "..";
+        });
+    }
+
     libfiles::Catalog catalog() const
     {
         libfiles::Catalog c;
+        c.stick = ctx_.document->place().stickRoot();
         c.projects = ctx_.document->projectsDir();
         c.roots.library = ctx_.document->dataDir();
         for (const auto& own : ctx_.document->projectFolders())
@@ -2378,9 +2417,15 @@ private:
             return ctx_.host->showToast("A source or destination is protected or unavailable");
         auto scan = catalog();
         auto saved = std::make_shared<std::vector<libfiles::Change>>(std::move(changes));
-        job<libfiles::References>("CHECK PROJECT REFERENCES", [scan, saved] {
+        auto others = std::make_shared<std::vector<model::SampleRef>>();
+        job<libfiles::References>("CHECK PROJECT REFERENCES", [scan, saved, others, open = ctx_.bus->project().samples] {
+            *others = libfiles::otherRecordings(scan, open, *saved);
             return libfiles::references(scan, *saved);
-        }, [this, scan, saved, path, root, writable, current, returnToFiles, title = std::move(title)](const auto& result) {
+        }, [this, scan, saved, others, path, root, writable, current, returnToFiles,
+            title = std::move(title)](const auto& result) {
+            const libfiles::SampleTest notOurs = [others](const model::SampleRef& ref) {
+                return std::find(others->begin(), others->end(), ref) != others->end();
+            };
             if (! result)
                 return ctx_.host->showToast(result.error().message);
             if (! result.value().stock.empty())
@@ -2389,7 +2434,7 @@ private:
             if (! result.value().recovery.empty())
                 return info("PROJECT RECOVERY COPY IN USE", {result.value().recovery.front().stem().string(),
                                                               "Save the recovered edits before moving this file."});
-            const bool live = libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved);
+            const bool live = libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved, notOurs);
             if (live && ctx_.document->readOnly())
                 return ctx_.host->showToast("The open project uses this file and is read-only");
             std::vector<std::string> lines {current ? "Use " + saved->front().target.filename().string() + "?"
@@ -2398,19 +2443,23 @@ private:
                 lines.push_back("Update the open project and clear its undo history");
             else if (ctx_.bus->canRedo())
                 lines.push_back("Clear redo history to avoid restoring old file links");
+            if (sticksUnseen(saved->front().source))
+                lines.push_back(kSticksUnseen);
             const auto& linked = result.value().native;
             if (linked.size() > 2)
                 lines.push_back("Update links in " + std::to_string(linked.size()) + " saved projects");
             else
                 for (const auto& bundle : linked)
                     lines.push_back("Update " + bundle.stem().string());
+            if (! others->empty() || ! result.value().others.empty())
+                lines.push_back("Links to other recordings by this name are not changed");
             if (const int n = result.value().replaced; n == 1) // parameters a newer version wrote
                 lines.push_back("1 parameter this version does not know is replaced by its default");
             else if (n > 1)
                 lines.push_back(std::to_string(n) +
                                 " parameters this version does not know are replaced by their defaults");
             confirm(title, std::move(lines), "APPLY",
-                    [this, scan, saved, refs = result.value(), path, root, live, writable, current, returnToFiles] {
+                    [this, scan, saved, refs = result.value(), path, root, live, notOurs, writable, current, returnToFiles] {
                 if (ctx_.document->fileEditInProgress() || ctx_.document->saving() || (current && ! current()))
                     return ctx_.host->showToast("The file or take changed. Try again.");
                 if (! std::all_of(saved->begin(), saved->end(), writable))
@@ -2421,12 +2470,12 @@ private:
                     mounted.roots.olderExternals != scan.roots.olderExternals)
                     return ctx_.host->showToast("Storage changed. Review the move again.");
                 if (ctx_.document->bundle() != scan.roots.bundle || (live && ctx_.document->readOnly()) ||
-                    libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved) != live)
+                    libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved, notOurs) != live)
                     return ctx_.host->showToast("The open project changed. Review the move again.");
                 auto relinked = std::make_shared<libfiles::RelinkedProject>();
                 job<void>("UPDATE FILES AND PROJECT LINKS", [scan, saved, refs, relinked] {
                     return libfiles::relocate(scan, *saved, refs, relinked.get());
-                }, [this, scan, saved, path, root, relinked, returnToFiles, rename = bool(current)](const auto& moved) {
+                }, [this, scan, saved, path, root, relinked, notOurs, returnToFiles, rename = bool(current)](const auto& moved) {
                     ctx_.document->sampleLinksUpdated(scan.roots.bundle, relinked->before, relinked->after);
                     // Earlier originals can already have moved if a later path fails during cleanup.
                     const auto completed = std::span(*saved).first(relinked->removed);
@@ -2434,7 +2483,7 @@ private:
                         if (ctx_.samples)
                             ctx_.samples->tracks().moved(change.source, change.target);
                     auto pool = ctx_.bus->project().samples;
-                    if (libfiles::rebind(pool, scan.roots, completed))
+                    if (libfiles::rebind(pool, scan.roots, completed, notOurs))
                     {
                         ctx_.bus->endGroup();
                         if (ctx_.bus->execute(edit::makeSetValue("RELINK MOVED FILES", domain::samplePoolValue(),
@@ -2482,7 +2531,10 @@ private:
                 const auto& names = ! refs.native.empty() ? refs.native : ! refs.stock.empty() ? refs.stock : refs.recovery;
                 return info("FILE IN USE", {names.front().filename().string()});
             }
-            confirm("MOVE TO TRASH", {selected.source.filename().string()}, "MOVE TO TRASH", [this, root, selected, source, done] {
+            std::vector<std::string> lines {selected.source.filename().string()};
+            if (sticksUnseen(selected.source))
+                lines.push_back(kSticksUnseen);
+            confirm("MOVE TO TRASH", std::move(lines), "MOVE TO TRASH", [this, root, selected, source, done] {
                 if (! canChange(root, selected.source))
                     return ctx_.host->showToast("This location is no longer writable");
                 const auto current = catalog();
@@ -2546,6 +2598,8 @@ private:
             for (const auto& file : result.value())
                 entries.push_back({file.lexically_relative(path).string(), [this, file] { fileInfo(file); }});
             list("UNUSED SAMPLES", std::move(entries));
+            if (sticksUnseen(path))
+                ctx_.host->showToast(kSticksUnseen);
         });
     }
 

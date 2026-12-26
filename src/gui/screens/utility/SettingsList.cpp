@@ -242,6 +242,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "AUTO STANDBY", "system.autoStandby", {}, "needs:standby"},
     {kValue, "RESUME", "project.resume"},
     {kValue, "AUTOSAVE", "settings.autosave"},
+    {kValue, "SAVE TO", "storage.saveTo", {}, "needs:savePlace"}, // new projects, samples, renders and presets
     {kAction, "DATE & TIME", {}, "utility.dateTime"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
@@ -562,6 +563,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue; // SCREEN SAVER: the unit's (a desktop has its own)
             if (spec.info == "needs:standby" && (view == nullptr || ! view->standby))
                 continue; // AUTO STANDBY: only where the platform has a standby (the unit)
+            if (spec.info == "needs:savePlace" && (view == nullptr || ! view->savePlace))
+                continue; // SAVE TO: only where there is a stick and an internal storage to choose from
             if (spec.info == "needs:temperature" && (view == nullptr || ! view->temperature))
                 continue; // CPU TEMP: only where the platform's sensor answered
             if (spec.info == "needs:film" && (view == nullptr || ! view->bootFilm))

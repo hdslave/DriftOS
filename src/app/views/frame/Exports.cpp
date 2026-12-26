@@ -2,6 +2,7 @@
 
 #include "app/Document.h"
 #include "app/SampleVolumes.h"
+#include "app/SavePlace.h"
 #include "app/UiRouter.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
@@ -36,6 +37,20 @@ base::Result<base::os::OpenDirectory> openStick(const UsbStick& stick)
         return base::Result<base::os::OpenDirectory>::failure("The selected USB stick is no longer available",
                                                               stick.root.string());
     return directory;
+}
+
+base::Result<std::optional<UsbStick>> savingStick(const SavePlace& place)
+{
+    using R = base::Result<std::optional<UsbStick>>;
+    const auto now = place.now();
+    if (! now.problem.empty())
+        return R::failure(std::string(now.problem));
+    if (! now.stick)
+        return std::optional<UsbStick> {};
+    auto sticks = usbSticks({&*now.stick, 1});
+    if (sticks.empty()) // it has just gone
+        return R::failure(SavePlace::kNoStick);
+    return std::optional(std::move(sticks.front()));
 }
 
 void backUpExported(AppContext& context, std::weak_ptr<const void> owner, std::function<void()> done)
