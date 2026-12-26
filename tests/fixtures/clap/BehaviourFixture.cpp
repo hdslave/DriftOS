@@ -21,6 +21,10 @@
 // reset() drop it (0), and a process() before the next set_transpose counts as one it was not told for.
 // transposeFault offers a struct a host must refuse.
 //
+// test.tracks listens to tracks (org.sixteen.track-input/1), as an instrument and as an effect: it outputs the sum of
+// its main input (port 0; silent for an instrument), a stereo and a mono input (ports 1 and 2), and asks for the tracks
+// FixtureIntrospect::wantTrack on those two. tracksFault offers a struct a host must refuse.
+//
 // Presets (preset-discovery + preset-load): a FILE location, $FIXTURE_PRESET_DIR, of "*.tsyp" text files with the
 // lines name=<name>, plugin=<id> (optional) and gain=<value>; loading one sets Gain.
 //
@@ -30,6 +34,7 @@
 
 #include <clap/clap.h>
 #include <sixteen/audio-input.h>
+#include <sixteen/track-input.h>
 #include <sixteen/transpose.h>
 
 #include <algorithm>
@@ -47,7 +52,10 @@ namespace
 FixtureIntrospect gInfo;
 
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr};
-enum Kind { ClapNotes, MidiNotes, BothNotes, NoNotes, Sequencer, Transposer, LiveClap, LiveMidi, LiveNoNotes, Kinds };
+enum Kind
+{
+    ClapNotes, MidiNotes, BothNotes, NoNotes, Sequencer, Transposer, LiveClap, LiveMidi, LiveNoNotes, Tracks, Kinds
+};
 const char* const kLive[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
 const clap_plugin_descriptor_t kDesc[Kinds] = {
     {.clap_version = CLAP_VERSION, .id = "test.synth.clap", .name = "Synth (CLAP notes)", .vendor = "test",
@@ -66,6 +74,7 @@ const clap_plugin_descriptor_t kDesc[Kinds] = {
     {.clap_version = CLAP_VERSION, .id = "test.live.clap", .name = "Live stereo", .features = kLive},
     {.clap_version = CLAP_VERSION, .id = "test.live.midi", .name = "Live mono", .features = kFeatures},
     {.clap_version = CLAP_VERSION, .id = "test.live.nonotes", .name = "Live without note input", .features = kFeatures},
+    {.clap_version = CLAP_VERSION, .id = "test.tracks", .name = "Track listener", .vendor = "test", .features = kLive},
 };
 
 constexpr clap_id kGain = 1, kRestart = 2, kVelocity = 5, kSeed = 6, kMode = 7;
@@ -96,10 +105,12 @@ struct Synth
     // test.synth.transpose
     bool active = false, told = false; // told: set_transpose came since the last activate() or reset()
     int transpose = 0;
+    bool tracksTold = false; // test.tracks: set_tracks came since the last activate()
 };
 std::atomic<float*> gScratch{nullptr}; // allocateInProcess's block (kept where the compiler cannot elide it)
 
 Synth& self(const clap_plugin_t* p) { return *static_cast<Synth*>(p->plugin_data); }
+bool isLive(const Synth& s) { return s.kind >= LiveClap && s.kind <= LiveNoNotes; }
 
 void expectMain(const Synth& s)
 {
@@ -356,7 +367,7 @@ const clap_plugin_state_t kState {stateSave, stateLoad};
 // ---- ports, note ports, latency, tail, timers ----
 std::uint32_t audioCount(const clap_plugin_t* p, bool input)
 {
-    return input ? (self(p).kind >= LiveClap ? 2 : 0) : 1;
+    return input ? (self(p).kind == Tracks ? 3 : isLive(self(p)) ? 2 : 0) : 1;
 }
 bool audioGet(const clap_plugin_t* p, std::uint32_t i, bool input, clap_audio_port_info_t* info)
 {
@@ -366,7 +377,7 @@ bool audioGet(const clap_plugin_t* p, std::uint32_t i, bool input, clap_audio_po
     info->id = i;
     std::strcpy(info->name, input ? (i ? "aux" : "input") : "out");
     info->flags = i ? 0 : CLAP_AUDIO_PORT_IS_MAIN;
-    info->channel_count = input ? (self(p).kind == LiveMidi ? 1 : 2) : gInfo.outputChannels.load();
+    info->channel_count = input ? (self(p).kind == LiveMidi || i == 2 ? 1 : 2) : gInfo.outputChannels.load();
     info->port_type = info->channel_count == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
     info->in_place_pair = CLAP_INVALID_ID;
     return true;
@@ -429,7 +440,7 @@ const clap_plugin_preset_load_t kPresetLoad {presetLoad};
 
 const void* getExtension(const clap_plugin_t* p, const char* id)
 {
-    if (self(p).kind >= LiveClap && std::strcmp(id, SIXTEEN_EXT_AUDIO_INPUT) == 0)
+    if (isLive(self(p)) && std::strcmp(id, SIXTEEN_EXT_AUDIO_INPUT) == 0)
     {
         static const sixteen_plugin_audio_input_t input {
             sizeof(sixteen_plugin_audio_input_t), SIXTEEN_AUDIO_INPUT_VERSION,
@@ -458,6 +469,32 @@ const void* getExtension(const clap_plugin_t* p, const char* id)
                                                              {size - 1, SIXTEEN_TRANSPOSE_VERSION, set},
                                                              {size, SIXTEEN_TRANSPOSE_VERSION, nullptr}};
         return &offered[gInfo.transposeFault.load()];
+    }
+    if (self(p).kind == Tracks && std::strcmp(id, SIXTEEN_EXT_TRACK_INPUT) == 0)
+    {
+        static const auto set = [](const clap_plugin_t* pl, std::uint32_t count, std::uint32_t own) {
+            expectMain(self(pl));
+            self(pl).tracksTold = true;
+            gInfo.trackCount = static_cast<int>(count);
+            gInfo.trackOwn = static_cast<int>(own);
+            ++gInfo.trackCalls;
+            if (self(pl).active)
+                ++gInfo.trackCallsActive;
+        };
+        static const auto wanted = [](const clap_plugin_t* pl, std::uint32_t port) -> std::uint32_t {
+            expectAudio(self(pl));
+            ++gInfo.wantedCalls;
+            if (port == 0)
+                ++gInfo.wantedMain;
+            return port == 1 || port == 2 ? gInfo.wantTrack[port - 1].load() : 0u;
+        };
+        constexpr auto size = static_cast<std::uint32_t>(sizeof(sixteen_plugin_track_input_t));
+        static const sixteen_plugin_track_input_t offered[] = {{size, SIXTEEN_TRACK_INPUT_VERSION, set, wanted},
+                                                               {size, SIXTEEN_TRACK_INPUT_VERSION + 1, set, wanted},
+                                                               {size - 1, SIXTEEN_TRACK_INPUT_VERSION, set, wanted},
+                                                               {size, SIXTEEN_TRACK_INPUT_VERSION, nullptr, wanted},
+                                                               {size, SIXTEEN_TRACK_INPUT_VERSION, set, nullptr}};
+        return &offered[gInfo.tracksFault.load()];
     }
     if (std::strcmp(id, CLAP_EXT_PRESET_LOAD) == 0)
         return &kPresetLoad;
@@ -625,7 +662,23 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
                 pr->out_events->try_push(pr->out_events, &end.header);
             }
         }
-        if (s.kind >= LiveClap)
+        if (s.kind == Tracks)
+        {
+            const auto& main = pr->audio_inputs[0];
+            const auto& side = pr->audio_inputs[1];
+            const auto& mono = pr->audio_inputs[2];
+            for (const auto* in : {&main, &side, &mono}) // a port marked constant holds one value: here, silence
+                for (std::uint32_t c = 0; c < in->channel_count; ++c)
+                    if ((in->constant_mask >> c & 1u) != 0 && in->data32[c][i] != 0.0f)
+                        return CLAP_PROCESS_ERROR;
+            gInfo.sideConstant[0] = side.constant_mask != 0;
+            gInfo.sideConstant[1] = mono.constant_mask != 0;
+            l[i] = main.data32[0][i] + side.data32[0][i] + mono.data32[0][i];
+            if (r != nullptr)
+                r[i] = main.data32[1][i] + side.data32[1][i] + mono.data32[0][i];
+            continue;
+        }
+        if (isLive(s))
         {
             // A played note gates the live signal. In an effect the chain plays continuously.
             const auto& in = pr->audio_inputs[0];
@@ -698,6 +751,9 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                 self(pl).active = true;
                 self(pl).told = false;
                 self(pl).transpose = 0;
+                if (self(pl).kind == Tracks && ! self(pl).tracksTold)
+                    ++gInfo.untoldActivates;
+                self(pl).tracksTold = false;
                 self(pl).host->request_callback(self(pl).host);
                 return true;
             };

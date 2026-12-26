@@ -5,6 +5,7 @@
 
 #include <algorithm>
 
+#include "base/simd/F32x4.h"
 #include "dsp/BlockOps.h"
 #include "dsp/GainLaw.h"
 
@@ -565,6 +566,13 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
             r[kernels::Fader].current() == 1.0f)
         {
             tr.result.out = true;
+            if (b.trackFeed.captures(t)) // unity: the block as it is
+            {
+                const auto& blk = b.track[static_cast<std::size_t>(t & (kTracks - 1))];
+                auto& feed = b.trackFeed.write(t);
+                std::memcpy(feed.l, blk.l, sizeof feed.l);
+                std::memcpy(feed.r, blk.r, sizeof feed.r);
+            }
             return;
         }
     }
@@ -634,6 +642,27 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
     return true;
 }
 
+namespace
+{
+// What the plug-ins that listen to a track get of it: the strip up to its fader, as its send taps it, whatever the send
+// level is. `gains` as kernels::StripArgs::gains.
+void feedStrip(base::TrackFeed::Block& out, const StereoBlock& in, const float* gains, bool ramps,
+               const float* mute) noexcept
+{
+    using base::simd::F32x4;
+    const float* panL = gains + kernels::PanL * (ramps ? kN : 1);
+    const float* panR = gains + kernels::PanR * (ramps ? kN : 1);
+    const auto open = F32x4::splat(1.0f);
+    const auto steadyL = F32x4::splat(*panL), steadyR = F32x4::splat(*panR);
+    for (int i = 0; i < kN; i += 4)
+    {
+        const auto m = mute != nullptr ? F32x4::load(mute + i) : open;
+        (F32x4::load(in.l + i) * (ramps ? F32x4::load(panL + i) : steadyL) * m).store(out.l + i);
+        (F32x4::load(in.r + i) * (ramps ? F32x4::load(panR + i) : steadyR) * m).store(out.r + i);
+    }
+}
+} // namespace
+
 void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
 {
     const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
@@ -672,6 +701,8 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
         res.rampsIdle = finishLanes(static_cast<int>(ti), acc);
         a.gains = gains;
         a.rampGains = true;
+        if (b.trackFeed.captures(t))
+            feedStrip(b.trackFeed.write(t), blk, gains, true, a.mute);
         res.meter = kernels::strip(a, kN);
     }
     else
@@ -679,6 +710,8 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
         for (int k = 0; k < kernels::kLanes; ++k)
             constant[k] = r[static_cast<std::size_t>(k)].current();
         a.gains = constant;
+        if (b.trackFeed.captures(t))
+            feedStrip(b.trackFeed.write(t), blk, constant, false, a.mute);
         if (a.mute == nullptr && ! sendOn && constant[kernels::PanL] == 1.0f && constant[kernels::PanR] == 1.0f &&
             constant[kernels::Fader] == 1.0f)
         {

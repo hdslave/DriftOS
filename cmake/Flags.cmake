@@ -44,6 +44,11 @@ function(app_target_defaults target)
         target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined
                                                  -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        # A call on arm64 reaches 128 MB. GNU ld adds jumps for the farther ones, but its default groups of 127 MB leave
+        # some out of reach when a program is about that size ("relocation truncated to fit"), as tests_app is.
+        if(APP_ARCH STREQUAL "aarch64" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_link_options(${target} PRIVATE -Wl,--stub-group-size=67108864)
+        endif()
     endif()
 endfunction()
 

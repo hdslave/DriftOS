@@ -63,6 +63,14 @@ struct FixtureIntrospect
     // of them after an activate() or reset(), the last note on's key with the value added (every synth: its own, 0
     // without one), and the struct it offers: 0 good, 1 another version, 2 too short, 3 no callback
     std::atomic<int> transpose {0}, transposeCalls {0}, untoldBlocks {0}, lastPitch {-1}, transposeFault {0};
+    // test.tracks: the last set_tracks and how many came, those that came while it was active, the activate() calls no
+    // set_tracks came before (each since the last one), the wanted() calls and those for the main port, the track it
+    // wants on each of its other inputs (ports 1 and 2), whether they were marked constant in the last process(), and
+    // the struct it offers: 0 good, 1 another version, 2 too short, 3 no set_tracks, 4 no wanted
+    std::atomic<int> trackCount {-1}, trackOwn {-1}, trackCalls {0}, trackCallsActive {0}, untoldActivates {0};
+    std::atomic<int> wantedCalls {0}, wantedMain {0}, tracksFault {0};
+    std::atomic<std::uint32_t> wantTrack[2] {0, 0};
+    std::atomic<bool> sideConstant[2] {false, false};
 
     void reset() noexcept
     {
@@ -113,5 +121,12 @@ struct FixtureIntrospect
         sequenceStartFrames = 0;
         transpose = transposeCalls = untoldBlocks = transposeFault = 0;
         lastPitch = -1;
+        trackCount = trackOwn = -1;
+        trackCalls = trackCallsActive = untoldActivates = wantedCalls = wantedMain = tracksFault = 0;
+        for (int k = 0; k < 2; ++k)
+        {
+            wantTrack[k] = 0;
+            sideConstant[k] = false;
+        }
     }
 };
