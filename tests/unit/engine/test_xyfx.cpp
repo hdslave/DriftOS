@@ -900,6 +900,51 @@ TEST_CASE("xyfx own: SYNTH SWEEP's PITCH (X) sets the note; STEP SEMITONE snaps 
     CHECK(fx.synthHzNow() == Catch::Approx(fb::synthHz(40.0f)).epsilon(0.001));
 }
 
+TEST_CASE("xyfx own: a saw's block is the plain loop's, bit for bit, at every pitch and glide", "[xyfx][own]")
+{
+    constexpr int n = engine::kBlockFrames;
+    const auto plain = [](double& t, const float* hz, double invRate, float* out) {
+        for (int i = 0; i < n; ++i)
+        {
+            const double dt = static_cast<double>(hz[i]) * invRate;
+            float jump = 0.0f; // polyBLEP: the last step before the jump and the first behind it
+            if (t < dt)
+            {
+                const double x = t / dt;
+                jump = static_cast<float>(x + x - x * x - 1.0);
+            }
+            else if (t > 1.0 - dt)
+            {
+                const double x = (t - 1.0) / dt;
+                jump = static_cast<float>(x * x + x + x + 1.0);
+            }
+            out[i] = static_cast<float>(2.0 * t - 1.0) - jump;
+            t += dt;
+            if (t >= 1.0)
+                t -= 1.0;
+        }
+    };
+    for (const double rate : {44100.0, 96000.0})
+        for (const float from : {40.0f, 55.0f, 440.0f, 689.0625f, 1760.0f, 3000.0f, 9000.0f, 15000.0f})
+            for (const float slide : {0.0f, 0.02f, -0.03f, 1.0f, -0.5f}) // … of the pitch in one block
+            {
+                double a = 0.0, b = 0.0;
+                float hz[n], x[n], y[n];
+                bool same = true;
+                for (int block = 0; block < 60; ++block)
+                {
+                    const float way = block % 2 ? -slide : slide, start = block % 2 ? from * (1.0f + slide) : from;
+                    for (int i = 0; i < n; ++i)
+                        hz[i] = start + from * way * static_cast<float>(i + 1) / static_cast<float>(n);
+                    engine::fxbank::sawBlock(a, hz, static_cast<double>(std::max(hz[0], hz[n - 1])), 1.0 / rate, x);
+                    plain(b, hz, 1.0 / rate, y);
+                    same = same && std::equal(x, x + n, y) && a == b;
+                }
+                INFO(from << " Hz, slide " << slide << ", " << rate);
+                CHECK(same);
+            }
+}
+
 TEST_CASE("xyfx own: NOISE SWEEP and SYNTH SWEEP ring on in a little room", "[xyfx][own]")
 {
     namespace fb = engine::fxbank;
