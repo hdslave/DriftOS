@@ -21,10 +21,13 @@ app_module(services
         library/FileOps.cpp
         library/Hash.cpp
         library/Locations.cpp
+        library/LongSamples.cpp
+        library/PcmReader.cpp
         library/PreviewService.cpp
         library/Resampler.cpp
         library/SampleLibrary.cpp
         library/SamplePool.cpp
+        library/SampleStreamer.cpp
         library/TrackSamples.cpp
         library/Workers.cpp
         interop/sp16/Exporter.cpp

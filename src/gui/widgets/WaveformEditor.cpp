@@ -110,11 +110,11 @@ void rawSpan(const WaveOverview& o, std::int64_t i0, std::int64_t i1, float& lo,
     if (i1 > i0)
         for (int c = 0; c < o.channels; ++c)
         {
-            if (o.int24) // as minMax, value by value
+            if (o.int24 || o.step != 1) // as minMax, value by value
             {
                 for (std::int64_t i = i0; i < i1; ++i)
                 {
-                    const float v = WaveOverview::int24At(o.data[c], i);
+                    const float v = o.sample(c, i);
                     lo = v < lo ? v : lo;
                     hi = v > hi ? v : hi;
                 }
@@ -297,7 +297,8 @@ void WaveformEditor::drawColumns(DrawList& dl, const WaveOverview& o, double f0,
         return;
     const double per = (f1 - f0) / columns;
     Pyramid pyramid;
-    const bool exact = pyramidOf(o, pyramid);
+    const bool bins = o.onDrive && ! o.levels.empty() && per >= WaveOverview::kFromDrive;
+    const bool exact = ! bins && pyramidOf(o, pyramid);
     const auto* level = exact ? nullptr : pickLevel(o, per);
     if (! exact && level == nullptr)
         return;

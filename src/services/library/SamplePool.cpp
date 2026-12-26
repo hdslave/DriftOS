@@ -1,6 +1,7 @@
 // The sample pool (SamplePool.h).
 #include "services/library/SamplePool.h"
 
+#include "base/Log.h"
 #include "base/os/File.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/library/Decoder.h"
@@ -22,13 +23,17 @@ struct SamplePool::Job
     bool needContentId = false, reload = false, idOnly = false;
     double engineRate = 44100;
     std::int64_t limitBytes = 0;
+    LongSamples* longSamples = nullptr;
     fs::file_time_type previousModified {};
     std::int64_t previousSize = -1;
     std::atomic<float> fraction {0.0f};
     std::atomic<bool> cancel {false};
+    bool loadAnyway = false; // into memory, if it cannot play from the drive for now
     bool displaced = false; // message thread only
+    bool waiting = false;   // the same: for other long samples to close (retryWaiting)
     // out
     bool unchanged = false;
+    bool tooManyOpen = false; // nothing was loaded: it can play from the drive once other long samples are closed
     std::optional<base::Error> error;
     SampleBufferPtr buffer;
     std::shared_ptr<const Overview> overview;
@@ -70,7 +75,22 @@ struct SamplePool::Job
         options.limitBytes = limitBytes;
         options.cancel = &cancel;
         options.progress = &fraction;
-        auto decoded = Decoder::decode(file, engineRate, report, options);
+        std::optional<Result<DecodedAudio>> fromDrive;
+        if (longSamples != nullptr)
+            fromDrive = longSamples->open(file, engineRate, report, options);
+        if (! fromDrive && report.tooManyOpen)
+        {
+            if (! loadAnyway)
+            {
+                tooManyOpen = true;
+                return;
+            }
+            APP_LOG_WARN("samples", "%s does not play from the drive: too many long samples are open",
+                         file.filename().string().c_str());
+        }
+        if (! fromDrive)
+            report = {};
+        auto decoded = fromDrive ? std::move(*fromDrive) : Decoder::decode(file, engineRate, report, options);
         if (! decoded)
         {
             error = decoded.error();
@@ -111,8 +131,11 @@ Overview Overview::build(const dsp::SampleBuffer& b, int channel)
     if (b.frames <= 0)
         return o;
     Level level;
-    level.framesPerBin = kFinestBin;
-    const std::int64_t bins = (b.frames + kFinestBin - 1) / kFinestBin;
+    std::int64_t finest = kFinestBin;
+    while (b.streamed() && b.frames / finest >= kMostBins)
+        finest *= 4;
+    level.framesPerBin = finest;
+    const std::int64_t bins = (b.frames + finest - 1) / finest;
     level.min.assign(static_cast<std::size_t>(bins), 0.0f);
     level.max.assign(static_cast<std::size_t>(bins), 0.0f);
     level.power.assign(static_cast<std::size_t>(bins), 0.0f);
@@ -120,7 +143,7 @@ Overview Overview::build(const dsp::SampleBuffer& b, int channel)
     {
         float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
         double sum = 0;
-        const std::int64_t begin = bin * kFinestBin, end = std::min(b.frames, begin + kFinestBin);
+        const std::int64_t begin = bin * finest, end = std::min(b.frames, begin + finest);
         dsp::visitChannels(b, [&](const auto* left, const auto* right) {
             for (int c = 0; c < b.channels; ++c)
             {
@@ -167,6 +190,14 @@ Overview Overview::build(const dsp::SampleBuffer& b, int channel)
         o.levels.push_back(std::move(next));
     }
     return o;
+}
+
+std::size_t Overview::bytes() const noexcept
+{
+    std::size_t values = 0;
+    for (const auto& l : levels)
+        values += l.min.size() + l.max.size() + l.power.size();
+    return values * sizeof(float);
 }
 
 std::int64_t SamplePool::defaultLimitBytes() noexcept
@@ -288,7 +319,7 @@ float SamplePool::progress(RequestId id) const
     return std::clamp(f->second.job->fraction.load(std::memory_order_relaxed), 0.0f, 1.0f);
 }
 
-void SamplePool::start(const Key& key, const Request& r, bool reload, bool idOnly)
+void SamplePool::start(const Key& key, const Request& r, bool reload, bool idOnly, bool loadAnyway)
 {
     auto job = std::make_shared<Job>();
     job->file = r.file;
@@ -296,6 +327,8 @@ void SamplePool::start(const Key& key, const Request& r, bool reload, bool idOnl
     job->reload = reload;
     job->idOnly = idOnly;
     job->engineRate = r.engineRate;
+    job->longSamples = config_.longSamples;
+    job->loadAnyway = loadAnyway;
     job->limitBytes = std::max<std::int64_t>(1, availableBytes());
     if (auto it = files_.find(key); reload && it != files_.end())
     {
@@ -311,8 +344,45 @@ void SamplePool::start(const Key& key, const Request& r, bool reload, bool idOnl
                  });
 }
 
+// Loads that found too many long samples open run again when others have closed: unreferenced ones go for them, and while
+// a project replaces another one its tracks let go of the old samples one after another. When nothing closes any more,
+// they load into memory, if they fit.
+void SamplePool::retryWaiting()
+{
+    constexpr int kPatience = 60; // calls, one a frame: the engine lets go of a sample a little after its track
+    std::vector<Key> keys;
+    bool loading = false;
+    for (const auto& [key, flight] : inFlight_)
+        if (flight.job && flight.job->waiting)
+            keys.push_back(key);
+        else
+            loading = true;
+    if (keys.empty())
+        return;
+    bool closed = false;
+    while (const auto* oldest = oldestUnreferenced(Which::Streamed))
+        freeBuffer(oldest), closed = true;
+    if (! closed && (loading || ++waitedFrames_ < kPatience))
+        return;
+    waitedFrames_ = 0;
+    for (const auto& key : keys)
+    {
+        const auto job = inFlight_.at(key).job;
+        if (job->cancel.load(std::memory_order_relaxed)) // nobody waits for it any more
+            inFlight_.erase(key);
+        else
+            start(key, {job->file, job->engineRate, job->needContentId}, job->reload, false, ! closed);
+    }
+}
+
 void SamplePool::finish(const Key& key, Job& job)
 {
+    if (job.tooManyOpen)
+    {
+        if (const auto it = inFlight_.find(key); it != inFlight_.end() && it->second.job.get() == &job)
+            job.waiting = true;
+        return;
+    }
     std::vector<Waiter> waiters;
     if (auto it = inFlight_.find(key); it != inFlight_.end() && it->second.job.get() == &job)
     {
@@ -363,7 +433,8 @@ void SamplePool::finish(const Key& key, Job& job)
         buffer = same->second; // the same audio is already resident (another file, or an unchanged reload)
     else
     {
-        const std::size_t bytes = dsp::sampleBufferBytes(job.buffer.get());
+        const std::size_t bytes = dsp::sampleBufferBytes(job.buffer.get()) +
+                                  (job.buffer->streamed() ? job.overview->bytes() : 0); // else little beside the sample
         if (! makeRoom(bytes))
         {
             const base::Error full {Decoder::kNoMemory, std::to_string(bytes) + " bytes needed"};
@@ -531,6 +602,12 @@ const Overview* SamplePool::channelOverview(const dsp::SampleBuffer* h, int chan
                 {
                     e->second.channels = std::make_shared<const std::array<Overview, 2>>(std::move(build->result));
                     e->second.channelsBuilding = false;
+                    if (h->streamed())
+                    {
+                        const auto bytes = (*e->second.channels)[0].bytes() + (*e->second.channels)[1].bytes();
+                        e->second.bytes += bytes;
+                        resident_.fetch_add(static_cast<std::int64_t>(bytes), std::memory_order_relaxed);
+                    }
                 }
             build->held.reset(); // the buffer's reference goes on the message thread
         });
@@ -584,12 +661,12 @@ void SamplePool::freeBuffer(const dsp::SampleBuffer* h)
     dsp::freeSampleBuffer(h);
 }
 
-const dsp::SampleBuffer* SamplePool::oldestUnreferenced() const
+const dsp::SampleBuffer* SamplePool::oldestUnreferenced(Which which) const
 {
     const dsp::SampleBuffer* oldest = nullptr;
     std::uint64_t when = ~std::uint64_t {0};
     for (const auto& [h, e] : buffers_)
-        if (h->refs.load(std::memory_order_acquire) == 0 && e.lastUse < when)
+        if (h->refs.load(std::memory_order_acquire) == 0 && e.lastUse < when && (which == Which::Any || h->streamed()))
             oldest = h, when = e.lastUse;
     return oldest;
 }
@@ -608,23 +685,36 @@ bool SamplePool::makeRoom(std::size_t bytes)
 
 std::size_t SamplePool::collect()
 {
+    retryWaiting();
     const std::uint64_t zero = dsp::zeroReleaseCount();
     if (zero == lastZeroCount_)
         return 0;
     lastZeroCount_ = zero;
     std::size_t freed = 0;
     std::vector<const dsp::SampleBuffer*> replaced;
-    std::int64_t cached = 0;
+    std::int64_t cached = 0, open = 0;
+    const auto length = [](const dsp::SampleBuffer* h) {
+        return h->streamed() ? static_cast<std::int64_t>(h->stream->size()) : 0;
+    };
     for (const auto& [h, e] : buffers_)
         if (h->refs.load(std::memory_order_acquire) == 0)
         {
             if (e.replaced)
                 replaced.push_back(h);
             else
-                cached += static_cast<std::int64_t>(e.bytes);
+                cached += static_cast<std::int64_t>(e.bytes), open += length(h);
         }
     for (const auto* h : replaced)
         freeBuffer(h), ++freed;
+    while (open > config_.cacheOpenBytes)
+    {
+        const dsp::SampleBuffer* oldest = oldestUnreferenced(Which::Streamed);
+        if (oldest == nullptr)
+            break;
+        open -= length(oldest);
+        cached -= static_cast<std::int64_t>(buffers_.at(oldest).bytes);
+        freeBuffer(oldest), ++freed;
+    }
     while (cached > config_.cacheBytes)
     {
         const dsp::SampleBuffer* oldest = oldestUnreferenced();

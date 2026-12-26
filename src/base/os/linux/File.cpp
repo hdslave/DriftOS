@@ -483,6 +483,14 @@ OpenDirectory& OpenDirectory::operator= (OpenDirectory&& other) noexcept
 
 std::string OpenDirectory::path() const { return "/proc/self/fd/" + std::to_string(fd_) + "/."; }
 
+Result<std::uint64_t> deviceOf(const std::string& path)
+{
+    struct stat64 st {};
+    if (::stat64(path.c_str(), &st) != 0)
+        return ioError("Could not read a file", path);
+    return static_cast<std::uint64_t>(st.st_dev);
+}
+
 Result<std::uint64_t> freeBytes(const std::string& path)
 {
     struct statvfs s {};
