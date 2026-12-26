@@ -396,7 +396,7 @@ void Compressor::clear() noexcept
     p_[3] = 1.0f;
     p_[4] = 0.5f;
     p_[5] = 0.0f;
-    p_[6] = 0.0f;
+    p_[kParamScHpf] = 0.0f;
     knee_ = 0.0f;
     detect_ = 0;
     lookAheadParam_ = lookAhead_ = false;
