@@ -1,8 +1,9 @@
 #include "services/library/SampleStreamer.h"
 
 #include "base/Log.h"
+#include "base/os/Memory.h"
 #include "base/os/Time.h"
-#include "base/threads/Spawn.h"
+#include "services/store/Pace.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -14,34 +15,41 @@ namespace services::library
 {
 namespace
 {
-constexpr std::int64_t kRoundNs = 20'000'000; // how often the thread looks while something plays
-constexpr std::uint32_t kMaxAhead = 256;      // chunks: 8 MB for one part, however far it is pitched up
+constexpr std::uint32_t kMaxAhead = 256; // chunks: 8 MB for one part, however far it is pitched up
 constexpr auto kChunk = dsp::SampleStream::kChunkBytes;
 } // namespace
 
+SampleStreamer::SampleStreamer(StreamScheduler& scheduler, Config config)
+    : config_(config), scheduler_(&scheduler), feed_(std::make_shared<dsp::StreamFeed>(scheduler.wakeWord()))
+{
+    scheduler_->addClient(this);
+}
+
 SampleStreamer::SampleStreamer(const base::threads::ThreadMap& map, Config config) : config_(config)
 {
-    if (! config_.thread)
-        return;
-    auto thread = base::threads::spawn(map, base::threads::Role::Stream, [this] { run(); }, "sample-stream");
-    if (thread)
-        thread_ = std::move(thread.value());
+    if (config_.thread)
+    {
+        ownScheduler_ = std::make_unique<StreamScheduler>(map);
+        scheduler_ = ownScheduler_.get();
+        feed_ = std::make_shared<dsp::StreamFeed>(scheduler_->wakeWord());
+        scheduler_->addClient(this);
+    }
     else
-        APP_LOG_ERROR("samples", "no thread for long samples: %s", thread.error().message.c_str());
+        feed_ = std::make_shared<dsp::StreamFeed>();
 }
 
 SampleStreamer::~SampleStreamer()
 {
-    quit_.store(true);
+    quit_.store(true, std::memory_order_release);
+    if (scheduler_ != nullptr)
+        scheduler_->removeClient(this);
     feed_->noteQuit();
-    thread_.join();
+    ownScheduler_.reset();
 }
 
 base::Result<std::shared_ptr<dsp::SampleStream>> SampleStreamer::open(const std::filesystem::path& file,
                                                                       double bytesPerSecond)
 {
-    if (config_.thread && ! thread_.joinable())
-        return base::Error {"The sample cannot play from its file", "no reading thread"};
     auto paged = base::os::PagedFile::open(file.string(), config_.mostOpen);
     if (! paged)
         return paged.error();
@@ -100,27 +108,15 @@ void SampleStreamer::setStarts(const std::vector<Start>& starts)
     if (chunks == lastStarts_)
         return;
     lastStarts_ = chunks;
-    startsReady_.store(chunks.empty());
     {
         const std::lock_guard lock(inboxMutex_);
+        startsReady_.store(chunks.empty());
         inboxStarts_ = std::move(chunks);
     }
     feed_->wake();
 }
 
-void SampleStreamer::run()
-{
-    while (! quit_.load())
-    {
-        const auto mark = feed_->mark(), late = feed_->lateMark();
-        if (cycle(base::os::monotonicNs() / 1'000'000))
-            feed_->waitForLate(late, kRoundNs);
-        else if (! quit_.load())
-            feed_->sleep(mark);
-    }
-}
-
-void SampleStreamer::adopt()
+void SampleStreamer::adoptInbox() noexcept
 {
     std::vector<std::pair<std::uint32_t, Entry>> streams;
     std::optional<std::vector<Chunk>> starts;
@@ -153,7 +149,59 @@ void SampleStreamer::adopt()
     }
 }
 
-bool SampleStreamer::hold(const Chunk& at, std::int64_t nowMs)
+void SampleStreamer::adopt(std::int64_t nowMs) noexcept
+{
+    feed_->nextRound();
+    adoptInbox();
+    plan(nowMs);
+    for (const auto& w : wants_)
+        if (const auto e = entries_.find(w.at.stream); e != entries_.end())
+            e->second.wantedAt[w.at.chunk] = nowMs;
+}
+
+bool SampleStreamer::hasUrgent() const noexcept
+{
+    return feed_->lateMark() != seenLate_;
+}
+
+void SampleStreamer::evictForBudget(std::int64_t nowMs)
+{
+    // Prefer dropping the oldest held start chunk that has not been played recently.
+    std::uint32_t bestStream = 0, bestChunk = 0;
+    std::int64_t bestTime = nowMs + 1;
+    bool found = false;
+    for (const auto& [id, entry] : entries_)
+    {
+        const auto stream = entry.stream.lock();
+        if (stream == nullptr)
+            continue;
+        for (const auto chunk : entry.held)
+        {
+            if (entry.wantedAt[chunk] >= nowMs)
+                continue; // actively wanted this round
+            const std::int64_t score = entry.start[chunk] ? entry.wantedAt[chunk] - 1'000'000 : entry.wantedAt[chunk];
+            if (! found || score < bestTime)
+            {
+                found = true;
+                bestTime = score;
+                bestStream = id;
+                bestChunk = chunk;
+            }
+        }
+    }
+    if (! found)
+        return;
+    auto& entry = entries_.at(bestStream);
+    if (const auto stream = entry.stream.lock(); stream != nullptr)
+    {
+        stream->forget(bestChunk);
+        leaving_.push_back({{bestStream, bestChunk}, nowMs});
+    }
+    std::erase(entry.held, bestChunk);
+    heldChunks_.fetch_sub(1);
+}
+
+bool SampleStreamer::hold(const Chunk& at, std::int64_t nowMs, bool allowEvict)
 {
     const auto e = entries_.find(at.stream);
     if (e == entries_.end() || at.chunk >= e->second.wantedAt.size())
@@ -164,6 +212,12 @@ bool SampleStreamer::hold(const Chunk& at, std::int64_t nowMs)
     e->second.wantedAt[at.chunk] = nowMs;
     if (stream->held(at.chunk))
         return true;
+    if (config_.maxHeldBytes > 0 && heldBytes() + kChunk > config_.maxHeldBytes)
+    {
+        if (! allowEvict)
+            return false;
+        evictForBudget(nowMs);
+    }
     stream->hold(at.chunk);
     e->second.held.push_back(at.chunk);
     heldChunks_.fetch_add(1);
@@ -211,6 +265,117 @@ void SampleStreamer::plan(std::int64_t nowMs)
     std::stable_sort(wants_.begin(), wants_.end(), [](const Want& a, const Want& b) { return a.distance < b.distance; });
 }
 
+bool SampleStreamer::serveUrgent(std::int64_t nowMs) noexcept
+{
+    const auto late = feed_->lateMark();
+    if (late == seenLate_)
+        return false;
+    seenLate_ = late;
+    // Drain any new touches since adopt() without discarding already-planned wants_.
+    std::vector<dsp::StreamFeed::Touch> fresh;
+    for (dsp::StreamFeed::Touch t; feed_->take(t);)
+        fresh.push_back(t);
+    if (! fresh.empty())
+    {
+        for (const auto& t : fresh)
+            touched_.push_back(t);
+        const auto saved = std::move(wants_);
+        wants_.clear();
+        const auto key = [](const dsp::StreamFeed::Touch& t) { return std::tie(t.stream, t.chunk); };
+        std::sort(fresh.begin(), fresh.end(), [&](const auto& a, const auto& b) { return key(a) < key(b); });
+        for (std::size_t i = 0; i < fresh.size();)
+        {
+            const auto stream = fresh[i].stream, first = fresh[i].chunk;
+            auto last = first;
+            for (++i; i < fresh.size() && fresh[i].stream == stream && fresh[i].chunk <= last + 1; ++i)
+                last = fresh[i].chunk;
+            const auto e = entries_.find(stream);
+            if (e == entries_.end())
+                continue;
+            const auto chunks = static_cast<std::uint32_t>(e->second.wantedAt.size());
+            const auto speed = std::max<std::uint32_t>(1, last - first);
+            const auto ahead = std::min(kMaxAhead, e->second.ahead * speed);
+            for (auto chunk = first; chunk <= last && chunk < chunks; ++chunk)
+                wants_.push_back({0, {stream, chunk}});
+            for (std::uint32_t d = 1; d <= ahead; ++d)
+            {
+                if (last + d < chunks)
+                    wants_.push_back({d, {stream, last + d}});
+                if (first >= d)
+                    wants_.push_back({d, {stream, first - d}});
+            }
+        }
+        wants_.insert(wants_.end(), saved.begin(), saved.end());
+        std::stable_sort(wants_.begin(), wants_.end(),
+                         [](const Want& a, const Want& b) { return a.distance < b.distance; });
+        for (const auto& w : wants_)
+            if (const auto e = entries_.find(w.at.stream); e != entries_.end())
+                e->second.wantedAt[w.at.chunk] = nowMs;
+    }
+    bool did = false;
+    for (const auto& w : wants_)
+    {
+        if (w.distance != 0)
+            break;
+        did = hold(w.at, nowMs, true) || did;
+        if (quit_.load(std::memory_order_acquire))
+            break;
+    }
+    return did;
+}
+
+bool SampleStreamer::serveAhead(std::int64_t nowMs) noexcept
+{
+    if (wants_.empty())
+        return false;
+    const auto late = feed_->lateMark();
+    bool did = false;
+    for (const auto& w : wants_)
+    {
+        did = hold(w.at, nowMs, true) || did;
+        store::Pace::point(kChunk);
+        if (feed_->lateMark() != late || quit_.load(std::memory_order_acquire))
+            break;
+    }
+    return did;
+}
+
+bool SampleStreamer::servePrewarm(std::int64_t nowMs) noexcept
+{
+    if (nextStart_ >= starts_.size())
+    {
+        const std::lock_guard lock(inboxMutex_);
+        if (! inboxStarts_)
+            startsReady_.store(true);
+        return false;
+    }
+    if (config_.keepSystemBytes > 0)
+        if (const auto avail = base::os::availableMemory(); avail != 0 && avail < config_.keepSystemBytes)
+            return false;
+    const auto late = feed_->lateMark();
+    bool did = false;
+    while (nextStart_ < starts_.size())
+    {
+        if (config_.maxHeldBytes > 0 && heldBytes() + kChunk > config_.maxHeldBytes)
+        {
+            nextStart_ = starts_.size();
+            break;
+        }
+        (void) hold(starts_[nextStart_++], nowMs, false);
+        did = true;
+        store::Pace::point(kChunk);
+        if (feed_->lateMark() != late || quit_.load(std::memory_order_acquire))
+            break;
+    }
+    if (nextStart_ >= starts_.size())
+    {
+        const std::lock_guard lock(inboxMutex_);
+        if (! inboxStarts_)
+            startsReady_.store(true);
+    }
+    return did;
+}
+
 bool SampleStreamer::drop(std::int64_t nowMs)
 {
     // First what left long enough ago, unless it is wanted again.
@@ -246,35 +411,26 @@ bool SampleStreamer::drop(std::int64_t nowMs)
     return more || ! leaving_.empty();
 }
 
+bool SampleStreamer::idleCleanup(std::int64_t nowMs) noexcept
+{
+    return drop(nowMs);
+}
+
+bool SampleStreamer::wantsPoll(std::int64_t nowMs) const noexcept
+{
+    return nowMs - playedAt_ < config_.keepMs;
+}
+
 bool SampleStreamer::cycle(std::int64_t nowMs)
 {
-    feed_->nextRound();
-    adopt();
-    plan(nowMs);
-    // A chunk that turns out late while another one is read goes first: the round starts again with it. What plays asks
-    // again for the rest.
-    const auto late = feed_->lateMark();
-    for (const auto& w : wants_)
-        if (const auto e = entries_.find(w.at.stream); e != entries_.end())
-            e->second.wantedAt[w.at.chunk] = nowMs;
-    for (const auto& w : wants_)
-    {
-        (void) hold(w.at, nowMs);
-        if (feed_->lateMark() != late || quit_.load())
-            return true;
-    }
-    while (nextStart_ < starts_.size())
-    {
-        (void) hold(starts_[nextStart_++], nowMs);
-        if (feed_->lateMark() != late || quit_.load())
-            return true;
-    }
-    {
-        const std::lock_guard lock(inboxMutex_);
-        if (! inboxStarts_)
-            startsReady_.store(true);
-    }
-    const bool dropping = drop(nowMs);
-    return dropping || nowMs - playedAt_ < config_.keepMs;
+    adopt(nowMs);
+    seenLate_ = feed_->lateMark();
+    const auto late = seenLate_;
+    if (serveAhead(nowMs) && feed_->lateMark() != late)
+        return true;
+    if (servePrewarm(nowMs) && feed_->lateMark() != late)
+        return true;
+    const bool dropping = idleCleanup(nowMs);
+    return dropping || wantsPoll(nowMs);
 }
 } // namespace services::library

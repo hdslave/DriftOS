@@ -1055,6 +1055,8 @@ int run(hal::PlatformSettings settings)
                 samples.setVolumes(volumeLocations(), &bus.project());
                 samples.followPlace();
             }
+            if (audio)
+                samples.scheduler().setAudioLoad(audio->stats().load);
             samples.frame();
             const auto feed = engine->feed();
             samples.followStarts(bus.project(), bus.generation(), feed.scene, feed.pendingScene);

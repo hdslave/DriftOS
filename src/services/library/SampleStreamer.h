@@ -15,6 +15,7 @@
 #include "base/threads/ThreadMap.h"
 #include "dsp/SampleBuffer.h"
 #include "dsp/SampleStream.h"
+#include "services/library/StreamScheduler.h"
 
 #include <atomic>
 #include <cstdint>
@@ -27,14 +28,16 @@
 
 namespace services::library
 {
-class SampleStreamer
+class SampleStreamer final : public StreamScheduler::Client
 {
 public:
     struct Config
     {
         double aheadSeconds = 2.0;
         double startSeconds = 0.25;              // kept from each start on
-        std::size_t startBytes = 64u << 20;      // all starts together: the first ones given win
+        std::size_t startBytes = sizeof(void*) < 8 ? (24u << 20) : (64u << 20); // all starts together
+        std::size_t maxHeldBytes = sizeof(void*) < 8 ? (48u << 20) : (256u << 20); // total held budget
+        std::size_t keepSystemBytes = sizeof(void*) < 8 ? (64u << 20) : 0; // stop pre-warming below this OS reserve
         std::int64_t keepMs = 2000;              // how long a part stays after it was last wanted
         std::int64_t graceMs = 100;              // longer than any audio block: then nobody reads a dropped chunk any more
         std::uint64_t mostOpen = defaultMostOpen(); // all open files together
@@ -45,9 +48,11 @@ public:
     // samples and plug-ins. Elsewhere there are plenty.
     static constexpr std::uint64_t defaultMostOpen() noexcept { return sizeof(void*) < 8 ? 1ull << 30 : 1ull << 40; }
 
+    SampleStreamer(StreamScheduler&, Config config);
+    explicit SampleStreamer(StreamScheduler& s) : SampleStreamer(s, Config {}) {}
     SampleStreamer(const base::threads::ThreadMap&, Config);
     explicit SampleStreamer(const base::threads::ThreadMap& map) : SampleStreamer(map, Config {}) {}
-    ~SampleStreamer(); // streams still in use stay readable; nothing reads ahead for them any more
+    ~SampleStreamer() override; // streams still in use stay readable; nothing reads ahead for them any more
     SampleStreamer(const SampleStreamer&) = delete;
     SampleStreamer& operator= (const SampleStreamer&) = delete;
 
@@ -79,6 +84,15 @@ public:
     // thread, or the owner of a streamer without one.
     bool cycle(std::int64_t nowMs);
 
+    // StreamScheduler::Client
+    void adopt(std::int64_t nowMs) noexcept override;
+    bool hasUrgent() const noexcept override;
+    bool serveUrgent(std::int64_t nowMs) noexcept override;
+    bool serveAhead(std::int64_t nowMs) noexcept override;
+    bool servePrewarm(std::int64_t nowMs) noexcept override;
+    bool idleCleanup(std::int64_t nowMs) noexcept override;
+    bool wantsPoll(std::int64_t nowMs) const noexcept override;
+
 private:
     struct Chunk
     {
@@ -104,17 +118,20 @@ private:
         std::int64_t since;
     };
 
-    void run();
-    void adopt();                                   // new streams and starts from the other threads
-    bool hold(const Chunk& at, std::int64_t nowMs); // false: the stream is gone
+    void adoptInbox() noexcept;                          // new streams and starts from the other threads
+    bool hold(const Chunk& at, std::int64_t nowMs, bool allowEvict); // false: the stream is gone or over budget
+    void evictForBudget(std::int64_t nowMs);
     void plan(std::int64_t nowMs);
     bool drop(std::int64_t nowMs); // true while something is still waiting to be dropped
 
     Config config_;
-    std::shared_ptr<dsp::StreamFeed> feed_ = std::make_shared<dsp::StreamFeed>();
+    std::unique_ptr<StreamScheduler> ownScheduler_;
+    StreamScheduler* scheduler_ = nullptr;
+    std::shared_ptr<dsp::StreamFeed> feed_;
     std::atomic<std::uint32_t> nextId_ {1};
     std::atomic<std::size_t> heldChunks_ {0};
     std::atomic<bool> quit_ {false}, startsReady_ {true};
+    std::uint32_t seenLate_ = 0;
 
     std::mutex inboxMutex_; // what other threads hand over; never held while reading a file
     std::vector<std::pair<std::uint32_t, Entry>> inboxStreams_;
@@ -129,7 +146,5 @@ private:
     std::vector<Want> wants_;
     std::vector<Leaving> leaving_;
     std::int64_t playedAt_ = 0;
-
-    base::os::Thread thread_;
 };
 } // namespace services::library

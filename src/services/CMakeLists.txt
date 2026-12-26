@@ -28,6 +28,7 @@ app_module(services
         library/SampleLibrary.cpp
         library/SamplePool.cpp
         library/SampleStreamer.cpp
+        library/StreamScheduler.cpp
         library/TrackSamples.cpp
         library/Workers.cpp
         interop/sp16/Exporter.cpp

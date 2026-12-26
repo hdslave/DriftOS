@@ -38,7 +38,8 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     constexpr std::size_t projectStackBytes = 8U * 1024U * 1024U;
     worker.stackBytes = std::max(worker.stackBytes, projectStackBytes);
     workers_ = std::make_unique<lib::Workers>(libraryThreads);
-    streamer_ = std::make_unique<lib::SampleStreamer>(threads);
+    scheduler_ = std::make_unique<lib::StreamScheduler>(threads);
+    streamer_ = std::make_unique<lib::SampleStreamer>(*scheduler_);
     lib::LongSamples::Config longSamples;
     if (! library_.empty())
         longSamples.cache = library_ / "System" / "LongSamples";
@@ -184,6 +185,7 @@ SampleHost::~SampleHost()
     workers_.reset(); // a load may still be running
     longSamples_.reset();
     streamer_.reset();
+    scheduler_.reset();
 }
 
 // The drives that stay while DriftOS runs: the data folder's, the boot stick and the internal disk. A sample on any other

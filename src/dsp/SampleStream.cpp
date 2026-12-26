@@ -7,6 +7,24 @@
 
 namespace dsp
 {
+void StreamWake::wake() noexcept
+{
+    signal.fetch_add(1, std::memory_order_seq_cst);
+    if (asleep.load(std::memory_order_seq_cst) != 0)
+        base::os::wakeOne(signal);
+}
+
+void StreamWake::sleep(std::uint32_t expected, std::int64_t timeoutNs) noexcept
+{
+    asleep.store(1, std::memory_order_seq_cst);
+    if (timeoutNs < 0)
+        while (signal.load(std::memory_order_seq_cst) == expected)
+            base::os::waitWhileEqual(signal, expected);
+    else if (signal.load(std::memory_order_seq_cst) == expected)
+        (void) base::os::waitWhileEqual(signal, expected, timeoutNs);
+    asleep.store(0, std::memory_order_seq_cst);
+}
+
 bool StreamFeed::note(Touch t, bool late) noexcept
 {
     if (late)
@@ -29,6 +47,8 @@ void StreamFeed::wake() noexcept
     signal_.fetch_add(1, std::memory_order_seq_cst);
     if (asleep_.load(std::memory_order_seq_cst) != 0)
         base::os::wakeOne(signal_);
+    if (externalWake_)
+        externalWake_->wake();
 }
 
 void StreamFeed::noteQuit() noexcept

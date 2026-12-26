@@ -166,14 +166,14 @@ PagedFile& PagedFile::operator= (PagedFile&& other) noexcept
     return *this;
 }
 
-bool PagedFile::hold(std::size_t offset, std::size_t size) const noexcept
+bool PagedFile::hold(std::size_t offset, std::size_t size, bool lock) const noexcept
 {
     if (data_ == nullptr || offset >= size_ || size == 0)
         return false;
     const auto pages = pagesOf(data_, size_, offset, size);
-    if (::mlock(pages.first, pages.bytes) == 0)
+    if (lock && ::mlock(pages.first, pages.bytes) == 0)
         return true;
-    // Not allowed, or not readable: reading tells which.
+    // Not allowed, lock == false, or not readable: reading tells which.
     const auto page = pageSize();
     for (std::size_t at = 0; at < pages.bytes; at += page)
         (void) *static_cast<const volatile std::byte*>(pages.first + at);
@@ -186,6 +186,15 @@ void PagedFile::letGo(std::size_t offset, std::size_t size) const noexcept
         return;
     const auto pages = pagesOf(data_, size_, offset, size);
     (void) ::munlock(pages.first, pages.bytes);
+    (void) ::madvise(pages.first, pages.bytes, MADV_DONTNEED);
+}
+
+void PagedFile::adviseDontNeed(std::size_t offset, std::size_t size) const noexcept
+{
+    if (data_ == nullptr || offset >= size_ || size == 0)
+        return;
+    const auto pages = pagesOf(data_, size_, offset, size);
+    (void) ::madvise(pages.first, pages.bytes, MADV_DONTNEED);
 }
 
 bool PagedFile::failed() const noexcept

@@ -30,9 +30,11 @@ public:
     std::span<const std::byte> bytes() const noexcept { return {static_cast<const std::byte*>(data_), size_}; }
 
     // Reads the pages of this range and keeps them in memory (where the system allows no locking: only reads them).
-    // False when the storage could not give them. Waits for the storage: no real-time thread.
-    bool hold(std::size_t offset, std::size_t size) const noexcept;
+    // With lock = false, touches pages without mlock. False when the storage could not give them. Waits for storage.
+    bool hold(std::size_t offset, std::size_t size, bool lock = true) const noexcept;
     void letGo(std::size_t offset, std::size_t size) const noexcept;
+    // Advises the kernel that unheld pages in this range can be dropped from page cache immediately.
+    void adviseDontNeed(std::size_t offset, std::size_t size) const noexcept;
     bool failed() const noexcept;
 
     // Whether this address is in a file that is open now: lockCurrentMemory() leaves those out, or it would read them whole.
