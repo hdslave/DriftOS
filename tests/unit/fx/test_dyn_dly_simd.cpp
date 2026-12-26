@@ -143,51 +143,85 @@ TEST_CASE("fx.dyn: simd_vs_scalar_compressor — kernels and processVector equal
             ck::scalar::crossfade(x1.data(), x1.data(), r.data(), c.data(), f.data(), n);
             ck::vec::crossfade(x2.data(), x2.data(), r.data(), c.data(), f.data(), n);
             CHECK(same(x1.data(), x2.data(), n));
+            // SC HPF peak and RMS square/meter kernels
+            const auto coefs = ck::designScHpf(44100.0, 120.0);
+            ck::ScHpfState stS{}, stV{};
+            int hpa = 0, hpb = 0;
+            float inLS = 0, inRS = 0, inLV = 0, inRV = 0;
+            const float ha = ck::scalar::hpfPeakDetect(l.data(), r.data(), n, coefs, stS, hpa, inLS, inRS);
+            const float hb = ck::vec::hpfPeakDetect(l.data(), r.data(), n, coefs, stV, hpb, inLV, inRV);
+            CHECK(dsp::bitsOf(ha) == dsp::bitsOf(hb));
+            CHECK(hpa == hpb);
+            CHECK(dsp::bitsOf(inLS) == dsp::bitsOf(inLV));
+            CHECK(dsp::bitsOf(inRS) == dsp::bitsOf(inRV));
+            CHECK(dsp::bitsOf(stS.ic1[0]) == dsp::bitsOf(stV.ic1[0]));
+            CHECK(dsp::bitsOf(stS.ic1[1]) == dsp::bitsOf(stV.ic1[1]));
+            CHECK(dsp::bitsOf(stS.ic2[0]) == dsp::bitsOf(stV.ic2[0]));
+            CHECK(dsp::bitsOf(stS.ic2[1]) == dsp::bitsOf(stV.ic2[1]));
+            std::vector<float> sqS(l.size()), sqV(l.size());
+            ck::scalar::rmsSquareMeter(l.data(), r.data(), sqS.data(), n, inLS, inRS);
+            ck::vec::rmsSquareMeter(l.data(), r.data(), sqV.data(), n, inLV, inRV);
+            CHECK(same(sqS.data(), sqV.data(), n));
+            CHECK(dsp::bitsOf(inLS) == dsp::bitsOf(inLV));
+            CHECK(dsp::bitsOf(inRS) == dsp::bitsOf(inRV));
+            stS.zero();
+            stV.zero();
+            ck::scalar::hpfRmsSquareMeter(l.data(), r.data(), sqS.data(), n, coefs, stS, inLS, inRS);
+            ck::vec::hpfRmsSquareMeter(l.data(), r.data(), sqV.data(), n, coefs, stV, inLV, inRV);
+            CHECK(same(sqS.data(), sqV.data(), n));
+            CHECK(dsp::bitsOf(inLS) == dsp::bitsOf(inLV));
+            CHECK(dsp::bitsOf(inRS) == dsp::bitsOf(inRV));
         }
-    // whole effect: peak/RMS × knee × look-ahead toggles, parameter changes every few blocks
-    for (int config = 0; config < 8; ++config)
-    {
-        INFO("config " << config);
-        auto s = std::make_unique<fx::effects::Compressor>();
-        auto v = std::make_unique<fx::effects::Compressor>();
-        s->prepare(44100.0, N);
-        v->prepare(44100.0, N);
-        const int detect = config & 1, knee = (config >> 1) & 1, la = (config >> 2) & 1;
-        for (auto* e : {s.get(), v.get()})
+    // whole effect: peak/RMS × knee × look-ahead toggles × quirk profile × SC HPF sweeps
+    constexpr float kScSweep[] = {0.0f, 0.32f, 0.74f, 1.0f};
+    for (auto quirks : {fx::kQuirkProfileSixteen, fx::kQuirkProfileReference})
+        for (int config = 0; config < 8; ++config)
         {
-            e->setParam(0, 0.4f);
-            e->setParam(1, 0.3f);
-            e->setParam(2, 0.01f);
-            e->setParam(3, 0.02f);
-            e->setParam(4, 0.1f);
-            e->setParam(5, 0.8f);
-            e->setOption(fx::effects::Compressor::kOptDetect, detect);
-            e->setOption(fx::effects::Compressor::kOptKnee, knee);
-            e->setOption(fx::effects::Compressor::kOptLookAhead, la);
-            e->reset();
-        }
-        Noise in;
-        for (int b = 0; b < 300; ++b)
-        {
-            alignas(16) float l1[N], r1[N], l2[N], r2[N];
-            const float amp = (b / 30) % 2 == 0 ? 0.9f : 0.02f;
-            for (int i = 0; i < N; ++i)
+            INFO("quirks " << quirks << " config " << config);
+            auto s = std::make_unique<fx::effects::Compressor>();
+            auto v = std::make_unique<fx::effects::Compressor>();
+            s->setQuirkProfile(quirks);
+            v->setQuirkProfile(quirks);
+            s->prepare(44100.0, N);
+            v->prepare(44100.0, N);
+            const int detect = config & 1, knee = (config >> 1) & 1, la = (config >> 2) & 1;
+            for (auto* e : {s.get(), v.get()})
             {
-                l1[i] = l2[i] = in.next(amp);
-                r1[i] = r2[i] = in.next(amp);
+                e->setParam(0, 0.4f);
+                e->setParam(1, 0.3f);
+                e->setParam(2, 0.01f);
+                e->setParam(3, 0.02f);
+                e->setParam(4, 0.1f);
+                e->setParam(5, 0.8f);
+                e->setParam(fx::effects::Compressor::kParamScHpf, kScSweep[config & 3]);
+                e->setOption(fx::effects::Compressor::kOptDetect, detect);
+                e->setOption(fx::effects::Compressor::kOptKnee, knee);
+                e->setOption(fx::effects::Compressor::kOptLookAhead, la);
+                e->reset();
             }
-            if (b % 50 == 25)
-                for (auto* e : {s.get(), v.get()})
+            Noise in;
+            for (int b = 0; b < 300; ++b)
+            {
+                alignas(16) float l1[N], r1[N], l2[N], r2[N];
+                const float amp = (b / 30) % 2 == 0 ? 0.9f : 0.02f;
+                for (int i = 0; i < N; ++i)
                 {
-                    e->setParam(0, static_cast<float>(b % 7) / 7.0f);
-                    e->setOption(fx::effects::Compressor::kOptLookAhead, (b / 50) % 2);
+                    l1[i] = l2[i] = in.next(amp);
+                    r1[i] = r2[i] = in.next(amp);
                 }
-            s->processScalar(l1, r1);
-            v->processVector(l2, r2);
-            REQUIRE(same(l1, l2, N));
-            REQUIRE(same(r1, r2, N));
+                if (b % 50 == 25)
+                    for (auto* e : {s.get(), v.get()})
+                    {
+                        e->setParam(0, static_cast<float>(b % 7) / 7.0f);
+                        e->setParam(fx::effects::Compressor::kParamScHpf, kScSweep[(b / 50) & 3]);
+                        e->setOption(fx::effects::Compressor::kOptLookAhead, (b / 50) % 2);
+                    }
+                s->processScalar(l1, r1);
+                v->processVector(l2, r2);
+                REQUIRE(same(l1, l2, N));
+                REQUIRE(same(r1, r2, N));
+            }
         }
-    }
 }
 
 namespace

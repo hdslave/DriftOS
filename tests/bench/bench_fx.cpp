@@ -690,6 +690,47 @@ static void sweepOrParallelMix(bench::State& state, bool phaser)
 BENCH(fx_phaser_width_edits, 14000) { sweepOrParallelMix(state, true); }
 BENCH(fx_compressor_parallel, 8000) { sweepOrParallelMix(state, false); }
 
+static void compressorBench(bench::State& state, int detect, float scHpf, bool metered, bool belowThr)
+{
+    const auto& d = ::fx::effects::kCompressorEffect;
+    auto effect = d.create();
+    effect->prepare(44100.0, N);
+    effect->setParam(0, belowThr ? 1.0f : 0.4f);
+    effect->setParam(1, 0.2f);
+    effect->setParam(2, 0.02f);
+    effect->setParam(3, 0.05f);
+    effect->setParam(4, 0.0f);
+    effect->setParam(5, 1.0f);
+    effect->setParam(6, scHpf);
+    effect->setOption(1, detect);
+    effect->reset();
+    Signal input;
+    alignas(16) float l[N], r[N];
+    const auto ctx = context();
+    unsigned block = 0;
+    state.run([&] {
+        const unsigned i = block++ % Signal::kBlocks;
+        const float scale = belowThr ? 0.1f : 1.0f;
+        for (int k = 0; k < N; ++k)
+        {
+            l[k] = input.l[i][k] * scale;
+            r[k] = input.r[i][k] * scale;
+        }
+        effect->process(l, r, ctx);
+        if (metered)
+        {
+            bench::doNotOptimize(effect->telemetry(0));
+            bench::doNotOptimize(effect->telemetry(1));
+        }
+        bench::doNotOptimize(l[5]);
+    });
+}
+BENCH(fx_compressor_rms, 8000) { compressorBench(state, 1, 0.0f, false, false); }
+BENCH(fx_compressor_sc_hpf_peak, 8000) { compressorBench(state, 0, 0.53f, false, false); }
+BENCH(fx_compressor_sc_hpf_rms, 8000) { compressorBench(state, 1, 0.53f, false, false); }
+BENCH(fx_compressor_metered, 8000) { compressorBench(state, 0, 0.0f, true, false); }
+BENCH(fx_compressor_idle_below_thr, 8000) { compressorBench(state, 0, 0.0f, false, true); }
+
 BENCH(fx_delay_digital_sweep, 6000)
 {
     delaySweep<::fx::InsertDelay>(state, false);

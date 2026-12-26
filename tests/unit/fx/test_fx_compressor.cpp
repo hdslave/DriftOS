@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <string>
 #include <vector>
@@ -425,6 +426,311 @@ TEST_CASE("fx.compressor: live look-ahead eases both ends and retraces a partial
                 }
                 CAPTURE(b);
                 CHECK(error < 1.0e-6f);
+            }
+        }
+}
+
+TEST_CASE("fx.compressor: SC HPF catalogue — SHIFT param across all slot kinds, default OFF, not lockable",
+          "[fx][compressor][schpf]")
+{
+    const auto& reg = fxtest::rows();
+    const auto* d = fx::EffectRegistry::builtin().find("compressor");
+    REQUIRE(d != nullptr);
+    CHECK(d->params[Compressor::kParamScHpf] == "fx.compressor.scHpf");
+    char b[32];
+    auto text = [&](std::string_view id, float v)
+    {
+        const auto* s = reg.find(id);
+        REQUIRE(s != nullptr);
+        s->format(v, b, sizeof b);
+        return std::string(b);
+    };
+    for (std::string_view prefix : {"fx1", "fx2", "fx3", "send", "master"})
+    {
+        const std::string key = std::string(prefix) + ".compressor.scHpf";
+        const auto* s = reg.find(key);
+        REQUIRE(s != nullptr);
+        CHECK(s->defaultValue == 0.0f);
+        CHECK_FALSE(s->lockable);
+        CHECK(text(key, 0.0f) == "OFF");
+        CHECK(text(key, 1.0f / 100.0f) == "20 Hz");
+        CHECK(text(key, 1.0f) == "600 Hz");
+    }
+    CHECK(Compressor::scHpfHz(0.0f) == 0.0);
+    CHECK(Compressor::scHpfHz(-0.5f) == 0.0);
+    CHECK(Compressor::scHpfHz(std::numeric_limits<float>::quiet_NaN()) == 0.0);
+    CHECK(Compressor::scHpfHz(0.01f) == Catch::Approx(20.0));
+    CHECK(Compressor::scHpfHz(1.0f) == Catch::Approx(600.0));
+}
+
+TEST_CASE("fx.compressor: SC HPF attenuates sub-bass in detector only without high-passing audio or IN meters",
+          "[fx][compressor][schpf]")
+{
+    constexpr double kPi = 3.14159265358979323846;
+    const auto makeSine = [](double fs, double hz, float amp, int frames) {
+        std::vector<float> v(static_cast<std::size_t>(frames));
+        for (int i = 0; i < frames; ++i)
+            v[static_cast<std::size_t>(i)] =
+                amp * static_cast<float>(std::sin(2.0 * kPi * hz * static_cast<double>(i) / fs));
+        return v;
+    };
+    const auto measure = [&](double fs, int detect, float scHpf, const std::vector<float>& in, float& outRms,
+                             float& minGain, float& inMeter) {
+        Compressor c;
+        c.prepare(fs, N);
+        c.setParam(0, thr(-30));
+        c.setParam(1, ratio(10));
+        c.setParam(2, 0.0f);
+        c.setParam(3, 0.02f);
+        c.setParam(4, 0.0f);
+        c.setParam(5, 1.0f);
+        c.setParam(Compressor::kParamScHpf, scHpf);
+        c.setOption(Compressor::kOptDetect, detect);
+        c.setOption(Compressor::kOptKnee, 0);
+        c.reset();
+        const int blocks = static_cast<int>(in.size()) / N;
+        const auto out = runLeft(c, in, blocks);
+        double sq = 0.0;
+        const int start = (blocks / 2) * N;
+        for (int i = start; i < blocks * N; ++i)
+        {
+            const double s = static_cast<double>(out[static_cast<std::size_t>(i)]);
+            sq += s * s;
+        }
+        outRms = static_cast<float>(std::sqrt(sq / static_cast<double>(blocks * N - start)));
+        minGain = c.telemetry(Compressor::kTelMinGain);
+        inMeter = c.telemetry(Compressor::kTelInputL);
+    };
+
+    for (double fs : {44100.0, 48000.0, 96000.0})
+        for (int detect : {0, 1})
+        {
+            CAPTURE(fs, detect);
+            const int frames = 96 * N;
+            const auto sub = makeSine(fs, 40.0, 0.8f, frames);
+            const auto mid = makeSine(fs, 2000.0, 0.8f, frames);
+            const float sc250 = 0.74f; // ~248 Hz
+            float subOffRms = 0, subOffG = 1, subOffIn = 0;
+            float subOnRms = 0, subOnG = 1, subOnIn = 0;
+            float midOffRms = 0, midOffG = 1, midOffIn = 0;
+            float midOnRms = 0, midOnG = 1, midOnIn = 0;
+            measure(fs, detect, 0.0f, sub, subOffRms, subOffG, subOffIn);
+            measure(fs, detect, sc250, sub, subOnRms, subOnG, subOnIn);
+            measure(fs, detect, 0.0f, mid, midOffRms, midOffG, midOffIn);
+            measure(fs, detect, sc250, mid, midOnRms, midOnG, midOnIn);
+            // Sub-bass triggers far less gain reduction with SC HPF active.
+            CHECK(subOnG > subOffG * 4.0f);
+            // Audio output still contains the strong 40 Hz sub-bass (not high-passed).
+            CHECK(subOnRms > subOffRms * 4.0f);
+            // Input meter still reads the unfiltered 0.8 peak.
+            CHECK(subOnIn == Catch::Approx(subOffIn).margin(1e-3f));
+            CHECK(subOnIn > 0.75f);
+            // Midband (2 kHz) compresses essentially identically.
+            CHECK(midOnG == Catch::Approx(midOffG).margin(0.01f));
+        }
+
+    // Audio-path transparency check: a 40 Hz tone below threshold with SC HPF at 600 Hz passes bit-identically.
+    Compressor c;
+    c.prepare(44100.0, N);
+    c.setParam(0, thr(-6));
+    c.setParam(1, ratio(8));
+    c.setParam(Compressor::kParamScHpf, 1.0f);
+    c.setOption(Compressor::kOptKnee, 0);
+    c.reset();
+    const auto quietSub = makeSine(44100.0, 40.0, 0.2f, 24 * N);
+    const auto out = runLeft(c, quietSub, 24);
+    CHECK(std::memcmp(out.data(), quietSub.data(), quietSub.size() * sizeof(float)) == 0);
+    CHECK(c.scHpfCutoffHz() == Catch::Approx(600.0));
+}
+
+TEST_CASE("fx.compressor: live SC HPF sweeps and OFF/ON toggles stay finite and smooth", "[fx][compressor][schpf]")
+{
+    Compressor c;
+    c.prepare(48000.0, N);
+    compressing(c);
+    c.reset();
+    const auto in = noise(40 * N, 91, 0.7f);
+    alignas(16) float l[N], r[N];
+    const auto ctx = fxtest::context(48000.0);
+    for (int b = 0; b < 40; ++b)
+    {
+        const float sc = (b % 8 < 2) ? 0.0f : static_cast<float>(b % 10) / 9.0f;
+        c.setParam(Compressor::kParamScHpf, sc);
+        c.setOption(Compressor::kOptDetect, (b / 10) & 1);
+        std::memcpy(l, in.data() + b * N, sizeof l);
+        std::memcpy(r, in.data() + b * N, sizeof r);
+        c.process(l, r, ctx);
+        for (int i = 0; i < N; ++i)
+        {
+            REQUIRE(std::isfinite(l[i]));
+            REQUIRE(std::isfinite(r[i]));
+            REQUIRE(std::abs(l[i]) <= 1.0f);
+        }
+    }
+}
+
+TEST_CASE("fx.compressor: Sixteen profile is bit-exact transparent below threshold and at 1:1",
+          "[fx][compressor][quality]")
+{
+    Compressor c;
+    c.prepare(44100.0, N);
+    c.setQuirkProfile(fx::kQuirkProfileSixteen);
+    c.setParam(0, thr(-6));
+    c.setParam(1, ratio(10));
+    c.setParam(4, 0.0f);
+    c.setParam(5, 1.0f);
+    c.reset();
+    const auto quiet = noise(16 * N, 123, 0.1f); // -20 dBFS < -6 dB
+    const auto out = runLeft(c, quiet, 16);
+    CHECK(c.gain() == 1.0f);
+    CHECK(c.targetGain() == 1.0f);
+    CHECK(c.telemetry(Compressor::kTelGainReduction) == 0.0f);
+    CHECK(std::memcmp(out.data(), quiet.data(), quiet.size() * sizeof(float)) == 0);
+}
+
+TEST_CASE("fx.compressor: RMS drift guard clears residual sum after extended silence", "[fx][compressor][quality]")
+{
+    Compressor c;
+    c.prepare(44100.0, N);
+    c.setParam(0, thr(-52));
+    c.setParam(1, ratio(10));
+    c.setParam(2, 0.0f);
+    c.setParam(3, 0.0f);
+    c.setOption(Compressor::kOptDetect, 1);
+    c.reset();
+    const auto loud = noise(8 * N, 7, 0.9f);
+    runLeft(c, loud, 8);
+    CHECK(c.gain() < 0.5f);
+    const std::vector<float> silence(static_cast<std::size_t>(64 * N), 0.0f);
+    runLeft(c, silence, 64);
+    CHECK(c.levelDb() == Catch::Approx(-160.0f).margin(1e-3f));
+    CHECK(c.gain() == Catch::Approx(1.0f).margin(1e-5f));
+}
+
+TEST_CASE("fx.compressor: look-ahead reports drain window and does not truncate tail before FX sleep",
+          "[fx][compressor][quality]")
+{
+    Compressor c;
+    c.prepare(44100.0, N);
+    c.reset();
+    CHECK(c.quietWindowFrames() == 0);
+    c.setOption(Compressor::kOptLookAhead, 1);
+    c.reset();
+    CHECK(c.quietWindowFrames() >= 88);
+    const auto ctx = fxtest::context();
+    alignas(16) float l[N]{}, r[N]{};
+    l[N - 1] = 0.5f;
+    c.process(l, r, ctx);
+    std::vector<float> tail;
+    for (int b = 0; b < 4; ++b)
+    {
+        std::fill_n(l, N, 0.0f);
+        std::fill_n(r, N, 0.0f);
+        c.process(l, r, ctx);
+        tail.insert(tail.end(), l, l + N);
+    }
+    const auto it = std::find(tail.begin(), tail.end(), 0.5f);
+    REQUIRE(it != tail.end());
+    CHECK(static_cast<int>(it - tail.begin()) == 87);
+}
+
+TEST_CASE("fx.compressor: telemetry gain reduction matches -20*log10(minGain)/52 across range",
+          "[fx][compressor][quality]")
+{
+    Compressor c;
+    c.prepare(44100.0, N);
+    c.setParam(1, ratio(30));
+    c.setParam(2, 0.0f);
+    c.setParam(3, 0.1f);
+    c.setOption(Compressor::kOptKnee, 0);
+    alignas(16) float l[N], r[N];
+    for (int thrDbVal : {0, -10, -24, -40, -52})
+    {
+        c.setParam(0, thr(thrDbVal));
+        c.reset();
+        std::fill_n(l, N, 0.8f);
+        std::fill_n(r, N, 0.8f);
+        c.processVector(l, r);
+        const float mg = c.telemetry(Compressor::kTelMinGain);
+        const float gr = c.telemetry(Compressor::kTelGainReduction);
+        const float want =
+            mg >= 1.0f ? 0.0f : std::clamp(static_cast<float>(-20.0 * std::log10(static_cast<double>(mg))) / 52.0f, 0.0f, 1.0f);
+        CHECK(gr == want);
+    }
+}
+
+TEST_CASE("fx.compressor: powF elision matches std::pow reference ramps bit-for-bit", "[fx][compressor][quality]")
+{
+    // Compare single-block and multi-block gain trajectories against the exact std::pow ramp+slew recurrence
+    // across fast, medium, and slow attack/release settings including borderline target/gain ratios.
+    const auto expectedGain = [](double fs, float atk01, float rel01, float startGain, float targetGain, int r3) {
+        const auto qmap = [](float v, int lo, int hi) {
+            const float s = v * static_cast<float>(hi - 1 - lo);
+            return static_cast<int>(std::nearbyint(static_cast<double>(static_cast<float>(lo) + s)));
+        };
+        const float fsf = static_cast<float>(fs);
+        const int ai = qmap(atk01, 1, 1020);
+        const float A = ai <= 20 ? static_cast<float>(ai) * 0.05f : static_cast<float>(ai - 19);
+        const float a = static_cast<float>(std::exp(static_cast<double>(-(1.0f / ((A * fsf) * 0.001f)))));
+        const float Rl = static_cast<float>(qmap(rel01, 10, 4001));
+        const float r = static_cast<float>(std::exp(static_cast<double>(1.0f / ((Rl * fsf) * 0.001f))));
+        const float gainRatio = targetGain / startGain;
+        const float k = gainRatio == 1.0f
+                            ? 1.0f
+                            : static_cast<float>(std::pow(static_cast<double>(gainRatio),
+                                                          static_cast<double>(static_cast<float>(1.0 / r3))));
+        float cur = startGain;
+        if (k > 1.0f)
+        {
+            const float step = std::min(k, r);
+            for (int i = 0; i < N; ++i)
+                cur = std::min(cur * step, targetGain);
+        }
+        else if (k < 1.0f)
+        {
+            const float step = std::max(k, a);
+            for (int i = 0; i < N; ++i)
+                cur = std::max(cur * step, targetGain);
+        }
+        else
+        {
+            const float g = std::max(startGain, targetGain);
+            for (int i = 0; i < N; ++i)
+                cur = std::min(g, r * cur);
+        }
+        return cur;
+    };
+
+    for (float atk : {0.0f, 0.005f, 0.02f, 0.1f, 0.5f})
+        for (float rel : {0.0f, 0.005f, 0.02f, 0.1f, 0.5f})
+        {
+            CAPTURE(atk, rel);
+            Compressor c;
+            c.prepare(44100.0, N);
+            c.setParam(0, thr(-30));
+            c.setParam(1, ratio(8));
+            c.setParam(2, atk);
+            c.setParam(3, rel);
+            c.setOption(Compressor::kOptKnee, 0);
+            c.reset();
+            alignas(16) float l[N], r[N];
+            // Block 1: attack from gain = 1.0 to target < 1.0 (ramp length = 1 when peak at sample 0)
+            std::fill_n(l, N, 0.85f);
+            std::fill_n(r, N, -0.85f);
+            float prevG = c.gain();
+            c.processVector(l, r);
+            float want = expectedGain(44100.0, atk, rel, prevG, c.targetGain(), c.rampLength());
+            REQUIRE(c.gain() == want);
+            // Block 2..20: sustained attack, then release through silence
+            for (int b = 1; b < 20; ++b)
+            {
+                const float amp = b >= 6 ? 0.001f : 0.85f;
+                std::fill_n(l, N, amp);
+                std::fill_n(r, N, -amp);
+                prevG = c.gain();
+                c.processVector(l, r);
+                want = expectedGain(44100.0, atk, rel, prevG, c.targetGain(), c.rampLength());
+                REQUIRE(c.gain() == want);
             }
         }
 }

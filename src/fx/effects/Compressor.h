@@ -18,11 +18,12 @@
 // Parameter-derived constants (T, 1/R, K, makeup, a, r, hold lengths) are recomputed only when a parameter changed.
 //
 // Parameters (internal index k, FX-060): k0 Threshold q(−52, 1) dB, k1 Ratio q(10, 301)/10, k2 Attack q(1, 1020)
-// (0.05…1 ms, then 2…1000 ms), k3 Release q(10, 4001) ms, k4 Gain q(0, 51) dB, k5 Mix. Options (setOption codes = the
-// positions in the descriptor's option list, kCompressorOptions): 0 Look-ahead (Send/Master; Insert behind the feature
-// flag fx.compressor.insertLookAhead, FX-1163, off by default), 1 Detect (type2: 0 Peak, 1 RMS), 2 Knee (type1: 0
-// Hard, 1 Soft = 18 dB). Every slot kind runs the same code: with Look-ahead off the crossfade rests on the undelayed
-// side, which equals the reference Insert routine on finite input.
+// (0.05…1 ms, then 2…1000 ms), k3 Release q(10, 4001) ms, k4 Gain q(0, 51) dB, k5 Mix, k6 Sidechain HPF
+// (SHIFT page: OFF, 20…600 Hz 12 dB/oct Butterworth TPT SVF on the detector signal only).
+// Options (setOption codes = the positions in the descriptor's option list, kCompressorOptions): 0 Look-ahead
+// (Send/Master; Insert behind the feature flag fx.compressor.insertLookAhead, FX-1163, off by default), 1 Detect
+// (type2: 0 Peak, 1 RMS), 2 Knee (type1: 0 Hard, 1 Soft = 18 dB). Every slot kind runs the same code: with Look-ahead
+// off the crossfade rests on the undelayed side, which equals the reference Insert routine on finite input.
 //
 // Quirks (FX-052/053): FX-1180 (Insert late start) is the shell's skip/clamp (ShellPolicy skipWhenSilent/clampOutput,
 // kQuirkShellSkipClamp); kQuirkHoldInit reproduces FX-1183 (the hold length starts at 0; not audible: the hold only
@@ -30,12 +31,16 @@
 // kQuirkImmediateDry mixes the undelayed input with the delayed wet path. Sixteen uses the same
 // look-ahead tap for both, including during a change of the look-ahead option.
 // kQuirkLinearLookAhead keeps the linear switch. Sixteen eases both ends over the same time.
+// kQuirkBelowThresholdRound keeps the reference's -160 + (L + 160)*1 rounding below threshold; Sixteen bypasses it
+// for exact unity transparency.
 #pragma once
 
 #include "base/Limits.h"
 #include "fx/EffectBase.h"
 #include "dsp/Numerics.h"
+#include "dsp/kernels/compressor_kernels.h"
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -65,11 +70,17 @@ public:
         kTelInputR = 3,
         kTelMinGain = 4 // the block's minimum gain, linear
     };
+    static constexpr int kParamCount = 7;
+    static constexpr int kParamScHpf = 6;
     static constexpr std::uint32_t kQuirkHoldInit = 1u << 0; // FX-1183 (per-effect bit of the quirk mask)
     static constexpr std::uint32_t kQuirkImmediateDry = 1u << 1;
     static constexpr std::uint32_t kQuirkLinearLookAhead = 1u << 2;
+    static constexpr std::uint32_t kQuirkBelowThresholdRound = 1u << 3;
     static constexpr float kGrFullScaleDb = 52.0f;           // full scale of the GR bar: THRESHOLD's range
     static constexpr int kMaxOptions = 3;
+
+    // Sidechain HPF cutoff in Hz (step 0 = 0.0 OFF; steps 1..100 = 20..600 Hz log-spaced).
+    static double scHpfHz(float value01) noexcept;
 
     void prepare(double sampleRate, int maxBlock) override;
     void reset() noexcept override; // FX-1161
@@ -78,11 +89,14 @@ public:
     void process(float* left, float* right, const ProcessContext&) noexcept override;
     void alignDryForMix(float* left, float* right, bool active, bool usesDry) noexcept override;
     int latencySamples() const noexcept override; // the look-ahead delay (88 at 44.1 kHz) while Look-ahead is on
+    int quietWindowFrames() const noexcept override;
+    void advance(std::int64_t frames) noexcept override;
     void setQuirkProfile(std::uint32_t mask) noexcept override
     {
         quirkHoldInit_ = (mask & kQuirkHoldInit) != 0;
         immediateDry_ = (mask & kQuirkImmediateDry) != 0;
         linearLookAhead_ = (mask & kQuirkLinearLookAhead) != 0;
+        belowThrRound_ = (mask & kQuirkBelowThresholdRound) != 0;
     }
     float telemetry(int which) const noexcept override;
 
@@ -92,7 +106,10 @@ public:
 
     // Test access (state after the last block).
     float gain() const noexcept { return gain_; }
-    bool needsQuietInput(float, const ProcessContext&) const noexcept override { return gain_ < 0.99f; }
+    bool needsQuietInput(float, const ProcessContext&) const noexcept override
+    {
+        return gain_ < 0.99f || lookAhead_ != lookAheadParam_ || (lookAhead_ ? laFade_ > 0.0f : laFade_ < 1.0f);
+    }
     float targetGain() const noexcept { return target_; }
     float levelDb() const noexcept { return levelDb_; }
     float makeup() const noexcept { return makeup_; }
@@ -100,8 +117,19 @@ public:
     int holdLimit() const noexcept { return holdLim_; }
     int lookAheadDelay() const noexcept { return laLen_ - 1; }
     int rmsWindow() const noexcept { return win_; }
+    double scHpfCutoffHz() const noexcept { return scHpfOn_ ? scHpfHz_ : 0.0; }
 
 private:
+    static constexpr std::uint16_t kDirtyThr = 1u << 0;
+    static constexpr std::uint16_t kDirtyRatio = 1u << 1;
+    static constexpr std::uint16_t kDirtyAttack = 1u << 2;
+    static constexpr std::uint16_t kDirtyRelease = 1u << 3;
+    static constexpr std::uint16_t kDirtyGain = 1u << 4;
+    static constexpr std::uint16_t kDirtyScHpf = 1u << 6;
+    static constexpr std::uint16_t kDirtyKnee = 1u << 7;
+    static constexpr std::uint16_t kDirtyAll =
+        kDirtyThr | kDirtyRatio | kDirtyAttack | kDirtyRelease | kDirtyGain | kDirtyScHpf | kDirtyKnee;
+
     struct Meter // FX-1126 peak hold (display only): floor 1e-8, ceiling 2, −1 dB per block, hold 6 blocks
     {
         float cur = 1e-8f;
@@ -112,21 +140,31 @@ private:
 
     template <bool Vec> void run(float* left, float* right) noexcept;
     template <bool Vec> bool lookAhead(const float* l, const float* r) noexcept; // true: the path is aL_/aR_
-    void detectRms(const float* l, const float* r, float& inL, float& inR) noexcept;
+    template <bool Vec> void detectRms(const float* l, const float* r, float& inL, float& inR) noexcept;
     void updateConstants() noexcept;
-    void gainComputer() noexcept; // FX-1121/1122: fills gbuf_
-    void clear() noexcept;        // the freshly prepared state
+    bool gainComputer(float& constGain) noexcept; // FX-1121/1122: true when settled at constGain (gbuf_ untouched)
+    void clear() noexcept;                        // the freshly prepared state
 
     // parameters (stored step fractions) and options
-    float p_[base::kKnobs]{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    float p_[kParamCount]{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     float knee_ = 0.0f; // type1 as stored (0 / 1)
     int detect_ = 0;    // type2 (1 = RMS)
+    std::uint16_t dirtyMask_ = kDirtyAll;
     bool lookAheadParam_ = false, lookAhead_ = false;
-    bool dirty_ = true, quirkHoldInit_ = false;
+    bool quirkHoldInit_ = false, belowThrRound_ = false;
 
-    // derived constants (updateConstants)
+    // derived constants (updateConstants / prepare)
     float thr_ = 0.0f, invRatio_ = 1.0f, kneeDb_ = 0.0f, makeupTarget_ = 1.0f, a_ = 0.0f, r_ = 0.0f;
-    int r1_ = 441, r2_ = 0, ms44_ = 44;
+    float aPowMs44Safe_ = 0.0f, rPowMs44Safe_ = 1.0f;
+    float invMs44_ = 1.0f / 64.0f;
+    int r1_ = 441, r2_ = 0, ms44_ = 64;
+
+    // sidechain HPF (detector only; zero cost when scHpfOn_ is false)
+    bool scHpfOn_ = false;
+    int scHpfStep_ = 0;
+    double scHpfHz_ = 0.0;
+    dsp::compressor::ScHpfCoefs scHpfCoefs_{};
+    dsp::compressor::ScHpfState scHpfState_{};
 
     // gain computer state (compressor.py field names in comments)
     float slope_ = 1.0f, thrPt_ = 0.0f; // +0x68c / +0x690
@@ -144,7 +182,7 @@ private:
 
     // RMS detector: ring of trunc(3 ms · fs) values, double sum
     std::vector<float> ring_;
-    int win_ = 132, pos_ = 0, cnt_ = 0;
+    int win_ = 132, pos_ = 0, cnt_ = 0, rmsZeroRun_ = 0;
     float invWin_ = 1.0f / 132.0f;
     double sum_ = 0.0;
 
@@ -158,10 +196,9 @@ private:
     Meter mtr_[4]{}; // in L, in R, out L, out R
     double fs_ = 44100.0;
 
+    std::array<float, base::kBlockFrames + 1> invRamp_{};
     alignas(16) float gbuf_[base::kBlockFrames]{};
     alignas(16) float aL_[base::kBlockFrames]{};
     alignas(16) float aR_[base::kBlockFrames]{};
-    alignas(16) float fbuf_[base::kBlockFrames]{};
-    alignas(16) float cbuf_[base::kBlockFrames]{};
 };
 } // namespace fx::effects
