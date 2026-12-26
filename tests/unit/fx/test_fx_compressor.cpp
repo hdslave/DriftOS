@@ -734,3 +734,103 @@ TEST_CASE("fx.compressor: powF elision matches std::pow reference ramps bit-for-
             }
         }
 }
+
+TEST_CASE("fx.compressor: table log2Fast/exp2Fast match libm levelDb and targetGain bit-for-bit",
+          "[fx][compressor][quality]")
+{
+    const auto wantDb = [](float x) {
+        return static_cast<float>(20.0 * std::log10(static_cast<double>(x)));
+    };
+    const auto wantPow10 = [](float gr) {
+        return gr == 0.0f ? 1.0f : static_cast<float>(std::pow(10.0, static_cast<double>(gr * -0.05f)));
+    };
+
+    for (int knee : {0, 1})
+    {
+        Compressor c;
+        c.prepare(44100.0, N);
+        c.setParam(0, thr(-24));
+        c.setParam(1, ratio(4));
+        c.setParam(2, 0.0f);
+        c.setParam(3, 0.0f);
+        c.setOption(Compressor::kOptKnee, knee);
+        c.setOption(Compressor::kOptDetect, 0);
+        c.reset();
+
+        constexpr float kLevels[] = {1e-8f, 1e-7f, 1e-5f, 1e-3f, 0.01f, 0.031622776f, 0.0625f, 0.125f,
+                                     0.25f, 0.5f, 0.70710677f, 1.0f, 1.25f, 1.4142135f, 1.75f, 2.0f};
+        for (float amp : kLevels)
+        {
+            c.reset();
+            alignas(16) float l[N], r[N];
+            std::fill_n(l, N, amp);
+            std::fill_n(r, N, -amp);
+            c.processVector(l, r);
+
+            const float L = wantDb(amp);
+            CAPTURE(knee, amp, L);
+            REQUIRE(c.levelDb() == L);
+
+            const float T = -24.0f;
+            const float invR = 1.0f / 4.0f;
+            float slope = 1.0f;
+            float thrPt = -160.0f;
+            if (knee != 0)
+            {
+                const float K = 18.0f, lo = T - K, hi = T + K, invW = 1.0f / (K + K);
+                if (lo < L)
+                {
+                    if (hi < L)
+                    {
+                        slope = invR;
+                        thrPt = T;
+                    }
+                    else
+                    {
+                        const float s10 = (L - lo) * invW;
+                        slope = 1.0f + (invR - 1.0f) * s10;
+                        const float s14 = (L - lo) * invW;
+                        thrPt = lo + (T - lo) * s14;
+                    }
+                }
+            }
+            else if (T < L)
+            {
+                slope = invR;
+                thrPt = T;
+            }
+            const float y = thrPt + (L - thrPt) * slope;
+            const float gr = L - y;
+            const float gt = slope == 1.0f ? 1.0f : wantPow10(gr);
+            if (gt < 1.0f)
+                REQUIRE(c.targetGain() == gt);
+            else
+                REQUIRE(c.targetGain() == 1.0f);
+        }
+    }
+
+    // Sweep 64 logarithmically spaced amplitudes across [-120, +6] dB including bin boundaries and midpoints.
+    Compressor c;
+    c.prepare(44100.0, N);
+    c.setParam(0, thr(-40));
+    c.setParam(1, ratio(6));
+    c.setOption(Compressor::kOptKnee, 0);
+    for (int i = 0; i < 64; ++i)
+    {
+        const float db = -120.0f + 2.0f * static_cast<float>(i);
+        const float amp = static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0));
+        c.reset();
+        alignas(16) float l[N], r[N];
+        std::fill_n(l, N, amp);
+        std::fill_n(r, N, amp);
+        c.processVector(l, r);
+        const float L = wantDb(amp);
+        CAPTURE(i, db, amp);
+        REQUIRE(c.levelDb() == L);
+        if (L > -40.0f)
+        {
+            const float y = -40.0f + (L - (-40.0f)) * (1.0f / 6.0f);
+            REQUIRE(c.targetGain() == wantPow10(L - y));
+        }
+    }
+}

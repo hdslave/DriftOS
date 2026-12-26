@@ -159,18 +159,32 @@ TEST_CASE("fx.dyn: simd_vs_scalar_compressor — kernels and processVector equal
             CHECK(dsp::bitsOf(stS.ic2[0]) == dsp::bitsOf(stV.ic2[0]));
             CHECK(dsp::bitsOf(stS.ic2[1]) == dsp::bitsOf(stV.ic2[1]));
             std::vector<float> sqS(l.size()), sqV(l.size());
-            ck::scalar::rmsSquareMeter(l.data(), r.data(), sqS.data(), n, inLS, inRS);
-            ck::vec::rmsSquareMeter(l.data(), r.data(), sqV.data(), n, inLV, inRV);
+            const bool zeroS = ck::scalar::rmsSquareMeter(l.data(), r.data(), sqS.data(), n, inLS, inRS);
+            const bool zeroV = ck::vec::rmsSquareMeter(l.data(), r.data(), sqV.data(), n, inLV, inRV);
+            CHECK(zeroS == zeroV);
             CHECK(same(sqS.data(), sqV.data(), n));
             CHECK(dsp::bitsOf(inLS) == dsp::bitsOf(inLV));
             CHECK(dsp::bitsOf(inRS) == dsp::bitsOf(inRV));
             stS.zero();
             stV.zero();
-            ck::scalar::hpfRmsSquareMeter(l.data(), r.data(), sqS.data(), n, coefs, stS, inLS, inRS);
-            ck::vec::hpfRmsSquareMeter(l.data(), r.data(), sqV.data(), n, coefs, stV, inLV, inRV);
+            const bool hpfZeroS =
+                ck::scalar::hpfRmsSquareMeter(l.data(), r.data(), sqS.data(), n, coefs, stS, inLS, inRS);
+            const bool hpfZeroV =
+                ck::vec::hpfRmsSquareMeter(l.data(), r.data(), sqV.data(), n, coefs, stV, inLV, inRV);
+            CHECK(hpfZeroS == hpfZeroV);
             CHECK(same(sqS.data(), sqV.data(), n));
             CHECK(dsp::bitsOf(inLS) == dsp::bitsOf(inLV));
             CHECK(dsp::bitsOf(inRS) == dsp::bitsOf(inRV));
+            if (rep == 0 && n > 0)
+            {
+                std::vector<float> z(l.size(), 0.0f);
+                CHECK(ck::scalar::rmsSquareMeter(z.data(), z.data(), sqS.data(), n, inLS, inRS));
+                CHECK(ck::vec::rmsSquareMeter(z.data(), z.data(), sqV.data(), n, inLV, inRV));
+                stS.zero();
+                stV.zero();
+                CHECK(ck::scalar::hpfRmsSquareMeter(z.data(), z.data(), sqS.data(), n, coefs, stS, inLS, inRS));
+                CHECK(ck::vec::hpfRmsSquareMeter(z.data(), z.data(), sqV.data(), n, coefs, stV, inLV, inRV));
+            }
         }
     // whole effect: peak/RMS × knee × look-ahead toggles × quirk profile × SC HPF sweeps
     constexpr float kScSweep[] = {0.0f, 0.32f, 0.74f, 1.0f};
