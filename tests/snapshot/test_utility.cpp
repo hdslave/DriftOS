@@ -358,6 +358,10 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     values.set("midi.syncSource", 0, 3); // AUDIO IN
     CHECK(u::rowLabels("utility.sync", values, &view) ==
           List {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "LINK SETTING"});
+    view.touchCalibration = true;
+    const auto displayRows = u::rowLabels("utility.display", values, &view);
+    REQUIRE_FALSE(displayRows.empty());
+    CHECK(displayRows.back() == "TOUCH PANEL CALIBRATION");
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
           List {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",

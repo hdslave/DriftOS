@@ -1056,6 +1056,14 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     const float t = theme::ease(theme::progress(nowMs, screenSinceMs_, slowMs));
     const auto bodyPalette = t < 1 ? theme::faded(base, t) : base;
     auto bodyCtx = context(bodyPalette, nowMs);
+    // The panel calibration targets can lie beneath the header and the knob strip.
+    if (current().captureScreenTouch && body_)
+    {
+        body_->build(dl, bodyCtx);
+        buildPopups(dl, base, ctx, nowMs);
+        changedSinceFrame_ = false;
+        return;
+    }
     for (std::size_t i = 0; i < rail_.size(); ++i)
     {
         const auto& item = rail_[i];

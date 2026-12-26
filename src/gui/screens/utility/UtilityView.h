@@ -50,6 +50,7 @@ struct UtilityView
     bool keyboard = true;               // a computer keyboard drives this platform: the KEYBOARD MAP row is offered
     bool backlight = false;             // the platform drives the display's backlight: LCD BRIGHTNESS is offered
     bool standby = false;               // the platform has a standby: AUTO STANDBY is offered
+    bool touchCalibration = false;
     bool settableClock = false;
     std::string clockStatus;
     bool clockSyncing = false;
