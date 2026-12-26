@@ -1751,6 +1751,11 @@ The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its A
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
 Use the individual release links below to add or update a plug-in on an existing stick.
 
+**Upgrading Fonic on DriftOS 0.0.7** — That release includes Fonic 0.1.15 as `Plugins/minitonic.clap`.
+The standalone Fonic ZIP leaves the old file in place. Back up the stick, install `Fonic.clap` and move
+`minitonic.clap` off the stick before starting DriftOS. Both files use the same plug-in ID. Keep your user presets.
+Save a project copy before using the new controls, since older versions cannot recall those settings.
+
 | Plug-in | SP-16 release | Type |
 |---|---|---|
 | Anvil | [0.11.10](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.10) | Percussion synth |
