@@ -103,7 +103,7 @@ TEST_CASE("popup stack: a ListPopup opens on the current value, chooses on push,
     CHECK(chosen == 2);
 }
 
-TEST_CASE("popup stack: group headers are skipped and SHIFT + turn stops at each group (UID-904)", "[gui][shell][popup]")
+TEST_CASE("popup stack: group headers are skipped and SHIFT + turn jumps by group (UID-904)", "[gui][shell][popup]")
 {
     Harness h;
     gui::ListRequest r;
@@ -120,6 +120,10 @@ TEST_CASE("popup stack: group headers are skipped and SHIFT + turn stops at each
     CHECK(list->focusedItem() == 4);
     h.press(Control::Shift);
     h.turn(Control::Selector, 1);
+    CHECK(list->focusedItem() == 8);
+    h.turn(Control::Selector, 1); // the last group: to its end
+    CHECK(list->focusedItem() == 11);
+    h.turn(Control::Selector, -1);
     CHECK(list->focusedItem() == 8);
     h.turn(Control::Selector, -1);
     CHECK(list->focusedItem() == 4);

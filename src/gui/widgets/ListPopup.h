@@ -1,8 +1,8 @@
 // ListPopup (components/controls.md "ListPopup"; popups-and-feedback.md; UID-902, UID-904, UI-004, UI-341): 640 wide
 // (or ListRequest::width), title band 48 + rows of 44 (max 8 visible, then a Scrollbar), centred (UID-901). Opens with
 // the current value focused (accent + ✓); turn moves the focus one row (no wrap, skipping group headers and disabled
-// rows, auto-scroll with one row of context); SHIFT + turn goes a screenful on and stops at each group
-// (gui/core/FastScroll.h); push or a click on the focused row chooses and closes; BACK, ✕ or a click outside closes
+// rows, auto-scroll with one row of context); SHIFT + turn jumps by group, or a screenful on where there is
+// none (gui/core/FastScroll.h); push or a click on the focused row chooses and closes; BACK, ✕ or a click outside closes
 // without change. An editor's page (ListRequest::leave) stays open under what its rows do (ListItem::stays) and lets
 // the pads play (onPad). Keyboard: ↑ ↓ PgUp PgDn Home End, letters jump, Return, Esc. Rows may carry a TrackChip
 // before the label (ListRequest::chips, UID-842: the SOURCE list).

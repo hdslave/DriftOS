@@ -9,7 +9,7 @@
 // KEYBOARD MAP: one row per logical control with a key (UI-120 order), value = its key; push waits for a key
 // ("Press a key…", Esc cancels; reserved keys refuse), SHIFT + push or CLEAR (ext.clear) = back to the default.
 // Rotary = focus (value rows: push enters editing, the rotary steps the value, push leaves), touch = focus / activate.
-// SHIFT + rotary = a screenful of rows on, stopping at each section (gui/core/FastScroll.h).
+// SHIFT + rotary = the next port, or a screenful of rows on where there is none (gui/core/FastScroll.h).
 //
 // v2: the ports, the learn state and the key bindings are views (ControllersView.h); every change is a UiCommand of
 // the controller layer and the two lists (PROFILE, LOGICAL CONTROL) are the popup layer's (Commands.md).
@@ -195,8 +195,7 @@ protected:
     {
         const auto header = [this](int r) { return rows_[static_cast<std::size_t>(r)].header; };
         const auto takesFocus = [&](int r) { return ! header(r); };
-        focus_ = fastScroll(focus_, detents, 0, static_cast<int>(rows_.size()), kVisible, takesFocus,
-                            [&](int r) { return firstUnderHeader(r, takesFocus, header); });
+        focus_ = scrollSections(focus_, detents, static_cast<int>(rows_.size()), kVisible, takesFocus, header);
         fixFocus();
     }
     void push(bool shift)

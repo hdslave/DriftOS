@@ -19,8 +19,8 @@
 // ribbon.pitchBottom) and AUDIO INTERFACE (the view's options) are resolved here. A row whose key the ParamSource does
 // not know is disabled and shows "—".
 //
-// Input: turn = row focus (headers and disabled rows skipped); SHIFT + turn = a screenful on, stopping at the first
-// row of each section (UID-170, gui/core/FastScroll.h); push on a value = edit: turn = change, live for preferences
+// Input: turn = row focus (headers and disabled rows skipped); SHIFT + turn = the first row of the next
+// section, or a screenful on where there is none (UID-170, gui/core/FastScroll.h); push on a value = edit: turn = change, live for preferences
 // (BACK restores the value), shown only for project values (written on commit, one undo step); push = commit; BACK =
 // cancel (a LeaveGuard: BACK stays on the page). v1 opened a ListPopup for a list of more than eight values (UID-878);
 // PITCH RANGE opens its popup by id (utility.touchStrip.pitchRange), the other long lists edit inline until the popup
@@ -1569,8 +1569,7 @@ private:
     {
         const auto takesFocus = [this](int i) { return focusable(i); };
         const auto header = [this](int i) { return isHeader(i); };
-        focusRow(fastScroll(focus_, detents, 0, static_cast<int>(rows_.size()), kPageRows, takesFocus,
-                            [&](int i) { return firstUnderHeader(i, takesFocus, header); }));
+        focusRow(scrollSections(focus_, detents, static_cast<int>(rows_.size()), kPageRows, takesFocus, header));
         scroll();
     }
     void numberRows()

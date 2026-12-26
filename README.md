@@ -289,9 +289,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
-- **Long lists**. Hold SHIFT and turn the selector to go a screenful of rows for each click. It works in the menus, the
-  file and project lists and the preset lists, and stops at each section on the way. In TRACK MENU it goes from line to
-  line, and in the SOURCE list from device to device. In ARRANGER it moves the row.
+- **Long lists**. Hold SHIFT and turn the selector to go faster. Each click goes to the next folder, preset group or
+  section, however long it is. Lists without them, such as OPEN PROJECT, go a screenful of rows at a time, and so do the
+  rows of the last one. In TRACK MENU it goes from line to line, and in the SOURCE list from device to device. In
+  ARRANGER it moves the row.
 - **Loading**. A moving waveform shows when DriftOS is reading a folder, searching, or opening a project.
   Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
   it finishes in the background and your current project stays open. Sample loads leave BROWSE available.
@@ -937,8 +938,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   use standard MIDI CC. Set MIDI CONTROL LoPage to CONTR on older models or Page A to Controller Data on the TI series.
   Type any part of the manufacturer or device name on the on-screen keyboard. Separate terms with spaces to
   narrow the results. The app uses a bundled search index and highlights the best match while you type. Press ENTER
-  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to go a screenful at a
-  time, stopping at each manufacturer while the search field is empty.
+  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to jump between
+  manufacturers with the search field empty.
   A preset fills CC1–CC4 and names the assigned controls. Tap a CC page in TRACK MENU to put its controls on the
   bottom strip. Tap it again for controller settings and ACTIVE switches. To change an assignment, use SHIFT plus
   the selector (or tap a focused parameter card) and choose SYNTH PARAMETERS. CC3 and CC4 also take 14-bit CC and

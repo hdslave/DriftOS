@@ -1,5 +1,5 @@
-// SHIFT + turn on the pages whose own suites hold their other controls: a screenful for each detent, told by the row
-// that the next push (or DETAILS) acts on.
+// SHIFT + turn on the pages whose own suites hold their other controls: a screenful or a section for each detent, told
+// by the row that the next push (or DETAILS) acts on.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Touch.h"
@@ -148,7 +148,7 @@ TEST_CASE("snapshot.fastscroll: KEYBOARD MAP goes nine keys at a time", "[snapsh
     CHECK(row() == 20);
 }
 
-TEST_CASE("snapshot.fastscroll: CONTROLLERS stops at the next port", "[snapshot][fast-scroll]")
+TEST_CASE("snapshot.fastscroll: CONTROLLERS goes from port to port", "[snapshot][fast-scroll]")
 {
     namespace sc = gui::screens::controllers;
     sc::ControllersView view;

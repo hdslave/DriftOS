@@ -189,8 +189,7 @@ void ListPopup::moveFocus(int detents, bool fast)
     if (fast)
     {
         const auto header = [this](int r) { return row(r).item < 0; };
-        focus_ = fastScroll(focus_, detents, 0, rowCount(), visibleRows(), takesFocus,
-                            [&](int r) { return firstUnderHeader(r, takesFocus, header); });
+        focus_ = scrollSections(focus_, detents, rowCount(), visibleRows(), takesFocus, header);
     }
     else
     {
