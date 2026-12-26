@@ -338,8 +338,11 @@ template <int Lane, bool Vec> APP_ALWAYS_INLINE V2<Vec> minusLane(V2<Vec> sum, V
         return sum - a * (Lane == 0 ? b.first() : b.second());
 }
 
+#if APP_VPITCH_ASM
+// Only the ARM assembly uses fixed offsets. SSE2 holds the same two lanes in a 16-byte register.
 constexpr std::size_t kPairSize = sizeof(V2<true>);
-static_assert(kPairSize == 8); // where the hand-written loops find a structure's pairs
+static_assert(kPairSize == 8);
+#endif
 
 // Two events' pairs next to each other, and back.
 APP_ALWAYS_INLINE base::simd::F32x4 sideBySide(V2<true> first, V2<true> second) noexcept
