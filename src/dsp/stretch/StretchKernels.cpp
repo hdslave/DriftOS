@@ -144,6 +144,20 @@ namespace vector
 using base::simd::F32x4;
 using base::simd::I32x4;
 
+namespace
+{
+// sum + a·b in two roundings. ARMv7's VMLA rounds the product before it adds (ARM ARM A8.8.338), so it gives the same
+// bits with an instruction less; where the processor would fuse the two, they stay apart.
+APP_ALWAYS_INLINE F32x4 addProduct(F32x4 sum, F32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    return {vmlaq_f32(sum.v, a.v, b.v)};
+#else
+    return sum + a * b;
+#endif
+}
+} // namespace
+
 void mulWindow(float* dst, const float* src, const float* win, int n) noexcept
 {
     int i = 0;
@@ -156,7 +170,7 @@ void addWindowed(float* acc, const float* src, const float* win, int n) noexcept
 {
     int i = 0;
     for (; i + 4 <= n; i += 4)
-        (F32x4::load(acc + i) + F32x4::load(src + i) * F32x4::load(win + i)).store(acc + i);
+        addProduct(F32x4::load(acc + i), F32x4::load(src + i), F32x4::load(win + i)).store(acc + i);
     scalar::addWindowed(acc + i, src + i, win + i, n - i);
 }
 
@@ -165,7 +179,7 @@ float dot(const float* a, const float* b, int n) noexcept
     F32x4 acc = F32x4::zero();
     int i = 0;
     for (; i + 4 <= n; i += 4)
-        acc = acc + F32x4::load(a + i) * F32x4::load(b + i);
+        acc = addProduct(acc, F32x4::load(a + i), F32x4::load(b + i));
     float t[4];
     acc.store(t);
     float s = (t[0] + t[2]) + (t[1] + t[3]);
@@ -198,20 +212,28 @@ inline F32x4 hermite4(F32x4 xm1, F32x4 x0, F32x4 x1, F32x4 x2, F32x4 f) noexcept
 // Interleave the last two or three offsets too. Small batches in TWO
 // BAND and the fine WSOLA pass otherwise finish with serial dot products.
 template <int Count>
-inline void dotGroup(const float* a, int stride, const float* b, int n, float* out) noexcept
+APP_NOINLINE void dotGroup(const float* a, int stride, const float* b, int n, float* out) noexcept
 {
     F32x4 acc[Count];
-    for (auto& v : acc)
-        v = F32x4::zero();
-    int i = 0;
-    for (; i + 4 <= n; i += 4)
+    const float* from[Count];
+    for (int j = 0; j < Count; ++j)
     {
-        const auto t = F32x4::load(b + i);
+        acc[j] = F32x4::zero();
+        from[j] = a + j * stride;
+    }
+    // (Every pointer moves with its load: on ARMv7 that is part of the load.)
+    const float* t = b;
+    for (const float* const end = b + (n & ~3); t != end; t += 4)
+    {
+        const auto tap = F32x4::load(t);
         for (int j = 0; j < Count; ++j)
-            acc[j] = acc[j] + F32x4::load(a + i + j * stride) * t;
+        {
+            acc[j] = addProduct(acc[j], F32x4::load(from[j]), tap);
+            from[j] += 4;
+        }
     }
     for (int j = 0; j < Count; ++j)
-        out[j] = finishDot(acc[j], a + j * stride, b, i, n);
+        out[j] = finishDot(acc[j], a + j * stride, b, n & ~3, n);
 }
 } // namespace
 

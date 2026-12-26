@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 
 namespace dsp::vpitch
@@ -63,7 +64,6 @@ template <bool Vec> struct M2; // lane mask
 template <> struct M2<false>
 {
     bool a = false, b = false;
-    bool any() const noexcept { return a || b; }
     friend M2 operator|(M2 x, M2 y) noexcept { return {x.a || y.a, x.b || y.b}; }
 };
 template <> struct V2<false>
@@ -165,15 +165,22 @@ template <> struct V2<false>
     }
 };
 
-// The vector lane pair: the arithmetic (+ − × min max) in one base::simd::F32x2 (NEON on the unit), the bit-level
-// helpers (floor, codes, the log/exp fits, copySign, compares) lane by lane through the scalar pair's own functions —
-// the same operations, so bit-equal to V2<false>.
+// The vector lane pair: base::simd::F32x2, and on NEON the bit-level helpers (floor, codes, the log/exp fits, copySign,
+// compares) in the same register too: the same operations, so bit-equal to V2<false>. Elsewhere those go lane by lane
+// through the scalar pair's own functions.
+#if APP_SIMD_NEON
+template <> struct M2<true>
+{
+    uint32x2_t m;
+    friend M2 operator|(M2 x, M2 y) noexcept { return {vorr_u32(x.m, y.m)}; }
+};
+#else
 template <> struct M2<true>
 {
     bool a = false, b = false;
-    bool any() const noexcept { return a || b; }
     friend M2 operator|(M2 x, M2 y) noexcept { return {x.a || y.a, x.b || y.b}; }
 };
+#endif
 template <> struct V2<true>
 {
     using S = V2<false>;
@@ -181,14 +188,6 @@ template <> struct V2<true>
 
     static V2 dup(float x) noexcept { return {base::simd::F32x2::splat(x)}; }
     static V2 make(float l, float r) noexcept { return {base::simd::F32x2::set(l, r)}; }
-    static V2 load(const float* l, const float* r, int i) noexcept { return make(l[i], r[i]); }
-    static V2 of(S x) noexcept { return make(x.a, x.b); }
-    S pair() const noexcept { return {v.lo(), v.hi()}; }
-    void store(float* l, float* r, int i) const noexcept
-    {
-        l[i] = v.lo();
-        r[i] = v.hi();
-    }
     float lane0() const noexcept { return v.lo(); }
     float lane1() const noexcept { return v.hi(); }
 
@@ -198,25 +197,126 @@ template <> struct V2<true>
     friend V2 operator*(V2 x, float g) noexcept { return {x.v * g}; }
     friend V2 vmin(V2 x, V2 y) noexcept { return {min(x.v, y.v)}; }
     friend V2 vmax(V2 x, V2 y) noexcept { return {max(x.v, y.v)}; }
+#if APP_SIMD_NEON
+    static V2 load(const float* l, const float* r, int i) noexcept { return {{vld1_lane_f32(r + i, vld1_dup_f32(l + i), 1)}}; }
+    void store(float* l, float* r, int i) const noexcept
+    {
+        vst1_lane_f32(l + i, v.v, 0);
+        vst1_lane_f32(r + i, v.v, 1);
+    }
+    friend V2 vabs(V2 x) noexcept { return {{vabs_f32(x.v.v)}}; }
+    friend M2<true> gt(V2 x, V2 y) noexcept
+    {
+ #if APP_SIMD_NEON_64 || defined(__clang__)
+        return {vcgt_f32(x.v.v, y.v.v)};
+ #else
+        uint32x2_t m; // GCC compares ARMv7's float vectors a lane at a time: the instruction itself
+        __asm__("vcgt.f32 %P0, %P1, %P2" : "=w"(m) : "w"(x.v.v), "w"(y.v.v));
+        return {m};
+ #endif
+    }
+    friend M2<true> lt(V2 x, V2 y) noexcept { return gt(y, x); }
+    friend V2 select(M2<true> m, V2 x, V2 y) noexcept { return {{vbsl_f32(m.m, x.v.v, y.v.v)}}; }
+    friend V2 copySign(V2 mag, V2 sign) noexcept { return {{vbsl_f32(vdup_n_u32(0x80000000u), sign.v.v, mag.v.v)}}; }
+    friend V2 vfloor(V2 x) noexcept
+    {
+        const V2 t{{vcvt_f32_s32(vcvt_s32_f32(x.v.v))}};
+        const auto one = vand_u32(gt(t, x).m, vreinterpret_u32_f32(vdup_n_f32(1.0f)));
+        return t - V2{{vreinterpret_f32_u32(one)}};
+    }
+    void toCodes(std::int32_t mask, std::int16_t& l, std::int16_t& r) const noexcept
+    {
+        const auto codes = vreinterpret_s16_s32(vand_s32(vcvt_s32_f32(v.v), vdup_n_s32(mask)));
+        vst1_lane_s16(&l, codes, 0);
+        vst1_lane_s16(&r, codes, 2);
+    }
+    friend V2 fastLog2(V2 x) noexcept
+    {
+        const auto i = vreinterpret_u32_f32(x.v.v);
+        const auto exponent = vand_u32(vshr_n_u32(i, 23), vdup_n_u32(0xFFu));
+        const V2 e{{vcvt_f32_s32(vsub_s32(vreinterpret_s32_u32(exponent), vdup_n_s32(127)))}};
+        const V2 m{{vreinterpret_f32_u32(vorr_u32(vand_u32(i, vdup_n_u32(0x007FFFFFu)), vdup_n_u32(0x3F800000u)))}};
+        V2 p = m * -0.07915037f + dup(0.62881573f);
+        p = p * m - dup(2.08106020f);
+        p = p * m + dup(4.02837277f);
+        p = p * m - dup(2.49677377f);
+        return e + p;
+    }
+    friend V2 fastExp2(V2 x) noexcept
+    {
+        x = vmin(vmax(x, dup(-60.0f)), dup(60.0f));
+        const V2 whole = vfloor(x), f = x - whole;
+        V2 p = f * 0.01367653f + dup(0.05166688f);
+        p = p * f + dup(0.24171026f);
+        p = p * f + dup(0.69293129f);
+        p = p * f + dup(1.00000728f);
+        const auto bits = vshl_n_s32(vadd_s32(vcvt_s32_f32(whole.v.v), vdup_n_s32(127)), 23);
+        return p * V2{{vreinterpret_f32_s32(bits)}};
+    }
+#else
+    static V2 load(const float* l, const float* r, int i) noexcept { return make(l[i], r[i]); }
+    void store(float* l, float* r, int i) const noexcept
+    {
+        l[i] = v.lo();
+        r[i] = v.hi();
+    }
+    static V2 of(S x) noexcept { return make(x.a, x.b); }
+    S pair() const noexcept { return {v.lo(), v.hi()}; }
     friend V2 vabs(V2 x) noexcept { return of(vabs(x.pair())); }
     friend M2<true> gt(V2 x, V2 y) noexcept
     {
         const auto m = gt(x.pair(), y.pair());
         return {m.a, m.b};
     }
-    friend M2<true> lt(V2 x, V2 y) noexcept
-    {
-        const auto m = lt(x.pair(), y.pair());
-        return {m.a, m.b};
-    }
+    friend M2<true> lt(V2 x, V2 y) noexcept { return gt(y, x); }
     friend V2 select(M2<true> m, V2 x, V2 y) noexcept { return of(select(M2<false>{m.a, m.b}, x.pair(), y.pair())); }
     friend V2 copySign(V2 mag, V2 sign) noexcept { return of(copySign(mag.pair(), sign.pair())); }
     friend V2 vfloor(V2 x) noexcept { return of(vfloor(x.pair())); }
     void toCodes(std::int32_t mask, std::int16_t& l, std::int16_t& r) const noexcept { pair().toCodes(mask, l, r); }
     friend V2 fastLog2(V2 x) noexcept { return of(fastLog2(x.pair())); }
     friend V2 fastExp2(V2 x) noexcept { return of(fastExp2(x.pair())); }
+#endif
 };
 
+// sum ± a·b, rounded twice in both lane types. ARMv7's VMLA and VMLS round the product too: the same bits, one step.
+template <bool Vec, typename F> APP_ALWAYS_INLINE V2<Vec> plus(V2<Vec> sum, V2<Vec> a, F b) noexcept
+{
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    if constexpr (Vec && std::is_same_v<F, float>)
+        return {{vmla_n_f32(sum.v.v, a.v.v, b)}};
+    else if constexpr (Vec)
+        return {{vmla_f32(sum.v.v, a.v.v, b.v.v)}};
+    else
+#endif
+        return sum + a * b;
+}
+template <bool Vec, typename F> APP_ALWAYS_INLINE V2<Vec> minus(V2<Vec> sum, V2<Vec> a, F b) noexcept
+{
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    if constexpr (Vec && std::is_same_v<F, float>)
+        return {{vmls_n_f32(sum.v.v, a.v.v, b)}};
+    else if constexpr (Vec)
+        return {{vmls_f32(sum.v.v, a.v.v, b.v.v)}};
+    else
+#endif
+        return sum - a * b;
+}
+
+// How often either lane of a mask was set, counted in the lanes' own registers.
+template <bool Vec> struct Tally2
+{
+    std::uint32_t n = 0;
+    void add(M2<Vec> m) noexcept { n += m.a || m.b ? 1u : 0u; }
+    std::uint32_t count() const noexcept { return n; }
+};
+#if APP_SIMD_NEON
+template <> struct Tally2<true>
+{
+    uint32x2_t n = vdup_n_u32(0);
+    void add(M2<true> m) noexcept { n = vsub_u32(n, vpmax_u32(m.m, m.m)); }
+    std::uint32_t count() const noexcept { return vget_lane_u32(n, 0); }
+};
+#endif
 
 // clamp(x, lo, hi) as vmax(vmin(x, hi), lo) — the same order in both lane types.
 template <bool Vec> inline V2<Vec> clamp2(V2<Vec> x, float lo, float hi) noexcept
@@ -237,6 +337,17 @@ template <bool Vec> struct Rng2
     }
     V2<Vec> bipolar() noexcept
     {
+#if APP_SIMD_NEON
+        if constexpr (Vec)
+        {
+            auto x = vld1_u32(s);
+            x = veor_u32(x, vshl_n_u32(x, 13));
+            x = veor_u32(x, vshr_n_u32(x, 17));
+            x = veor_u32(x, vshl_n_u32(x, 5));
+            vst1_u32(s, x);
+            return V2<Vec>{{vcvt_f32_s32(vreinterpret_s32_u32(x))}} * 4.656612873e-10f;
+        }
+#endif
         float o[2];
         for (int k = 0; k < 2; ++k)
         {
@@ -291,8 +402,8 @@ template <bool Vec> struct Svf2
     {
         APP_FX_NOFUSE
         const V2<Vec> v3 = x - ic2;
-        const V2<Vec> v1 = ic1 * c.a1 + v3 * c.a2;
-        const V2<Vec> v2 = ic2 + ic1 * c.a2 + v3 * c.a3;
+        const V2<Vec> v1 = plus(ic1 * c.a1, v3, c.a2);
+        const V2<Vec> v2 = plus(plus(ic2, ic1, c.a2), v3, c.a3);
         ic1 = v1 + v1 - ic1;
         ic2 = v2 + v2 - ic2;
         return v2;
@@ -325,8 +436,8 @@ template <bool Vec> struct Shelf2
     V2<Vec> process(V2<Vec> x, const ShelfCoefs& c) noexcept
     {
         APP_FX_NOFUSE
-        const V2<Vec> y = x * c.b0 + z;
-        z = x * c.b1 - y * c.a1;
+        const V2<Vec> y = plus(z, x, c.b0);
+        z = minus(x * c.b1, y, c.a1);
         return y;
     }
 };
@@ -338,7 +449,7 @@ template <bool Vec> struct Dc2 // one-pole high-pass: y = x − x1 + R·y1
     V2<Vec> process(V2<Vec> x, float R) noexcept
     {
         APP_FX_NOFUSE
-        const V2<Vec> y = (x - x1) + y1 * R;
+        const V2<Vec> y = plus(x - x1, y1, R);
         x1 = x;
         y1 = y;
         return y;
@@ -398,11 +509,11 @@ template <bool Vec> struct Comp2
         const V xe = emph.process(x, c.emph);
         g = g + dg;
         V y = xe * g;
-        y = y + (y * y) * kVcaAsymComp;
+        y = plus(y, y * y, kVcaAsymComp);
         y = clamp2(y, -kOutRail, kOutRail);
         const V y2 = y * y;
         const V k = select(gt(y2, p), V::dup(c.att), V::dup(c.rel));
-        p = p + k * (y2 - p);
+        p = plus(p, y2 - p, k);
         return y;
     }
 };
@@ -443,10 +554,10 @@ template <bool Vec> struct Expand2
         c = coupling.process(c, k.expCouplingR);
         const V c2 = c * c;
         const V a = select(gt(c2, p), V::dup(k.att), V::dup(k.rel));
-        p = p + a * (c2 - p);
+        p = plus(p, c2 - p, a);
         g = g + dg;
         V y = c * g;
-        y = y + (y * y) * kVcaAsymExp;
+        y = plus(y, y * y, kVcaAsymExp);
         return deemph.process(y, k.deemph);
     }
 };
@@ -473,7 +584,7 @@ template <bool Vec> struct Out2
         const V a = vabs(y * (1.0f / kOutRail));
         const V over = vmax(a - V::dup(0.8f), V::dup(0.0f));
         const V k = vmin(over, V::dup(0.4f));
-        const V knee = vmin(a, V::dup(1.2f)) - (k * k) * 1.25f;
+        const V knee = minus(vmin(a, V::dup(1.2f)), k * k, 1.25f);
         return copySign(knee, y) * kOutRail;
     }
 };
@@ -498,8 +609,8 @@ template <bool Vec> struct Blep2
         const float u = 1.0f - t;
         const float cu = (u * u) * 0.5f, ct = (t * t) * 0.5f;
         const V2<Vec> d = next - level;
-        acc = acc + d * cu;
-        pending = pending - d * ct;
+        acc = plus(acc, d, cu);
+        pending = minus(pending, d, ct);
         level = next;
     }
 };
@@ -509,8 +620,8 @@ template <bool Vec> inline V2<Vec> hermite(V2<Vec> xm1, V2<Vec> x0, V2<Vec> x1, 
 {
     APP_FX_NOFUSE
     const V2<Vec> c1 = (x1 - xm1) * 0.5f;
-    const V2<Vec> c2 = ((xm1 - x0 * 2.5f) + x1 * 2.0f) - x2 * 0.5f;
-    const V2<Vec> c3 = (x2 - xm1) * 0.5f + (x0 - x1) * 1.5f;
-    return ((c3 * t + c2) * t + c1) * t + x0;
+    const V2<Vec> c2 = minus(plus(minus(xm1, x0, 2.5f), x1, 2.0f), x2, 0.5f);
+    const V2<Vec> c3 = plus((x2 - xm1) * 0.5f, x0 - x1, 1.5f);
+    return plus(x0, plus(c1, plus(c2, c3, t), t), t);
 }
 } // namespace dsp::vpitch

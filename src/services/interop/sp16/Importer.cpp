@@ -1277,7 +1277,8 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
                     case model::TrackType::Thru: ++out.report.counts.thruTracks; break;
                     case model::TrackType::Midi: ++out.report.counts.midiTracks; break;
                     case model::TrackType::As1: ++out.report.counts.as1Tracks; break;
-                    case model::TrackType::Plugin: break;
+                    case model::TrackType::Plugin:
+                    case model::TrackType::Deck: break;
                 }
             }
         for (int t = 0; t < base::kTracks; ++t)

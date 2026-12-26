@@ -35,8 +35,8 @@
 //     stopped, or with PATTERN QUANTIZE OFF). While takes are armed or record, another empty track's pad
 //     arms it too: its take records beside them, if its input is of their pair (LINE IN, its L or R alone; a USB
 //     pair, its channels; RESAMPLE; the same track); another pair is refused with a toast.
-//   - Knobs TRACK (the screen's track; SHIFT + knob 1 = its SOURCE, as the sub-readout), REC LENGTH
-//     (1/4 BEAT … 32 BEATS, MANUAL; 4 BEATS first), LOOP AFTER REC (ON first), NUDGE (shown in ms, one 64-frame step
+//   - Knobs TRACK (the screen's track; SHIFT + knob 1 = its SOURCE), REC LENGTH
+//     (1/4 BEAT … 32 BEATS, MANUAL, TRACK CYCLE; 4 BEATS first; tap or SHIFT + knob 2 for REC START), LOOP AFTER REC (ON first), NUDGE (shown in ms, one 64-frame step
 //     per detent, one frame with SHIFT; the take window follows live, SMP-024), RETRO (live.retro: short takes grab the latest
 //     completed window and 32-beat takes end at the next PATTERN QUANTIZE boundary; every take is written
 //     to <library>/Recordings), INPUT MONITOR (OFF first; SHIFT + knob 6 = MONITOR LEVEL, project.monitorVolume, as
@@ -51,6 +51,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
+#include "gui/core/Popup.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
@@ -80,7 +81,8 @@ using Kind = hal::ControlEvent::Kind;
 using smp::LiveState;
 
 constexpr int kRailRec = 0, kRailSource = 1, kRailLimiter = 2, kRailUnload = 3, kRailSave = 4;
-constexpr int kColTrack = 0, kColMonitor = 5;
+constexpr int kColTrack = 0, kColLength = 1, kColMonitor = 5;
+constexpr std::string_view kLengthKey = "live.length";
 constexpr std::string_view kMonitorLevel = "project.monitorVolume";
 
 // TRACKS: 4 × 4 tiles over the editor's columns (x 328 … 1184), the ring strip under them.
@@ -261,12 +263,12 @@ public:
             f.sourceStart = s.sourceStart.load(std::memory_order_acquire);
             f.takeStart = l.liveStart.load(std::memory_order_relaxed);
             f.takeLength = l.liveLength.load(std::memory_order_relaxed);
-            if (settings_.get(kLiveLength) == base::capture::kLiveTrackCycle)
+            if (ls == LiveState::Armed || settings_.get(kLiveLength) == base::capture::kLiveTrackCycle)
             {
-                f.nextAt = l.cycle.at.load(std::memory_order_relaxed);
-                f.nextCompleted = l.cycle.completed.load(std::memory_order_relaxed);
-                f.nextLength = l.cycle.length.load(std::memory_order_relaxed);
-                f.nextBars = l.cycle.bars.load(std::memory_order_relaxed);
+                f.nextAt = l.next.at.load(std::memory_order_relaxed);
+                f.nextCompleted = l.next.completed.load(std::memory_order_relaxed);
+                f.nextLength = l.next.length.load(std::memory_order_relaxed);
+                f.nextBars = l.next.bars.load(std::memory_order_relaxed);
             }
             else
             {
@@ -399,6 +401,11 @@ public:
     {
         if (c.spec == nullptr || host_ == nullptr)
             return;
+        if (column0 == kColLength && host_->state().shift)
+        {
+            c.spec = &smp::settingColumns()[kLiveStart];
+            c.inactive = settings_.get(kLiveRetro) != 0;
+        }
         const int k = smp::Settings::indexOf(c.spec);
         if (k < 0)
             return;
@@ -426,6 +433,14 @@ public:
             c.subReadout = {source_.data(), static_cast<std::size_t>(std::max(0, m))};
             c.stepped = true;
         }
+        else if (column0 == kColLength && k == kLiveLength && settings_.get(kLiveRetro) == 0)
+        {
+            const auto start = static_cast<int>(settings_.get(kLiveStart));
+            const auto label = start == 0 ? std::string_view("FOLLOW") : smp::kLiveStartLabels[start];
+            const int n = std::snprintf(startText_.data(), startText_.size(), "START %.*s",
+                                        static_cast<int>(label.size()), label.data());
+            c.subReadout = {startText_.data(), static_cast<std::size_t>(n)};
+        }
         else if (column0 == kColMonitor)
         {
             // MONITOR LEVEL (the catalogue's project.monitorVolume): SHIFT + knob 6 turns it.
@@ -442,7 +457,8 @@ public:
     }
     long long stripSteps(int column0, const ColumnSpec&, bool) const override
     {
-        return column0 == kColTrack ? 0 : -1; // TRACK one by one; NUDGE and the rest: the spec's acceleration
+        const bool start = column0 == kColLength && host_ != nullptr && host_->state().shift;
+        return column0 == kColTrack || start ? 0 : -1;
     }
     bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
     {
@@ -465,6 +481,15 @@ public:
             select(std::clamp(track0() + detents, 0, base::kTracks - 1));
             return true;
         }
+        if (column0 == kColLength && host_->state().shift)
+        {
+            if (settings_.get(kLiveRetro) == 0)
+            {
+                const auto& start = smp::settingColumns()[kLiveStart];
+                settings_.set(kLiveStart, start.step(settings_.get(kLiveStart), detents, false));
+            }
+            return true;
+        }
         if (column0 == kColMonitor && host_->state().shift) // SHIFT + knob 6: MONITOR LEVEL
         {
             if (const auto* level = host_->values().spec(kMonitorLevel))
@@ -474,6 +499,23 @@ public:
         }
         settings_.set(k, spec.step(settings_.get(k), detents, fine));
         return true;
+    }
+
+    void stripTap(std::string_view key) override
+    {
+        if (key != kLengthKey || settings_.get(kLiveRetro) != 0)
+            return;
+        ListRequest list;
+        list.title = "REC START";
+        list.current = static_cast<int>(settings_.get(kLiveStart));
+        for (int i = 0; i <= base::capture::kLiveLastStart; ++i)
+            list.items.push_back({.label = smp::kLiveStartLabels[i], .value = i});
+        list.onChoose = [host = host_](int, const ListItem& item) {
+            smp::Settings settings(host);
+            if (settings.get(kLiveRetro) == 0)
+                settings.set(kLiveStart, static_cast<float>(item.value));
+        };
+        host_->showList(std::move(list));
     }
 
 private:
@@ -540,7 +582,7 @@ private:
         const int i = static_cast<int>(std::lround(settings_.get(kLiveLength)));
         if (i == base::capture::kLiveTrackCycle)
             if (const auto* capture = hub())
-                return capture->status.lane(track).cycle.bars.load(std::memory_order_relaxed) *
+                return capture->status.lane(track).next.bars.load(std::memory_order_relaxed) *
                        4.0f;
         static constexpr float kBeats[] = {0, 0, 1, 2, 4, 8, 16, 32, 0}; // kLiveBeats under a beat, MANUAL: no bar
         return kBeats[std::clamp(i, 0, static_cast<int>(std::size(kBeats)) - 1)];
@@ -755,7 +797,7 @@ private:
     mutable RingView ring_;
     mutable smp::InputLevel input_ {};
     mutable std::array<std::array<char, 24>, 6> text_ {}; // lint-ok: one per strip column
-    mutable std::array<char, 32> source_ {}, monitor_ {};
+    mutable std::array<char, 32> source_ {}, monitor_ {}, startText_ {};
     mutable int channelsAsked_ = -1; // the track whose channels the waveform view asked for (samples.channels)
 };
 

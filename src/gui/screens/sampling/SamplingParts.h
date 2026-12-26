@@ -125,7 +125,7 @@ inline float thresholdDb(float value) noexcept
 
 inline constexpr std::array<std::string_view, kSamplingSettings> kSettingKeys = {
     {"sampling.source", "sampling.threshold", "sampling.length", "sampling.quantize", "live.track", "live.length",
-     "live.loopAfterRec", "live.nudge", "live.retro", "live.monitor"}};
+     "live.loopAfterRec", "live.nudge", "live.retro", "live.monitor", "live.start"}};
 
 // SOURCE (SMP-001; v1 core/audio/InputChannels.h): LINE IN stereo, L, R, RESAMPLE, then a USB interface's pairs and
 // channels — code 4 + 3j = USB a/b, 5 + 3j = USB a, 6 + 3j = USB b (a = 2j + 1, b = 2j + 2), j = 0 … 15
@@ -251,6 +251,15 @@ inline int formatLiveLength(const void*, float v, char* buf, int n) noexcept
     static_assert(std::size(kLabels) == base::capture::kLiveTrackCycle + 1);
     return formatLabel(kLabels, v, buf, n);
 }
+inline constexpr std::string_view kLiveStartLabels[] = {
+    "FOLLOW PATTERN", "FREE", "BEAT", "BAR", "BAR 1", "BAR 2", "BAR 3", "BAR 4", "BAR 5", "BAR 6", "BAR 7", "BAR 8"};
+static_assert(std::size(kLiveStartLabels) == base::capture::kLiveLastStart + 1);
+
+inline int formatLiveStart(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kLiveStartLabels, v, buf, n);
+}
+
 inline int formatOffOn(const void*, float v, char* buf, int n) noexcept
 {
     static constexpr std::string_view kLabels[] = {"OFF", "ON"};
@@ -296,6 +305,7 @@ inline const std::array<ColumnSpec, kSamplingSettings>& settingColumns()
         makeColumn("NUDGE", K::Integer, -200000, 200000, &formatFrames, 64, true),
         makeColumn("RETRO", K::Bool, 0, 1, &formatOffOn),
         makeColumn("INPUT MONITOR", K::Bool, 0, 1, &formatOffOn),
+        makeColumn("REC START", K::Enum, 0, base::capture::kLiveLastStart, &formatLiveStart),
     }};
     return columns;
 }

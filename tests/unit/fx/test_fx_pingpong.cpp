@@ -8,6 +8,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -160,6 +161,34 @@ TEST_CASE("fx.pingpong: SYNC follows the tempo", "[fx][pingpong]")
     ctx.bpm = 100.0;
     p->process(l, r, ctx);
     CHECK(p->delayTarget() == Catch::Approx(0.6 * kFs)); // 600 ms
+}
+
+TEST_CASE("fx.pingpong: an insert skipped while muted does not replay its old echo", "[fx][pingpong]")
+{
+    auto p = make(250, 0.5f);
+    auto ctx = fxtest::context(kFs);
+    const auto process = [&](std::uint64_t block, float input = 0.0f) {
+        float l[N]{}, r[N]{};
+        l[0] = r[0] = input;
+        ctx.blockIndex = block;
+        p->process(l, r, ctx);
+        float peak = 0.0f;
+        for (int i = 0; i < N; ++i)
+            peak = std::max(peak, std::abs(l[i]));
+        return peak;
+    };
+
+    CHECK(process(0, 1.0f) == 0.0f);
+    CHECK(process(1) == 0.0f);
+    constexpr std::uint64_t unmute = 450;
+    CHECK(process(unmute, 0.25f) == 0.0f);
+    constexpr auto delayBlocks = static_cast<int>(kFs / 4) / N;
+    for (int n = 1; n < delayBlocks; ++n)
+        CHECK(process(unmute + n) == 0.0f);
+    const auto fresh = process(unmute + delayBlocks);
+    const auto expected = impulse(*make(250, 0.5f), delayBlocks + 1, 0.25f, 0.25f);
+    CHECK(fresh == *std::max_element(expected.l.begin(), expected.l.end()));
+    CHECK(fresh > 0.1f);
 }
 
 TEST_CASE("fx.pingpong: registered for every slot kind, listed after the reference effects", "[fx][pingpong]")

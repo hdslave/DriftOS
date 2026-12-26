@@ -15,6 +15,7 @@
 //   frame     UTILITY › CPU TEMP: the status row's temperature readout (app/TemperatureReadout)
 //
 // The values of the pages are the settings layer's (app/SettingsValues, domain/SystemSettings), not served here.
+#include "app/DeckHost.h"
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
@@ -218,6 +219,7 @@ public:
         v.keyboard = ctx_.platform == nullptr || ctx_.platform->caps().keyboard;
         v.backlight = ctx_.platform != nullptr && ctx_.platform->caps().backlight;
         v.standby = ctx_.platform != nullptr && ctx_.platform->caps().standby;
+        v.touchCalibration = ctx_.platform != nullptr && ctx_.platform->caps().touchCalibration;
         v.temperature = temperature_.available();
         v.settableClock = clock_.canSet();
         if (ctx_.host && ctx_.host->current().id == "utility.dateTime")
@@ -471,7 +473,7 @@ public:
             const auto feed = ctx_.engine->feed();
             v.armed = feed.stripArmed && feed.stripTrack == selection.track() && feed.scene == selection.scene() &&
                       feed.stripBank == v.mode - 2 && v.mode >= 2 && v.mode <= 3;
-            v.taken = feed.stripTaken;
+            v.taken = feed.stripTaken || (ctx_.decks != nullptr && ctx_.decks->stripPlace() >= 0);
             v.effective = feed.stripPosition;
             if (v.armed)
             {
@@ -574,7 +576,7 @@ public:
             return true;
         }
         if (c.id == "touch.calibrate")
-            return calibrate();
+            return calibrate({static_cast<float>(c.b), static_cast<float>(c.c)});
         if (c.id == "system.webDisplay" && ctx_.webDisplay)
         {
             ctx_.webDisplay->toggle();
@@ -631,7 +633,7 @@ private:
     std::vector<std::string> quickSeen_;
 
     // Solve from raw panel taps so an existing bad map neither clips nor distorts the measurements.
-    bool calibrate()
+    bool calibrate(touchcal::Point check)
     {
         auto* touch = ctx_.platform != nullptr ? ctx_.platform->touch() : nullptr;
         if (touch == nullptr)
@@ -646,6 +648,11 @@ private:
         if (! next)
         {
             APP_LOG_INFO("touch", "calibration refused: the touches are too far from the crosses");
+            return false;
+        }
+        if (! touchcal::matches(*next, check, {calibration::kCheck.x, calibration::kCheck.y}))
+        {
+            APP_LOG_INFO("touch", "calibration refused: centre check missed");
             return false;
         }
         if (! touch->setCalibration(*next))
@@ -808,5 +815,6 @@ void registerSystemArea(UiRouter& router, AppContext& context)
     router.addCommand("ribbon.", cmd);
     registerControllerPages(router, context);
     registerFilesApp(router, context);
+    registerSongData(router, context);
 }
 } // namespace app

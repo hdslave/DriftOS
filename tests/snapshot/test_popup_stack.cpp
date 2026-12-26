@@ -103,7 +103,7 @@ TEST_CASE("popup stack: a ListPopup opens on the current value, chooses on push,
     CHECK(chosen == 2);
 }
 
-TEST_CASE("popup stack: group headers are skipped and SHIFT + turn stops at each group (UID-904)", "[gui][shell][popup]")
+TEST_CASE("popup stack: group headers are skipped and SHIFT + turn jumps by group (UID-904)", "[gui][shell][popup]")
 {
     Harness h;
     gui::ListRequest r;
@@ -121,11 +121,44 @@ TEST_CASE("popup stack: group headers are skipped and SHIFT + turn stops at each
     h.press(Control::Shift);
     h.turn(Control::Selector, 1);
     CHECK(list->focusedItem() == 8);
+    h.turn(Control::Selector, 1); // the last group: to its end
+    CHECK(list->focusedItem() == 11);
+    h.turn(Control::Selector, -1);
+    CHECK(list->focusedItem() == 8);
     h.turn(Control::Selector, -1);
     CHECK(list->focusedItem() == 4);
     h.release(Control::Shift);
     h.frame();
     CHECK(list->firstVisibleRow() > 0); // scrolled with one row of context
+}
+
+TEST_CASE("popup stack: SHIFT + turn passes a group longer than the list in one detent",
+          "[gui][shell][popup][fast-scroll]")
+{
+    Harness h;
+    gui::ListRequest r;
+    r.title = "DESTINATION";
+    r.grouped = true;
+    r.items.push_back({"NONE", {}, {}, 0}); // above the first header
+    for (int i = 1; i < 41; ++i)
+        r.items.push_back({"P", i < 21 ? "PLAYBACK" : "AMP", {}, i});
+    h.shell->showList(r);
+    auto* list = dynamic_cast<gui::ListPopup*>(h.shell->topPopup());
+    REQUIRE(list != nullptr);
+    h.press(Control::Shift);
+    const auto turn = [&](int detents)
+    {
+        h.turn(Control::Selector, detents);
+        return list->focusedItem();
+    };
+    CHECK(turn(1) == 1);
+    CHECK(turn(1) == 21);
+    CHECK(turn(1) == 29); // the last group: by the screenful
+    CHECK(turn(9) == 40);
+    CHECK(turn(-1) == 21);
+    CHECK(turn(-1) == 1);
+    CHECK(turn(-1) == 0);
+    CHECK(turn(-1) == 0);
 }
 
 TEST_CASE("popup stack: SHIFT + turn goes through a long list by the screenful, searched or not",

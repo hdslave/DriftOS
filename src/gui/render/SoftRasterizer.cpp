@@ -280,7 +280,8 @@ private:
             std::int64_t u = u0;
             for (int x = ix0; x < ix1; ++x, u += step)
             {
-                const std::uint32_t s = src[std::clamp(static_cast<int>(u >> 16), 0, img.width - 1)];
+                const int at = std::clamp(static_cast<int>(u >> 16), 0, img.width - 1) + img.turn;
+                const std::uint32_t s = src[at < img.width ? at : at - img.width];
                 std::uint32_t a = ((s >> 24) * opacity + 127) / 255;
                 a += a >> 7; // 255 → 256
                 if (a >= 256)

@@ -1469,8 +1469,8 @@ TEST_CASE("live take: TRACK CYCLE waits for the selected track and records its s
     const auto cycleInRing = next - ringOrigin + latency;
     auto& lane = rig.status().lane(3);
     CHECK(static_cast<cap::LiveState>(lane.liveState.load()) == cap::LiveState::Armed);
-    CHECK(std::abs(lane.cycle.at.load() - cycleInRing) <= 1);
-    CHECK(lane.cycle.length.load() == span);
+    CHECK(std::abs(lane.next.at.load() - cycleInRing) <= 1);
+    CHECK(lane.next.length.load() == span);
     while (frame < next + span + 2 * engine::kBlockFrames)
         runMarked(host, frame);
     CHECK(lane.liveLength.load() == span);
@@ -1899,6 +1899,59 @@ TEST_CASE("live take: REC LENGTH 1/4 BEAT … 32 BEATS and MANUAL reach the live
         CHECK(engine::taps::kLiveBeats[static_cast<std::size_t>(index)] == kBeats[static_cast<std::size_t>(v)]);
     }
     REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: REC LENGTH reversals during playback leave the capture and transport responsive",
+          "[app][length-sweep]")
+{
+    Rig rig(scratch("length-sweep"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    host.sync().installProject(rig.bus().project());
+    REQUIRE(rig.cmd("live.screen", 1));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    runBlock(host);
+    const auto dropped = host.bridge().dropped();
+    const auto sweep = [&] {
+        for (int pass = 0; pass < 6; ++pass)
+            for (int j = 0; j <= cap::kLiveTrackCycle; ++j)
+            {
+                const int value = pass % 2 ? cap::kLiveTrackCycle - j : j;
+                const auto block = host.bridge().engineBlock();
+                REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, value));
+                runBlock(host, 0.2f);
+                REQUIRE(host.bridge().engineBlock() > block);
+                REQUIRE(host.engine().sampling().lane(3).lengthIndex() == value);
+                REQUIRE(host.feed().playing);
+            }
+    };
+    sweep(); // The first turns can precede allocation of the recording ring.
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, 1));
+    sweep();
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, 0));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveStart, static_cast<int>(cap::LiveStart::Bar)));
+    REQUIRE(rig.cmd("live.arm", 0, 3));
+    sweep();
+    REQUIRE(static_cast<cap::LiveState>(rig.lane(3).liveState.load()) == cap::LiveState::Armed);
+    REQUIRE(rig.cmd("live.disarm", 0, 3));
+    runBlock(host);
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveStart, static_cast<int>(cap::LiveStart::Free)));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, engine::taps::kLiveManual));
+    REQUIRE(rig.cmd("live.arm", 0, 3));
+    runBlock(host);
+    sweep();
+    CHECK(static_cast<cap::LiveState>(rig.lane(3).liveState.load()) == cap::LiveState::Recording);
+    REQUIRE(rig.cmd("live.disarm", 0, 3));
+    REQUIRE(rig.cmd("live.screen", 0));
+    for (int i = 0; i < 36; ++i)
+    {
+        REQUIRE(rig.cmd("sampling.set", gui::screens::kSmpLength, i % 9));
+        runBlock(host);
+    }
+    CHECK(host.bridge().dropped() == dropped);
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Stop, 0.0));
+    runBlock(host);
+    CHECK_FALSE(host.feed().playing);
 }
 
 TEST_CASE("live take: a RETRO take pressed before the ring holds a bar still ends at the bar line; the frames from "

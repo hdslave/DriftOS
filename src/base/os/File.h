@@ -117,6 +117,7 @@ public:
     static Result<InputFile> open(const std::string& path);
     std::int64_t size() const noexcept { return size_; }
     std::size_t read(std::int64_t offset, void* dst, std::size_t bytes) const noexcept;
+    void dropCache(std::int64_t offset = 0, std::int64_t bytes = 0) const noexcept;
 
 private:
     void close() noexcept;
@@ -145,6 +146,7 @@ public:
     // some megabytes behind. Without it the system collects a large part of the file in memory, and sync() at the end waits
     // for all of that. No promise that anything is on the medium. Written from its beginning again: starts over.
     Result<void> writeAlong(std::int64_t end);
+    void dropCache(std::int64_t offset = 0, std::int64_t bytes = 0) const noexcept;
 
 private:
     int fd_ = -1;

@@ -31,8 +31,13 @@ void Pace::check(bool due) noexcept
         return;
     if (const auto us = static_cast<std::uint32_t>(worked / 1000); us > longestUs())
         longestUs_.store(us, std::memory_order_relaxed); // this thread alone writes it
-    base::os::sleepForNs(rate_.restNs);
-    rests_.fetch_add(1, std::memory_order_relaxed);
+    current_ = nullptr;
+    do
+    {
+        base::os::sleepForNs(rate_.restNs);
+        rests_.fetch_add(1, std::memory_order_relaxed);
+    } while (between_ && between_() && ! hurry_.load(std::memory_order_relaxed));
+    current_ = this;
     since_ = base::os::monotonicNs();
     bytes_ = 0;
 }

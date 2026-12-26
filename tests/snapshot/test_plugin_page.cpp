@@ -923,7 +923,8 @@ TEST_CASE("preset browser: the list scrolls by lpx, a row of context flush with 
     CHECK(b.rows()[static_cast<std::size_t>(rowOf(b, 2) - 1)].item < 0);
 }
 
-TEST_CASE("preset browser: SHIFT + turn goes by the screenful and stops at each group", "[snapshot][presets][fast-scroll]")
+TEST_CASE("preset browser: SHIFT + turn jumps by group, and by the screenful in the last one",
+          "[snapshot][presets][fast-scroll]")
 {
     ManyPresets source;
     gui::PresetBrowser b(&source);
@@ -939,17 +940,23 @@ TEST_CASE("preset browser: SHIFT + turn goes by the screenful and stops at each 
     turn(1);
     CHECK(b.selectedItem() == 2); // the first FACTORY preset
     turn(1);
-    const int page = b.selectedItem() - 2; // the rows the list shows
-    CHECK(page >= 8);
+    constexpr int page = 12; // the rows the list shows
+    CHECK(b.selectedItem() == 2 + page);
     turn(9);
     CHECK(b.selectedItem() == 21);
     turn(-1);
-    CHECK(b.selectedItem() == 21 - page);
-    turn(-9);
+    CHECK(b.selectedItem() == 2); // back past all of them
+    turn(-1);
     CHECK(b.selectedItem() == 0);
     state.shift = false;
     turn(1);
     CHECK(b.selectedItem() == 1);
+    b.textKey(gui::TextKey::PageDown); // a keyboard's page keys go the same way
+    CHECK(b.selectedItem() == 2);
+    b.textKey(gui::TextKey::PageDown);
+    CHECK(b.selectedItem() == 2 + page);
+    b.textKey(gui::TextKey::PageUp);
+    CHECK(b.selectedItem() == 2);
 }
 
 TEST_CASE("Track Menu Freeze is a one-tap toggle on instrument tracks", "[pluginfreeze][snapshot]")

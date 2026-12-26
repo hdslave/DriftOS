@@ -49,6 +49,8 @@ public:
             static const gui::ColumnSpec gridSnap {.label = "GRID SNAP", .kind = gui::ColumnSpec::Kind::Bool};
             return &gridSnap;
         }
+        if (const auto it = own.find(key); it != own.end())
+            return &it->second.column;
         if (const auto* c = gui::columns::find(key))
             return c;
         const auto* s = gui::screens::utility::findSetting(key); // the UTILITY settings (not catalogue parameters)
@@ -63,6 +65,8 @@ public:
             const auto it = values_.find({std::string(key), scope});
             return it != values_.end() ? it->second : 0.0f;
         }
+        if (const auto it = own.find(key); it != own.end())
+            return it->second.value;
         const auto* p = params::find(key);
         if (p == nullptr)
         {
@@ -85,11 +89,22 @@ public:
             zeroSnap = v >= 0.5f;
         else if (key == kGridSnap)
             values_[{std::string(key), scope}] = v >= 0.5f ? 1.0f : 0.0f;
+        else if (const auto it = own.find(key); it != own.end())
+            it->second.value = it->second.column.clamp(v), it->second.scope = scope;
         else if (const auto* p = params::find(key))
             values_[{std::string(key), scopeOf(*p, scope)}] = static_cast<float>(p->clamp(static_cast<double>(v)));
         else if (const auto* s = gui::screens::utility::findSetting(key))
             values_[{std::string(key), scope}] = s->column.clamp(v);
     }
+    // Values the app's own parts make (an XY pad's): a test gives their columns, one value for every scope, and reads
+    // the scope the last one was set at.
+    struct Own
+    {
+        gui::ColumnSpec column;
+        float value = 0;
+        std::uint16_t scope = 0;
+    };
+    std::map<std::string, Own, std::less<>> own;
     // The engine's live values a test sets (ParamSource::liveOf, by key and exact scope); none by default.
     bool liveOf(std::string_view key, std::uint16_t scope, float& v) const override
     {

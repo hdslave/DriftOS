@@ -109,6 +109,7 @@ public:
     // Live sampling, every lane: LIVE SAMPLING open (off disarms armed tracks), REC LENGTH, LOOP AFTER REC, RETRO.
     void setLiveMode(bool on) noexcept;
     void setLiveLength(int index) noexcept;
+    void setLiveStart(int index) noexcept;
     void setLiveLoopAfterRec(bool on) noexcept;
     void setLiveRetro(bool on) noexcept;
     // One track's: its SOURCE (model/InputCodes.h; RESAMPLE = kCodeSpecial, a track) for its next take; an arm (refused,
@@ -176,6 +177,7 @@ private:
     std::array<LiveSampler, base::kTracks> lanes_ {};
     TempoHistory tempo_ {};       // the lanes' (remembered once a block in schedule())
     std::uint32_t liveSeq_ = 0;   // the lanes' take counter
+    LiveStart liveStart_ = LiveStart::Follow;
     bool liveMode_ = false;
     CaptureHub* hub_ = nullptr; // the swapped object the audio thread writes into (ring + status), by design
     double sampleRate_ = base::kEngineRate;

@@ -374,6 +374,8 @@ void Shell::selectTrack(int t)
         return;
     if (selectionKeeper_ != nullptr && selectionKeeper_->keepsSelection(t))
         return;               // the pad still plays through the surface path
+    if (auto* hold = dynamic_cast<HoldOwner*>(body_.get()); hold != nullptr && hold->holdsTrack())
+        hold->releaseHold();
     state_.selectedTrack = t; // screens follow the selection (UI-205, UI-405)
     if (focus_.screen != "home" && focus_.screen != "trackSetting")
         restartTrackText_ = true;
@@ -1054,6 +1056,14 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     const float t = theme::ease(theme::progress(nowMs, screenSinceMs_, slowMs));
     const auto bodyPalette = t < 1 ? theme::faded(base, t) : base;
     auto bodyCtx = context(bodyPalette, nowMs);
+    // The panel calibration targets can lie beneath the header and the knob strip.
+    if (current().captureScreenTouch && body_)
+    {
+        body_->build(dl, bodyCtx);
+        buildPopups(dl, base, ctx, nowMs);
+        changedSinceFrame_ = false;
+        return;
+    }
     for (std::size_t i = 0; i < rail_.size(); ++i)
     {
         const auto& item = rail_[i];
@@ -1728,9 +1738,8 @@ bool Shell::jumpKey(Control c)
     if (c == Control::ExtBrowse)
     {
         // BROWSE of the selected track (UI-403); a track that has no BROWSE (THRU, MIDI) opens its TRACK MENU.
-        const bool sample = values_ == nullptr || values_->spec("track.type") == nullptr ||
-                            std::lround(values_->get("track.type", state_.trackScope())) == 0;
-        target = sample ? std::string_view("track.browse") : std::string_view("track.menu");
+        const int mode = values_ == nullptr ? 0 : screens::trackMode(*this, state_.selectedTrack);
+        target = mode == 0 || mode == 5 ? std::string_view("track.browse") : std::string_view("track.menu");
     }
     if (target.empty())
         return false;

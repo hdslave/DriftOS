@@ -194,6 +194,8 @@ TEST_CASE("stock disk: the projects and the resume file; hidden staging copies a
     fs::create_directories(root / "Projects" / "Song.sixteen" / "samples");
     // in a DriftOS bundle: not listed
     fs::copy_file(prj, root / "Projects" / "Song.sixteen" / "samples" / "source.prj");
+    fs::create_directories(root / "Projects" / "Beat.sixteen" / "source");
+    fs::copy_file(prj, root / "Projects" / "Beat.sixteen" / "source" / "original.prj");
     fs::copy_file(prj, disk / "Loose.prj");                       // at the disk's root: listed
     fs::copy_file(prj, root / "Samples" / "stray.prj");           // in the sample library: never entered
     fs::create_directories(root / ".Trashes");
@@ -234,6 +236,8 @@ TEST_CASE("stock disk: the projects and the resume file; hidden staging copies a
     CHECK(has(root / "a/b/c/d/e/near.prj"));
     CHECK_FALSE(has(root / "a/b/c/d/e/f/deep.prj")); // its folder is deeper than kMaxProjectDepth
     CHECK_FALSE(has(root / ".Trashes" / "gone.prj"));
+    CHECK_FALSE(has(root / "Projects" / "Song.sixteen" / "samples" / "source.prj"));
+    CHECK_FALSE(has(root / "Projects" / "Beat.sixteen" / "source" / "original.prj"));
     CHECK(std::none_of(a.projects.begin(), a.projects.end(),
                        [&](const fs::path& p) { return p.string().starts_with((disk / "link").string()); }));
     CHECK(a.hidden == f.hidden);

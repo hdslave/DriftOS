@@ -272,7 +272,7 @@ struct Editor
     int strum() { return mono() && draft().mono == 2 && ! draft().knobs.strum ? 24 : draft().knobs.strum; }
     std::string blocked(const ch::Keys& keys) const
     {
-        if (track().type == model::TrackType::Thru || track().isFrozen())
+        if (! model::playsSteps(track().type) || track().isFrozen())
             return "Select a playable track";
         if (keys.empty())
             return "Select notes";
@@ -751,7 +751,7 @@ struct Editor
             audition = true;
             break;
         case Action::Clear:
-            if (! track().isFrozen() && track().type != model::TrackType::Thru && occupied(d.step) &&
+            if (! track().isFrozen() && model::playsSteps(track().type) && occupied(d.step) &&
                 domain::clearTriggers(sh.bus(), at, base::stepBit(d.step)))
             {
                 undoSteps.clear();

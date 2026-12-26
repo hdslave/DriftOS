@@ -7,6 +7,7 @@
 // popup read and write the same values.
 // Opened for a plug-in (the screen "plugin.browse", SamplePick.h) the same tree shows the plug-in's file as the
 // assigned one, greys out the types it cannot read and hands a loaded file to it instead of to the track.
+#include "app/DeckHost.h"
 #include "app/SampleVolumes.h"
 #include "app/views/FileOrder.h"
 #include "app/views/FolderCounts.h"
@@ -212,6 +213,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         }
     };
     std::array<float, kSettings> values = kDefaults;
+    bool gainPending = false;
+    bool monitorPending = false;
     std::string query, title; // FILTER TYPE = TEXT: the last search ("" = FOLDER)
 
     struct TreeState
@@ -579,7 +582,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (picking)
             return pickAssigned;
         const auto& p = sh.project();
-        const auto& id = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].playback.sample;
+        const auto& t = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        const auto& id = t.type == model::TrackType::Deck ? t.deck.song : t.playback.sample;
         if (id.empty())
             return {};
         const auto* ref = p.sample(id);
@@ -665,6 +669,21 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         pv.focus(nodes[static_cast<std::size_t>(i)].file);
     }
 
+    // A project install can fill the control queue at startup. Keep only the latest
+    // requested values and retry rejected controls on the UI thread.
+    void postPreviewControls()
+    {
+        if ((! gainPending && ! monitorPending) || ! sh.ctx.engine)
+            return;
+        auto& bridge = sh.ctx.engine->bridge();
+        if (gainPending && bridge.roomForControl())
+            gainPending = ! bridge.control(engine::bridge::ControlId::PreviewGain,
+                                           std::clamp(values[kPreviewVolume], 0.0f, 127.0f) / 127.0f);
+        if (monitorPending && bridge.roomForControl())
+            monitorPending = ! bridge.control(engine::bridge::ControlId::PreviewPhones, 0.0f,
+                                              values[kPreviewMonitor] != 0.0f);
+    }
+
     void setting(int k, int v)
     {
         if (k >= 0 && k < kSettings)
@@ -691,15 +710,14 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 sh.ctx.settings->set("browse.preview", 0, static_cast<float>(v != 0));
             break;
         case kPreviewVolume:
-            if (sh.ctx.engine != nullptr)
-                sh.ctx.engine->bridge().control(engine::bridge::ControlId::PreviewGain,
-                                                static_cast<float>(std::clamp(v, 0, 127)) / 127.0f);
+            gainPending = true;
+            postPreviewControls();
             if (sh.ctx.settings != nullptr)
                 sh.ctx.settings->set("browse.previewVolume", 0, static_cast<float>(v));
             break;
         case kPreviewMonitor: // FILES' preview too: the engine's one preview voice
-            if (sh.ctx.engine != nullptr)
-                sh.ctx.engine->bridge().control(engine::bridge::ControlId::PreviewPhones, 0.0f, v != 0);
+            monitorPending = true;
+            postPreviewControls();
             if (sh.ctx.settings != nullptr)
                 sh.ctx.settings->set("browse.previewMonitor", 0, static_cast<float>(v != 0));
             break;
@@ -846,6 +864,18 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             return false;
         const int scene = sh.scene(), t0 = track & (base::kTracks - 1);
         host()->preview().stop(); // loading silences the preview (PreviewService)
+        if (sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(t0)].type ==
+            model::TrackType::Deck) // one song, whatever LOAD TO says
+        {
+            if (sh.ctx.decks == nullptr)
+                return false;
+            sh.ctx.decks->load(scene, t0, n.file,
+                               [owner = weak_from_this(), name = n.file.filename().string()](const base::Error& why) {
+                                   if (const auto part = owner.lock())
+                                       part->fail(name, why.message);
+                               });
+            return true;
+        }
         loadingRow = row;
         loadingScene = scene;
         loadingTrack = t0;
@@ -1069,7 +1099,10 @@ void registerBrowse(UiRouter& r, Shared& sh)
         if (auto browse = weak.lock(); browse && browse->host())
             browse->moved(from, to);
     };
-    r.addFrame([holder](double) { holder->part->followPick(); });
+    r.addFrame([holder](double) {
+        holder->part->postPreviewControls();
+        holder->part->followPick();
+    });
     r.addView("browse", [part] { return static_cast<const void*>(part->fill()); });
     auto on = [&r, part](std::string_view id, auto fn) {
         r.addCommand(id, [part, fn](const gui::UiCommand& c) {

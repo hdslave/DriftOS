@@ -1,6 +1,9 @@
 // PROJECT / OPEN / DELETE through the router's "project" view over a real app::Document: create, save, save as,
 // list, open, rename (the open project follows), duplicate, delete (not the open one), name validation.
 #include "app/Document.h"
+#include "app/EngineHost.h"
+#include "unit/app/HeldWorkers.h"
+#include "unit/services/LibraryTestAudio.h"
 #include "app/SampleHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -307,6 +310,89 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     REQUIRE(doc.bus().undo());
     CHECK(doc.bus().project().scenes[2].name.empty());
     CHECK(doc.bus().project().scenes[0].name == "Intro");
+}
+
+TEST_CASE("Frame area: OPEN waits for slow samples and two audio blocks but times out on a stall", "[open-audio]")
+{
+    const auto dir = scratch("slow-open");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
+    app::EngineHost engine {2, 0, 44100.0};
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    context.samples = &samples;
+    context.engine = &engine;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    REQUIRE(doc.create(doc.projectsDir() / "Slow.sixteen"));
+    const auto rows = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(rows.size() == 1);
+    const auto block = [&] { engine.engine().processBlock(); };
+    block();
+    block(); // the bridge publishes the previous block at the next boundary
+    REQUIRE(engine.bridge().engineBlock() > 0);
+    bool done = false;
+    std::string message;
+    src.open(rows.front(), {}, [&](bool ok, std::string text, auto) {
+        REQUIRE(ok);
+        done = true;
+        message = std::move(text);
+    });
+    samples.workers().drain();
+    REQUIRE_FALSE(done);
+    const auto wav = dir / "slow.wav";
+    REQUIRE(libtest::writeFile(wav, libtest::encode({}, {libtest::sine(512, 440, 44100)})));
+    HeldWorkers held(samples.workers());
+    samples.pool().request({wav}, [](auto sample, const auto&) { REQUIRE(sample); });
+    REQUIRE(samples.pool().pendingCount() == 1);
+    router.frame(100);
+    SECTION("A recent completion buys time to drain the bridge")
+    {
+        held.release();
+        samples.workers().drain();
+        router.frame(30090);
+        REQUIRE_FALSE(done);
+        block();
+        router.frame(30110);
+        REQUIRE_FALSE(done);
+        block();
+        router.frame(30130);
+        REQUIRE(done);
+        CHECK(message.empty());
+    }
+    SECTION("A dropped message still warns after a successful drain")
+    {
+        held.release();
+        samples.workers().drain();
+        const auto dropped = engine.bridge().dropped();
+        for (int i = 0; i < 10000 && engine.bridge().transport(engine::TransportCmd::SetTempo, 120.0); ++i)
+        {
+        }
+        REQUIRE(engine.bridge().dropped() > dropped);
+        router.frame(120);
+        for (int i = 0; i < 32 && ! done; ++i)
+        {
+            block();
+            router.frame(140 + i * 20);
+        }
+        REQUIRE(done);
+        CHECK(message.find("Audio setup incomplete") != std::string::npos);
+    }
+    SECTION("An unresponsive decoder still warns")
+    {
+        router.frame(30110);
+        REQUIRE(done);
+        CHECK(message.find("Audio setup incomplete") != std::string::npos);
+        held.release();
+        samples.workers().drain();
+    }
+    CHECK_FALSE(doc.fileEditInProgress());
 }
 
 TEST_CASE("Frame area: SAVE AS PACKAGE exports a snapshot on the worker and refuses a second save")
@@ -742,6 +828,48 @@ TEST_CASE("Frame area: OPEN resolves stock sample URLs to the matching internal 
     rig.src->importScene(scenes[0], [&](bool ok, std::string) { importedScene = ok; }, 3);
     REQUIRE(importedScene);
     CHECK(rig.doc->bus().project().scenes[3].name == "Clip");
+}
+
+TEST_CASE("Frame area: import a stock package on the same workers used by the application", "[.worker-pack]")
+{
+    const char* package = std::getenv("DRIFTOS_STOCK_PACKAGE");
+    if (package == nullptr)
+        SKIP("set DRIFTOS_STOCK_PACKAGE to a stock .tpkg with audio");
+    app::Document::Config config;
+    config.dataDir = scratch("worker-pack");
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, config.dataDir, [&] { return doc.bundle(); });
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    context.samples = &samples;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    fs::create_directories(doc.projectsDir());
+    REQUIRE(fs::copy_file(package, doc.projectsDir() / "Test.tpkg"));
+    const auto rows = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(rows.size() == 1);
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        bool done = false;
+        src.open(rows.front(), {}, [&](bool ok, std::string message, std::vector<std::string> missing) {
+            INFO(message);
+            CHECK(ok);
+            CHECK(missing.empty());
+            done = true;
+        });
+        samples.workers().drain();
+        REQUIRE(done);
+        REQUIRE_FALSE(doc.fileEditInProgress());
+        const auto& project = doc.bus().project();
+        REQUIRE_FALSE(project.samples.empty());
+        for (const auto& sample : project.samples)
+            REQUIRE(services::library::probeAudioFile(sample.path));
+        doc.newProject();
+    }
 }
 
 TEST_CASE("Frame area: OPEN loads a vendor stock sound pack with all referenced audio", "[.stock-pack]")

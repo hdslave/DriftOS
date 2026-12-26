@@ -17,6 +17,18 @@
 
 namespace dsp
 {
+// Lock-free futex wake word shared between audio threads and a StreamScheduler.
+// wake() is wait-free (single syscall only when the scheduler is asleep); safe on real-time threads.
+struct StreamWake
+{
+    std::atomic<std::uint32_t> signal {0};
+    std::atomic<std::uint32_t> asleep {0};
+
+    std::uint32_t mark() const noexcept { return signal.load(std::memory_order_seq_cst); }
+    void wake() noexcept;
+    void sleep(std::uint32_t expected, std::int64_t timeoutNs = -1) noexcept;
+};
+
 // What the audio threads tell the reading thread. Shared by every stream of one reader; it outlives them all.
 class StreamFeed
 {
@@ -25,6 +37,8 @@ public:
     {
         std::uint32_t stream, chunk;
     };
+
+    explicit StreamFeed(std::shared_ptr<StreamWake> wake = {}) : externalWake_(std::move(wake)) {}
 
     // Audio threads: this chunk is being read. Each is told once a round. False when the queue is full (told again later).
     bool note(Touch, bool late) noexcept;
@@ -43,6 +57,7 @@ public:
     void noteQuit() noexcept; // the reading thread is to look at once, whatever it waits for
 
 private:
+    std::shared_ptr<StreamWake> externalWake_;
     base::rt::MpscQueue<Touch, 1024> touches_;
     std::atomic<std::uint16_t> round_ {1};
     std::atomic<std::uint32_t> late_ {0}, signal_ {0}, asleep_ {0};
@@ -72,6 +87,7 @@ public:
     bool held(std::uint32_t chunk) const noexcept { return held_[chunk].load(std::memory_order_relaxed) != 0; }
     void forget(std::uint32_t chunk) noexcept { held_[chunk].store(0, std::memory_order_release); }
     void letGo(std::uint32_t chunk) noexcept { file_.letGo(chunk * kChunkBytes, kChunkBytes); }
+    void adviseDontNeed(std::size_t offset, std::size_t bytes) const noexcept { file_.adviseDontNeed(offset, bytes); }
 
 private:
     bool readyChunk(std::uint32_t chunk) const noexcept;

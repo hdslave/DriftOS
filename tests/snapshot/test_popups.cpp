@@ -6,8 +6,8 @@
 // - AS-1: v1's default (−1, no AS-1 bank or program chosen) is the v2 state "MSB not 0 / program past P99", which
 //   draws the same list without a current row.
 // - MIDI: v2 shows "000" where v1 showed "---".
-// - TRACK TYPE lists v1's four types and PLUGIN (a CLAP instrument, freesp16 PR #16) last; the rows are also checked
-//   by name.
+// - TRACK TYPE lists v1's types, PLUGIN (a CLAP instrument, freesp16 PR #16) and DECK in hdslave's order; the rows are
+//   also checked by name.
 #include "gui/core/Layout.h"
 #include "gui/core/PluginLabel.h"
 #include "gui/core/Touch.h"
@@ -103,7 +103,7 @@ TEST_CASE("snapshot.popup track.type: the picker matches its reference frame", "
     check(popupDiff("track.type"));
 }
 
-TEST_CASE("snapshot.popup track.type: SAMPLE, PLUGIN, EXTERNAL MIDI, THRU", "[snapshot][popup]")
+TEST_CASE("snapshot.popup track.type: SAMPLE, PLUGIN, EXTERNAL MIDI, THRU, DECK", "[snapshot][popup]")
 {
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("track.type"));
@@ -111,12 +111,12 @@ TEST_CASE("snapshot.popup track.type: SAMPLE, PLUGIN, EXTERNAL MIDI, THRU", "[sn
     std::vector<std::string> rows;
     for (const auto& c : mine.commands())
         if (c.op == gui::DrawCmd::Op::Text)
-            for (const char* want : {"SAMPLE", "THRU", "MIDI", "EXTERNAL MIDI", "EXTERNAL SYNTH", "PLUGIN"})
+            for (const char* want : {"SAMPLE", "THRU", "MIDI", "EXTERNAL MIDI", "EXTERNAL SYNTH", "PLUGIN", "DECK"})
                 if (mine.textOf(c) == want)
                     rows.emplace_back(want);
-    REQUIRE(rows.size() >= 4); // HOME behind the popup draws type badges too: the popup's rows come last
-    CHECK(std::vector<std::string>(rows.end() - 4, rows.end()) ==
-          std::vector<std::string> {"SAMPLE", "PLUGIN", "EXTERNAL MIDI", "THRU"});
+    REQUIRE(rows.size() >= 5); // HOME behind the popup draws type badges too: the popup's rows come last
+    CHECK(std::vector<std::string>(rows.end() - 5, rows.end()) ==
+          std::vector<std::string> {"SAMPLE", "PLUGIN", "EXTERNAL MIDI", "THRU", "DECK"});
     CHECK(std::count(rows.begin(), rows.end(), "PLUGIN") == 1);
 }
 

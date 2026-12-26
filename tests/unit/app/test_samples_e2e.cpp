@@ -10,6 +10,8 @@
 #include "app/UiSync.h"
 #include "app/views/Areas.h"
 #include "gui/core/Shell.h"
+#include "gui/render/DrawList.h"
+#include "gui/widgets/StepGrid.h"
 #include "gui/screens/browse/BrowseView.h"
 #include "gui/screens/sequence/SequenceView.h"
 #include "gui/screens/setslice/SliceView.h"
@@ -28,7 +30,9 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -679,6 +683,176 @@ TEST_CASE("app: a manual source BPM follows project tempo on the original loop",
     REQUIRE(rig.waitLoaded());
     CHECK(playback().sourceBpm == 0.0);
     CHECK(engine.playback(0, 0).sourceBpm == 0.0f);
+}
+
+TEST_CASE("SEQUENCE: edits from the panel and the heard step share the next view", "[app][sequence-refresh]")
+{
+    using Control = hal::Control;
+    SliceRig r("sequence-refresh");
+    r.tap(Control::Pad5);
+    r.tap(Control::Step3);
+    auto& shell = r.gui->shell();
+    REQUIRE(shell.open("track.sequence"));
+    const auto grid = [&]() -> const gui::screens::SequenceView& {
+        return *static_cast<const gui::screens::SequenceView*>(r.gui->router().view("sequence"));
+    };
+    gui::DrawList draw;
+    const auto screen = [&](int playing, std::string_view slice) {
+        draw.clear();
+        shell.frame(draw, r.now);
+        const auto third = gui::StepGrid::cell(3);
+        bool number = false;
+        int cursor = 0;
+        for (const auto& cmd : draw.commands())
+        {
+            if (cmd.op == gui::DrawCmd::Op::Text && cmd.rect.x >= third.x && cmd.rect.x < third.right() &&
+                cmd.rect.y >= third.y && cmd.rect.y < third.bottom() && draw.textOf(cmd) == slice)
+                number = true;
+            if (cmd.op != gui::DrawCmd::Op::Stroke)
+                continue;
+            for (int i = 1; i <= base::kStepsPerBar; ++i)
+            {
+                const auto cell = gui::StepGrid::cell(i);
+                if (cmd.rect.x == cell.x - 3 && cmd.rect.y == cell.y - 3 && cmd.rect.w == cell.w + 6)
+                    cursor = i;
+            }
+        }
+        CHECK(number);
+        CHECK(cursor == playing);
+    };
+    REQUIRE(grid().cells[2].slice == 4);
+    screen(0, "05");
+    r.tap(Control::Play);
+    r.frames(8);
+    REQUIRE(r.rig.engine.feed().playing);
+    r.press(Control::Step3);
+    r.tap(Control::Pad7);
+    CHECK(grid().cells[2].slice == 6);
+    r.release(Control::Step3);
+    CHECK(grid().cells[2].kind == gui::StepKind::Full);
+    CHECK(grid().cells[2].slice == 6);
+    REQUIRE(r.rig.bus.undo());
+    CHECK(grid().cells[2].slice == 4); // before the next bus flush
+    screen(grid().playStep, "05");
+    REQUIRE(r.rig.bus.redo());
+    CHECK(grid().cells[2].slice == 6);
+
+    int previous = 0, advances = 0;
+    for (int i = 0; i < 70; ++i)
+    {
+        r.frames(2);
+        const auto feed = r.rig.engine.feed();
+        const auto& live = grid();
+        float fraction = 0;
+        const int heard = app::heardPatternStep(feed, live.length, &fraction) + 1;
+        CHECK(live.playStep == heard);
+        CHECK(live.playFraction == fraction);
+        screen(heard, "07");
+        if (live.playStep != previous)
+            ++advances;
+        previous = live.playStep;
+    }
+    CHECK(advances >= 3);
+    shell.selectTrack(2);
+    CHECK_FALSE(grid().programmed[2]);
+    shell.selectTrack(1);
+    CHECK(grid().programmed[2]);
+    CHECK(grid().cells[2].slice == 6);
+    r.tap(Control::Stop);
+    r.frames(4);
+    CHECK(grid().playStep == 0);
+    CHECK(grid().playFraction == 0.0f);
+    screen(0, "07");
+}
+
+TEST_CASE("SEQUENCE: the first frame after a recorded hit shows its slice and target", "[app][sequence-refresh]")
+{
+    using Control = hal::Control;
+    SliceRig r("sequence-record");
+    auto& shell = r.gui->shell();
+    REQUIRE(shell.open("track.sequence"));
+    r.record();
+    gui::DrawList draw;
+    const auto frame = [&] {
+        draw.clear();
+        shell.frame(draw, r.now);
+    };
+    frame(); // start with the empty grid
+    const auto hit = [&](Control pad, char letter, std::string_view label) {
+        r.press(pad);
+        for (int i = 0; i < 16 && r.row().find(letter) == std::string::npos; ++i)
+        {
+            frame();
+            r.frames(1);
+        }
+        const auto step = r.row().find(letter);
+        REQUIRE(step != std::string::npos);
+        frame(); // the first draw after the recording reached the pattern
+        const auto cell = gui::StepGrid::cell(static_cast<int>(step) + 1);
+        CHECK(std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && cmd.rect.x >= cell.x && cmd.rect.x < cell.right() &&
+                   cmd.rect.y >= cell.y && cmd.rect.y < cell.bottom() && draw.textOf(cmd) == label;
+        }));
+        r.release(pad);
+        r.frames(12);
+    };
+    hit(Control::Pad5, 'e', "05");
+    hit(Control::Pad7, 'g', "07");
+    CHECK(std::ranges::count(r.row(), 'e') == 1);
+    const auto before = r.row();
+    const auto target = gui::StepGrid::cell(3);
+    const auto selected = [&] {
+        frame();
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Fill && cmd.rect.x == target.x - 4 && cmd.rect.y == target.y - 4 &&
+                   cmd.rect.w == target.w + 8;
+        });
+    };
+    CHECK_FALSE(selected());
+    r.tap(Control::Step3);
+    CHECK(selected());
+    r.tap(Control::Step3);
+    CHECK_FALSE(selected());
+    CHECK(r.row() == before);
+}
+
+TEST_CASE("SEQUENCE: read an unchanged grid during playback", "[.sequence-reads]")
+{
+    using Clock = std::chrono::steady_clock;
+    const bool notes = GENERATE(false, true);
+    SliceRig r("sequence-reads");
+    auto project = std::make_unique<model::Project>(r.rig.bus.project());
+    auto& scene = project->scenes[0];
+    if (notes)
+        scene.tracks[0].type = model::TrackType::Midi;
+    auto& pat = scene.patterns[0];
+    for (int step = 0; step < pat.length; ++step)
+    {
+        const auto s = static_cast<std::uint8_t>(step);
+        pat.cells[0][s] = {model::Trig::Full, 90, 1, 2};
+        for (int t = 0; t < base::kTracks; ++t)
+            pat.setLock({s, static_cast<std::uint8_t>(t), model::LockSlot::Volume, 65.0});
+    }
+    r.rig.bus.replaceProject(std::move(project));
+    REQUIRE(r.gui->shell().open("track.sequence"));
+    r.tap(hal::Control::Play);
+    r.frames(8);
+    const auto read = [&] {
+        return static_cast<const gui::screens::SequenceView*>(r.gui->router().view("sequence"));
+    };
+    REQUIRE(read()->noteTrack == notes);
+    REQUIRE(read()->playStep > 0);
+    int count = 0;
+    constexpr int reads = 4096;
+    const auto start = Clock::now();
+    for (int i = 0; i < reads; ++i)
+    {
+        const auto* grid = read();
+        count += grid->cells[0].locked && grid->playStep > 0;
+    }
+    const auto elapsed = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+    std::printf("SEQUENCE %s %d reads, %.3f us/read\n", notes ? "MIDI" : "SAMPLE", reads, elapsed / reads);
+    CHECK(count == reads);
 }
 
 TEST_CASE("app: a slice pad and then a step key put that slice on the step", "[step-slice]")

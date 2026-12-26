@@ -34,6 +34,7 @@
 #include "services/interop/sp16/StockPackage.h"
 #include "services/library/Locations.h"
 #include "services/store/AtomicWriter.h"
+#include "services/store/Pace.h"
 #include "services/universal/Universal.h"
 
 #include "base/Limits.h"
@@ -329,25 +330,42 @@ public:
             return;
         }
         auto& job = *preparing_;
-        if (! job.started)
-            job.started = nowMs;
+        if (doc_.bus().generation() != job.generation)
+            return finishOpen(true, false);
+
         auto& bridge = context_.engine->bridge();
-        const bool replaced = doc_.bus().generation() != job.generation;
-        constexpr double kAudioSetupTimeoutMs = 30000.0;
-        const bool timedOut = nowMs - *job.started >= kAudioSetupTimeoutMs;
-        if (! replaced && ! timedOut)
+        const auto pending = samples_->pool().pendingCount();
+        if (! job.started)
         {
-            if (! samples_->workers().idle() || (context_.plugins && ! context_.plugins->projectReady()))
-            {
-                job.afterBlock.reset();
-                return;
-            }
-            if (! job.afterBlock)
-                job.afterBlock = bridge.engineBlock();
-            if (bridge.drainedBlock() <= *job.afterBlock || bridge.engineBlock() < *job.afterBlock + 2)
-                return;
+            job.started = nowMs;
+            job.lastProgress = nowMs;
         }
-        finishOpen(replaced, timedOut || job.dropped != bridge.dropped());
+        // Let a shrinking sample queue extend a slow USB load. A running audio callback
+        // or a redraw alone cannot extend the wait, and there is still an overall deadline.
+        if (pending < job.pending)
+            job.lastProgress = nowMs;
+        job.pending = pending;
+        const bool ready = samples_->workers().idle() && (! context_.plugins || context_.plugins->projectReady());
+        if (! ready)
+            job.afterBlock.reset();
+        else if (! job.afterBlock)
+            job.afterBlock = bridge.engineBlock();
+        else if (bridge.drainedBlock() > *job.afterBlock && bridge.engineBlock() >= *job.afterBlock + 2)
+        {
+            const bool dropped = job.dropped != bridge.dropped();
+            if (dropped)
+                APP_LOG_WARN("project", "audio setup lost %llu bridge messages",
+                             static_cast<unsigned long long>(bridge.dropped() - job.dropped));
+            return finishOpen(false, dropped);
+        }
+
+        constexpr double kStallMs = 30000.0, kMaximumMs = 120000.0;
+        if (nowMs - job.lastProgress >= kStallMs || nowMs - *job.started >= kMaximumMs)
+        {
+            APP_LOG_WARN("project", "audio setup timeout after %.0f ms, %zu pending samples, waiting for %s",
+                         nowMs - *job.started, pending, ready ? "audio blocks" : "workers or plug-ins");
+            finishOpen(false, true);
+        }
     }
 
     void open(const ProjectEntry& entry, std::function<void(float)> progress,
@@ -586,9 +604,14 @@ public:
         const auto over = replace ? asked->seen : std::string {};
         if (samples_ != nullptr)
             doc_.setFileEditInProgress(true);
-        auto pack = [name, over, usb, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
+        auto* engine = context_.engine;
+        const bool playing = engine != nullptr && engine->playing();
+        auto pack = [name, over, usb, playing, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
                      roots = sampleRoots()](
                         const model::Project& project) -> base::Result<domain::packages::Saved> {
+            services::store::Pace pace;
+            pace.hurry(! playing);
+            const services::store::Pace::Scope paced(pace);
             auto output = folder;
             std::optional<base::os::OpenDirectory> directory;
             std::optional<base::os::FolderLock> lock;
@@ -610,6 +633,7 @@ public:
                     return acquired.error();
                 lock.emplace(std::move(acquired).value());
             }
+            services::store::StagedFile::removeLeftovers(output, sp::kPackageExtension);
             if (const auto still = stillThere(output / (name + std::string(sp::kPackageExtension)), over, "package"); ! still)
                 return still.error();
             auto saved = domain::packages::savePackage(
@@ -684,9 +708,13 @@ public:
         const auto asked = std::exchange(replaceOn_, std::nullopt); // else the question was about another file
         replace = replace && isAsked(asked, scenes / (name + std::string(sp::kScenePackExtension)), saving.value());
         auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
-        auto pack = [snapshot, scene, name, over = replace ? asked->seen : std::string {}, roots = sampleRoots(),
+        const bool playing = context_.engine != nullptr && context_.engine->playing();
+        auto pack = [snapshot, scene, name, playing, over = replace ? asked->seen : std::string {}, roots = sampleRoots(),
                      usb = std::move(saving).value(),
                      folder = std::move(scenes)]() -> base::Result<domain::packages::Saved> {
+            services::store::Pace pace;
+            pace.hurry(! playing);
+            const services::store::Pace::Scope paced(pace);
             auto output = folder;
             std::optional<base::os::OpenDirectory> held; // the write stays on this stick if another one takes its place
             if (usb)
@@ -697,6 +725,9 @@ public:
                 output = base::stick::player(mounted->path(), base::stick::kScenes);
                 held.emplace(std::move(mounted).value());
             }
+            std::error_code mkEc;
+            fs::create_directories(output, mkEc);
+            services::store::StagedFile::removeLeftovers(output, sp::kScenePackExtension);
             if (const auto still = stillThere(output / (name + std::string(sp::kScenePackExtension)), over, "scene"); ! still)
                 return still.error();
             auto saved = domain::packages::exportScene(
@@ -1453,6 +1484,8 @@ private:
         std::function<void(bool, std::string, std::vector<std::string>)> done;
         std::vector<std::string> missing;
         std::string notice;
+        double lastProgress = 0.0;
+        std::size_t pending = 0;
     };
 
     void finishOpen(bool replaced, bool incomplete)

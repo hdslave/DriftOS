@@ -56,6 +56,7 @@ class Document;
 class EngineHost;
 class AnalogFilterCv;
 class ControllerHost;
+class DeckHost;
 class ExtAudioHost;
 class MidiHost;
 class PluginHost;
@@ -84,6 +85,7 @@ struct AppContext
     const StripLive* strip = nullptr;      // the touch strip's live contact (null: not observed)
     PowerHost* power = nullptr;            // SCREEN SAVER / AUTO STANDBY / LCD BRIGHTNESS (null: tests)
     PluginHost* plugins = nullptr;         // PLUGIN tracks' CLAP host (null: plugins=0, tests)
+    DeckHost* decks = nullptr;             // the DECK tracks' songs (null: tests)
     presets::Root fxPresetsFolder;         // the built-in effects' user presets (app/PresetsRoot.h, "FX")
     hal::AnalogLoop* analogLoop = nullptr; // the unit's analog filter board (null: a computer, tests)
     AnalogFilterCv* analogCv = nullptr;    // owns the DAC when its worker started

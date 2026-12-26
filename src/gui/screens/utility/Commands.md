@@ -21,6 +21,7 @@ Values go through the ParamSource by key (gui/screens/utility/SettingsColumns.h)
   (`dsp.fxRest`, `fx::FxProcessor::setRestLevel`) applies at once.
 - `library.selectLocation` — a = the index into the view's `savedLocations` of the location LIBRARY LOCATIONS is about to remove (sent just before the popup `utility.library.remove`); the view reports it as `selectedLocation`.
 - `library.removeLocation` — a = the index into `savedLocations`: removes it from the preference list `library.locations` (sent by REMOVE).
+- SYSTEM › SONG DATA (`utility.songData`, SongDataScreen.cpp) shows the view `songData.view`. `songData.read` reads the list again on a worker (sent when the page opens), `songData.mark` — a = a row, b = 1 selected, 0 not, `songData.markAll` — a = 0 none, 1 all, 2 the songs whose file is not found, `songData.delete` deletes the data of the selected rows and reads the list again (sent by DELETE, after the page's question).
 - `midi.resetChannels` — a = 0 MIDI IN, 1 MIDI OUT: track t's channel = t + 1, one undo step (sent by RESET).
 - `ribbon.pitchRange` — a = bottom cents, b = top cents: `ribbon.pitchBottom` / `ribbon.pitchTop` as one undo step (the PITCH RANGE popup tries it first).
 - The view's `addLocation(folder)` — ADD LOCATION's folder, appended to `library.locations` (trailing / dropped, no duplicates).

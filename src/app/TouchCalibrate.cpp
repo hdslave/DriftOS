@@ -68,4 +68,12 @@ std::optional<hal::TouchCalibration> fromRaw(const hal::TouchCalibration& factor
     }
     return recalibrate(factory, measured, targets);
 }
+
+bool matches(const hal::TouchCalibration& map, Point raw, Point target) noexcept
+{
+    const float dx = map.a * raw.x + map.b * raw.y + map.c - target.x;
+    const float dy = map.d * raw.x + map.e * raw.y + map.f - target.y;
+    constexpr float radius = 18.0f; // the visible cross extends 28 canvas units, about 18 panel pixels
+    return dx * dx + dy * dy <= radius * radius;
+}
 } // namespace app::touchcal

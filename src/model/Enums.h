@@ -9,9 +9,12 @@
 namespace model
 {
 // Track types (plan §10.1). Stock: (Sample, −1), (Thru, −1), (Midi, 0), (Midi, 1) = AS-1; PLUGIN is ours (CLAP).
-enum class TrackType : std::uint8_t { Sample, Thru, Midi, As1, Plugin };
+// DECK too: a song streamed from its file, started and paused by hand (engine/sources/DeckSource.h).
+enum class TrackType : std::uint8_t { Sample, Thru, Midi, As1, Plugin, Deck };
 // The screens show both as one type, EXTERNAL MIDI (domain/ExternalMidi.h).
 constexpr bool isExternalMidi(TrackType type) noexcept { return type == TrackType::Midi || type == TrackType::As1; }
+// Whether the steps of a track of this type play anything (a THRU track's input and a DECK's song run on their own).
+constexpr bool playsSteps(TrackType type) noexcept { return type != TrackType::Thru && type != TrackType::Deck; }
 // Pad hits (M p.18, p.38); Toggle is freesp16's E11 (latch on, latch off). Steps always play one shot.
 enum class TriggerMode : std::uint8_t { OneShot, Gate, Toggle };
 enum class MuteMode : std::uint8_t { Sound, Steps };            // freesp16: MUTE silences the sound or the steps

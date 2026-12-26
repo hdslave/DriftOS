@@ -304,6 +304,52 @@ APP_ALWAYS_INLINE F32x4 swapHalves(F32x4 a) noexcept
 #endif
 }
 
+// a0 b0 a1 b1 a2 b2 a3 b3 to memory, and back (vst2q_f32, vld2q_f32). Moves only: exact.
+APP_ALWAYS_INLINE void storePairs(float* p, F32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    vst2q_f32(p, (float32x4x2_t{{a.v, b.v}}));
+#elif APP_SIMD_SSE2
+    _mm_storeu_ps(p, _mm_unpacklo_ps(a.v, b.v));
+    _mm_storeu_ps(p + 4, _mm_unpackhi_ps(a.v, b.v));
+#else
+    for (int i = 0; i < 4; ++i)
+    {
+        p[2 * i] = a.v[i];
+        p[2 * i + 1] = b.v[i];
+    }
+#endif
+}
+APP_ALWAYS_INLINE void loadPairs(const float* p, F32x4& a, F32x4& b) noexcept
+{
+#if APP_SIMD_NEON
+    const float32x4x2_t pairs = vld2q_f32(p);
+    a.v = pairs.val[0];
+    b.v = pairs.val[1];
+#else
+    const float* const q = p + 4;
+    a = F32x4::set(p[0], p[2], q[0], q[2]);
+    b = F32x4::set(p[1], p[3], q[1], q[3]);
+#endif
+}
+
+// The last N lanes of `before`, then the first 4 - N of `a`: a series of values, N places earlier.
+template <int N> APP_ALWAYS_INLINE F32x4 earlier(F32x4 before, F32x4 a) noexcept
+{
+    static_assert(N > 0 && N < 4);
+#if APP_SIMD_NEON
+    return {vextq_f32(before.v, a.v, 4 - N)};
+#elif APP_SIMD_SSE2
+    return {_mm_castsi128_ps(_mm_or_si128(_mm_srli_si128(_mm_castps_si128(before.v), 4 * (4 - N)),
+                                          _mm_slli_si128(_mm_castps_si128(a.v), 4 * N)))};
+#else
+    F32x4 r;
+    for (int i = 0; i < 4; ++i)
+        r.v[i] = i < N ? before.v[4 - N + i] : a.v[i - N];
+    return r;
+#endif
+}
+
 // a * s (vmulq_n_f32): the same rounding as a * splat(s).
 APP_ALWAYS_INLINE F32x4 operator* (F32x4 a, float s) noexcept { return mul(a, F32x4::splat(s)); }
 

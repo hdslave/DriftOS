@@ -1,5 +1,7 @@
 #include "services/library/CompressedAudio.h"
 
+#include "services/library/StreamCursor.h"
+
 #include <dr_flac.h> // lint-ok: vendored FLAC decoder
 #include <dr_mp3.h> // lint-ok: vendored MP3 decoder
 
@@ -10,49 +12,9 @@ namespace services::library
 {
 namespace
 {
-struct Cursor
-{
-    ByteSource& source;
-    std::int64_t start;
-    std::int64_t position = 0;
-
-    std::int64_t size() const noexcept { return source.size() - start; }
-
-    static std::size_t read(void* user, void* dst, std::size_t bytes) noexcept
-    {
-        auto& c = *static_cast<Cursor*>(user);
-        const auto actual = c.source.read(c.start + c.position, dst, bytes);
-        c.position += static_cast<std::int64_t>(actual);
-        return actual;
-    }
-
-    static bool seek(Cursor& c, int offset, std::int64_t base) noexcept
-    {
-        if (static_cast<std::int64_t>(offset) < -base || static_cast<std::int64_t>(offset) > c.size() - base)
-            return false;
-        c.position = base + offset;
-        return true;
-    }
-
-    static drflac_bool32 seekFlac(void* user, int offset, drflac_seek_origin origin) noexcept
-    {
-        auto& c = *static_cast<Cursor*>(user);
-        return seek(c, offset, origin == DRFLAC_SEEK_CUR ? c.position : (origin == DRFLAC_SEEK_END ? c.size() : 0));
-    }
-
-    static drmp3_bool32 seekMp3(void* user, int offset, drmp3_seek_origin origin) noexcept
-    {
-        auto& c = *static_cast<Cursor*>(user);
-        return seek(c, offset, origin == DRMP3_SEEK_CUR ? c.position : (origin == DRMP3_SEEK_END ? c.size() : 0));
-    }
-
-    template <typename Int>
-    static unsigned tell(void* user, Int* out) noexcept
-    {
-        *out = static_cast<Int>(static_cast<Cursor*>(user)->position);
-        return 1;
-    }
-};
+using Cursor = StreamCursor;
+constexpr auto seekFlac = Cursor::seek<drflac_seek_origin, DRFLAC_SEEK_CUR, DRFLAC_SEEK_END>;
+constexpr auto seekMp3 = Cursor::seek<drmp3_seek_origin, DRMP3_SEEK_CUR, DRMP3_SEEK_END>;
 
 constexpr int kCountBlockFrames = 4096;
 
@@ -61,7 +23,7 @@ class Flac final : public CompressedAudio
 public:
     Flac(ByteSource& source, std::int64_t start) : cursor_{source, start}
     {
-        stream_ = drflac_open(Cursor::read, Cursor::seekFlac, Cursor::tell<drflac_int64>, &cursor_, nullptr);
+        stream_ = drflac_open(Cursor::read, seekFlac, Cursor::tell<drflac_int64>, &cursor_, nullptr);
     }
     bool seek(std::int64_t frame) noexcept override
     {
@@ -83,6 +45,10 @@ public:
         info_.channels = stream_->channels;
         info_.bitsPerSample = stream_->bitsPerSample;
         info_.bytesPerFrame = static_cast<int>(sizeof(float)) * info_.channels;
+        // A damaged header may promise more than a file of this size could hold as silence. Then the frames are counted.
+        constexpr drflac_uint64 kMostPerByte = 8192; // 65535 of them in 14 bytes
+        if (stream_->totalPCMFrameCount / kMostPerByte > static_cast<drflac_uint64>(cursor_.source.size()))
+            stream_->totalPCMFrameCount = 0;
         info_.frames = static_cast<std::int64_t>(stream_->totalPCMFrameCount);
         if (countFrames && info_.frames == 0)
         {
@@ -106,7 +72,7 @@ class Mp3 final : public CompressedAudio
 public:
     Mp3(ByteSource& source, std::int64_t start) : cursor_{source, start}
     {
-        ready_ = drmp3_init(&stream_, Cursor::read, Cursor::seekMp3, Cursor::tell<drmp3_int64>, nullptr, &cursor_, nullptr) != 0;
+        ready_ = drmp3_init(&stream_, Cursor::read, seekMp3, Cursor::tell<drmp3_int64>, nullptr, &cursor_, nullptr) != 0;
     }
     bool seek(std::int64_t frame) noexcept override
     {
@@ -138,6 +104,11 @@ public:
         info_.channels = static_cast<int>(stream_.channels);
         info_.bitsPerSample = 32;
         info_.bytesPerFrame = static_cast<int>(sizeof(float)) * info_.channels;
+        // A damaged header may promise more than the smallest frames there are could hold in the file. Then they are counted.
+        constexpr drmp3_uint64 kMostPerByte = 24; // 576 of them in 24 bytes
+        if (stream_.totalPCMFrameCount != DRMP3_UINT64_MAX &&
+            stream_.totalPCMFrameCount / kMostPerByte > static_cast<drmp3_uint64>(cursor_.source.size()))
+            stream_.totalPCMFrameCount = DRMP3_UINT64_MAX;
         const auto frames = countFrames ? drmp3_get_pcm_frame_count(&stream_) : 0;
         if (frames > static_cast<drmp3_uint64>(std::numeric_limits<std::int64_t>::max()))
             return false;

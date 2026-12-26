@@ -9,6 +9,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     registerHome(screens, bodies);
     registerTrackMenu(screens, bodies);
+    registerDeck(screens, bodies);
     registerPlayback(screens, bodies);
     registerLfo(screens, bodies);
     registerSequence(screens, bodies);
@@ -25,6 +26,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerSamplingEdit(screens, bodies);
     registerLiveSampling(screens, bodies);
     registerUtility(screens, bodies);
+    registerSongData(screens, bodies);
     registerControllers(screens, bodies);
     registerTouchStrip(screens, bodies);
     registerTouchCalibration(screens, bodies);

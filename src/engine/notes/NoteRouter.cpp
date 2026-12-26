@@ -107,6 +107,8 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
     // A keyboard note (MIDI in on a note track) is held while its key is: gated, never latched, and refused when its
     // Off could not be paired (a note track sends it until that Off).
     const auto& settings = settings_[scene_][t];
+    if (settings.type == TrackType::Deck)
+        return push(e); // a press is all it hears: nothing to hold or to latch
     const bool noteTrack = isNoteTrack(settings.type);
     if (pad < 0 && (noteTrack || e.port == LiveNote::kAuditionPort))
     {
@@ -219,6 +221,12 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             return true;
         if (pads_.shift && pads_.mode != PadMode::Mute) // SHIFT + pad: pause that track (A p.89)
         {
+            if (pads_.mode == PadMode::Slice && settings_[scene_][pads_.selected].type == TrackType::Deck)
+            {
+                e.track = pads_.selected;
+                e.deck = DeckPad::ClearHotCue;
+                return push(e);
+            }
             const bool padTrack = pads_.mode == PadMode::Play || pads_.mode == PadMode::Track;
             const int track = padTrack ? pad : pads_.selected;
             latch_[static_cast<std::size_t>(track)] = kNoNote;
@@ -237,6 +245,11 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             case PadMode::Mute: return true;
             case PadMode::Slice: // the pad's slice as a slice-number lock (SlicePadLocks)
                 e.track = pads_.selected;
+                if (settings_[scene_][pads_.selected].type == TrackType::Deck)
+                {
+                    e.deck = DeckPad::HotCue;
+                    return push(e);
+                }
                 if (isNoteTrack(settings_[scene_][pads_.selected].type))
                     return true; // SLICE mode cannot be used on MIDI / AS-1 tracks (the manual): silent
                 if (slicePads_ != nullptr)
@@ -251,6 +264,12 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             {
                 e.track = pads_.selected;
                 const auto& settings = settings_[scene_][pads_.selected];
+                if (settings.type == TrackType::Deck)
+                {
+                    e.deck = DeckPad::Key;
+                    e.semitones = clampSemis(semis + scalePadSemitones(settings, pad));
+                    return push(e);
+                }
                 e.scalePad = isNoteTrack(settings.type);
                 e.pluginScalePad = settings.type == TrackType::Plugin;
                 if (settings.midiScaleType == model::scales::kDrumMap && isNoteTrack(settings.type))
@@ -642,7 +661,7 @@ void NoteRouter::collectPreview(double bpm) noexcept
     {
         const auto& p = preview_;
         if (! p.count || p.count > p.pitches.size() || p.track >= kTracks || p.scene != scene_ ||
-            settings(scene_, p.track).type != p.type || p.type == TrackType::Thru)
+            settings(scene_, p.track).type != p.type || ! model::playsSteps(p.type))
         {
             changedPreview_ = false;
             return;

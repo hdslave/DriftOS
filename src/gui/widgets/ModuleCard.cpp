@@ -184,8 +184,11 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
             break;
         }
         case ModuleCardModel::Thumb::Lfo:
-            lfoPath(dl, t.x + 10, t.y + 14, t.w - 20, t.h - 28, m.colour, 2);
+        {
+            const float margin = std::min(14.0f, t.h / 5); // a tile's thumbnail is low
+            lfoPath(dl, t.x + 10, t.y + margin, t.w - 20, t.h - 2 * margin, m.colour, 2);
             break;
+        }
         case ModuleCardModel::Thumb::Keys:
             keyboardThumb(dl, p, t.x + 12, t.y + 14, t.w - 24, t.h - 28);
             break;
@@ -197,23 +200,26 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
             break;
         case ModuleCardModel::Thumb::Mixer: // upright: L and R (or MIDI velocity and notes), bottom to top
         {
-            const RectF bars {t.x + t.w / 2 - 13, t.y + 12, 26, t.h - 24};
+            const bool lying = t.h < t.w / 2; // on a low tile L over R, from left to right
+            const RectF bars = lying ? RectF {t.x + 8, t.y + t.h / 2 - 8, t.w - 16, 16}
+                                     : RectF {t.x + t.w / 2 - 13, t.y + 12, 26, t.h - 24};
             if (m.midiMixer)
             {
                 Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
                 break;
             }
-            constexpr float barW = 10;
-            const float h = bars.h;
+            const float barW = lying ? 6 : 10, h = lying ? bars.w : bars.h;
             const auto height = [h](float db) { return std::clamp(h * (db + 60.0f) / 60.0f, 0.0f, h); };
             const float orange = height(Meter::kOrangeDb), red = height(Meter::kRedDb);
             for (std::size_t channel = 0; channel < m.meterHalfDb.size(); ++channel)
             {
-                const float x = bars.x + static_cast<float>(channel) * (bars.w - barW);
+                const float at = static_cast<float>(channel) * ((lying ? bars.h : bars.w) - barW);
                 const float fill = height(0.5f * static_cast<float>(m.meterHalfDb[channel]));
                 const auto seg = [&](float from, float to, std::uint32_t ink, float radius) {
                     if (to > from)
-                        dl.fill({x, bars.bottom() - to, barW, to - from}, ink, radius);
+                        dl.fill(lying ? RectF {bars.x + from, bars.y + at, to - from, barW}
+                                      : RectF {bars.x + at, bars.bottom() - to, barW, to - from},
+                                ink, radius);
                 };
                 seg(0, h, p.surface3, 2);
                 seg(0, std::min(fill, orange), Meter::trackLevelColour(p, -18.0f), 2);

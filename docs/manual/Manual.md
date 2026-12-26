@@ -96,7 +96,7 @@ Strike a square pad to play a sound. Press a narrow step key to decide when it p
 
 | Pads | The square bank starts at 1 in the bottom left. In ordinary PLAY mode each pad plays its track. Pressing a pad can make sound without changing the track you are editing. |
 | Step keys | The row of 16 runs left to right. In normal use each key places or removes a hit for the selected track. Other modes borrow the row to choose patterns, scenes and lengths. |
-| Rotary selector | Turn to move the highlight or change the focused value. Hold SHIFT and turn to go through a long list a screenful at a time. Push to open or confirm. BACK returns one level. HOME brings you to the track grid. |
+| Rotary selector | Turn to move the highlight or change the focused value. Hold SHIFT and turn to jump to the next folder or section of a list. Push to open or confirm. BACK returns one level. HOME brings you to the track grid. |
 | Six knobs | The strip along the bottom of the display tells you what each encoder does now. Try holding SHIFT for finer control or a second row. SHIFT + tap an editable knob or readout to reset it. A small slip of the finger still counts as a tap. A longer drag edits the value. |
 | Transport | PLAY starts time moving. REC arms recording in the sequencer. STOP halts playback. Press STOP again to clear lingering sounds. |
 
@@ -204,6 +204,7 @@ Tap TRACK TYPE in TRACK MENU. Choose by what must travel into and out of the tra
 | PLUGIN | Run an installed instrument inside DriftOS. Use a plug-in effect in a rack for processing instead. See [[plugin]]. |
 | EXTERNAL MIDI | Play another instrument over MIDI. See [[midi]]. It can also bring that instrument's audio back through the same track. See [[external]]. |
 | THRU | Process an incoming sound continuously. Use it to mix a synth you play by hand. See [[thru]]. |
+| DECK | Play a whole song from the stick like a DJ player, with cues, SYNC and an XY pad of its own. See [[deck]]. |
 
 > Changing type drops that track's recorded motion lanes in this scene. Decide on the source before automating it.
 
@@ -806,21 +807,34 @@ SHIFT + TRACK opens LIVE SAMPLING on the current scene. Empty Sample tracks have
 ![Choose a red frame for a new take. The bottom strip controls the selected track.](images/live.png)
 
 1. In PLAY or TRACK mode, choose an empty track with knob 1. Use **SHIFT + knob 1** to choose SOURCE for this track. INPUT MONITOR starts off. Enable it with knob 6 if needed and set its level with SHIFT + knob 6.
-2. Set RETRO off, REC LENGTH to 4 BEATS, LOOP AFTER REC on and PATTERN QUANTIZE to BAR. Start playback. Strike the empty pad before beat one. Recording starts at the boundary. Play a one-bar phrase.
-3. Let the window finish or hit the pad again to end it on the next bar line. Listen to the loop against the beat. Push the selector or tap the framed track for waveform view. Use NUDGE to shift the window. The recording keeps a beat of margin on either side.
+2. Set RETRO off, REC LENGTH to 4 BEATS, LOOP AFTER REC on and REC START to BAR. Start playback. Strike the empty pad before beat one. Recording starts at the boundary. Play a one-bar phrase.
+3. Let the window finish or hit the pad again to end it at the next PATTERN QUANTIZE boundary. Listen to the loop against the beat. Push the selector or tap the framed track for waveform view. Use NUDGE to shift the window. The recording keeps a beat of margin on either side.
 4. Use SAVE for the selected take. In waveform view **RENAME**, **NORMALIZE** and **SAVE ALL LIVE TAKES** help finish the session. The last command includes other scenes. UNLOAD restores the previous assignment.
 
 ### Choose when to begin
 
-From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
+With **RETRO** off, tap the **REC LENGTH** column to open **REC START**, or hold **SHIFT** and turn knob 2.
+**REC LENGTH** still sets the duration, with **MANUAL** for a take you end yourself. REC START works the same with either length.
+
+| REC START | What happens when you arm |
+|---|---|
+| FOLLOW PATTERN | Uses the project's PATTERN QUANTIZE. TRACK CYCLE waits for the track's next cycle. For other lengths while stopped, REC waits for PLAY and an empty pad starts right away. |
+| FREE | Starts as soon as you press REC or the empty pad. |
+| BEAT | Starts at the next beat. |
+| BAR | Starts at the next bar. |
+| BAR 1–8 | Starts the next time that numbered bar begins in the playing pattern. If the bar has already passed, the take waits for the next pass. A shorter pattern leaves it armed until that bar is available. |
+
+BEAT, BAR and numbered bars wait for playback if the transport is stopped. The take keeps the start option chosen when you arm it. To capture bars 5–8 of an eight-bar pattern, set **REC START** to **BAR 5** and **REC LENGTH** to **16 BEATS**. Arm with REC or an empty pad.
+
+Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
 
 ## Sample one track {onetrack}
 
 Sing into a vocoder or play a synth part and keep just that part, with every other track still running.
 
 1. Select an empty Sample track. Tap **SOURCE**, choose **ONE TRACK** and pick the track to record, for example TRACK 5 OUT. SHIFT + knob 1 reaches the tracks after RESAMPLE.
-2. Set PATTERN QUANTIZE to BAR and choose a REC LENGTH, or MANUAL to stop by hand. Start playback and hit the empty pad. The take starts on the next bar line.
-3. Perform the part. To finish by hand, hit the pad again. Its tile blinks and the take ends on the next bar line. With PATTERN QUANTIZE off, or while stopped, it ends at once.
+2. Set REC START to BAR and choose a REC LENGTH, or MANUAL to stop by hand. Start playback and hit the empty pad. The take starts on the next bar line.
+3. Perform the part. To finish by hand, hit the pad again. Its tile blinks and the take ends on the next PATTERN QUANTIZE boundary. With PATTERN QUANTIZE set to BAR it ends at the next bar, and while stopped it ends at once.
 
 The take has the track after its inserts and fader. The other tracks, the SEND and MASTER effects and the monitored input are not in it. A muted track records silence. Several pads can record the same track at once, but not two different tracks.
 
@@ -999,7 +1013,7 @@ The calculation applies extension, voice count, inversion, spread, transpose and
 
 Use **CHORD PADS** to audition a whole chord with one finger or keep a voicing you’ve just built.
 
-1. Tap the set name to browse 12 built-in sets and 272 Reverie sets in Original, Factory and Mood. Drag the list or scrollbar, or hold SHIFT and turn the selector to go a screenful at a time, stopping at each section. Search by set name, category or chord.
+1. Tap the set name to browse 12 built-in sets and 272 Reverie sets in Original, Factory and Mood. Drag the list or scrollbar, or hold SHIFT and turn the selector to jump sections. Search by set name, category or chord.
 2. Use the hardware pads to play chords. In TRACK MENU, focus **NOTE** and enable **CHORD LOCK** with knob 1 to keep playing the set while you edit the instrument on **PLUGIN**.
 3. Choose **KEEP** and a slot from 9 to 16 to store a voicing for this session. Tap again to replace it. **ORIGINAL** resets your edits. **MORE > TRANSPOSE ON KEYS** moves the voicing to the root you tap.
 
@@ -1217,6 +1231,42 @@ A THRU track is a live channel for an input. Use it to add a filter to a drum ma
 4. Set up SAMPLING/EDIT separately when you want a file of the performance. Choose the appropriate input for a clean recording or RESAMPLE for a printed mix.
 
 > If you hear a hollow doubling, listen to the returned track alone. A parallel input monitor can play the same signal again.
+
+## Play a song on a deck {deck}
+
+A DECK track plays a whole song straight from the stick. It has no steps: the pattern's PLAY and STOP leave it alone.
+
+1. Choose **DECK** in TRACK TYPE, then tap **BROWSE** and load a WAV, AIFF, FLAC or MP3 file. The song waits at its start.
+2. Tap **PLAY** in TRACK MENU or strike the track's pad. The same action pauses it.
+3. Put a finger on the large waveform and move it to scratch, or to nudge the song with JOG on NUDGE. On the small waveform of the whole song, slide to the place you want and lift to jump there. **SEEK** moves one second at a time, or a twentieth with SHIFT.
+4. Turn **TEMPO** for up to 50% slower or faster. Pitch follows the speed. **KEY** changes the pitch alone, up to 12 semitones either way.
+5. Tap the large waveform to select it. Tap it again to open the full **DECK** page.
+
+The large waveform runs through the line in the middle: what you hear now is at the line, what comes next is on its right. Its darkest shade is the bass, its lightest the highs. After a song loads, its waveform, BPM and first beats of the bars are worked out a little at a time, over roughly a quarter of the song's length. You can play it meanwhile.
+
+The song goes through the track's effects, sends, mute and fader like any other track. A deck's DEVICE CHAIN takes three devices. Two decks can be open in a scene. A third one says so and stays silent. The song plays on into a scene that has the same song on the same track, and pauses in one that does not.
+
+> RENDER leaves DECK tracks out. To print a song with the mix, record it with RESAMPLE.
+
+## Cue, sync, nudge and scratch a deck {deckplay}
+
+The full DECK page has the same song with more keys. The tab at the top right shows the scene's other deck and switches to it.
+
+| CUE | While the song plays: back to the cue point and pause. Paused somewhere else: the cue point moves here. Paused on it: plays for as long as you hold the key. Tap PLAY meanwhile to keep it playing. |
+| RESTART | Back to the start, playing on or paused as it was. |
+| SYNC | The song follows DriftOS's tempo and beats. It needs the song's BPM first. Switched off, the song keeps the speed it has. |
+| QUANTIZE | Cues and jumps land on the beat. |
+| JOG | What a finger on the large waveform does. SCRATCH: the song follows it like a record under a hand. NUDGE: the song plays on, a little faster while the finger moves the song forward, a little slower while it holds it back. |
+| STRIP | Hands the touch strip to this deck. SEARCH moves through the whole song, SCRATCH or NUDGE does what JOG says, RIBBON gives the strip back. |
+
+1. Turn SLICE mode on: the sixteen pads are the song's **hot cues**. Strike an empty pad to set one where the song is, a lit one to play from it. The same cues are on the DECK page. Hold SHIFT with the pad, or tap it there with SHIFT, to remove one.
+2. Turn SCALE mode on: the pads change the song's key without its tempo. The root pad brings the song's own key back.
+3. To match two songs by ear, set **JOG** to NUDGE and drag the large waveform to the left to push the song forward, to the right to hold it back. The bend lasts as long as the finger moves and goes up to 16%. On the touch strip, up pushes. TEMPO and BPM stay as they are. With SYNC on, the song keeps the place you leave it at until its next start or jump, or until you switch SYNC on again. While the song is paused, the drag places it, four times finer than SCRATCH.
+4. Play the deck's own **XY pad**. It changes this deck and nothing else. Tap the effect's name, then tap it again, to choose another effect and what the two directions do. HOLD keeps the effect on after you let go.
+
+Cues are saved with the project. DriftOS also keeps them for the song itself, with its waveform and BPM, so another project that loads the song has them at once.
+
+**Clean up.** UTILITY > SYSTEM > **SONG DATA** lists every song DriftOS has data of. Tap rows to select them, or use SELECT NOT FOUND for songs whose file is gone, then tap DELETE. The songs themselves and the cues saved in projects stay. A song on a stick that is not plugged in also counts as not found.
 
 ## Build a device chain {rack}
 
@@ -1658,7 +1708,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | Held step, then SHIFT + tap a locked readout | Take that lock off. |
 | SLICE: held step then pad | Put that slice on the step. |
 | SCALE: held step then pad | Put that pitch on the step. |
-| SHIFT + turn the selector in a list | Go a screenful at a time. It stops at each section and at the ends. |
+| SHIFT + turn the selector in a list | Jump to the next folder, preset group or section. Without them, go a screenful at a time. In ARRANGER, move the row. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / SLICE screen. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |
@@ -1752,6 +1802,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Count-in | [[record]], [[tempo]] |
 | Crossfader | [[xfader]] |
 | Cue and headphones | [[output]] |
+| Decks | [[deck]], [[deckplay]] |
 | Delay | [[timefx]] |
 | Display | [[lan]], [[display]] |
 | DriftNet | [[network]] |

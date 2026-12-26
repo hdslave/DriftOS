@@ -1,7 +1,5 @@
-// TOUCH PANEL CALIBRATION (the stock UTILITY row; v1 dropped it, so there is no v1 screen to follow: a plain page in
-// the v2 frame). Template Full, context bar menu, breadcrumb HOME › UTILITY › TOUCH PANEL CALIBRATION. The body shows
-// one cross at a time. Each completed panel tap supplies a raw point independent of the saved map. After three
-// taps the app validates and saves the calibration. BACK on the panel exits even with a badly aligned screen.
+// Raw panel taps fit three crosses across the full screen. The centre tap checks the fit before saving.
+// The physical BACK key cancels even when the saved alignment is wrong.
 #include "gui/screens/touchcal/TouchCalibrationView.h"
 
 #include "gui/core/Layout.h"
@@ -28,22 +26,22 @@ class TouchCalibrationBody final : public Widget
 {
 public:
     explicit TouchCalibrationBody(const BodyArgs& a) noexcept : host_(a.host) {}
-    RectF bounds() const noexcept override { return L::body; }
+    RectF bounds() const noexcept override { return L::canvas; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         const auto& p = ctx.palette;
-        dl.fill(L::body, p.bg);
-        const float cx = L::canvasW / 2, ty = L::bodyY + 172;
+        dl.fill(L::canvas, p.bg);
+        const float cx = L::canvasW / 2, ty = L::bodyY + 80;
         if (result_ == Result::Pending)
         {
-            const auto& t = kTargets[static_cast<std::size_t>(step_)];
+            const auto& t = step_ == 3 ? kCheck : kTargets[static_cast<std::size_t>(step_)];
             const float x = static_cast<float>(t.x) * touch::kToCanvas, y = static_cast<float>(t.y) * touch::kToCanvas;
             draw::hline(dl, x - kArm, x + kArm, y, p.accent);
             draw::vline(dl, x, y - kArm, y + kArm, p.accent);
             dl.stroke({x - 10, y - 10, 20, 20}, p.accent, 2, 10);
             char buf[64];
-            std::snprintf(buf, sizeof buf, "Touch the centre of the cross (%d of 3)", step_ + 1);
+            std::snprintf(buf, sizeof buf, "Touch the centre of the cross (%d of 4)", step_ + 1);
             dl.text(cx, ty, Align::Centre, TextStyleId::Title, p.text1, buf);
             dl.text(cx, ty + 40, Align::Centre, TextStyleId::Body, p.text2,
                     "Tap and release each cross. Press BACK to leave.");
@@ -79,14 +77,16 @@ public:
             step_ = 0;
             return true;
         }
-        touched_[static_cast<std::size_t>(step_)] = {downX_, downY_};
-        if (++step_ < 3)
+        if (step_ < 3)
+        {
+            touched_[static_cast<std::size_t>(step_++)] = {downX_, downY_};
             return true;
+        }
         bool ok = host_ != nullptr;
         for (int i = 0; ok && i < 3; ++i)
             ok = host_->command({"touch.calibrationPoint", i, touched_[static_cast<std::size_t>(i)].x,
                                  touched_[static_cast<std::size_t>(i)].y});
-        ok = ok && host_->command({"touch.calibrate"});
+        ok = ok && host_->command({"touch.calibrate", 0, downX_, downY_});
         result_ = ok ? Result::Done : Result::Failed;
         step_ = 0;
         return true;

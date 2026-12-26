@@ -311,14 +311,15 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
     {
         // A new TRACK TYPE drops the track's MOTION RECORD lanes in the scene (they hold the old type's parameters):
         // one undo step with the type, logged.
-        int dropped = 0;
+        int dropped = 0, devices = 0;
         auto change = domain::externalMidi::changeType(project, s.scene.value(), s.track.value(),
-                                                       static_cast<model::TrackType>(static_cast<int>(v)), dropped);
+                                                       static_cast<model::TrackType>(static_cast<int>(v)), dropped,
+                                                       &devices);
         if (dropped > 0)
             APP_LOG_INFO("motion", "TRACK TYPE change: %d motion lane(s) of track %d dropped", dropped,
                          s.track.value() + 1);
-        if (change)
-            bus_.execute(std::move(change));
+        if (change && bus_.execute(std::move(change)) && devices > 0 && devicesRemoved)
+            devicesRemoved(devices);
         return;
     }
     if (p->id == params::ParamId::PlaybackLoop && s.isTrack() &&

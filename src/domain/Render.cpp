@@ -362,7 +362,8 @@ std::uint16_t songTracks(const model::Project& p) noexcept
         const auto& scene = p.scenes[at(std::countr_zero(scenes))];
         for (int t = 0; t < base::kTracks; ++t)
             if (const auto& track = scene.tracks[at(t)];
-                track.type != model::TrackType::Sample || p.sample(track.playback.sample) != nullptr)
+                track.type != model::TrackType::Deck // (a render plays no songs from files: a stem would be silent)
+                && (track.type != model::TrackType::Sample || p.sample(track.playback.sample) != nullptr))
                 tracks = static_cast<std::uint16_t>(tracks | 1u << t);
     }
     return tracks;

@@ -135,6 +135,7 @@ Add samples from a computer: put a folder or a ZIP of WAV, AIFF, FLAC or MP3 fil
 **Also new**
 
 - **Touch that answers at once.** TOUCH BUTTON RESPONSE is ON TOUCH by default for header, side and dialog buttons. ON RELEASE waits until you lift your finger on the same button. Lists, tiles and drags still respond on touch.
+- **Realign the touch panel.** On the SP-16, use the selector to open UTILITY › DISPLAY › TOUCH PANEL CALIBRATION. Tap and release the three outer crosses, then tap the centre cross to check the result. A failed check leaves the previous calibration in place. Press BACK to cancel before the final tap.
 - **Mute and solo from the Mixer.** Tap a track number to mute it, or tap it with SHIFT to solo it. On main, it mutes the moment you touch it and the selected track stays selected, so you can play one track in SCALE while you mute the others. In 0.0.7, it mutes as you lift and selects that track, and a hold also solos. To change a level, touch the fader once to select the track, then drag the selected fader. The faders in OUTPUT SETTING work the same way.
 - **Cue pads and inputs in headphones.** Tap HEADPHONES in MIXER. Tap pads to hear their playing audio before inserts, mute and faders. Tap IN 1 or IN 2 for mono in both ears, or IN 1-2 for stereo. The input plays alone or with the pads and replaces the sampler monitor in headphones. MAIN stays unchanged. Knob 4 sets the headphone level and the stereo meter shows the result. BACK keeps the selection. Tap a selection again to remove it, or CLEAR CUE to restore the HP CUE source in OUTPUT SETTING.
 - **Icons that move.** ANIMATED FX ICONS makes a track's effect icons on TRACK MENU move with the effect while it plays.
@@ -836,7 +837,7 @@ The ten chapters and selected smaller changes in one table.
 | Effect types | The stock set | The stock set **plus 19 more** |
 | Plug-ins | None | **CLAP and LV2** instruments and effects. The updated 0.0.7 stick includes thirteen instruments and one effect. |
 | MIDI notes per step | 4 | **8** with adjustable strum, Chord Mode and a piano roll |
-| Track types | SAMPLE, THRU, MIDI, TORAIZ AS-1 | SAMPLE, THRU, MIDI, **EXTERNAL SYNTH** (with an AS-1 preset), **PLUGIN**. On main, **EXTERNAL MIDI** replaces MIDI and EXTERNAL SYNTH |
+| Track types | SAMPLE, THRU, MIDI, TORAIZ AS-1 | SAMPLE, THRU, MIDI, **EXTERNAL SYNTH** (with an AS-1 preset), **PLUGIN**, **DECK** (a whole song). On main, **EXTERNAL MIDI** replaces MIDI and EXTERNAL SYNTH |
 | TIME STRETCH modes | OFF, RESAMPLE, MASTER TEMPO | Those plus **GRAIN**, **WAVE** and **TWO BAND** |
 | Sample files | WAV, AIFF | Those plus **FLAC** and **MP3** |
 | Randomize sequenced slices | Not available | **RANDOMIZE SLICES**: one press, new slices, same triggers |
