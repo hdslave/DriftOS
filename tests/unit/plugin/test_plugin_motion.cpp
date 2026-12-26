@@ -147,6 +147,66 @@ TEST_CASE("plug-in motion: only the lane of this plug-in in this insert with thi
     CHECK(h.held(X) == 0.8);
 }
 
+TEST_CASE("plug-in motion: simultaneous releases never become a knob edit", "[plugin][motion][queued]")
+{
+    const bool rescanAtStop = GENERATE(false, true);
+    CAPTURE(rescanAtStop);
+    PadRig h;
+    REQUIRE(h.inst->setValue(kX, 0.3));
+    const auto* host = h.inst->host();
+    const auto* params = static_cast<const clap_host_params_t*>(host->get_extension(host, CLAP_EXT_PARAMS));
+    REQUIRE(params != nullptr);
+    params->rescan(host, CLAP_PARAM_RESCAN_VALUES);
+    h.inst->idle(0);
+    h.lane(X, 0.7);
+    h.offsets.push_back({h.target(X), 0.125f});
+    const std::vector<base::PluginLane::Point> points {{2, 0.6, true}};
+    h.locks.push_back({-1, h.inst->info().id, {}, kX, 0.0, 1.0, false, points});
+    plugintest::Block out;
+    h.audio.run([&] {
+        base::ClipBlock clips;
+        clips.lanes = h.locks;
+        clips.motion = h.lanes;
+        clips.offsets = h.offsets;
+        clips.add(2, 0, true);
+        h.inst->syncClips(clips, -1);
+        h.inst->process(h.ctx, nullptr, nullptr, out.l.data(), out.r.data());
+        h.inst->syncClips({}, -1); // STOP queued the releases but process has not applied them
+    });
+    REQUIRE(h.held(X) == Catch::Approx(0.825));
+    if (rescanAtStop)
+        params->rescan(host, CLAP_PARAM_RESCAN_VALUES);
+    h.inst->idle(16);
+    CHECK(h.own(X) == 0.3);
+    h.audio.run([&] { h.inst->process(h.ctx, nullptr, nullptr, out.l.data(), out.r.data()); });
+    h.inst->idle(32);
+    CHECK(h.held(X) == 0.3);
+    CHECK(h.own(X) == 0.3);
+}
+
+TEST_CASE("plug-in motion: a plug-in can limit a turn to a past lane value", "[plugin][motion][queued]")
+{
+    PadRig h;
+    REQUIRE(h.inst->setValue(kX, 0.25));
+    h.lane(X, 0.75);
+    h.run();
+    h.stop(X);
+    h.run();
+    REQUIRE(h.held(X) == 0.25);
+    REQUIRE(h.inst->setValue(kX, 0.5));
+    const auto* host = h.inst->host();
+    const auto* params = static_cast<const clap_host_params_t*>(host->get_extension(host, CLAP_EXT_PARAMS));
+    REQUIRE(params != nullptr);
+    params->rescan(host, CLAP_PARAM_RESCAN_VALUES);
+    h.inst->idle(48);
+    REQUIRE(h.own(X) == 0.5);
+    h.block();
+    REQUIRE(h.held(X) == 0.5);
+    h.pad.values[X] = 0.25; // silently limited after taking the edit, no report
+    h.inst->idle(64);
+    CHECK(h.own(X) == 0.25);
+}
+
 TEST_CASE("plug-in motion: a lane plays above the held step lock and below the matrix", "[plugin][motion][matrix]")
 {
     PadRig h;

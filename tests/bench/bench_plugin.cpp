@@ -10,6 +10,7 @@
 //   plugin_example_8_voices  the SDK example synth with all 8 voices sounding
 //   plugin_motion_2          MOTION RECORD lanes of an XY pad that move in every block
 //   plugin_motion_8          every parameter of the example synth the same way
+//   plugin_motion_release    eight lanes starting and stopping on alternate blocks
 #include "bench/harness/Bench.h"
 
 #include "base/rt/RealtimeContract.h"
@@ -222,6 +223,25 @@ BENCH(plugin_motion_2, 18000)
 BENCH(plugin_motion_8, 18000)
 {
     motionLanes(state, 8);
+}
+
+BENCH(plugin_motion_release, 18000)
+{
+    Hosted h("sp16_example_synth.clap", "org.freesp16.example-synth");
+    if (! h.inst)
+        return;
+    auto lanes = h.motion(8);
+    base::ClipBlock clips;
+    clips.motion = lanes;
+    h.timed([&] {
+        h.notes(1);
+        bool playing = false;
+        state.run([&] {
+            playing = ! playing;
+            h.inst->syncClips(playing ? clips : base::ClipBlock {}, -1);
+            h.block();
+        });
+    });
 }
 
 BENCH(plugin_matrix, 18000)

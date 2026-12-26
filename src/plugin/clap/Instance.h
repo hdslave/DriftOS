@@ -429,6 +429,12 @@ private:
         // What automation sent last, and before that (NaN: nothing yet).
         std::atomic<double> effective {0}, before {std::numeric_limits<double>::quiet_NaN()};
         std::atomic<bool> played {false}, active {false};
+        // A release is scheduled in syncClips before the plug-in receives it in process.
+        std::atomic<std::uint64_t> release {0};
+        bool playingAt(std::uint64_t completed) const noexcept
+        {
+            return active.load(std::memory_order_acquire) || release.load(std::memory_order_acquire) > completed;
+        }
         std::atomic<std::uint8_t> rest {0}; // MotionRest bits (main → audio)
         // The plug-in's gestures of it, counted by the audio thread: odd while one is open. The main thread settles
         // each once it has taken its values; automation plays again from there.
@@ -469,6 +475,9 @@ private:
     bool playerGesture(const OutputEvents::Param&) noexcept; // audio: a BEGIN or END the plug-in reported (else false)
     std::uint64_t clipRevision_ = 0;
     bool clipSynced_ = false;
+    std::uint64_t nextRelease_ = 1; // audio thread, one ticket for all releases in a block
+    bool releasing_ = false;
+    std::atomic<std::uint64_t> released_ {0}; // published after the plug-in takes that block
     bool clipActive(clap_id id) const noexcept;
     void cacheValue(std::size_t index, double value) noexcept;
     std::vector<ParamValue> clipBases() const;

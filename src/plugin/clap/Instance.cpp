@@ -551,6 +551,7 @@ void Instance::refreshParams(bool keepQueued)
     // A host edit still queued: the plug-in gives the value before it. Counted before its values are read, so an edit
     // delivered meanwhile is in one of the two.
     const std::uint64_t delivered = keepQueued ? delivered_.load(std::memory_order_acquire) : queued_;
+    const auto completed = released_.load(std::memory_order_acquire);
     const std::uint32_t n = paramsExt_->count(plugin_);
     for (std::uint32_t k = 0; k < n; ++k)
     {
@@ -571,7 +572,7 @@ void Instance::refreshParams(bool keepQueued)
             paramsExt_->get_value(plugin_, p.id, &v);
         // A rescan while a step is playing reports the temporary plug-in value.
         if (const auto* old = snapshot_ ? snapshot_->find(p.id) : nullptr;
-            old && old->base->active.load(std::memory_order_acquire))
+            old && old->base->playingAt(completed))
             v = old->base->value.load(std::memory_order_acquire);
         else if (const auto* q = p.readOnly() ? nullptr : queuedAfter(p.id, delivered))
         {
@@ -939,6 +940,10 @@ void Instance::readBackAfter(const Queued& edit)
 
 void Instance::readBack(std::uint64_t delivered)
 {
+    if (readBack_.empty())
+        return;
+    // Sample before get_value. A release crossing the read still counts as automation.
+    const auto completed = released_.load(std::memory_order_acquire);
     std::size_t waiting = 0;
     for (const auto edit : readBack_)
     {
@@ -955,16 +960,11 @@ void Instance::readBack(std::uint64_t delivered)
             continue;
         const auto& p = params_[it->second];
         const double near = 1.0e-6 * std::max(p.maxValue - p.minValue, std::fabs(v)); // it may keep it as a float
-        const auto holds = [v, near](double x) { return std::fabs(v - x) <= near; };
-        if (holds(values_[it->second]))
+        if (std::fabs(v - values_[it->second]) <= near)
             continue;
-        // What automation plays, or played until this block, is not the parameter's own value: the plug-in is given
-        // the cached one when it ends.
-        const auto* e = snapshot_ ? snapshot_->find(edit.id) : nullptr;
-        if (e != nullptr && e->base->played.load(std::memory_order_acquire) &&
-            (e->base->active.load(std::memory_order_acquire) ||
-             holds(e->base->effective.load(std::memory_order_acquire)) ||
-             holds(e->base->before.load(std::memory_order_acquire))))
+        // A completed lane can have the very value to which the plug-in just limited a turn.
+        // Check the lifetime of the automation, not the last two numbers it sent.
+        if (const auto* e = snapshot_ ? snapshot_->find(edit.id) : nullptr; e && e->base->playingAt(completed))
             continue;
         cacheValue(it->second, v);
         ++paramsSerial_;

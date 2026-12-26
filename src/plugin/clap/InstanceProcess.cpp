@@ -288,6 +288,16 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
                    ? e : nullptr;
     };
     using Entry = ParamSnapshot::Entry;
+    // Publish the ticket before dropping active. A main-thread read in this gap still sees
+    // the plug-in's previous block, even if several layers let go of this control together.
+    const auto finish = [&](const Entry& e, bool held) noexcept {
+        if (! held)
+        {
+            releasing_ = true;
+            e.base->release.store(nextRelease_, std::memory_order_relaxed);
+        }
+        e.base->active.store(held, std::memory_order_release);
+    };
     const auto send = [&](const Entry& e, std::uint32_t frame, double v) noexcept {
         if (! events_.paramValue(frame, e.id, v, e.cookie, true))
             return false;
@@ -389,7 +399,7 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
                 if (! send(*e, 0, heldValue(*e, held)))
                     liveOffsets_[kept++] = {id, 0};
                 else
-                    e->base->active.store(held, std::memory_order_release);
+                    finish(*e, held);
             }
         }
         offsetsCount_ = kept;
@@ -444,7 +454,7 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
                 ++i;
                 continue;
             }
-            e->base->active.store(held || offset != nullptr, std::memory_order_release);
+            finish(*e, held || offset != nullptr);
         }
         m = motionHeld_[--motionCount_];
     }
@@ -490,7 +500,7 @@ void Instance::syncClips(const base::ClipBlock& block, int insert) noexcept
             }
             if (const auto* lane = e ? motionOf(e->id) : nullptr;
                 e && ! (lane && lane->playing) && ! findOffset(liveOffsets_, offsetsCount_, e->id))
-                e->base->active.store(false, std::memory_order_release);
+                finish(*e, false);
             held = clipHeld_[--clipCount_];
         }
         if (! edge.play)
@@ -1009,6 +1019,11 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     const clap_process_status st = call(offline_, [&] { return plugin_->process(plugin_, &proc); });
     if (timed)
         processTiming_.add(base::os::monotonicNs() - callStart);
+    if (releasing_)
+    {
+        released_.store(nextRelease_++, std::memory_order_release);
+        releasing_ = false;
+    }
     if (taken != 0)
         delivered_.fetch_add(taken, std::memory_order_release); // the plug-in has them now (Instance.h "State")
     steadyTime_ = proc.steady_time + frames;
