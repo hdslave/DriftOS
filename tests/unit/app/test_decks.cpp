@@ -23,6 +23,7 @@
 #include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/utility/SongDataView.h"
 #include "model/Project.h"
+#include "services/library/StreamScheduler.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -85,7 +86,7 @@ struct Rig
         : lib(folder(name)), samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }), engine(2, 0, 44100),
           decks(std::make_unique<app::DeckHost>(bus, engine.bridge(), samples.workers(), base::threads::ThreadMap {},
                                                 [this] { return samples.tracks().roots(); }, app::DeckHost::Occupied {},
-                                                lib / "Songs"))
+                                                lib / "Songs", &scheduler))
     {
         samples.attach(engine);
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
@@ -178,6 +179,10 @@ struct Rig
     app::SampleHost samples; // before the engine: the pool outlives the engine's references
     app::EngineHost engine;
     edit::CommandBus bus;
+    // Read-ahead and analysis share a thread across both decks. Keep the real work and the wait limit, but skip
+    // the sleeps that protect live audio. The service tests exercise the scheduler's normal pacing.
+    services::library::StreamScheduler scheduler {base::threads::ThreadMap {},
+                                                  {.aheadRate = {.restNs = 0}, .backgroundRate = {.restNs = 0}}};
     std::unique_ptr<app::DeckHost> decks;
     std::vector<float> left = std::vector<float>(256), right = std::vector<float>(256);
 };
