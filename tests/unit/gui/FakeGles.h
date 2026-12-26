@@ -25,6 +25,7 @@ struct Record
     std::size_t bufferBytes = 0;    // bufferSubData, plus bufferData with data
     int bufferUploads = 0;          // the calls that brought them
     std::vector<std::array<int, 4>> scissors; // the rectangles set, in GL's bottom-up coordinates
+    std::vector<std::byte> vertices; // the latest bufferSubData, or bufferData with data
     int texturesMade = 0;           // names genTextures handed out
     int texturesDeleted = 0;        // names given to deleteTextures
     // The backend draws its batches with drawElements (always, with these stubs), and only the stored copy's
@@ -125,19 +126,19 @@ inline hal::Gles2Api api()
     { record().texSubImageBytes += static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4; };
     table.bufferData = [](unsigned target, std::ptrdiff_t size, const void* data, unsigned)
     {
-        if (data != nullptr && target == hal::gl::kArrayBuffer)
-        {
-            record().bufferBytes += static_cast<std::size_t>(size);
-            ++record().bufferUploads;
-        }
+        if (data == nullptr || target != hal::gl::kArrayBuffer)
+            return;
+        record().bufferBytes += static_cast<std::size_t>(size);
+        ++record().bufferUploads;
+        record().vertices.assign(static_cast<const std::byte*>(data), static_cast<const std::byte*>(data) + size);
     };
-    table.bufferSubData = [](unsigned target, std::ptrdiff_t, std::ptrdiff_t size, const void*)
+    table.bufferSubData = [](unsigned target, std::ptrdiff_t, std::ptrdiff_t size, const void* data)
     {
-        if (target == hal::gl::kArrayBuffer)
-        {
-            record().bufferBytes += static_cast<std::size_t>(size);
-            ++record().bufferUploads;
-        }
+        if (target != hal::gl::kArrayBuffer)
+            return;
+        record().bufferBytes += static_cast<std::size_t>(size);
+        ++record().bufferUploads;
+        record().vertices.assign(static_cast<const std::byte*>(data), static_cast<const std::byte*>(data) + size);
     };
     table.scissor = [](int x, int y, int w, int h) { record().scissors.push_back({x, y, w, h}); };
 #pragma GCC diagnostic pop

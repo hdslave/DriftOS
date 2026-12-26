@@ -14,6 +14,42 @@ namespace wsola
 {
 namespace
 {
+// Every offset around the coarse winner, at full resolution.
+template <bool Run>
+int finePass(const float* t, const float* r, int overlap, int delta, int step, int best, const Scratch& x) noexcept
+{
+    const double eps = 1.0e-9 * overlap;
+    double* e = x.energy;
+    const int lo = std::max(-delta, best - step + 1), hi = std::min(delta, best + step - 1);
+    // Only these few windows participate in the fine search. Sum the common region
+    // once with the vector kernel and extend each side by at most two coarse steps.
+    const int first = lo + delta, last = hi + delta;
+    const int common = std::max(0, overlap - (hi - lo));
+    const auto square = [](float a) { return static_cast<double>(a) * static_cast<double>(a); };
+    e[first] = 0.0;
+    for (int i = first; i < first + overlap - common; ++i)
+        e[i + 1] = e[i] + square(r[i]);
+    e[first + overlap] = e[first + overlap - common] + static_cast<double>(k::dot(r + last, r + last, common));
+    for (int i = first + overlap; i < last + overlap; ++i)
+        e[i + 1] = e[i] + square(r[i]);
+    if (Run)
+        k::dotRun(r + lo + delta, 1, t, overlap, x.corr, hi - lo + 1);
+    int fine = best;
+    double fineScore = -1.0e300;
+    for (int d = lo; d <= hi; ++d)
+    {
+        const int off = d + delta;
+        const double c = static_cast<double>(Run ? x.corr[d - lo] : k::dot(r + off, t, overlap));
+        const double s = c * std::fabs(c) / (e[off + overlap] - e[off] + eps);
+        if (s > fineScore)
+        {
+            fineScore = s;
+            fine = d;
+        }
+    }
+    return fine;
+}
+
 // Run: every candidate's correlation from one kernels::dotRun call per pass. Not Run: one kernels::dot per candidate.
 template <bool Run>
 int search(const float* t, const float* r, int overlap, int delta, int step, const Scratch& x) noexcept
@@ -56,36 +92,7 @@ int search(const float* t, const float* r, int overlap, int delta, int step, con
             best = d;
         }
     }
-    // Fine pass at full resolution around the coarse winner.
-    double* e = x.energy;
-    const int lo = std::max(-delta, best - step + 1), hi = std::min(delta, best + step - 1);
-    // Only these few windows participate in the fine search. Sum the common region
-    // once with the vector kernel and extend each side by at most two coarse steps.
-    const int first = lo + delta, last = hi + delta;
-    const int common = std::max(0, overlap - (hi - lo));
-    const auto square = [](float a) { return static_cast<double>(a) * static_cast<double>(a); };
-    e[first] = 0.0;
-    for (int i = first; i < first + overlap - common; ++i)
-        e[i + 1] = e[i] + square(r[i]);
-    e[first + overlap] = e[first + overlap - common] + static_cast<double>(k::dot(r + last, r + last, common));
-    for (int i = first + overlap; i < last + overlap; ++i)
-        e[i + 1] = e[i] + square(r[i]);
-    if (Run)
-        k::dotRun(r + lo + delta, 1, t, overlap, x.corr, hi - lo + 1);
-    int fine = best;
-    double fineScore = -1.0e300;
-    for (int d = lo; d <= hi; ++d)
-    {
-        const int off = d + delta;
-        const double c = static_cast<double>(Run ? x.corr[d - lo] : k::dot(r + off, t, overlap));
-        const double s = c * std::fabs(c) / (e[off + overlap] - e[off] + eps);
-        if (s > fineScore)
-        {
-            fineScore = s;
-            fine = d;
-        }
-    }
-    return fine;
+    return finePass<Run>(t, r, overlap, delta, step, best, x);
 }
 } // namespace
 
@@ -98,6 +105,67 @@ int bestOffsetDirect(const float* tmpl, const float* region, int overlap, int de
                      const Scratch& s) noexcept
 {
     return search<false>(tmpl, region, overlap, delta, step, s);
+}
+
+void beginParts(const float* tmpl, const float* region, int overlap, int delta, const Scratch& x) noexcept
+{
+    using base::simd::F32x4;
+    const auto quarter = [](const float* from, float* to, int n) {
+        for (int i = 0; i < n; i += 4, from += 16)
+        {
+            F32x4 a = F32x4::load(from), b = F32x4::load(from + 4), c = F32x4::load(from + 8), d = F32x4::load(from + 12);
+            base::simd::transpose4(a, b, c, d);
+            ((a + b) + (c + d)).store(to + i);
+        }
+    };
+    const int count = delta / 2, window = overlap / 4; // offsets, and frames of a window
+    quarter(region, x.regionD, count + window);
+    quarter(tmpl, x.tmplD, window);
+    // The energy of the window at each offset, from the one before.
+    const float* r = x.regionD;
+    double* e = x.energyD;
+    e[0] = static_cast<double>(k::dot(r, r, window));
+    for (int i = 0; i < count; i += 4)
+    {
+        const F32x4 in = F32x4::load(r + i + window), out = F32x4::load(r + i);
+        float change[4];
+        (in * in - out * out).store(change);
+        for (int j = 0; j < 4; ++j)
+            e[i + j + 1] = e[i + j] + static_cast<double>(change[j]);
+    }
+}
+
+void coarsePart(int first, int count, int overlap, int step, const Scratch& x) noexcept
+{
+    k::dotRun(x.regionD + first * (step / 4), step / 4, x.tmplD, overlap / 4, x.corr + first, count);
+}
+
+int coarseBest(int overlap, int delta, int step, const Scratch& x) noexcept
+{
+    // c·|c| / e, compared without the divisions. The offset nearest to 0 wins where there is nothing to tell.
+    const double eps = 1.0e-9 * overlap;
+    const int all = coarseCandidates(delta, step);
+    const auto square = [&](int m) { return static_cast<double>(x.corr[m]) * std::fabs(static_cast<double>(x.corr[m])); };
+    const auto energy = [&](int m) { return std::max(0.0, x.energyD[m * (step / 4)]) + eps; };
+    int best = all / 2;
+    double score = square(best), over = energy(best);
+    for (int m = 0; m < all; ++m)
+    {
+        const double s = square(m), e = energy(m);
+        if (s * over > score * e)
+        {
+            score = s;
+            over = e;
+            best = m;
+        }
+    }
+    return best * step - delta;
+}
+
+int bestAround(int coarse, const float* tmpl, const float* region, int overlap, int delta, int step,
+               const Scratch& x) noexcept
+{
+    return finePass<true>(tmpl, region, overlap, delta, step, coarse, x);
 }
 } // namespace wsola
 
@@ -153,14 +221,15 @@ void WsolaStretcher::resetCore() noexcept
     attack_ = previousAttack_ = -1;
     previousOutput_ = 0;
     attackPeak_ = prevEdge_ = olderEdge_ = 0.0f;
+    startPlaced_ = false;
+    added_ = 0;
 }
 
 // Look for a sharp leading edge against the previous two tiles in the resampled input.
 // Read only new tiles. Keep each of the last two hits fixed on its output sample.
 void WsolaStretcher::scanAttacks(std::int64_t center, int hop, int radius) noexcept
 {
-    constexpr int tile = kAttackTile;
-    const auto end = (center + hop + radius) & ~std::int64_t {tile - 1};
+    const auto end = (center + hop + radius) & ~std::int64_t {kAttackTile - 1};
     // Bound the scan after a large ratio change or a run of unity grains.
     const auto oldest = end - (2 * hop + 2 * radius);
     if (scanned_ < oldest)
@@ -168,11 +237,25 @@ void WsolaStretcher::scanAttacks(std::int64_t center, int hop, int radius) noexc
         scanned_ = oldest;
         prevEdge_ = olderEdge_ = 0.0f;
     }
+    scanTo(end, center, hop);
+}
+
+void WsolaStretcher::scanTo(std::int64_t end, std::int64_t center, int hop) noexcept
+{
+    constexpr int tile = kAttackTile;
+    // In spread mode the input starts anywhere in a song. The step there from nothing is no attack, and hides none that
+    // is a good deal steeper than what sounds already.
+    const float steeper = spreads() ? 3.0f : 12.0f;
     while (scanned_ < end)
     {
         const int n = static_cast<int>(std::min<std::int64_t>(end - scanned_, 2 * hop - tile));
         const float* l = coreSpan(0, scanned_ - 1, n + 1, frame_.data());
         const float* r = channels() > 1 ? coreSpan(1, scanned_ - 1, n + 1, tmp_.data()) : l;
+        if (spreads() && scanned_ == 0)
+        {
+            frame_[0] = frame_[1];
+            tmp_[0] = tmp_[1];
+        }
         auto edge = [&](int i) { return std::abs(l[i + 1] - l[i]) + std::abs(r[i + 1] - r[i]); };
         for (int off = 0; off < n; off += tile)
         {
@@ -209,7 +292,7 @@ void WsolaStretcher::scanAttacks(std::int64_t center, int hop, int radius) noexc
                     ++i;
                 const auto at = scanned_ + i;
                 const bool newHit = attack_ < 0 || at - attack_ > 2 * hop;
-                if (newHit || (attack_ < tile && peak > 12.0f * attackPeak_))
+                if (newHit || (attack_ < tile && peak > steeper * attackPeak_))
                 {
                     if (newHit)
                     {
@@ -239,7 +322,10 @@ const float* WsolaStretcher::readMid(std::int64_t start, int n, float* mid) noex
     }
     const float* l = coreSpan(0, start, n, mid);
     const float* r = coreSpan(1, start, n, tmp_.data());
-    for (int i = 0; i < n; ++i)
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
+        (base::simd::F32x4::load(l + i) + base::simd::F32x4::load(r + i)).store(mid + i);
+    for (; i < n; ++i)
         mid[i] = l[i] + r[i];
     return r;
 }
@@ -247,7 +333,7 @@ const float* WsolaStretcher::readMid(std::int64_t start, int n, float* mid) noex
 // A sub-bass cycle can be much longer than the usual search window. Match smooth
 // continuations against the history already in the ring. Require agreement in both
 // level and shape, so the wider search cannot pull in a different note or a loud hit.
-bool WsolaStretcher::matchBass(std::int64_t nominal, bool single, float energy, std::int64_t& actual, int& stepSize) noexcept
+bool WsolaStretcher::findBass(std::int64_t nominal, bool single, float energy, std::int64_t& found) noexcept
 {
     const int h = geometry().hop;
     const float* t = tmpl_.data();
@@ -268,9 +354,6 @@ bool WsolaStretcher::matchBass(std::int64_t nominal, bool single, float energy, 
     const int count = static_cast<int>((last - first) / step);
     if (count < 1)
         return false;
-    // If the full waveform rejects this low-frequency match, its slow slope
-    // admits the coarser first pass. The final pass still visits every sample.
-    stepSize = stepFor(1);
     const auto sample = [&](std::int64_t pos) {
         if (single)
             return coreSample(1, pos);
@@ -323,25 +406,48 @@ bool WsolaStretcher::matchBass(std::int64_t nominal, bool single, float energy, 
         if (left + right > 0.0)
             chosen += std::llround(0.5 * step * (left - right) / (left + right));
     }
-    // Check the full waveform before accepting any sparsely sampled match.
+    found = chosen;
+    return true;
+}
+
+// Check the full waveform before accepting any sparsely sampled match.
+bool WsolaStretcher::isBass(std::int64_t found, bool single, float energy) noexcept
+{
+    const int h = geometry().hop;
+    const float* t = tmpl_.data();
     float* dots = frame_.data();
     if (single)
-        readCore(1, chosen, h, dots);
+        readCore(1, found, h, dots);
     else
-        readMid(chosen, h, dots);
+        readMid(found, h, dots);
     for (int i = 0; i < h; ++i)
         dots[i] -= t[i];
-    if (k::dot(dots, dots, h) > energy * 0.02f)
-        return false;
-    actual = chosen;
-    return true;
+    return k::dot(dots, dots, h) <= energy * 0.02f;
 }
 
 void WsolaStretcher::synthesise(std::int64_t anaStart, int anaHop) noexcept
 {
+    for (int part = 0; synthesisePart(part, anaStart, anaHop) > 0;)
+        ++part;
+}
+
+wsola::Scratch WsolaStretcher::scratch() noexcept
+{
+    return {regionD_.data(), tmplD_.data(), energyD_.data(), energy_.data(), corr_.data()};
+}
+
+bool WsolaStretcher::place(std::int64_t anaStart, int anaHop) noexcept
+{
     const Geometry& g = geometry();
     const int w = g.window, hs = g.hop, overlap = w - hs, delta = searchRadius(hs, quality());
-    std::int64_t actual = anaStart;
+    actual_ = anaStart;
+    if (runsIn() && ! startPlaced_) // the first grain in spread mode: what plays until then goes on into it
+    {
+        startPlaced_ = true;
+        prevActual_ = startShift();
+        for (int c = 0; c < channels(); ++c)
+            startTail(c, coreSpan(c, prevActual_ + hs, hs, frame_.data()), win_.data() + hs);
+    }
     // A correlation match alone can replay a drum hit in both grains at different times.
     // Align the entire overlap, including a grain that could otherwise play it early.
     bool anchored = false;
@@ -371,7 +477,7 @@ void WsolaStretcher::synthesise(std::int64_t anaStart, int anaHop) noexcept
                     const auto earliest = std::min(latest, previousAttack_ + kAttackTile);
                     desired = std::clamp(desired, earliest, latest);
                 }
-                actual = std::clamp(desired, anaStart - padding, anaStart + padding);
+                actual_ = std::clamp(desired, anaStart - padding, anaStart + padding);
                 anchored = true;
             }
         }
@@ -380,42 +486,175 @@ void WsolaStretcher::synthesise(std::int64_t anaStart, int anaHop) noexcept
     // an exact match, including the whole run when time ratio times pitch is one.
     const auto natural = prevActual_ + hs;
     if (! anchored && anaHop > 0 && std::abs(anaStart - natural) <= delta)
-        actual = natural;
+        actual_ = natural;
     else if (! anchored && anaHop > 0 && delta > 0)
     {
         // The template: the natural continuation of the previous grain over the overlap.
         float* t = tmpl_.data();
         const float* right = readMid(prevActual_ + hs, overlap, t);
-        float tmplEnergy = k::dot(t, t, overlap);
+        energyOfTmpl_ = k::dot(t, t, overlap);
         // The mid can vanish in wide stereo. Use the same channel for both sides of
         // the correlation when that happens. Both output channels retain one offset.
-        const bool cancelled = channels() == 2 && tmplEnergy < 0.01f * k::dot(right, right, overlap);
-        if (cancelled)
+        cancelled_ = channels() == 2 && energyOfTmpl_ < 0.01f * k::dot(right, right, overlap);
+        if (cancelled_)
         {
             std::copy_n(right, overlap, t);
-            tmplEnergy = k::dot(t, t, overlap);
+            energyOfTmpl_ = k::dot(t, t, overlap);
         }
-        int step = coarseStep();
-        if (tmplEnergy > 1.0e-12f && ! matchBass(anaStart, cancelled, tmplEnergy, actual, step))
-        {
-            const int span = 2 * delta + overlap;
-            float* r = region_.data();
-            if (cancelled)
-                readCore(1, anaStart - delta, span, r);
-            else
-                readMid(anaStart - delta, span, r);
-            const wsola::Scratch scratch {regionD_.data(), tmplD_.data(), energyD_.data(), energy_.data(),
-                                          corr_.data()};
-            actual = anaStart + (referencePaths() ? wsola::bestOffsetDirect(t, r, overlap, delta, step, scratch)
-                                                  : wsola::bestOffset(t, r, overlap, delta, step, scratch));
-        }
+        step_ = coarseStep();
+        return energyOfTmpl_ > 1.0e-12f;
     }
-    prevActual_ = actual;
-    for (int c = 0; c < channels(); ++c)
+    return false;
+}
+
+// The first hop in spread mode plays the input as it comes. An attack in it has to sound where the ratio puts it, as the
+// grains after it will place it: the input is moved so far, just before.
+void WsolaStretcher::startAt(int frame, std::int64_t anaStart) noexcept
+{
+    if (startPlaced_ || coreRatio() == 1.0)
+        return;
+    constexpr int kFade = 128, kLeast = 32, kClear = 8;
+    const int hop = geometry().hop;
+    scanTo(coreFrames() & ~std::int64_t {kAttackTile - 1}, anaStart + hop, hop);
+    const auto shift = startShift();
+    if (shift != 0) // one is enough: the next attack is a grain's
+        return;
+    const bool prior = previousAttack_ > frame;
+    const auto attack = prior ? previousAttack_ : attack_;
+    const auto meant = prior ? previousOutput_ : outputAttack_;
+    if (attack <= frame || std::abs(attack - meant) < kClear || std::min(attack, meant) >= 2 * hop)
+        return;
+    const auto until = std::min<std::int64_t>(std::min(attack, meant) - kClear, hop);
+    const int fade = static_cast<int>(std::min<std::int64_t>(until - frame, kFade));
+    if (frame == 0 && fade < kFade)
+        setStartShift(attack - meant, 0, 0);
+    else if (fade >= kLeast)
+        setStartShift(attack - meant, static_cast<int>(until) - fade, fade);
+}
+
+int WsolaStretcher::synthesisePart(int part, std::int64_t anaStart, int anaHop) noexcept
+{
+    const Geometry& g = geometry();
+    const int w = g.window, overlap = w - g.hop, delta = searchRadius(g.hop, quality());
+    const auto x = scratch();
+    float* const r = region_.data();
+    if (part == 0)
+        next_ = Part::Place;
+    switch (next_)
     {
-        const float* frame = coreSpan(c, actual, w, frame_.data());
-        addHalfOverlap(c, frame, win_.data());
+        case Part::Place:
+            next_ = place(anaStart, anaHop) ? Part::Bass : Part::Add;
+            break;
+        case Part::Bass:
+            next_ = findBass(anaStart, cancelled_, energyOfTmpl_, bass_) ? Part::BassCheck : Part::Region;
+            break;
+        case Part::BassCheck:
+            // If the full waveform rejects this low-frequency match, its slow slope
+            // admits the coarser first pass. The final pass still visits every sample.
+            step_ = stepFor(1);
+            next_ = Part::Region;
+            if (isBass(bass_, cancelled_, energyOfTmpl_))
+            {
+                actual_ = bass_;
+                next_ = Part::Add;
+            }
+            break;
+        case Part::Region:
+            if (cancelled_)
+                readCore(1, anaStart - delta, 2 * delta + overlap, r);
+            else
+                readMid(anaStart - delta, 2 * delta + overlap, r);
+            if (! spreads())
+            {
+                actual_ = anaStart + (referencePaths() ? wsola::bestOffsetDirect(tmpl_.data(), r, overlap, delta, step_, x)
+                                                       : wsola::bestOffset(tmpl_.data(), r, overlap, delta, step_, x));
+                next_ = Part::Add;
+                break;
+            }
+            wsola::beginParts(tmpl_.data(), r, overlap, delta, x);
+            searched_ = 0;
+            next_ = Part::Coarse;
+            break;
+        case Part::Coarse:
+        {
+            // (The last one alone would be a part of its own.)
+            const int all = wsola::coarseCandidates(delta, step_);
+            const int count = all - searched_ < kCoarseRun + 4 ? all - searched_ : kCoarseRun;
+            wsola::coarsePart(searched_, count, overlap, step_, x);
+            searched_ += count;
+            if (searched_ == all)
+                next_ = Part::Pick;
+            break;
+        }
+        case Part::Pick:
+            coarse_ = wsola::coarseBest(overlap, delta, step_, x);
+            next_ = Part::Fine;
+            break;
+        case Part::Fine:
+            actual_ = anaStart + wsola::bestAround(coarse_, tmpl_.data(), r, overlap, delta, step_, x);
+            next_ = Part::Add;
+            break;
+        case Part::Add: // a channel
+            addHalfOverlap(added_, coreSpan(added_, actual_, w, frame_.data()), win_.data());
+            if (++added_ < channels())
+                break;
+            added_ = 0;
+            prevActual_ = actual_;
+            return 0;
     }
+    return workFrom(next_, step_);
+}
+
+int WsolaStretcher::workOf(Part part) const noexcept
+{
+    switch (part)
+    {
+        case Part::Place: return 35 + static_cast<int>(static_cast<double>(geometry().hop) / coreRatio()) / 32;
+        case Part::Bass: return 11;
+        case Part::BassCheck: return 25;
+        case Part::Region: return 46;
+        case Part::Coarse: return 25;
+        case Part::Pick: return 20;
+        case Part::Fine: return 54;
+        case Part::Add: break;
+    }
+    return 27;
+}
+
+// What is left from a part on, at the most.
+int WsolaStretcher::workFrom(Part part, int step) const noexcept
+{
+    const auto runs = [&](int left) { return workOf(Part::Coarse) * (left / kCoarseRun); };
+    const auto candidates = [&] { return wsola::coarseCandidates(searchRadius(geometry().hop, quality()), step); };
+    switch (part)
+    {
+        case Part::Place: return workOf(part) + workFrom(Part::Bass, step);
+        case Part::Bass: return workOf(part) + workFrom(Part::Region, step);
+        case Part::BassCheck: return workOf(part) + workFrom(Part::Region, stepFor(1));
+        case Part::Region: return workOf(part) + runs(candidates()) + workFrom(Part::Pick, step);
+        case Part::Coarse: return runs(candidates() - searched_) + workFrom(Part::Pick, step);
+        case Part::Pick: return workOf(part) + workFrom(Part::Fine, step);
+        case Part::Fine: return workOf(part) + workFrom(Part::Add, step);
+        case Part::Add: break;
+    }
+    return workOf(part) * (channels() - added_);
+}
+
+// Where the grain before ends within the search's reach, place() goes on from there, or from an attack, with no search.
+int WsolaStretcher::grainWork(std::int64_t anaStart, int anaHop, bool after) const noexcept
+{
+    const int hs = geometry().hop, delta = searchRadius(hs, quality());
+    const auto goesOn = [&](std::int64_t from, std::int64_t to) { return std::abs(to - from - hs) <= delta; };
+    const auto before = runsIn() && ! startPlaced_ ? startShift() : prevActual_;
+    bool easy = goesOn(before, anaStart);
+    if (after)
+        easy = goesOn(easy ? before + hs : anaStart, anaStart + anaHop);
+    return easy ? workOf(Part::Place) + workFrom(Part::Add, 0) : workFrom(Part::Place, coarseStep());
+}
+
+int WsolaStretcher::partWork() const noexcept
+{
+    return workOf(began() ? next_ : Part::Place);
 }
 
 std::unique_ptr<TimeStretcher> makeWsola() { return WsolaStretcher::make(); }

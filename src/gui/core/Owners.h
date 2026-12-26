@@ -136,6 +136,8 @@ public:
     virtual ~HoldOwner() = default;
     // A popup opened over the body and takes the release: end the hold now, without the edit a short press makes.
     virtual void releaseHold() = 0;
+    // What it holds is the selected track's: the hold ends before another one is selected, too.
+    virtual bool holdsTrack() const { return false; }
 };
 
 // A body that holds on to the selected track: a pad of a track it does not take still plays, but the selection (and so

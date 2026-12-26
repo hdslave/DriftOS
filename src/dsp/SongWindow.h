@@ -1,0 +1,153 @@
+// The decoded part of a song around its playhead: what a DECK track plays. One background thread decodes into it
+// (services/decks/DeckStreamer), one audio thread reads it (engine/sources/DeckSource), neither waits for the other.
+//
+// A ring of 16-bit stereo frames holds the song's frames [begin, end). The streamer appends at `end` and drops the
+// oldest frames to make room. The reader says which frame it still needs (hold); that frame and everything after it
+// stays. Both sides announce first and look second (sequentially consistent), so either the streamer sees the reader's
+// new place and leaves it alone, or the reader sees that the place is gone:
+//
+//   reader    hold(f): needed = f,  then begin <= f ?       streamer  append: begin = b,  then needed >= b ?
+//
+// A place outside the window is asked for (want): the reader then leaves the ring alone until the streamer has started
+// again there (ready). Asked again meanwhile, only the last place counts.
+//
+// The memory is allocated once, by the constructor (a worker thread). Everything else is real-time safe.
+#pragma once
+
+#include "base/simd/F32x4.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+
+namespace dsp
+{
+class SongWindow
+{
+public:
+    static constexpr int kDefaultBits = 21; // 2,097,152 frames: 47.6 s at 44.1 kHz, 8 MB
+    static constexpr int kMinBits = 8;
+    static constexpr int kMaxBits = 24; // lint-ok: ring size
+
+    explicit SongWindow(int bits = kDefaultBits)
+        : capacity_(std::int64_t {1} << std::clamp(bits, kMinBits, kMaxBits)),
+          data_(std::make_unique<std::int16_t[]>(static_cast<std::size_t>(2 * capacity_))) // rt-ok: worker thread
+    {
+    }
+    SongWindow(const SongWindow&) = delete;
+    SongWindow& operator= (const SongWindow&) = delete;
+
+    std::int64_t capacity() const noexcept { return capacity_; }
+
+    // ---- the reader (audio thread) ----
+    // Asks for the song from `frame` on. The ring is the streamer's until ready().
+    void want(std::int64_t frame) noexcept
+    {
+        needed_.store(frame, std::memory_order_seq_cst);
+        wanted_.store(frame, std::memory_order_relaxed);
+        asked_.store(++asks_, std::memory_order_release);
+    }
+    bool ready() const noexcept { return answered_.load(std::memory_order_acquire) == asks_; }
+    // Frames from `frame` on stay readable. False: some of them are gone already (ask for the place with want).
+    bool hold(std::int64_t frame) noexcept
+    {
+        needed_.store(frame, std::memory_order_seq_cst);
+        return begin_.load(std::memory_order_seq_cst) <= frame;
+    }
+    std::int64_t end() const noexcept { return end_.load(std::memory_order_acquire); }
+    // No more frames come after end(): the song is over there, or its file cannot be read on.
+    bool finished() const noexcept { return finished_.load(std::memory_order_acquire); }
+    // Frames [first, first + n) as floats, silence before the song's start. The caller holds them (hold, end).
+    void read(std::int64_t first, int n, float* l, float* r) const noexcept
+    {
+        constexpr float kScale = 1.0f / 32768.0f;
+        const auto mask = capacity_ - 1;
+        int i = 0;
+        for (; i < n && first + i < 0; ++i)
+            l[i] = r[i] = 0.0f;
+        while (i < n) // up to the ring's end, and on from its start
+        {
+            const auto at = (first + i) & mask;
+            const auto end = i + static_cast<int>(std::min<std::int64_t>(n - i, capacity_ - at));
+            const auto* frame = data_.get() + 2 * at;
+#if APP_SIMD_NEON
+            for (; i + 4 <= end; i += 4, frame += 8)
+            {
+                const auto both = vld2_s16(frame);
+                vst1q_f32(l + i, vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(both.val[0])), kScale));
+                vst1q_f32(r + i, vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(both.val[1])), kScale));
+            }
+#endif
+            for (; i < end; ++i, frame += 2)
+            {
+                l[i] = static_cast<float>(frame[0]) * kScale;
+                r[i] = static_cast<float>(frame[1]) * kScale;
+            }
+        }
+    }
+
+    // ---- the streamer (one thread) ----
+    // A place asked for and not answered yet.
+    bool asked(std::int64_t& frame, std::uint32_t& serial) const noexcept
+    {
+        serial = asked_.load(std::memory_order_acquire);
+        if (serial == answered_.load(std::memory_order_relaxed))
+            return false;
+        frame = wanted_.load(std::memory_order_relaxed);
+        return true;
+    }
+    // The ring starts again, empty, at `frame`: the answer to that request.
+    void restart(std::int64_t frame, std::uint32_t serial) noexcept
+    {
+        finished_.store(false, std::memory_order_relaxed);
+        begin_.store(frame, std::memory_order_seq_cst);
+        end_.store(frame, std::memory_order_relaxed);
+        answered_.store(serial, std::memory_order_release);
+    }
+    // Decoded frames after the place the reader holds.
+    std::int64_t ahead() const noexcept
+    {
+        return end_.load(std::memory_order_relaxed) - needed_.load(std::memory_order_acquire);
+    }
+    // Adds n interleaved frames at end(), dropping the oldest. False: the reader still needs what they would replace
+    // (try again later; nothing was written).
+    bool append(const std::int16_t* frames, std::int64_t n) noexcept
+    {
+        const auto end = end_.load(std::memory_order_relaxed);
+        const auto first = end + n - capacity_; // the oldest frame left once they are in
+        const auto oldest = begin_.load(std::memory_order_relaxed);
+        if (first > oldest)
+        {
+            if (needed_.load(std::memory_order_acquire) < first)
+                return false;
+            begin_.store(first, std::memory_order_seq_cst);
+        }
+        if (needed_.load(std::memory_order_seq_cst) < first)
+        {
+            begin_.store(oldest, std::memory_order_seq_cst); // the reader went back at that moment: they stay
+            return false;
+        }
+        const auto at = end & (capacity_ - 1);
+        const auto head = std::min(n, capacity_ - at);
+        std::memcpy(data_.get() + 2 * at, frames, static_cast<std::size_t>(head) * kFrameBytes);
+        std::memcpy(data_.get(), frames + 2 * head, static_cast<std::size_t>(n - head) * kFrameBytes);
+        end_.store(end + n, std::memory_order_release);
+        return true;
+    }
+    void finish() noexcept { finished_.store(true, std::memory_order_release); }
+
+private:
+    static constexpr std::size_t kFrameBytes = 2 * sizeof(std::int16_t);
+    static_assert(std::atomic<std::int64_t>::is_always_lock_free);
+
+    const std::int64_t capacity_;
+    const std::unique_ptr<std::int16_t[]> data_;
+    std::atomic<std::int64_t> begin_ {0}, end_ {0}; // written by the streamer
+    std::atomic<std::int64_t> needed_ {0}, wanted_ {0}; // written by the reader
+    std::atomic<std::uint32_t> asked_ {0}, answered_ {0};
+    std::atomic<bool> finished_ {false};
+    std::uint32_t asks_ = 0; // reader
+};
+} // namespace dsp

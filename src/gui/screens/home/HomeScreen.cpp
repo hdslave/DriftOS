@@ -33,6 +33,7 @@ constexpr StripSpec kHomeStrip {
     "TRACK {track}",
     {"track.volume", "track.pan", "playback.pitch", "playback.stretch", "playback.loop", "track.triggerMode"}};
 constexpr StripSpec kHomeThruStrip {"TRACK {track}", {"track.volume", "track.pan", "", "", "", "track.triggerMode"}};
+constexpr StripSpec kHomeDeckStrip {"TRACK {track}", {"track.volume", "track.pan", "deck.tempo", "send.amount", "", ""}};
 constexpr StripSpec kHomeMidiStrip {
     "TRACK {track}",
     {"midi.note", "midi.velocity", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
@@ -119,6 +120,7 @@ const StripSpec* TrackGrid::contextualStrip() const
     case kExternalMidi: return usesAs1(*host_) ? &kHomeAs1Strip : &kHomeMidiStrip;
     case 2: return &kHomeThruStrip;
     case 4: return &kHomePluginStrip;
+    case 5: return &kHomeDeckStrip;
     default: return nullptr;
     }
 }
@@ -261,7 +263,10 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
         // push = TRACK MENU of the selected track (UI-401); SHIFT + push = its BROWSE (UI-403; a track without
         // BROWSE — THRU, MIDI — opens its TRACK MENU)
         if (home)
-            host_->open(state.shift && trackMode(*host_, state.selectedTrack) == 0 ? "track.browse" : "track.menu");
+            {
+            const int mode = trackMode(*host_, state.selectedTrack);
+            host_->open(state.shift && (mode == 0 || mode == 5) ? "track.browse" : "track.menu");
+        }
         else
             swapSelection(state.selectedTrack);
         return true;

@@ -42,6 +42,7 @@
 #include "gui/popups/SourcePicker.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/utility/SongDataView.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
@@ -245,6 +246,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "SAVE TO", "storage.saveTo", {}, "needs:savePlace"}, // new projects, samples, renders and presets
     {kAction, "DATE & TIME", {}, "utility.dateTime"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
+    {kAction, "SONG DATA", {}, kSongDataScreen}, // of the DECK tracks (SongDataScreen.cpp)
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
     {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},

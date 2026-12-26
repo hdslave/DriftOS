@@ -1,11 +1,18 @@
 # services/: worker-thread services above the engine (plan §3): store (atomic saves, bundle, autosave), library
 # (sample files, decoding, the sample pool), interop, universal (UNIVERSAL PROJECT LOADING: other apps' projects,
-# universal/README.md), analysis (AUDIO INPUT BPM, the AUDIO IN sync's beat tracker).
+# universal/README.md), decks (the songs of DECK tracks), analysis (AUDIO INPUT BPM, the AUDIO IN sync's beat tracker).
 # May include base, hal, model, params, edit, dsp.
 app_module(services
     SOURCES
         analysis/BeatTracker.cpp
         analysis/BpmDetector.cpp
+        decks/DeckStreamer.cpp
+        decks/SongBeats.cpp
+        decks/SongCodec.cpp
+        decks/SongListener.cpp
+        decks/SongReader.cpp
+        decks/SongScan.cpp
+        decks/SongStore.cpp
         store/AtomicWriter.cpp
         store/Autosave.cpp
         store/Bundle.cpp
@@ -57,3 +64,5 @@ app_module(services
         universal/sp16app/TristanUpdate.cpp
     DEPS app::base app::dsp app::model app::params app::edit
     LIBS app::zlib app::dr_codecs)
+# The vendored FLAC decoder's vector sums overflow on a damaged file. They are to wrap, as the processor's do.
+set_source_files_properties(decks/SongCodec.cpp PROPERTIES COMPILE_OPTIONS "-fwrapv")

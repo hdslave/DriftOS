@@ -162,6 +162,20 @@ TEST_CASE("packages: EXPORT SCENE then IMPORT SCENE brings the scene and its sam
     CHECK(bus.project().ribbon.aftertouch[7].target.empty());
 }
 
+TEST_CASE("packages: a scene brought in from a project keeps the songs of its DECK tracks")
+{
+    auto incoming = model::newProject();
+    incoming->samples.push_back({"song:a", "$Lib/Samples/a.wav", "a", {}});
+    incoming->scenes[0].tracks[6].type = model::TrackType::Deck;
+    incoming->scenes[0].tracks[6].deck = {"song:a", -4.5, {}};
+    edit::CommandBus bus(model::newProject());
+    REQUIRE(domain::packages::importScene(bus, 7, *incoming));
+    const auto& deck = bus.project().scenes[7].tracks[6].deck;
+    CHECK(deck.tempo == -4.5);
+    REQUIRE(bus.project().sample(deck.song) != nullptr);
+    CHECK(bus.project().sample(deck.song)->path == "$Lib/Samples/a.wav");
+}
+
 TEST_CASE("packages: a stock scene retains its envelope timing in a native project")
 {
     auto stock = model::newProject();

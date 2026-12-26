@@ -9,6 +9,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -180,4 +181,57 @@ TEST_CASE("render image: the next serial damages its dirty rectangles only; part
     CHECK(r.y == Catch::Approx(152 + 40 * 1.6));
     CHECK(r.w == Catch::Approx(20 * 1.6));
     CHECK(r.h == Catch::Approx(30 * 1.6));
+}
+
+TEST_CASE("render image: a ring shows from its turn on, as the same picture unrolled does", "[render][image][damage]")
+{
+    const auto& atlas = rendertest::atlas(0.625f);
+    Canvas ring, plain;
+    gui::DrawList dl;
+    for (const auto& [w, h, scale] : {std::tuple {800, 480, 0.625f}, std::tuple {1280, 768, 1.0f}})
+    {
+        const auto& glyphs = rendertest::atlas(scale);
+        auto a = gui::makeCpuRenderer(gui::makeSoftRasterizer(glyphs), gui::makeMemoryPresenter(w, h));
+        auto b = gui::makeCpuRenderer(gui::makeSoftRasterizer(glyphs), gui::makeMemoryPresenter(w, h));
+        for (const int turn : {0, 1, 391, kW - 1})
+        {
+            CAPTURE(w, turn);
+            for (int y = 0; y < kH; ++y)
+                for (int x = 0; x < kW; ++x)
+                    plain.at(x, y) = ring.at((x + turn) % kW, y);
+            ++plain.image.serial;
+            ring.image.turn = static_cast<std::uint16_t>(turn);
+            gui::FrameTiming t;
+            std::vector<std::uint32_t> pa, pb;
+            frame(dl, ring.image);
+            REQUIRE(a->render(dl, t));
+            REQUIRE(a->readPixels(pa));
+            frame(dl, plain.image);
+            REQUIRE(b->render(dl, t));
+            REQUIRE(b->readPixels(pb));
+            CHECK(pa == pb);
+        }
+    }
+
+    // It moves by two columns, which are new: all of it is drawn again, and that is all it takes.
+    auto damaged = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(800, 480), &atlas);
+    auto full = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(800, 480), &atlas);
+    full->setDamageTracking(false);
+    ring.image.turn = 100;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (i > 0)
+        {
+            ring.paint({ring.image.turn, 0, 2, kH}, i);
+            ring.image.turn = static_cast<std::uint16_t>(ring.image.turn + (i < 3 ? 2 : 0)); // the last time in place
+        }
+        frame(dl, ring.image);
+        gui::FrameTiming t;
+        std::vector<std::uint32_t> pa, pb;
+        REQUIRE(damaged->render(dl, t));
+        REQUIRE(full->render(dl, t));
+        REQUIRE(damaged->readPixels(pa));
+        REQUIRE(full->readPixels(pb));
+        CHECK(rendertest::rgbOnly(pa) == rendertest::rgbOnly(pb));
+    }
 }

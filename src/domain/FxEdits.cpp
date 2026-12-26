@@ -139,6 +139,14 @@ bool commit(edit::CommandBus& bus, int slot, int scene, int track, model::Effect
         return false;
     const int unit = base::insertFxUnit(static_cast<base::FxSlot>(slot));
     const bool removing = unit >= 0 && next.type == model::EffectType::Off && old.type != model::EffectType::Off;
+    if (unit >= 0 && next.type != model::EffectType::Off && old.type == model::EffectType::Off)
+    {
+        const auto& t = bus.project().scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))]
+                                     .tracks[static_cast<std::size_t>(track & (base::kTracks - 1))];
+        const auto order = base::validInsertOrder(t.insertOrder);
+        if (std::ranges::find(order, static_cast<std::uint8_t>(unit)) - order.begin() >= deviceRoom(t))
+            return false;
+    }
     auto change =
         std::make_unique<SetEffectSlot>(label, effectValue(slot, scene, track), std::move(next), c, ofPlugin, subkey);
     if (removing)
@@ -291,6 +299,39 @@ bool placeFxDevice(edit::CommandBus& bus, int scene, int track, base::FxSlot slo
             return false;
         return bus.execute(edit::makeSetValue("MOVE DEVICE", value, order, edit::Coalesce::No));
     });
+}
+
+int deviceRoom(const model::Track& t) noexcept
+{
+    return t.type == model::TrackType::Deck ? model::DeckTrack::kMaxDevices : base::kInsertsPerTrack;
+}
+
+std::unique_ptr<edit::Command> trimDevices(const model::Project& p, int scene, int track, int room, int& removed)
+{
+    removed = 0;
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return {};
+    const auto& t = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    const auto before = base::validInsertOrder(t.insertOrder);
+    auto order = before;
+    // Empty places go behind the devices first: only a device too many is one too many.
+    std::stable_partition(order.begin(), order.end(),
+                          [&](std::uint8_t i) { return t.insertFx[i].type != model::EffectType::Off; });
+    auto group = std::make_unique<edit::CommandGroup>("DEVICE CHAIN");
+    for (auto at = order.begin() + std::clamp(room, 0, base::kInsertsPerTrack); at != order.end(); ++at)
+        if (const auto& fx = t.insertFx[*at]; fx.type != model::EffectType::Off)
+        {
+            const int slot = static_cast<int>(base::insertFxSlot(*at));
+            group->add(std::make_unique<SetEffectSlot>("REMOVE DEVICE", effectValue(slot, scene, track),
+                                                       withFxType(fx, model::EffectType::Off, slot, track),
+                                                       edit::Coalesce::No, false));
+            ++removed;
+        }
+    if (order != before)
+        group->add(edit::makeSetValue("DEVICE ORDER", insertOrderValue(scene, track), order, edit::Coalesce::No));
+    else if (removed == 0)
+        return {};
+    return group;
 }
 
 bool moveFxDevice(edit::CommandBus& bus, int scene, int track, base::FxSlot slot, int direction)

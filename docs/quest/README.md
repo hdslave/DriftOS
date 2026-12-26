@@ -836,7 +836,7 @@ The ten chapters and selected smaller changes in one table.
 | Effect types | The stock set | The stock set **plus 19 more** |
 | Plug-ins | None | **CLAP and LV2** instruments and effects. The updated 0.0.7 stick includes thirteen instruments and one effect. |
 | MIDI notes per step | 4 | **8** with adjustable strum, Chord Mode and a piano roll |
-| Track types | SAMPLE, THRU, MIDI, TORAIZ AS-1 | SAMPLE, THRU, MIDI, **EXTERNAL SYNTH** (with an AS-1 preset), **PLUGIN**. On main, **EXTERNAL MIDI** replaces MIDI and EXTERNAL SYNTH |
+| Track types | SAMPLE, THRU, MIDI, TORAIZ AS-1 | SAMPLE, THRU, MIDI, **EXTERNAL SYNTH** (with an AS-1 preset), **PLUGIN**, **DECK** (a whole song). On main, **EXTERNAL MIDI** replaces MIDI and EXTERNAL SYNTH |
 | TIME STRETCH modes | OFF, RESAMPLE, MASTER TEMPO | Those plus **GRAIN**, **WAVE** and **TWO BAND** |
 | Sample files | WAV, AIFF | Those plus **FLAC** and **MP3** |
 | Randomize sequenced slices | Not available | **RANDOMIZE SLICES**: one press, new slices, same triggers |

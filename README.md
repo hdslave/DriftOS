@@ -29,7 +29,8 @@ the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which s
 
 In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and a pale outline marks the other unmuted tracks.
 
-- Sixteen tracks: Sample, Thru (the audio input through the track's effects), External MIDI and PLUGIN tracks.
+- Sixteen tracks: Sample, Thru (the audio input through the track's effects), External MIDI, PLUGIN and DECK
+  tracks. A DECK plays a whole song from the stick, two at once, with scratching, hot cues, beat sync, key and an XY pad.
 - Up to 128 steps per pattern, with a piano roll, parameter locks, retriggers, micro-offsets, swing and live recording.
 - 16 scenes of 16 patterns, pattern chains and an arranger.
 - A mixer with sends, separate outputs, headphone cue and the analog-filter loop.

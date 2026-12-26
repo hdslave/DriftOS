@@ -116,5 +116,6 @@ void assignMidiControl(Shared&, int page, int column, model::MidiControlMode mod
 void registerSampling(UiRouter&, Shared&);
 void registerMidiFx(UiRouter&, Shared&); // MIDI FX slots, MIDI FX OFF, FREEZE TO PATTERN (MidiFx.cpp)
 void registerSendHint(UiRouter&, Shared&); // a toast when a SEND AMOUNT modulation cannot be heard (SendHint.cpp)
+void registerDeck(UiRouter&, Shared&); // DECK tracks: deck.view and the deck.* commands (Deck.cpp)
 void registerTrackLive(UiRouter&, Shared&); // the heard VOLUME, PAN, SEND and PITCH as live values (TrackLive.cpp)
 } // namespace app::track

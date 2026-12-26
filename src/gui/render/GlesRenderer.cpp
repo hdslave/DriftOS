@@ -1156,7 +1156,15 @@ private:
                 if (! visible(x0, y0, x1, y1))
                     continue;
                 cut(c.image);
-                quad(x0, y0, x1, y1, 0, 0, 1, 1, 0, 0, 0, 0, 0, -1, c.argb);
+                if (c.image->turn == 0)
+                    quad(x0, y0, x1, y1, 0, 0, 1, 1, 0, 0, 0, 0, 0, -1, c.argb);
+                else // the ring from its turn to its end, then from its start
+                {
+                    const float turn = static_cast<float>(c.image->turn) / static_cast<float>(c.image->width);
+                    const float seam = x1 - turn * (x1 - x0);
+                    quad(x0, y0, seam, y1, turn, 0, 1, 1, 0, 0, 0, 0, 0, -1, c.argb);
+                    quad(seam, y0, x1, y1, 0, 0, turn, 1, 0, 0, 0, 0, 0, -1, c.argb);
+                }
                 cut(nullptr);
                 continue;
             }

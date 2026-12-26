@@ -199,12 +199,13 @@ void VintagePitch::setAge(int pct) noexcept
     refBGain_ = 1.0f + 0.02f * a;                               // RA/RB trim: a DC thump under every crossfade
     xfStart_ = 512 - static_cast<int>(std::lround(160.0f * a)); // crossfade phase trim drifts: B's jump peeks through
     const float k = 0.25f + 1.75f * nl;                         // D/A bit-weight error, LSBs at the MSB
-    for (int c = 0; c < 1024; ++c)
+    using base::simd::F32x4;
+    auto code = F32x4::set(0.0f, 1.0f, 2.0f, 3.0f);
+    for (int c = 0; c < 1024; c += 4, code = code + F32x4::splat(4.0f))
     {
-        APP_FX_NOFUSE
-        const float ideal = static_cast<float>(c) * (1.0f / 512.0f);
-        lutA_[c] = ideal + k * errA_[c];
-        lutB_[c] = ideal + k * errB_[c];
+        const auto ideal = code * (1.0f / 512.0f);
+        (ideal + F32x4::load(errA_ + c) * k).store(lutA_ + c);
+        (ideal + F32x4::load(errB_ + c) * k).store(lutB_ + c);
     }
 }
 
@@ -265,77 +266,136 @@ void VintagePitch::splice() noexcept
     ++splices_;
 }
 
-void VintagePitch::xfadeStep() noexcept // one LTCHB clock of the CD4020 window: a 0 → 1 → 0 staircase on REFA
-{
-    if (xfCountdown_ >= 0)
-    {
-        if (xfCountdown_ == 0)
-            xfCount_ = 0;
-        --xfCountdown_;
-    }
-    if (xfCount_ >= 0)
-    {
-        const int tri = xfCount_ < kXfadeHalf ? xfCount_ : kXfadeLength - xfCount_;
-        refA_ = static_cast<float>((tri * xfSteps_) >> 9) * xfInvSteps_;
-        if (++xfCount_ >= kXfadeLength)
-            xfCount_ = -1;
-    }
-    else
-        refA_ = 0.0f;
-}
-
-template <bool Vec> void VintagePitch::onFref(Chain<Vec>& c, float t) noexcept // A/D frame: convert, write
+// One block of it: the A/D's and the pitch clock's events in time order inside each host sample. What the events move on
+// is held in locals and put back at the end: through the members each event would load and store all of it again.
+template <bool Vec> void VintagePitch::digitalBoard(Chain<Vec>& c) noexcept
 {
     APP_FX_NOFUSE
     using V = V2<Vec>;
-    const V v = hermite(c.h0, c.h1, c.h2, c.h3, t);
-    c.held = c.held + (v - c.held) * acq_;
-    V u = c.held;
-    u = u + (u * u - V::dup(0.5f)) * bow_;
-    u = u * adcGain_ + V::dup(adcOffset_);
-    const V code =
-        (u * static_cast<float>(kAdcMid) + V::dup(static_cast<float>(kAdcMid))) + c.noise.bipolar() * noiseLsb_;
-    V cf = vfloor(code);
-    if ((lt(cf, V::dup(0.0f)) | gt(cf, V::dup(1023.0f))).any())
-        ++blockLimits_; // the LIMIT LED
-    cf = clamp2(cf, 0.0f, 1023.0f);
-    ++w_;
-    auto& word = ram_[w_ & kRamMask];
-    cf.toCodes(codeMask_, word[0], word[1]);
-    const int d = static_cast<int>(w_ - readPos_) - preset_;
-    if (d > kWindow) // pitch down: a window behind → jump forward (one sample of hysteresis against the read side)
-    {
-        readPos_ += kWindow;
-        splice();
-    }
-}
+    const float acq = acq_, bow = bow_, adcOffset = adcOffset_, adcGain = adcGain_, noiseLsb = noiseLsb_;
+    const float refBGain = refBGain_, jitter = jitter_, finGrid = finGrid_, invFinGrid = invFinGrid_;
+    const float invIncRef = invIncRef_, invIncIn = invIncIn_, incRef = incRef_, incIn = incIn_, xfInvSteps = xfInvSteps_;
+    const std::int32_t codeMask = codeMask_;
+    const int preset = preset_, xfSteps = xfSteps_, xfStart = xfStart_;
+    V h0 = c.h0, h1 = c.h1, h2 = c.h2, h3 = c.h3, held = c.held;
+    auto noise = c.noise;
+    auto blep = c.blep;
+    auto jitRng = jitRng_;
+    dsp::vpitch::Tally2<Vec> limits;
+    std::uint32_t w = w_, readPos = readPos_, e = e_, splices = splices_;
+    int xfCountdown = xfCountdown_, xfCount = xfCount_;
+    float refA = refA_, phRef = phRef_, phIn = phIn_;
 
-template <bool Vec> void VintagePitch::onFin(Chain<Vec>& c, float t) noexcept // pitch clock: read, swap, D/A
-{
-    APP_FX_NOFUSE
-    using V = V2<Vec>;
-    ++readPos_;
-    const int d = static_cast<int>(w_ - readPos_) - preset_;
-    if (d < 0) // pitch up: caught up with the write tap → jump back a window
+    const auto splice = [&] {
+        xfCountdown = xfStart;
+        ++splices;
+    };
+    const auto onFref = [&](float t) { // A/D frame: convert, write
+        APP_FX_NOFUSE
+        const V v = hermite(h0, h1, h2, h3, t);
+        held = plus(held, v - held, acq);
+        V u = held;
+        u = plus(u, u * u - V::dup(0.5f), bow);
+        u = plus(V::dup(adcOffset), u, adcGain);
+        const V code = plus(plus(V::dup(static_cast<float>(kAdcMid)), u, static_cast<float>(kAdcMid)), noise.bipolar(), noiseLsb);
+        V cf = vfloor(code);
+        limits.add(lt(cf, V::dup(0.0f)) | gt(cf, V::dup(1023.0f))); // the LIMIT LED
+        cf = clamp2(cf, 0.0f, 1023.0f);
+        ++w;
+        auto& word = ram_[w & kRamMask];
+        cf.toCodes(codeMask, word[0], word[1]);
+        if (static_cast<int>(w - readPos) - preset > kWindow) // pitch down: a window behind → jump forward (one sample
+        {                                                     // of hysteresis against the read side)
+            readPos += kWindow;
+            splice();
+        }
+    };
+    const auto xfadeStep = [&] { // one LTCHB clock of the CD4020 window: a 0 → 1 → 0 staircase on REFA
+        if (xfCountdown >= 0)
+        {
+            if (xfCountdown == 0)
+                xfCount = 0;
+            --xfCountdown;
+        }
+        if (xfCount >= 0)
+        {
+            const int tri = xfCount < kXfadeHalf ? xfCount : kXfadeLength - xfCount;
+            refA = static_cast<float>((tri * xfSteps) >> 9) * xfInvSteps;
+            if (++xfCount >= kXfadeLength)
+                xfCount = -1;
+        }
+        else
+            refA = 0.0f;
+    };
+    const auto onFin = [&](float t) { // pitch clock: read, swap, D/A
+        APP_FX_NOFUSE
+        ++readPos;
+        if (static_cast<int>(w - readPos) - preset < 0) // pitch up: caught up with the write tap → jump back a window
+        {
+            readPos -= kWindow;
+            splice();
+        }
+        const auto& a = ram_[readPos & kRamMask];
+        auto& slot = echo_[e];
+        const std::int16_t aL = a[0], aR = a[1], bL = slot[0], bR = slot[1]; // tap B = tap A, 1024 events ago
+        slot[0] = aL;
+        slot[1] = aR;
+        e = (e + 1u) & (kEchoWords - 1);
+        xfadeStep();
+        const float refB = (1.0f - refA) * refBGain;
+        const V va = V::load(lutA_ + (aL & 1023), lutA_ + (aR & 1023), 0) * refA;
+        const V out = plus(va, V::load(lutB_ + (bL & 1023), lutB_ + (bR & 1023), 0), refB) - V::dup(1.0f);
+        float tq = t + jitter * jitRng.bipolar();
+        tq = std::clamp(tq, 0.0f, 0.9999f);
+        tq = static_cast<float>(static_cast<std::int32_t>(tq * finGrid)) * invFinGrid; // re-timed to the system clock
+        blep.step(out, tq);
+    };
+
+    for (int i = 0; i < base::kBlockFrames; ++i)
     {
-        readPos_ -= kWindow;
-        splice();
+        h0 = h1;
+        h1 = h2;
+        h2 = h3;
+        h3 = V::load(xL_, xR_, i);
+        blep.begin();
+        float tr = (1.0f - phRef) * invIncRef;
+        float ti = (1.0f - phIn) * invIncIn;
+        while (tr < 1.0f || ti < 1.0f)
+        {
+            if (tr <= ti)
+            {
+                onFref(tr);
+                tr += invIncRef;
+            }
+            else
+            {
+                onFin(ti);
+                ti += invIncIn;
+            }
+        }
+        phRef = std::clamp(1.0f - (tr - 1.0f) * incRef, 0.0f, 0.999999f);
+        phIn = std::clamp(1.0f - (ti - 1.0f) * incIn, 0.0f, 0.999999f);
+        blep.acc.store(dL_, dR_, i);
     }
-    const auto& a = ram_[readPos_ & kRamMask];
-    auto& slot = echo_[e_];
-    const std::int16_t bL = slot[0], bR = slot[1]; // tap B = tap A, 1024 events ago
-    slot[0] = a[0];
-    slot[1] = a[1];
-    e_ = (e_ + 1u) & (kEchoWords - 1);
-    xfadeStep();
-    const float refB = (1.0f - refA_) * refBGain_;
-    const V va = V::make(lutA_[a[0] & 1023], lutA_[a[1] & 1023]) * refA_;
-    const V vb = V::make(lutB_[bL & 1023], lutB_[bR & 1023]) * refB;
-    const V out = (va + vb) - V::dup(1.0f);
-    float tq = t + jitter_ * jitRng_.bipolar();
-    tq = std::clamp(tq, 0.0f, 0.9999f);
-    tq = static_cast<float>(static_cast<std::int32_t>(tq * finGrid_)) * invFinGrid_; // re-timed to the system clock
-    c.blep.step(out, tq);
+
+    c.h0 = h0;
+    c.h1 = h1;
+    c.h2 = h2;
+    c.h3 = h3;
+    c.held = held;
+    c.noise = noise;
+    c.blep = blep;
+    c.limits = limits;
+    jitRng_ = jitRng;
+    w_ = w;
+    readPos_ = readPos;
+    e_ = e;
+    splices_ = splices;
+    xfCountdown_ = xfCountdown;
+    xfCount_ = xfCount;
+    refA_ = refA;
+    phRef_ = phRef;
+    phIn_ = phIn;
 }
 
 template <> VintagePitch::Chain<false>& VintagePitch::chain<false>() noexcept
@@ -373,43 +433,18 @@ template <bool Vec> void VintagePitch::run(float* left, float* right) noexcept
             c.comp.quad();
         V x = V::load(left, right, i) * kTrim;
         if (fbOn)
-            x = x + V::load(fbL_, fbR_, i) * g[i];
+            x = plus(x, V::load(fbL_, fbR_, i), g[i]);
         V y = c.comp.process(x, comp_);
         y = c.aa2.process(c.aa1.process(y, aa1_), aa2_);
         y.store(xL_, xR_, i);
     }
     fbCur_ = fbTarget_;
 
-    // S3: the digital board, events in time order inside each host sample
-    blockLimits_ = 0;
-    for (int i = 0; i < n; ++i)
-    {
-        c.h0 = c.h1;
-        c.h1 = c.h2;
-        c.h2 = c.h3;
-        c.h3 = V::load(xL_, xR_, i);
-        c.blep.begin();
-        float tr = (1.0f - phRef_) * invIncRef_;
-        float ti = (1.0f - phIn_) * invIncIn_;
-        while (tr < 1.0f || ti < 1.0f)
-        {
-            if (tr <= ti)
-            {
-                onFref(c, tr);
-                tr += invIncRef_;
-            }
-            else
-            {
-                onFin(c, ti);
-                ti += invIncIn_;
-            }
-        }
-        phRef_ = std::clamp(1.0f - (tr - 1.0f) * incRef_, 0.0f, 0.999999f);
-        phIn_ = std::clamp(1.0f - (ti - 1.0f) * incIn_, 0.0f, 0.999999f);
-        c.blep.acc.store(dL_, dR_, i);
-    }
-    limitHits_ += blockLimits_;
-    limitHold_ = blockLimits_ > 0 ? 1.0f : limitHold_ * limitDecay_;
+    // S3: the digital board
+    digitalBoard(c);
+    const auto limits = c.limits.count();
+    limitHits_ += limits;
+    limitHold_ = limits > 0 ? 1.0f : limitHold_ * limitDecay_;
 
     // S4: reconstruction filter, expander (1:2, de-emphasis), output buffer → the next block's feedback. The S5
     // make-up gain rides the same loop in the same per-sample order (the former copy/mul passes are fused here).

@@ -994,6 +994,26 @@ TEST_CASE("model codec: a PLUGIN track's BYPASS is written as plugin field 4 and
     CHECK_FALSE(older.plugin.bypass);
 }
 
+TEST_CASE("model codec: a DECK track's song and tempo are track field 34 and read back; another track has no such field",
+          "[services][codec][deck]")
+{
+    model::Track t;
+    t.type = model::TrackType::Deck;
+    t.deck.song = "song:89ab";
+    t.deck.tempo = -3.5;
+    const auto v = toCbor(t);
+    const auto* deck = v.find(34); // Track::deck
+    REQUIRE(deck != nullptr);
+    DecodeReport report;
+    model::Track back;
+    fromCbor(v, back, report);
+    CHECK(report.warnings.empty());
+    CHECK(back.deck.song == "song:89ab");
+    CHECK(back.deck.tempo == -3.5);
+    CHECK(back == t);
+    CHECK(toCbor(model::Track {}).find(34) == nullptr);
+}
+
 TEST_CASE("model codec: 2000 MODE is project settings field 19 and read back; older files read OFF",
           "[services][codec][mode2000]")
 {

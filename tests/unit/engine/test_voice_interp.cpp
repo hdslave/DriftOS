@@ -435,6 +435,89 @@ TEST_CASE("voice.sinc16: stereo matches independent mono bit for bit and agrees 
     }
 }
 
+TEST_CASE("voice.sinc16: a step that glides, without a bend the same as ever", "[voice][interp][sinc]")
+{
+    const int n = 4096, frames = 64;
+    const auto l = noise(n, 21), r = noise(n, 22);
+    const float* noisy[2] = {l.data(), r.data()};
+    std::vector<float> a(frames), b(frames), c(frames), d(frames);
+    float *glided[2] = {a.data(), b.data()}, *steady[2] = {c.data(), d.data()};
+    for (const double rate : {0.31, 1.0, 1.37, 1.99, -0.83, -1.6})
+    {
+        CAPTURE(rate);
+        const auto pos = k::toFixed(2000.43), step = k::toFixed(rate);
+        k::sinc16Glide(noisy, std::fabs(rate), pos, step, 0, glided, frames);
+        k::sinc16Checked(noisy, 2, n, 0, pos, step, steady, frames);
+        CHECK(a == c);
+        CHECK(b == d);
+    }
+    // From half its speed to one and a half, and through a turn.
+    std::vector<float> sine(n), cosine(n);
+    for (int i = 0; i < n; ++i)
+    {
+        sine[static_cast<std::size_t>(i)] = static_cast<float>(std::sin(2 * M_PI * 1000.0 * i / 44100.0));
+        cosine[static_cast<std::size_t>(i)] = static_cast<float>(std::cos(2 * M_PI * 1000.0 * i / 44100.0));
+    }
+    const float* tones[2] = {sine.data(), cosine.data()};
+    for (const double from : {0.5, -0.5})
+    {
+        const double bend = 1.0 / frames;
+        k::sinc16Glide(tones, 1.5, k::toFixed(1000.3), k::toFixed(from), k::toFixed(bend), glided, frames);
+        double p = 1000.3, worst = 0;
+        for (int i = 0; i < frames; ++i, p += from + bend * (i - 1))
+        {
+            const auto at = static_cast<std::size_t>(i);
+            const double phase = 2 * M_PI * 1000.0 * p / 44100.0;
+            worst = std::max({worst, std::fabs(static_cast<double>(a[at]) - std::sin(phase)),
+                              std::fabs(static_cast<double>(b[at]) - std::cos(phase))});
+        }
+        CHECK(worst < 1e-3);
+    }
+}
+
+TEST_CASE("voice.halve: half the frames, and nothing folds down into them", "[voice][interp][simd]")
+{
+    // Against the filter written out, for any number of frames; nothing beyond kHalveSpare is touched.
+    constexpr float kPairs[4] = {0.309312382f, -0.079788483f, 0.027225448f, -0.006749347f};
+    for (const int frames : {15, 16, 17, 31, 32, 40, 41, 64, 233, 1100})
+    {
+        CAPTURE(frames);
+        const auto size = static_cast<std::size_t>(frames);
+        const auto in = noise(frames, 5);
+        auto x = in;
+        x.resize(size + k::kHalveSpare, 0.0f);
+        x.push_back(7.0f);
+        const int count = k::halve(x.data(), frames);
+        REQUIRE(count == (frames - 13) / 2);
+        double worst = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto at = [&](int j) { return static_cast<double>(in[static_cast<std::size_t>(2 * i + 7 + j)]); };
+            double y = 0.5 * at(0);
+            for (int j = 0; j < 4; ++j)
+                y += static_cast<double>(kPairs[j]) * (at(2 * j + 1) + at(-2 * j - 1));
+            worst = std::max(worst, std::fabs(y - static_cast<double>(x[static_cast<std::size_t>(i)])));
+        }
+        CHECK(worst < 1e-6);
+        CHECK(x.back() == 7.0f);
+    }
+    for (const auto& [hz, low, high] : {std::tuple {200.0, 0.999, 1.001}, {5000.0, 0.99, 1.01}, {7000.0, 0.95, 1.01},
+                                        {15500.0, 0.0, 0.005}, {18000.0, 0.0, 0.003}, {21000.0, 0.0, 0.003}})
+    {
+        CAPTURE(hz);
+        std::vector<float> x(2000 + k::kHalveSpare);
+        for (std::size_t i = 0; i < 2000; ++i)
+            x[i] = static_cast<float>(std::sin(2 * M_PI * hz * static_cast<double>(i) / 44100.0));
+        const int count = k::halve(x.data(), 2000);
+        double sum = 0;
+        for (int i = 0; i < count; ++i)
+            sum += 2.0 * static_cast<double>(x[static_cast<std::size_t>(i)]) * static_cast<double>(x[static_cast<std::size_t>(i)]);
+        const double level = std::sqrt(sum / count);
+        CHECK(level > low);
+        CHECK(level < high);
+    }
+}
+
 TEST_CASE("voice.layers: a shared sample and phase still need the right interpolator", "[voice][interp]")
 {
     using namespace engine::voice;

@@ -103,6 +103,7 @@ private:
         dsp::vpitch::V2<Vec> h0, h1, h2, h3; // the last four anti-aliased host samples (the A/D's S&H input)
         dsp::vpitch::V2<Vec> held;           // the S&H capacitor (incomplete acquisition)
         dsp::vpitch::Rng2<Vec> noise;
+        dsp::vpitch::Tally2<Vec> limits;     // A/D frames of this block that clipped
         void reset(const dsp::vpitch::CompanderCoefs&) noexcept;
     };
 
@@ -112,11 +113,9 @@ private:
     void control() noexcept;       // per block: VCO, clocks, smoothers, deferred DELAY change
     void clearMemory() noexcept;
     void splice() noexcept;
-    void xfadeStep() noexcept;
     template <bool Vec> Chain<Vec>& chain() noexcept;
     template <bool Vec> void run(float* left, float* right) noexcept;
-    template <bool Vec> void onFref(Chain<Vec>& c, float t) noexcept;
-    template <bool Vec> void onFin(Chain<Vec>& c, float t) noexcept;
+    template <bool Vec> void digitalBoard(Chain<Vec>& c) noexcept;
 
     double fs_ = 44100.0;
     float v_[base::kKnobs] = {19.0f / 24.0f, 0.5f, 0.0f, 0.5f, 0.35f, 0.5f}; // stored knob fractions (the catalogue defaults)
@@ -145,7 +144,7 @@ private:
     // the digital board
     float incRef_ = 0.76f, invIncRef_ = 1.3f, incIn_ = 0.76f, invIncIn_ = 1.3f, phRef_ = 0.0f, phIn_ = 0.0f;
     float finGrid_ = 291.0f, invFinGrid_ = 1.0f / 291.0f, jitter_ = 0.0f;
-    std::uint32_t w_ = 0, readPos_ = 0, e_ = 0, splices_ = 0, limitHits_ = 0, blockLimits_ = 0;
+    std::uint32_t w_ = 0, readPos_ = 0, e_ = 0, splices_ = 0, limitHits_ = 0;
     int preset_ = 0;
     int xfCountdown_ = -1, xfCount_ = -1;
     float refA_ = 0.0f;

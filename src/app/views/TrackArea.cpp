@@ -33,6 +33,7 @@ void registerTrackArea(UiRouter& router, AppContext& context)
     track::registerPluginPage(router, *shared);
     track::registerMidiFx(router, *shared);
     track::registerSendHint(router, *shared);
+    track::registerDeck(router, *shared);
     track::registerTrackLive(router, *shared);
 }
 } // namespace app

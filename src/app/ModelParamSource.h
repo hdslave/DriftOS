@@ -39,6 +39,8 @@ public:
     void setTrackTypeGuard(std::function<bool(int, int)> guard) { trackTypeGuard_ = std::move(guard); }
     void setFallback(gui::ParamSource* f) noexcept { fallback_ = f; }
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // A TRACK TYPE change took this many devices out of the track's chain, which is shorter now.
+    std::function<void(int)> devicesRemoved;
     // GENERATE's beats: true while the screen sets only the selected track's part of the kit.
     std::function<bool()> generatePart;
     // MUTE / SOLO MEMORY: where track.mute / track.solo edits go (unset: the tracks' own flags). Either way they read

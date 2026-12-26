@@ -7,6 +7,7 @@
 // popup read and write the same values.
 // Opened for a plug-in (the screen "plugin.browse", SamplePick.h) the same tree shows the plug-in's file as the
 // assigned one, greys out the types it cannot read and hands a loaded file to it instead of to the track.
+#include "app/DeckHost.h"
 #include "app/SampleVolumes.h"
 #include "app/views/FileOrder.h"
 #include "app/views/FolderCounts.h"
@@ -579,7 +580,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (picking)
             return pickAssigned;
         const auto& p = sh.project();
-        const auto& id = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].playback.sample;
+        const auto& t = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        const auto& id = t.type == model::TrackType::Deck ? t.deck.song : t.playback.sample;
         if (id.empty())
             return {};
         const auto* ref = p.sample(id);
@@ -846,6 +848,18 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             return false;
         const int scene = sh.scene(), t0 = track & (base::kTracks - 1);
         host()->preview().stop(); // loading silences the preview (PreviewService)
+        if (sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(t0)].type ==
+            model::TrackType::Deck) // one song, whatever LOAD TO says
+        {
+            if (sh.ctx.decks == nullptr)
+                return false;
+            sh.ctx.decks->load(scene, t0, n.file,
+                               [owner = weak_from_this(), name = n.file.filename().string()](const base::Error& why) {
+                                   if (const auto part = owner.lock())
+                                       part->fail(name, why.message);
+                               });
+            return true;
+        }
         loadingRow = row;
         loadingScene = scene;
         loadingTrack = t0;

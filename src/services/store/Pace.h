@@ -10,11 +10,15 @@
 // little was done: before a save first writes to the medium and after each file, calls that no pace can split, so
 // that each meets an audio thread that has caught up. All three do nothing on any other thread. hurry() ends the
 // rests: whoever waits for the save calls it first.
+//
+// The DECK tracks' songs are read and listened to at such a pace too (services/decks/DeckStreamer.h).
 #pragma once
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <utility>
 
 namespace services::store
 {
@@ -30,6 +34,8 @@ public:
 
     Pace() noexcept = default;
     explicit Pace(Rate rate) noexcept : rate_(rate) {}
+    // Called after each rest, itself unpaced: for what cannot wait until the work is done. True: rest once more.
+    Pace(Rate rate, std::function<bool()> between) : rate_(rate), between_(std::move(between)) {}
     Pace(const Pace&) = delete;
     Pace& operator= (const Pace&) = delete;
 
@@ -76,6 +82,7 @@ private:
 
     static inline thread_local Pace* current_ = nullptr;
     Rate rate_ {};
+    std::function<bool()> between_;
     std::int64_t since_ = 0; // when the current piece of work began
     std::size_t bytes_ = 0;  // what it went through so far
     std::uint32_t steps_ = 0;

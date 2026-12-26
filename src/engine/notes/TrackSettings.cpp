@@ -52,7 +52,7 @@ bool applyTrackParam(TrackSettings& s, TrackField field, float value) noexcept
     bool scale = false, midiScale = false;
     switch (field)
     {
-        case TrackField::Type: return store(s.type, roundIndex(value, 0, static_cast<int>(TrackType::Plugin)));
+        case TrackField::Type: return store(s.type, roundIndex(value, 0, static_cast<int>(TrackType::Deck)));
         case TrackField::TriggerMode:
             return store(s.triggerMode, roundIndex(value, 0, static_cast<int>(TriggerMode::Toggle)));
         case TrackField::ChokeGroup: return store(s.chokeGroup, roundIndex(value, 0, kChokeGroups));
