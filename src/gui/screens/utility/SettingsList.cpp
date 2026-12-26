@@ -235,6 +235,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "SCROLL NAMES", "ui.scrollNames"},
     {kValue, "BOOT FILM", "ui.bootFilm", {}, "needs:film"},
     {kValue, "TOUCH BUTTON RESPONSE", "ui.touchRelease"},
+    {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};
 
@@ -558,6 +559,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue; // the unit has a fixed filter loop
             if (spec.info == "needs:keyboard" && view != nullptr && ! view->keyboard)
                 continue; // KEYBOARD MAP on a platform without a keyboard (the hardware)
+            if (spec.info == "needs:touchCalibration" && (view == nullptr || ! view->touchCalibration))
+                continue;
             if (spec.info == "needs:backlight" && (view == nullptr || ! view->backlight))
                 continue; // LCD BRIGHTNESS: only where the platform drives the backlight (the unit)
             if (spec.info == "needs:screen" && (view == nullptr || ! (view->backlight || view->standby)))

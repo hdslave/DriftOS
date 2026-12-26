@@ -44,6 +44,7 @@
 #include "fx/effects/LoFi.h"
 #include "fx/effects/Reverb.h"
 #include "fx/effects/SendDelay.h"
+#include "fx/effects/TapeEcho.h"
 
 #include <algorithm>
 #include <array>
@@ -734,6 +735,24 @@ BENCH(fx_compressor_idle_below_thr, 8000) { compressorBench(state, 0, 0.0f, fals
 BENCH(fx_delay_digital_sweep, 6000)
 {
     delaySweep<::fx::InsertDelay>(state, false);
+}
+
+BENCH(fx_tapeecho_feedback_sweep, 9000)
+{
+    ::fx::TapeEcho tape;
+    tape.prepare(44100, N);
+    tape.setParam(1, 0.9f);
+    tape.reset();
+    const auto ctx = context();
+    int block = 0;
+    state.run([&] {
+        if ((block++ & 127) == 0)
+            tape.setParam(1, (block & 128) != 0 ? 0.0f : 0.9f);
+        alignas(16) float l[N] {}, r[N] {};
+        l[0] = r[0] = 0.2f;
+        tape.process(l, r, ctx);
+        bench::doNotOptimize(l[3]);
+    });
 }
 
 BENCH(fx_delay_tape_sweep, 6000)

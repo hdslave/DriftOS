@@ -145,6 +145,27 @@ TEST_CASE("fx.tapeecho: the echo lands at the FREE and SYNC times and follows th
     CHECK(s.timeMs() == Approx(666.67f).margin(0.05f));
 }
 
+TEST_CASE("fx.tapeecho: pulling feedback down lets the existing echoes decay, then clears", "[fx][tape-tail]")
+{
+    const double rate = GENERATE(44100.0, 48000.0);
+    auto t = make(freeStep(40), false, 0.9f, 1.0f, 0.0f, 0.0f, rate);
+    std::vector<float> l, r;
+    const double period = static_cast<double>(t.timeMs()) * rate / 1000.0;
+    const int warm = static_cast<int>(2.5 * period / N);
+    run(t, click(warm), l, r, rate);
+    t.setParam(1, 0);
+    run(t, std::vector<float>(static_cast<std::size_t>(12 * period / N) * N), l, r, rate);
+    const auto peak = [&](int repeat) {
+        const auto at = static_cast<std::size_t>(repeat * period - warm * N);
+        return std::abs(l[peakAt(l, at - 64, at + 128)]);
+    };
+    REQUIRE(peak(3) > 0.001f);
+    CHECK(peak(4) > peak(3) * 0.2f);
+    CHECK(peak(4) < peak(3));
+    CHECK(peak(5) < peak(4));
+    CHECK(peak(10) < 1e-6f);
+}
+
 TEST_CASE("fx.tapeecho: FEEDBACK sets the repeat level; 110 % with DRIVE stays bounded", "[fx][tapeecho]")
 {
     std::vector<float> l, r;

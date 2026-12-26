@@ -30,4 +30,6 @@ std::optional<hal::TouchCalibration> recalibrate(const hal::TouchCalibration& cu
 std::optional<hal::TouchCalibration> fromRaw(const hal::TouchCalibration& factory,
                                             const std::array<Point, 3>& raw,
                                             const std::array<Point, 3>& targets) noexcept;
+// Check a raw tap that was not used to fit the map.
+bool matches(const hal::TouchCalibration& map, Point raw, Point target) noexcept;
 } // namespace app::touchcal

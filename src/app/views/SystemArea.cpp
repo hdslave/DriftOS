@@ -219,6 +219,7 @@ public:
         v.keyboard = ctx_.platform == nullptr || ctx_.platform->caps().keyboard;
         v.backlight = ctx_.platform != nullptr && ctx_.platform->caps().backlight;
         v.standby = ctx_.platform != nullptr && ctx_.platform->caps().standby;
+        v.touchCalibration = ctx_.platform != nullptr && ctx_.platform->caps().touchCalibration;
         v.temperature = temperature_.available();
         v.settableClock = clock_.canSet();
         if (ctx_.host && ctx_.host->current().id == "utility.dateTime")
@@ -575,7 +576,7 @@ public:
             return true;
         }
         if (c.id == "touch.calibrate")
-            return calibrate();
+            return calibrate({static_cast<float>(c.b), static_cast<float>(c.c)});
         if (c.id == "system.webDisplay" && ctx_.webDisplay)
         {
             ctx_.webDisplay->toggle();
@@ -632,7 +633,7 @@ private:
     std::vector<std::string> quickSeen_;
 
     // Solve from raw panel taps so an existing bad map neither clips nor distorts the measurements.
-    bool calibrate()
+    bool calibrate(touchcal::Point check)
     {
         auto* touch = ctx_.platform != nullptr ? ctx_.platform->touch() : nullptr;
         if (touch == nullptr)
@@ -647,6 +648,11 @@ private:
         if (! next)
         {
             APP_LOG_INFO("touch", "calibration refused: the touches are too far from the crosses");
+            return false;
+        }
+        if (! touchcal::matches(*next, check, {calibration::kCheck.x, calibration::kCheck.y}))
+        {
+            APP_LOG_INFO("touch", "calibration refused: centre check missed");
             return false;
         }
         if (! touch->setCalibration(*next))

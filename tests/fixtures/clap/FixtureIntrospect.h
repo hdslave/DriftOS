@@ -48,6 +48,7 @@ struct FixtureIntrospect
     std::atomic<int> offlineFailures {0};
     std::atomic<bool> stampState {false};        // state save appends a count of saves: other bytes every time
     std::atomic<double> selfGain {-1.0};         // >= 0: a live instance's next process() sets and reports Gain
+    std::atomic<double> quietGain {-1.0};        // >= 0: it sets Gain after its events and says nothing of it
     // test.synth.sequencer: its count (0 from PLAY, 1 from the song position), a new Seed at every bar line it plays
     // past (reported as derived, CLAP_EVENT_DONT_RECORD, or as an edit), the seeds live instances reported, and (>= 0)
     // a Seed a live instance's next process() takes and reports as derived, playing or not
@@ -112,6 +113,7 @@ struct FixtureIntrospect
         offlineFailures = 0;
         stampState = false;
         selfGain = -1.0;
+        quietGain = -1.0;
         sequenceCount = 0;
         seedEveryBar = false;
         seedDerived = true;

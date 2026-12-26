@@ -177,6 +177,258 @@ TEST_CASE("queued state: a save right after the plug-in changed a value itself h
 
 namespace
 {
+// What a plug-in does when the texts or values of its parameters are others: params.rescan on the main thread, which
+// the next UI frame answers by reading all of them again.
+void rescan(Instance& inst, clap_param_rescan_flags flags)
+{
+    const auto* host = inst.host();
+    const auto* params = static_cast<const clap_host_params_t*>(host->get_extension(host, CLAP_EXT_PARAMS));
+    REQUIRE(params != nullptr);
+    params->rescan(host, flags);
+    inst.idle(0);
+}
+} // namespace
+
+TEST_CASE("queued state: a rescan keeps the knob turns the audio thread has not taken yet", "[plugin][state][queued]")
+{
+    const auto flags = GENERATE(as<clap_param_rescan_flags> {}, CLAP_PARAM_RESCAN_TEXT, CLAP_PARAM_RESCAN_VALUES);
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    h.block();
+    REQUIRE(h.inst->setValue(kGain, 0.5)); // queued: the plug-in still reports 1.0
+    rescan(*h.inst, flags);
+    CHECK(h.inst->editsUndelivered());
+    CHECK(h.inst->value(kGain) == 0.5);
+    REQUIRE(h.inst->setValue(kGain, h.inst->value(kGain) + 0.25)); // the encoder's next step goes on from there
+    rescan(*h.inst, flags);
+    CHECK(h.inst->value(kGain) == 0.75); // the last one queued
+    h.block();
+    auto state = h.inst->saveState();
+    REQUIRE(state);
+    CHECK(gainIn(state.value()) == 0.75);
+
+    // Delivered: from here on the plug-in's own value counts again.
+    plugintest::introspect(*h.inst).selfGain = 0.25;
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    rescan(*h.inst, flags);
+    CHECK(h.inst->value(kGain) == 0.25);
+}
+
+TEST_CASE("queued state: a restart keeps the knob turns the audio thread has not taken yet", "[plugin][state][queued]")
+{
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    REQUIRE(h.inst->setValue(kGain, 0.5));
+    h.inst->host()->request_restart(h.inst->host());
+    h.inst->idle(0);
+    REQUIRE(h.inst->restarts() == 1);
+    CHECK(h.inst->editsUndelivered());
+    CHECK(h.inst->value(kGain) == 0.5);
+    h.block();
+    auto state = h.inst->saveState();
+    REQUIRE(state);
+    CHECK(gainIn(state.value()) == 0.5);
+}
+
+TEST_CASE("queued state: a value the plug-in reported before a knob turn does not undo it", "[plugin][state][queued]")
+{
+    const bool taken = GENERATE(false, true); // the turn reached the plug-in before the UI frame read the report
+    CAPTURE(taken);
+    constexpr clap_id restart = 2;
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    h.inst->idle(0);
+    fx.selfGain = 0.25;
+    h.block();                             // its own screen moves Gain, and it says so
+    REQUIRE(h.inst->setValue(kGain, 0.5)); // the player turns the same knob before the UI frame
+    if (taken)
+        h.block();
+    REQUIRE(h.inst->setValue(restart, 0.0)); // and another one
+    h.inst->idle(1);
+    CHECK(h.inst->value(kGain) == 0.5);
+    h.block();
+    h.inst->idle(2);
+    CHECK(h.inst->value(kGain) == 0.5);
+    auto state = h.inst->saveState();
+    REQUIRE(state);
+    CHECK(gainIn(state.value()) == 0.5);
+
+    // What it reports once it has taken the turn counts, also from the block that brought it.
+    REQUIRE(h.inst->setValue(kGain, 1.0));
+    fx.selfGain = 0.25;
+    h.block();
+    h.inst->idle(3);
+    CHECK(h.inst->value(kGain) == 0.25);
+    fx.selfGain = 0.75;
+    h.block();
+    h.inst->idle(4);
+    CHECK(h.inst->value(kGain) == 0.75);
+}
+
+// The plug-in's own value is passed over for a queued turn, and then it changes the value in the block that takes the
+// turn without a report: from a main-thread edit it announces by a rescan alone, or as it limits the turn to what it
+// had already reported.
+TEST_CASE("queued state: a value passed over for a turn is read again once the plug-in has the turn",
+          "[plugin][state][queued]")
+{
+    const bool byRescan = GENERATE(false, true);
+    CAPTURE(byRescan);
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    h.inst->idle(0);
+    if (! byRescan)
+    {
+        fx.selfGain = 0.25;
+        h.block();
+    }
+    REQUIRE(h.inst->setValue(kGain, 0.5));
+    if (byRescan)
+        rescan(*h.inst, CLAP_PARAM_RESCAN_VALUES);
+    else
+        h.inst->idle(1);
+    CHECK(h.inst->value(kGain) == 0.5);
+    h.block();
+    REQUIRE(h.inst->setValue(kGain, 0.625)); // still turning: the plug-in has the first turn, not the last
+    h.inst->idle(2);
+    CHECK(h.inst->value(kGain) == 0.625);
+    fx.quietGain = 0.25;
+    h.block();
+    h.inst->idle(3);
+    CHECK(h.inst->value(kGain) == 0.25);
+}
+
+TEST_CASE("queued state: what comes after a failed restart is not overtaken by a turn from before it",
+          "[plugin][state][queued]")
+{
+    const bool load = GENERATE(false, true); // a turn, or a loaded state
+    CAPTURE(load);
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    struct Restore
+    {
+        std::atomic<bool>& refuse;
+        ~Restore() { refuse = false; }
+    } restore {fx.refuseActivate};
+    REQUIRE(h.inst->setValue(kGain, 0.25));
+    h.block();
+    const auto quarter = h.inst->saveState();
+    REQUIRE(quarter);
+    fx.refuseActivate = true;
+    h.inst->host()->request_restart(h.inst->host());
+    h.inst->idle(0);
+    h.block(); // the audio thread lets go of it
+    fx.gestures = 0;
+    REQUIRE(h.inst->setValue(kGain, 0.75));
+    h.inst->idle(1);
+    REQUIRE_FALSE(h.inst->active());
+    REQUIRE(h.inst->editsUndelivered());
+    CHECK(h.inst->value(kGain) == 0.75);
+    if (load)
+        REQUIRE(h.inst->loadState(quarter.value()));
+    else
+        REQUIRE(h.inst->setValue(kGain, 0.25)); // by a flush on this thread
+    CHECK_FALSE(h.inst->editsUndelivered());
+    CHECK(fx.gestures == 2); // the waiting turn's
+    rescan(*h.inst, CLAP_PARAM_RESCAN_VALUES);
+    CHECK(h.inst->value(kGain) == 0.25);
+    auto saved = h.inst->saveSettledState(0);
+    REQUIRE(saved);
+    CHECK(gainIn(saved.value()) == 0.25);
+
+    fx.refuseActivate = false;
+    h.inst->host()->request_restart(h.inst->host());
+    h.inst->idle(2);
+    REQUIRE(h.inst->active());
+    h.block();
+    h.inst->idle(3);
+    CHECK(h.inst->value(kGain) == 0.25);
+    saved = h.inst->saveState();
+    REQUIRE(saved);
+    CHECK(gainIn(saved.value()) == 0.25);
+}
+
+TEST_CASE("queued state: the engine's automation counts over the turns that go in before it", "[plugin][state][queued]")
+{
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    h.block();
+    plugintest::Block b;
+    const auto automate = [&](double v) {
+        h.audio.run([&] {
+            REQUIRE(h.inst->automate(kGain, v, 12));
+            h.inst->process(h.ctx, nullptr, nullptr, b.l.data(), b.r.data());
+        });
+    };
+    REQUIRE(h.inst->setValue(kGain, 0.5)); // at frame 0 of the block it is automated in
+    automate(0.75);
+    h.inst->idle(0);
+    CHECK(h.inst->value(kGain) == 0.75);
+    automate(0.25);
+    REQUIRE(h.inst->setValue(kGain, 0.5)); // after it
+    h.inst->idle(1);
+    CHECK(h.inst->value(kGain) == 0.5);
+}
+
+TEST_CASE("queued state: a burst on another control cannot revive a stale report", "[plugin][state][queued]")
+{
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    h.inst->idle(0);
+    fx.selfGain = 0.25;
+    h.block();
+    REQUIRE(h.inst->edit(kGain, 0.5));
+    h.block();
+    // More than two queue lengths between UI drains. The report still predates the Gain turn.
+    constexpr clap_id restart = 2;
+    for (int round = 0; round < 6; ++round)
+    {
+        for (int k = 0; k < 200; ++k)
+            REQUIRE(h.inst->edit(restart, 0.0));
+        h.block();
+    }
+    h.inst->idle(1);
+    CHECK(h.inst->value(kGain) == 0.5);
+    auto state = h.inst->saveState();
+    REQUIRE(state);
+    CHECK(gainIn(state.value()) == 0.5);
+}
+
+TEST_CASE("queued state: more turns than are kept in one UI frame lose none still queued", "[plugin][state][queued]")
+{
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    h.block();
+    for (int round = 0; round < 6; ++round) // (the queue takes 512 events at a time)
+    {
+        for (int k = 0; k < 300; ++k)
+            REQUIRE(h.inst->edit(kGain, 0.25 + 0.001 * k));
+        h.block();
+        h.block();
+        REQUIRE_FALSE(h.inst->editsUndelivered());
+    }
+    REQUIRE(h.inst->edit(kGain, 0.75));
+    rescan(*h.inst, CLAP_PARAM_RESCAN_VALUES);
+    CHECK(h.inst->editsUndelivered());
+    CHECK(h.inst->value(kGain) == 0.75);
+}
+
+TEST_CASE("queued state: a plug-in without clap.state saves the queued turn after a rescan too",
+          "[plugin][state][queued]")
+{
+    Hosted h(plugintest::effectFixture(), "test.instrument");
+    h.block();
+    REQUIRE(h.inst->setValue(42, 80.0));
+    rescan(*h.inst, CLAP_PARAM_RESCAN_VALUES);
+    auto st = h.inst->saveState();
+    REQUIRE(st);
+    CHECK(std::string(reinterpret_cast<const char*>(st.value().data()), st.value().size()) == "params-v1:[[42, 80]]");
+}
+
+namespace
+{
 struct Rig
 {
     plugintest::AudioThread audio;

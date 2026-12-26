@@ -1751,12 +1751,17 @@ The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its A
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
 Use the individual release links below to add or update a plug-in on an existing stick.
 
+**Upgrading Fonic on DriftOS 0.0.7** — That release includes Fonic 0.1.15 as `Plugins/minitonic.clap`.
+The standalone Fonic ZIP leaves the old file in place. Back up the stick, install `Fonic.clap` and move
+`minitonic.clap` off the stick before starting DriftOS. Both files use the same plug-in ID. Keep your user presets.
+Save a project copy before using the new controls, since older versions cannot recall those settings.
+
 | Plug-in | SP-16 release | Type |
 |---|---|---|
 | Anvil | [0.11.10](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.10) | Percussion synth |
 | Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
 | Echelon | [0.4.10](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.10) | Synth and sequencer |
-| Fonic | [0.1.15](https://github.com/hdslave/Fonic/releases/tag/v0.1.15) | Monophonic drum synth |
+| Fonic | [0.2.0](https://github.com/hdslave/Fonic/releases/tag/v0.2.0) | Monophonic drum synth with Morph and 462 presets |
 | Foundry | [0.7.2-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.4) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |

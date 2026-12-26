@@ -7,6 +7,7 @@
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
+#include "app/UiSync.h"
 #include "domain/GenerateContext.h"
 #include "domain/GenerateKitSteps.h"
 #include "domain/NoteSteps.h"
@@ -40,6 +41,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace app::track
@@ -90,6 +92,26 @@ struct SequencePart
     edit::Subscription edits; // GENERATE turned on or off, from anywhere
     gui::screens::SequenceView view;
     gui::screens::SequenceControls stepControls;
+    // changes() advances synchronously, including grouped recording edits, undo and redo.
+    // BAR MODE and a sample completing a load can change the grid without editing the project.
+    struct GridKey
+    {
+        std::uint64_t changes;
+        int scene, pattern, track, limit;
+        std::int64_t frames;
+        bool operator==(const GridKey&) const = default;
+    };
+    std::optional<GridKey> controlsKey, gridKey;
+
+    std::optional<GridKey> key(const model::Track& track) const noexcept
+    {
+        // Generated cells depend on the pass, seed and live clock. Never reuse a generated or frozen grid.
+        if (track.seq.gen.enabled)
+            return std::nullopt;
+        const int t = sh.track();
+        const auto* sample = sh.buffer(t);
+        return GridKey{sh.bus().changes(), sh.scene(), sh.pattern(), t, sh.maxSteps(), sample ? sample->frames : 0};
+    }
     gui::screens::GenerateControls genControls;
     gui::screens::GenerateView genView;
     gui::screens::GenerateKitView kitView;
@@ -133,9 +155,15 @@ struct SequencePart
     const gui::screens::SequenceControls* sequenceControls()
     {
         const auto& scene = sh.project().scenes[static_cast<std::size_t>(sh.scene())];
-        const auto& pat = scene.patterns[static_cast<std::size_t>(sh.pattern())];
         const auto ti = static_cast<std::size_t>(sh.track());
-        fillStepControls(stepControls, pat, scene.tracks[ti], ti);
+        const auto& track = scene.tracks[ti];
+        const auto current = key(track);
+        if (! current || controlsKey != current)
+        {
+            const auto& pat = scene.patterns[static_cast<std::size_t>(sh.pattern())];
+            fillStepControls(stepControls, pat, track, ti);
+            controlsKey = current;
+        }
         return &stepControls;
     }
 
@@ -147,6 +175,12 @@ struct SequencePart
         const int t = sh.track();
         const auto& track = scene.tracks[static_cast<std::size_t>(t)];
         const auto& seq = track.seq;
+        const auto current = key(track);
+        if (current && gridKey == current)
+        {
+            fillFromFeed(pat, track, t);
+            return &view;
+        }
         int slices = -1;
         fillStepControls(view, pat, track, static_cast<std::size_t>(t));
         view.programmed.reset();
@@ -209,12 +243,12 @@ struct SequencePart
                 ownSteps.set(static_cast<std::size_t>(l.step & (base::kStepsPerPattern - 1)));
         }
         view.sliceCount = std::max(0, slices);
-        view.playStep = sh.playStep(view.length, &view.playFraction);
         fillFromFeed(pat, track, t);
         view.genFrozen = seq.gen.enabled && pat.generatorFrozen(static_cast<std::size_t>(t));
         if (! view.genFrozen)
             paintGenerative(seq);
         fillRollNotes(pat, track, t);
+        gridKey = current;
         return &view;
     }
 
@@ -910,14 +944,22 @@ struct SequencePart
     void fillFromFeed(const model::Pattern& pat, const model::Track& track, int t)
     {
         namespace tl = model::trackloop;
+        // Sample the transport once so the cursor, local loop and held notes refer to the same block.
+        view.playStep = 0;
+        view.playFraction = 0;
+        view.held = {};
+        if (sh.ctx.engine == nullptr)
+            return;
+        const auto feed = sh.ctx.engine->feed();
+        if (! feed.playing || feed.scene != sh.scene() || feed.pattern != sh.pattern())
+            return;
+        view.playStep = heardPatternStep(feed, view.length, &view.playFraction) + 1;
+        if (view.playStep <= 0)
+            return;
         const auto i = static_cast<std::size_t>(t);
         const tl::Loop loop{view.loopStart, view.loopLength};
         const bool ownGrid = tl::ownGrid(view.length, loop, pat.loops.rate[i]);
-        view.held = {};
-        if (view.playStep <= 0 || sh.ctx.engine == nullptr || (! ownGrid && ! view.noteTrack))
-            return;
-        const auto feed = sh.ctx.engine->feed();
-        if (view.noteTrack && feed.scene == sh.scene() && feed.pattern == sh.pattern())
+        if (view.noteTrack)
         {
             std::size_t n = 0;
             for (std::size_t k = 0; k < feed.numHeldNotes; ++k)

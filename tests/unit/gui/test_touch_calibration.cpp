@@ -1,4 +1,4 @@
-// TOUCH PANEL CALIBRATION (gui/screens/touchcal): three touches on the body record a point per cross, then the
+// TOUCH PANEL CALIBRATION: three outer points and a separate centre check, then the
 // screen sends touch.calibrationPoint × 3 and touch.calibrate; a refused calibration asks for another round.
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
@@ -67,7 +67,7 @@ struct Rig
 };
 } // namespace
 
-TEST_CASE("touch calibration: three touches send the points, then touch.calibrate", "[gui][touch]")
+TEST_CASE("touch calibration: fit three full-screen targets and check a fourth raw tap", "[gui][touch]")
 {
     using gui::screens::touchcal::kTargets;
     Rig r;
@@ -77,6 +77,8 @@ TEST_CASE("touch calibration: three touches send the points, then touch.calibrat
     r.tap(799, 479, 110, 202); // or the encoder strip
     CHECK(r.ids.empty()); // nothing before the third
     r.tap(0, 0, 500, 740);
+    CHECK(r.ids.empty());
+    r.tap(0, 0, 501, 470);
     CHECK(r.shell->current().id == "utility.touchCalibration");
     REQUIRE(r.ids.size() == 4);
     for (int i = 0; i < 3; ++i)
@@ -91,12 +93,17 @@ TEST_CASE("touch calibration: three touches send the points, then touch.calibrat
     CHECK(r.commands[2].b == 500);
     CHECK(r.commands[2].c == 740);
     CHECK(r.ids[3] == "touch.calibrate");
+    CHECK(r.commands[3].b == 501);
+    CHECK(r.commands[3].c == 470);
+    CHECK(kTargets.front().y < 85);
+    CHECK(kTargets.back().y > 390);
 
     // Refused: the next touch starts another round, three more send again.
     r.accept = false;
     r.tap(400, 240, 500, 500); // leaves the "saved" page
     for (const auto& t : kTargets)
         r.tap(t.x, t.y, t.x, t.y);
+    r.tap(400, 240, 500, 500);
     REQUIRE(r.ids.size() == 8);
     CHECK(r.ids[7] == "touch.calibrate");
     r.tap(400, 240, 500, 500); // leaves the "not calibrated" page: no command
@@ -118,6 +125,7 @@ TEST_CASE("touch calibration: a drag leaves the cross in place and a tap uses th
     r.tap(799, 479, 110, 202);
     REQUIRE(r.ids.empty());
     r.tap(0, 0, 500, 740);
+    r.tap(400, 240, 500, 500);
     REQUIRE(r.ids.size() == 4);
     CHECK(r.commands.front().b == 900);
     CHECK(r.commands.front().c == 200);
