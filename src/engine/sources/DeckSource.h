@@ -29,6 +29,7 @@
 
 #include "base/Limits.h"
 #include "base/rt/SpscQueue.h"
+#include "dsp/CueCache.h"
 #include "dsp/SongGrid.h"
 #include "dsp/SongWindow.h"
 #include "engine/Block.h"
@@ -73,9 +74,10 @@ public:
     static constexpr std::int64_t kNoCue = -1;
 
     // `frames` and `sampleRate` are the file's; `grid`: its beats, once they are found (null: no SYNC, no QUANTIZE).
+    // `cueCache`: optional pre-warmed cue heads for instant hot-cue jumps before SongWindow refills.
     // Allocates the pad and the key shifter.
     DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t frames, double sampleRate,
-               std::shared_ptr<const dsp::SongGrid> grid = {});
+               std::shared_ptr<const dsp::SongGrid> grid = {}, std::shared_ptr<const dsp::CueCache> cueCache = {});
 
     // ---- message thread ----
     void retain() const noexcept { refs_.fetch_add(1, std::memory_order_relaxed); }
@@ -248,6 +250,7 @@ private:
     const std::int64_t startFrames_;
     const double perStep_; // of the song's own speed
     const std::shared_ptr<const dsp::SongGrid> shared_;
+    const std::shared_ptr<const dsp::CueCache> cueCache_;
     mutable std::atomic<int> refs_ {1};
 
     // message thread → audio thread, the last one counts
@@ -282,6 +285,7 @@ private:
     bool playing_ = false;
     bool cueing_ = false; // CUE is held
     bool waiting_ = true; // for startFrames_ decoded frames
+    bool cueActive_ = false; // playing from dsp::CueCache while SongWindow refills
     bool ended_ = false;  // it stopped by itself, at the last decoded frame
     bool align_ = false;  // SYNC: move to the beat as soon as it is silent
     bool synced_ = false; // … was on in the last block

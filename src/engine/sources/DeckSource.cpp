@@ -86,11 +86,12 @@ void fade(float* l, float* r, float from, float slope, int n) noexcept
 } // namespace
 
 DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t frames, double sampleRate,
-                       std::shared_ptr<const dsp::SongGrid> grid)
+                       std::shared_ptr<const dsp::SongGrid> grid, std::shared_ptr<const dsp::CueCache> cueCache)
     : window_(std::move(window)), frames_(frames), sampleRate_(std::min(sampleRate, kMaxRate)),
       startFrames_(std::min(static_cast<std::int64_t>(kStartSeconds * sampleRate_), window_->capacity() / 4)),
       perStep_(base::kEngineRate / (sampleRate_ * kFixedOne)),
-      shared_(std::move(grid)), step_(kernels::toFixed(sampleRate_ / base::kEngineRate)), run_(step_),
+      shared_(std::move(grid)), cueCache_(std::move(cueCache)),
+      step_(kernels::toFixed(sampleRate_ / base::kEngineRate)), run_(step_),
       pad_(std::make_unique<fxbank::XyFx>()) // rt-ok: a worker or the message thread
 {
     for (auto& cue : hot_)
@@ -368,6 +369,7 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
     hand_.speed = moving ? static_cast<double>(run_) / kFixedOne : hand_.on ? hand_.speed : 0.0;
     hand_.level = moving ? gain_ : hand_.on ? hand_.level : 0.0f;
     hand_.on = true;
+    cueActive_ = false;
     ended_ = false;
     finger_ = {};
     finger_.follow = finger_.wanted = kFollow; // it is stopped at once
@@ -562,11 +564,44 @@ void DeckSource::jump() noexcept
     // (Paused there is time for a little of what lies before it: a hand on a cue pulls back first.)
     const auto back = playing_ ? 0 : std::min(static_cast<std::int64_t>(kBeforeSeconds * sampleRate_), window_->capacity() / 4);
     if (! here)
+    {
         window_->want(std::max<std::int64_t>(0, from - back));
+        if (playing_ && cueCache_ != nullptr)
+        {
+            const auto ahead = key_ != 0 || shifted_ > 0.0f ? (run_ * reach_) >> kernels::kFracBits : 0;
+            const int avail = cueCache_->availableFrom(from);
+            const auto need = static_cast<int>(frame - from) + kBlockFrames + kTapsAfter + 1 + static_cast<int>(ahead);
+            const bool coversEnd = from + avail >= frames_ && avail >= static_cast<int>(frame - from) + 1;
+            if (avail >= need || coversEnd)
+            {
+                cueActive_ = true;
+                waiting_ = false;
+                return;
+            }
+        }
+    }
+    cueActive_ = false;
 }
 
 void DeckSource::fetch(std::int64_t first, int n, float* l, float* r) const noexcept
 {
+    if (cueActive_ && cueCache_ != nullptr)
+    {
+        int i = 0;
+        for (; i < n && first + i < 0; ++i)
+            l[i] = r[i] = 0.0f;
+        if (i < n)
+        {
+            const int need = n - i;
+            const int avail = cueCache_->availableFrom(first + i);
+            const int take = std::min(need, avail);
+            if (take > 0 && cueCache_->read(first + i, take, l + i, r + i))
+                i += take;
+            std::fill(l + i, l + n, 0.0f);
+            std::fill(r + i, r + n, 0.0f);
+        }
+        return;
+    }
     const auto valid = static_cast<int>(std::clamp<std::int64_t>(window_->end() - first, 0, n));
     window_->read(first, valid, l, r);
     std::fill(l + valid, l + n, 0.0f);
@@ -857,11 +892,20 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
 {
     if (gain_ == 0.0f && jump_ != kNoCue)
         jump();
-    const bool ready = window_->ready();
-    const bool finished = ready && window_->finished(); // before end(): it is the last one then
-    const auto end = window_->end();
     auto index = kernels::indexOf(pos_);
-    if (waiting_ && ready && (finished || end - index >= startFrames_))
+    const auto ahead = key_ != 0 || shifted_ > 0.0f ? (run_ * reach_) >> kernels::kFracBits : 0;
+    const auto holdFrom = std::max<std::int64_t>(0, index - kTapsBefore);
+    const bool winReady = window_->ready();
+    const bool winFinished = winReady && window_->finished(); // before end(): it is the last one then
+    const auto winEnd = window_->end();
+    if (cueActive_)
+    {
+        const auto handoffNeed =
+            std::min<std::int64_t>(startFrames_, 3 * kFadeFrames + kBlockFrames + kTapsAfter + 1 + ahead);
+        if (winReady && window_->hold(holdFrom) && (winFinished || winEnd - index >= handoffNeed))
+            cueActive_ = false;
+    }
+    if (! cueActive_ && waiting_ && winReady && (winFinished || winEnd - index >= startFrames_))
         waiting_ = false;
     if (waiting_ && gain_ == 0.0f)
         return false;
@@ -878,7 +922,13 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
             const auto lock = lockAt(ctx, at);
             double place = static_cast<double>(pos_) / kFixedOne - lock.off * grid_.beat;
             const auto from = [&] { return std::max<std::int64_t>(0, static_cast<std::int64_t>(place) - kTapsBefore); };
-            if (place < 0.0 || ! window_->hold(from()))
+            if (cueActive_)
+            {
+                const int need = kTapsBefore + kTapsAfter + 1 + kBlockFrames + static_cast<int>(ahead);
+                if (place < 0.0 || cueCache_ == nullptr || cueCache_->availableFrom(from()) < need)
+                    place = static_cast<double>(pos_) / kFixedOne; // keep inside cached cue head
+            }
+            else if (place < 0.0 || ! window_->hold(from()))
                 place += lock.unit * grid_.beat;
             pos_ = kernels::toFixed(place);
             index = kernels::indexOf(pos_);
@@ -886,7 +936,11 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     }
 
     // The output frames the decoded song still gives. The key shifter reads ahead of the playhead.
-    const auto ahead = key_ != 0 || shifted_ > 0.0f ? (run_ * reach_) >> kernels::kFracBits : 0;
+    const auto srcHoldFrom = std::max<std::int64_t>(0, index - kTapsBefore);
+    const int cueAvail = cueActive_ && cueCache_ != nullptr ? cueCache_->availableFrom(srcHoldFrom) : 0;
+    const auto cueEnd = srcHoldFrom + cueAvail;
+    const bool finished = cueActive_ ? cueEnd >= frames_ : winFinished;
+    const auto end = cueActive_ ? cueEnd : winEnd;
     const auto stop = finished ? end : end - kTapsAfter - 1 - ahead;
     const auto left = (stop << kernels::kFracBits) - pos_;
     // (Most often far more than a block needs: only the last ones are counted, a division costs an A9 many.)
@@ -895,7 +949,12 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     if (room == 0 && (playing_ || gain_ > 0.0f))
     {
         gain_ = 0.0f;
-        if (finished && jump_ == kNoCue)
+        if (cueActive_ && ! finished)
+        {
+            cueActive_ = false;
+            wait();
+        }
+        else if (finished && jump_ == kNoCue)
         {
             playing_ = cueing_ = false;
             ended_ = true;
@@ -910,7 +969,11 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     if (gain_ == 0.0f && ! on)
     {
         if (playing_ && dry)
+        {
+            if (cueActive_)
+                cueActive_ = false;
             wait();
+        }
         return false;
     }
     n = static_cast<int>(std::min<std::int64_t>(n, room));
@@ -918,7 +981,7 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     if (gain_ != target)
         n = std::min(n, std::max(1, static_cast<int>(std::fabs(target - gain_) * kFadeFrames)));
 
-    if (! window_->hold(std::max<std::int64_t>(0, index - kTapsBefore)))
+    if (! cueActive_ && ! window_->hold(srcHoldFrom))
     {
         jump_ = index; // (it cannot be: the place is held since it began)
         gain_ = 0.0f;

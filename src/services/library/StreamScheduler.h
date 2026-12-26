@@ -66,6 +66,9 @@ public:
 
     // Message thread: 0.0 … 1.0 of the audio thread's deadline.
     void setAudioLoad(float load) noexcept { audioLoad_.store(load, std::memory_order_relaxed); }
+    // Message thread: smooths per-period audio load (peak hold ~0.5 s) and latches xruns (~2 s) so
+    // brief spikes or late periods keep background I/O paced long enough for audio to recover.
+    void observeAudioStats(float load, std::uint64_t xruns) noexcept;
     float audioLoad() const noexcept { return audioLoad_.load(std::memory_order_relaxed); }
 
     // Runs one prioritized scheduling round. Returns true while more work or polling is needed.
@@ -77,6 +80,7 @@ private:
     Config config_;
     std::shared_ptr<dsp::StreamWake> wake_ = std::make_shared<dsp::StreamWake>();
     std::atomic<float> audioLoad_ {0.0f};
+    std::atomic<std::uint64_t> xruns_ {0};
     std::atomic<bool> quit_ {false};
 
     std::mutex clientsMutex_;

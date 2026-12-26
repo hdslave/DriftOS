@@ -10,14 +10,19 @@
 #include "LibraryTestAudio.h"
 
 #include "base/threads/ThreadMap.h"
+#include "dsp/CueCache.h"
 #include "services/library/Decoder.h"
+#include "services/library/StreamScheduler.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -640,4 +645,107 @@ TEST_CASE("deck streamer: with the audio threads busy it goes on, only slower", 
     const double quick = time(0.2f), slow = time(0.9f);
     CAPTURE(quick, slow);
     CHECK(slow > 3 * quick);
+}
+
+TEST_CASE("deck streamer: shares StreamScheduler and urgent seeks preempt another client's prewarm",
+          "[services][deck][scheduler]")
+{
+    struct PrewarmProbe final : library::StreamScheduler::Client
+    {
+        dsp::SongWindow* deckWindow = nullptr;
+        bool fireUrgent = true;
+        int prewarms = 0;
+        bool hasUrgent() const noexcept override { return false; }
+        bool serveUrgent(std::int64_t) noexcept override { return false; }
+        bool serveAhead(std::int64_t) noexcept override
+        {
+            if (fireUrgent && deckWindow != nullptr)
+            {
+                fireUrgent = false;
+                deckWindow->want(60000);
+                return true;
+            }
+            return false;
+        }
+        bool servePrewarm(std::int64_t) noexcept override
+        {
+            ++prewarms;
+            return false;
+        }
+    };
+
+    library::StreamScheduler::Config cfg;
+    cfg.thread = false;
+    library::StreamScheduler scheduler(base::threads::ThreadMap {}, cfg);
+    decks::DeckStreamer deckStreamer(scheduler);
+    const auto bytes = wav(120000);
+    auto r = reader(bytes);
+    auto feed = std::make_shared<SongFeed>(std::move(r), std::make_shared<dsp::SongWindow>(15, deckStreamer.wakeWord()));
+    feed->window().want(40000);
+    deckStreamer.add(feed);
+
+    PrewarmProbe probe;
+    probe.deckWindow = &feed->window();
+    scheduler.addClient(&probe);
+
+    // Cycle 1: deck's initial urgent want is served in Tier 1, then probe triggers a new urgent deck seek in Tier 2,
+    // which must preempt probe's Tier 3 prewarm.
+    scheduler.cycle(100);
+    CHECK(probe.prewarms == 0);
+
+    // Cycle 2: the preempting urgent seek is answered and once drained, probe's prewarm runs.
+    scheduler.cycle(101);
+    CHECK(feed->window().ready());
+    CHECK(probe.prewarms > 0);
+}
+
+TEST_CASE("song feed: prewarmCue fills CueCache from a WAV file and closes reader once synced",
+          "[services][deck][cuecache]")
+{
+    const auto bytes = wav(44100);
+    const auto tmp = std::filesystem::temp_directory_path() / "driftos-test-cuecache.wav";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(out.good());
+    }
+    struct Cleanup
+    {
+        std::filesystem::path p;
+        ~Cleanup()
+        {
+            std::error_code ec;
+            std::filesystem::remove(p, ec);
+        }
+    } cleanup {tmp};
+
+    auto r = reader(bytes);
+    auto feed = std::make_shared<SongFeed>(std::move(r), std::make_shared<dsp::SongWindow>(14), nullptr, tmp);
+    std::array<std::int64_t, base::kPads> hot;
+    hot.fill(-1);
+    hot[0] = 20000;
+    feed->setCues(1000, hot);
+
+    int steps = 0;
+    while (feed->prewarmCue())
+        ++steps;
+    REQUIRE(steps > 0);
+    CHECK_FALSE(feed->prewarmCue()); // idempotent once all 17 slots match
+
+    const auto& cache = *feed->sharedCueCache();
+    CHECK(cache.availableFrom(1000) == dsp::CueCache::kSlotFrames - static_cast<int>(SongFeed::kCuePreTaps));
+    CHECK(cache.availableFrom(20000) == dsp::CueCache::kSlotFrames - static_cast<int>(SongFeed::kCuePreTaps));
+
+    std::array<float, 16> l {}, rv {};
+    REQUIRE(cache.read(20000, 16, l.data(), rv.data()));
+    // Reference slope generator in wav(): ch0 = +i/32768, ch1 = -0.5*i/32768.
+    CHECK(l[0] == Catch::Approx(static_cast<float>(20000) / 32768.0f).margin(1e-4f));
+    CHECK(rv[0] == Catch::Approx(-0.5f * static_cast<float>(20000) / 32768.0f).margin(1e-4f));
+
+    // Clearing a cue empties its slot.
+    hot[0] = -1;
+    feed->setCues(-1, hot);
+    CHECK_FALSE(feed->prewarmCue());
+    CHECK(cache.availableFrom(1000) == 0);
+    CHECK(cache.availableFrom(20000) == 0);
 }

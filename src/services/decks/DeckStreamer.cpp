@@ -1,11 +1,9 @@
 #include "services/decks/DeckStreamer.h"
 
-#include "base/Log.h"
-#include "base/threads/Spawn.h"
+#include "services/library/AudioFile.h"
 #include "services/store/Pace.h"
 
 #include <algorithm>
-#include <chrono>
 
 namespace services::decks
 {
@@ -83,31 +81,150 @@ bool SongFeed::picture() noexcept
     return false;
 }
 
+void SongFeed::setCues(std::int64_t mainCue, const std::array<std::int64_t, base::kPads>& hotCues) noexcept
+{
+    std::lock_guard lock(cueMutex_);
+    desiredCues_[0] = mainCue >= 0 ? mainCue : -1;
+    for (int i = 0; i < base::kPads; ++i)
+        desiredCues_[static_cast<std::size_t>(i + 1)] =
+            hotCues[static_cast<std::size_t>(i)] >= 0 ? hotCues[static_cast<std::size_t>(i)] : -1;
+    ++cueGen_;
+    cueOpenFailed_ = false;
+}
+
+bool SongFeed::prewarmCue() noexcept
+{
+    std::array<std::int64_t, dsp::CueCache::kMaxSlots> desired;
+    std::uint32_t gen = 0;
+    {
+        std::lock_guard lock(cueMutex_);
+        desired = desiredCues_;
+        gen = cueGen_;
+    }
+    if (gen != cueSeenGen_)
+    {
+        cueSeenGen_ = gen;
+        cueSlot_ = -1;
+        cueFilled_ = 0;
+        cueOpenFailed_ = false;
+    }
+
+    int slot = -1;
+    for (int s = 0; s < dsp::CueCache::kMaxSlots; ++s)
+    {
+        const auto idx = static_cast<std::size_t>(s);
+        if (cachedCues_[idx] == desired[idx])
+            continue;
+        if (desired[idx] < 0 || cueFile_.empty() || desired[idx] >= frames())
+        {
+            cueCache_->clear(s);
+            cachedCues_[idx] = desired[idx];
+            if (cueSlot_ == s)
+            {
+                cueSlot_ = -1;
+                cueFilled_ = 0;
+            }
+            continue;
+        }
+        slot = s;
+        break;
+    }
+
+    if (slot < 0)
+    {
+        cueReader_.reset();
+        cueBuf_.clear();
+        cueBuf_.shrink_to_fit();
+        cueSlot_ = -1;
+        cueFilled_ = 0;
+        return false;
+    }
+
+    if (cueOpenFailed_)
+        return false;
+
+    if (cueReader_ == nullptr)
+    {
+        auto src = library::FileSource::open(cueFile_);
+        if (! src)
+        {
+            cueOpenFailed_ = true;
+            return false;
+        }
+        auto opened = SongReader::open(std::unique_ptr<library::ByteSource>(std::move(src).value()));
+        if (! opened)
+        {
+            cueOpenFailed_ = true;
+            return false;
+        }
+        cueReader_ = std::move(opened).value();
+    }
+
+    const auto idx = static_cast<std::size_t>(slot);
+    if (cueSlot_ != slot)
+    {
+        const auto start = std::max<std::int64_t>(0, desired[idx] - kCuePreTaps);
+        const int target = static_cast<int>(std::min<std::int64_t>(dsp::CueCache::kSlotFrames, frames() - start));
+        if (target <= 0 || ! cueReader_->seek(start))
+        {
+            cueCache_->clear(slot);
+            cachedCues_[idx] = desired[idx];
+            cueSlot_ = -1;
+            cueFilled_ = 0;
+            return true;
+        }
+        cueSlot_ = slot;
+        cueStart_ = start;
+        cueTarget_ = target;
+        cueFilled_ = 0;
+        cueBuf_.resize(static_cast<std::size_t>(dsp::CueCache::kSlotFrames) * 2);
+    }
+
+    const auto want = std::min<std::int64_t>(kChunkFrames, cueTarget_ - cueFilled_);
+    const auto got = cueReader_->read(want, cueBuf_.data() + static_cast<std::size_t>(cueFilled_) * 2);
+    store::Pace::point(static_cast<std::size_t>(std::max<std::int64_t>(0, got)) * 2 * sizeof(std::int16_t));
+    if (got > 0)
+        cueFilled_ += static_cast<int>(got);
+    if (cueFilled_ >= cueTarget_ || got < want)
+    {
+        if (cueFilled_ > 0)
+            cueCache_->write(slot, cueStart_, cueBuf_.data(), cueFilled_);
+        else
+            cueCache_->clear(slot);
+        cachedCues_[idx] = desired[idx];
+        cueSlot_ = -1;
+        cueFilled_ = 0;
+    }
+    return true;
+}
+
+DeckStreamer::DeckStreamer(library::StreamScheduler& scheduler) : scheduler_(&scheduler)
+{
+    scheduler_->addClient(this);
+}
+
+DeckStreamer::DeckStreamer(const base::threads::ThreadMap& map)
+    : ownScheduler_(std::make_unique<library::StreamScheduler>(map)), scheduler_(ownScheduler_.get())
+{
+    scheduler_->addClient(this);
+}
+
 DeckStreamer::~DeckStreamer()
 {
-    {
-        std::lock_guard lock(mutex_);
-        stopping_ = true;
-    }
-    wake_.notify_all();
-    thread_.join();
+    scheduler_->removeClient(this);
+    ownScheduler_.reset();
 }
 
 void DeckStreamer::add(std::shared_ptr<SongFeed> feed)
 {
+    if (feed == nullptr)
+        return;
     {
         std::lock_guard lock(mutex_);
         feeds_.push_back(std::move(feed));
         ++version_;
     }
-    wake_.notify_all();
-    if (thread_.joinable())
-        return;
-    auto started = base::threads::spawn(map_, base::threads::Role::Stream, [this] { loop(); });
-    if (started)
-        thread_ = std::move(started.value());
-    else
-        APP_LOG_ERROR("decks", "no thread to decode songs: %s", started.error().message.c_str());
+    scheduler_->wake();
 }
 
 void DeckStreamer::remove(const SongFeed* feed)
@@ -117,87 +234,100 @@ void DeckStreamer::remove(const SongFeed* feed)
         std::erase_if(feeds_, [feed](const auto& f) { return f.get() == feed; });
         ++version_;
     }
-    wake_.notify_all();
+    scheduler_->wake();
 }
 
-void DeckStreamer::loop()
+void DeckStreamer::adopt(std::int64_t nowMs) noexcept
 {
-    using store::Pace;
-    // Decoding for a window goes on several times as fast as the song plays, also with long rests.
-    constexpr Pace::Rate kRate {.workNs = 300'000, .restNs = 6'000'000}, kLess {.workNs = 300'000, .restNs = 12'000'000};
-    constexpr int kBusyRests = 10; // of the listening, in a row
-    std::vector<std::shared_ptr<SongFeed>> feeds; // what is served
-    std::uint32_t seen = 0;
-    const auto busy = [this] { return load_.load(std::memory_order_relaxed) >= kBusyLoad; };
-
-    // The songs as they are now. False: it is over.
-    const auto update = [&](bool wait, bool look) {
-        std::vector<std::shared_ptr<SongFeed>> gone; // released outside the lock: a window is large
-        std::unique_lock lock(mutex_);
-        const auto changed = [&] { return stopping_ || version_ != seen; };
-        if (wait && ! changed())
-        {
-            if (feeds.empty())
-                wake_.wait(lock, changed);
-            else if (look)
-                wake_.wait_for(lock, std::chrono::nanoseconds(kLookNs), changed);
-        }
-        if (version_ != seen)
-        {
-            auto now = feeds_;
-            gone.swap(feeds);
-            feeds.swap(now);
-            seen = version_;
-        }
-        return ! stopping_;
-    };
-    // One chunk for a song's window. False: it takes none.
-    Pace decode(kRate), decodeLess(kLess);
-    const auto serve = [&](SongFeed& feed) {
-        auto& pace = busy() && feed.ample() ? decodeLess : decode;
-        const Pace::Scope paced(pace);
-        pace.hurry(feed.urgent());
-        const auto rests = pace.rests();
-        if (feed.serve() == SongFeed::Need::Nothing)
-            return false;
-        pace.hurry(feed.urgent());
-        if (pace.rests() == rests)
-            Pace::rest();
-        return true;
-    };
-    bool stopped = false;
-    int inARow = 0;
-    Pace listen(kRate, [&] {
-        stopped = stopped || ! update(false, false);
-        listen.hurry(stopped); // what it is at has to end first
-        for (bool more = ! stopped; more;)
-        {
-            more = false;
-            for (const auto& feed : feeds)
-                more = (feed->urgent() && serve(*feed)) || more;
-        }
-        inARow = busy() ? (inARow + 1) % kBusyRests : 0;
-        return inARow != 0;
-    });
-    for (bool idle = false; ! stopped && update(true, idle);)
+    (void) nowMs;
+    std::vector<std::shared_ptr<SongFeed>> gone; // released outside the lock: a window is large
+    std::lock_guard lock(mutex_);
+    if (version_ != seen_)
     {
-        idle = true;
-        for (const auto& feed : feeds)
-            if (serve(*feed))
-                idle = false;
-        if (! idle)
+        auto now = feeds_;
+        gone.swap(active_);
+        active_.swap(now);
+        seen_ = version_;
+    }
+}
+
+bool DeckStreamer::hasUrgent() const noexcept
+{
+    for (const auto& feed : active_)
+        if (feed->urgent())
+            return true;
+    return false;
+}
+
+bool DeckStreamer::serveUrgent(std::int64_t nowMs) noexcept
+{
+    (void) nowMs;
+    const auto n = active_.size();
+    if (n == 0)
+        return false;
+    const auto start = urgentCursor_ % n;
+    for (std::size_t k = 0; k < n; ++k)
+    {
+        const auto idx = (start + k) % n;
+        auto& feed = *active_[idx];
+        if (! feed.urgent())
             continue;
-        const Pace::Scope paced(listen);
-        const auto rests = listen.rests();
-        for (std::size_t i = 0; i < feeds.size() && listen.rests() == rests; ++i) // one song after the other …
+        std::int64_t frame = 0;
+        std::uint32_t serial = 0;
+        const bool wasAsked = feed.window().asked(frame, serial);
+        const auto need = feed.serve();
+        urgentCursor_ = (idx + 1) % n;
+        return wasAsked || need != SongFeed::Need::Nothing || ! feed.urgent();
+    }
+    return false;
+}
+
+bool DeckStreamer::serveAhead(std::int64_t nowMs) noexcept
+{
+    (void) nowMs;
+    const auto n = active_.size();
+    if (n == 0)
+        return false;
+    const auto start = aheadCursor_ % n;
+    for (std::size_t k = 0; k < n; ++k)
+    {
+        const auto idx = (start + k) % n;
+        auto& feed = *active_[idx];
+        if (feed.serve() == SongFeed::Need::Nothing)
+            continue;
+        aheadCursor_ = (idx + 1) % n;
+        store::Pace::point(static_cast<std::size_t>(SongFeed::kChunkFrames) * 2 * sizeof(std::int16_t));
+        return true;
+    }
+    return false;
+}
+
+bool DeckStreamer::servePrewarm(std::int64_t nowMs) noexcept
+{
+    (void) nowMs;
+    for (const auto& feed : active_)
+        if (feed->prewarmCue())
+            return true;
+    return false;
+}
+
+bool DeckStreamer::serveBackground(std::int64_t nowMs) noexcept
+{
+    (void) nowMs;
+    for (const auto& feed : active_)
+    {
+        if (feed->picture())
         {
-            const auto feed = feeds[i]; // (a rest may take it off the list)
-            while (! stopped && listen.rests() == rests && feed->picture()) // … until it has rested: windows come first
-            {
-                idle = false;
-                Pace::point(static_cast<std::size_t>(SongListener::kChunkFrames) * 2 * sizeof(std::int16_t));
-            }
+            store::Pace::point(static_cast<std::size_t>(SongListener::kChunkFrames) * 2 * sizeof(std::int16_t));
+            return true;
         }
     }
+    return false;
+}
+
+bool DeckStreamer::wantsPoll(std::int64_t nowMs) const noexcept
+{
+    (void) nowMs;
+    return ! active_.empty();
 }
 } // namespace services::decks

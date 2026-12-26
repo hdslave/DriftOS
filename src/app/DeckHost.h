@@ -50,6 +50,7 @@ class DeckSource;
 } // namespace engine
 namespace services::library
 {
+class StreamScheduler;
 class Workers;
 }
 
@@ -99,7 +100,8 @@ public:
 
     DeckHost(edit::CommandBus& bus, engine::bridge::EngineBridge& bridge, services::library::Workers& workers,
              const base::threads::ThreadMap& threads, Roots roots, Occupied occupied = {},
-             std::filesystem::path songData = {}); // the songs' folder ("": nothing is kept)
+             std::filesystem::path songData = {}, // the songs' folder ("": nothing is kept)
+             services::library::StreamScheduler* scheduler = nullptr); // optional shared Role::Stream scheduler
     ~DeckHost();
     DeckHost(const DeckHost&) = delete;
     DeckHost& operator= (const DeckHost&) = delete;
@@ -223,7 +225,8 @@ private:
 
     static Cues cuesOf(const model::DeckTrack& track);
     static bool broken(const Deck& deck) noexcept; // its file could not be read, or not to the end
-    static void open(const std::filesystem::path& file, const services::decks::SongStore* songs, Opened& out);
+    static void open(const std::filesystem::path& file, const services::decks::SongStore* songs,
+                     const std::shared_ptr<dsp::StreamWake>& wake, Opened& out);
     const Deck* find(int track, std::string_view song) const noexcept;
     Deck* find(int track, std::string_view song) noexcept;
     Player* wantedAt(int scene, int track) const noexcept;
@@ -255,6 +258,7 @@ private:
     services::library::Workers& workers_;
     Roots roots_;
     Occupied occupied_;
+    services::library::StreamScheduler* sharedScheduler_ = nullptr; // non-owning when shared with SampleHost
     std::unique_ptr<services::decks::DeckStreamer> streamer_;
     std::shared_ptr<services::decks::SongStore> songs_;
     std::vector<std::unique_ptr<Deck>> decks_;

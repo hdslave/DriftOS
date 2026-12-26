@@ -2,6 +2,7 @@
 // that the test fills by hand, the pad as PLAY, the ends of a song, a late streamer, two decks and a scene change; and
 // what makes it a DJ's player: the hand, CUE and hot cues, SYNC, the key and the XY pad.
 #include "base/rt/RealtimeContract.h"
+#include "dsp/CueCache.h"
 #include "dsp/SongWindow.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
@@ -1706,4 +1707,126 @@ TEST_CASE("deck: dragged back past what is kept, the song fades and goes on when
     }
     CHECK(song.restarts > 2);
     CHECK(worstStep(out) < 0.02f);
+}
+
+TEST_CASE("deck: jumping to a cached hot cue plays immediately on block 0 and hands off seamlessly to SongWindow",
+          "[engine][deck][cuecache]")
+{
+    constexpr std::int64_t kFrames = 120000;
+    constexpr std::int64_t kCue = 50000;
+    constexpr std::int64_t kPreTaps = 8;
+    constexpr double kRate = 44100.0;
+    const auto wave = tone(440.0, kRate, 0.5);
+
+    auto window = std::make_shared<dsp::SongWindow>(15);
+    auto grid = std::make_shared<dsp::SongGrid>();
+    auto cueCache = std::make_shared<dsp::CueCache>();
+    std::vector<std::int16_t> pcm(static_cast<std::size_t>(dsp::CueCache::kSlotFrames) * 2);
+    const std::int64_t start = kCue - kPreTaps;
+    for (int i = 0; i < dsp::CueCache::kSlotFrames; ++i)
+    {
+        const auto s = static_cast<std::int16_t>(std::lround(wave(start + i) * 32767.0));
+        pcm[static_cast<std::size_t>(i) * 2] = s;
+        pcm[static_cast<std::size_t>(i) * 2 + 1] = s;
+    }
+    cueCache->write(1, start, pcm.data(), dsp::CueCache::kSlotFrames);
+
+    auto* deck = new DeckSource(window, kFrames, kRate, grid, cueCache);
+    deck->setHotCue(0, kCue);
+    deck->setQuantize(false);
+
+    // Seed SongWindow at frame 0 so frame kCue is outside the window.
+    window->want(0);
+    std::int64_t askedFrame = 0;
+    std::uint32_t serial = 0;
+    REQUIRE(window->asked(askedFrame, serial));
+    window->restart(0, serial);
+    std::vector<std::int16_t> head(2048 * 2);
+    for (int i = 0; i < 2048; ++i)
+    {
+        const auto s = static_cast<std::int16_t>(std::lround(wave(i) * 32767.0));
+        head[static_cast<std::size_t>(i) * 2] = s;
+        head[static_cast<std::size_t>(i) * 2 + 1] = s;
+    }
+    REQUIRE(window->append(head.data(), 2048));
+
+    engine::BlockContext ctx;
+    ctx.sampleRate = kRate;
+    ctx.frames = kBlockFrames;
+    ctx.bpm = 120.0;
+
+    // Trigger hot cue 0 while paused (gain == 0): block 0 jumps immediately into CueCache while SongWindow is unready.
+    deck->hotCue(0);
+    engine::StereoBlock b0;
+    b0.clear();
+    bool sounds0 = false;
+    {
+        base::rt::ScopedRealtimeThread rt;
+        sounds0 = deck->render(ctx, b0.l, b0.r);
+    }
+    REQUIRE(sounds0);
+    CHECK_FALSE(window->ready());
+    CHECK_FALSE(deck->state().waiting);
+    CHECK(deck->state().playing);
+
+    // Verify block 0 is bit-exact against CueCache scaled by DeckSource's linear fade-in ramp.
+    constexpr float kSlope = 1.0f / DeckSource::kFadeFrames;
+    constexpr float kScale = 1.0f / 32768.0f;
+    for (int i = 0; i < kBlockFrames; ++i)
+    {
+        const float expected = static_cast<float>(pcm[static_cast<std::size_t>(kPreTaps + i) * 2]) * kScale *
+                               std::clamp(kSlope * static_cast<float>(i + 1), 0.0f, 1.0f);
+        CHECK(b0.l[i] == Catch::Approx(expected).margin(1e-6f));
+        CHECK(b0.r[i] == Catch::Approx(expected).margin(1e-6f));
+    }
+
+    // Play several blocks from CueCache, then catch up SongWindow and continue well past kSlotFrames.
+    std::int64_t at = 0;
+    const auto serveWindow = [&] {
+        std::int64_t f = 0;
+        std::uint32_t s = 0;
+        if (window->asked(f, s))
+        {
+            at = f;
+            window->restart(at, s);
+        }
+        while (at < kFrames && window->ahead() < window->capacity() / 4 * 3)
+        {
+            const auto n = std::min<std::int64_t>({1024, kFrames - at});
+            std::vector<std::int16_t> chunk(static_cast<std::size_t>(n) * 2);
+            for (std::int64_t i = 0; i < n; ++i)
+            {
+                const auto v = static_cast<std::int16_t>(std::lround(wave(at + i) * 32767.0));
+                chunk[static_cast<std::size_t>(i) * 2] = v;
+                chunk[static_cast<std::size_t>(i) * 2 + 1] = v;
+            }
+            if (! window->append(chunk.data(), n))
+                break;
+            at += n;
+        }
+        if (at >= kFrames)
+            window->finish();
+    };
+
+    std::vector<float> all(b0.l, b0.l + kBlockFrames);
+    for (int b = 1; b < 250; ++b) // 250 * 64 = 16000 frames > kSlotFrames (11025)
+    {
+        if (b >= 8)
+            serveWindow();
+        engine::StereoBlock blk;
+        blk.clear();
+        bool sounds = false;
+        {
+            base::rt::ScopedRealtimeThread rt;
+            sounds = deck->render(ctx, blk.l, blk.r);
+        }
+        REQUIRE(sounds);
+        all.insert(all.end(), blk.l, blk.l + kBlockFrames);
+    }
+
+    CHECK(window->ready());
+    CHECK_FALSE(deck->state().waiting);
+    CHECK(deck->state().position > kCue + dsp::CueCache::kSlotFrames);
+    CHECK(worstStep(all) < 0.05f);
+    deck->release();
 }

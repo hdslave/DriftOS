@@ -15,6 +15,7 @@
 #pragma once
 
 #include "base/simd/F32x4.h"
+#include "dsp/SampleStream.h"
 
 #include <algorithm>
 #include <atomic>
@@ -31,9 +32,10 @@ public:
     static constexpr int kMinBits = 8;
     static constexpr int kMaxBits = 24; // lint-ok: ring size
 
-    explicit SongWindow(int bits = kDefaultBits)
+    explicit SongWindow(int bits = kDefaultBits, std::shared_ptr<StreamWake> wake = {})
         : capacity_(std::int64_t {1} << std::clamp(bits, kMinBits, kMaxBits)),
-          data_(std::make_unique<std::int16_t[]>(static_cast<std::size_t>(2 * capacity_))) // rt-ok: worker thread
+          data_(std::make_unique<std::int16_t[]>(static_cast<std::size_t>(2 * capacity_))), // rt-ok: worker thread
+          wake_(std::move(wake))
     {
     }
     SongWindow(const SongWindow&) = delete;
@@ -48,6 +50,8 @@ public:
         needed_.store(frame, std::memory_order_seq_cst);
         wanted_.store(frame, std::memory_order_relaxed);
         asked_.store(++asks_, std::memory_order_release);
+        if (wake_ != nullptr)
+            wake_->wake();
     }
     bool ready() const noexcept { return answered_.load(std::memory_order_acquire) == asks_; }
     // Frames from `frame` on stay readable. False: some of them are gone already (ask for the place with want).
@@ -144,6 +148,7 @@ private:
 
     const std::int64_t capacity_;
     const std::unique_ptr<std::int16_t[]> data_;
+    const std::shared_ptr<StreamWake> wake_;
     std::atomic<std::int64_t> begin_ {0}, end_ {0}; // written by the streamer
     std::atomic<std::int64_t> needed_ {0}, wanted_ {0}; // written by the reader
     std::atomic<std::uint32_t> asked_ {0}, answered_ {0};

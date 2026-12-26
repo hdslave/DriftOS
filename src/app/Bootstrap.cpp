@@ -653,8 +653,7 @@ int run(hal::PlatformSettings settings)
     auto decks = std::make_unique<DeckHost>(
         bus, engine->bridge(), samples.workers(), map, [&samples] { return samples.tracks().roots(); },
         [p = plugins.get()](int scene, int track) { return p != nullptr && p->tracks().mounted(scene, track); },
-        std::filesystem::path(paths.data) / "System" / "Songs");
-    decks->setAudioStats([&audio] { return audio ? audio->stats() : hal::AudioStats {}; });
+        std::filesystem::path(paths.data) / "System" / "Songs", &samples.scheduler());
 
     // A track exchange moves the two tracks' plug-ins and decks with them (the engine moves their instruments in the
     // same block).
@@ -1070,7 +1069,10 @@ int run(hal::PlatformSettings settings)
                 samples.followPlace();
             }
             if (audio)
-                samples.scheduler().setAudioLoad(audio->stats().load);
+            {
+                const auto stats = audio->stats();
+                samples.scheduler().observeAudioStats(stats.load, stats.xruns);
+            }
             samples.frame();
             samples.followStarts(bus.project(), bus.generation(), feed.scene, feed.pendingScene);
             waveTables.frame(bus);

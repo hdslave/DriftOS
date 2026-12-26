@@ -51,9 +51,11 @@ void setHotCue(model::DeckTrack& deck, int pad, std::int64_t frame) // kNoCue: n
 
 DeckHost::DeckHost(edit::CommandBus& bus, engine::bridge::EngineBridge& bridge, lib::Workers& workers,
                    const base::threads::ThreadMap& threads, Roots roots, Occupied occupied,
-                   std::filesystem::path songData)
+                   std::filesystem::path songData, lib::StreamScheduler* scheduler)
     : bus_(bus), bridge_(bridge), workers_(workers), roots_(std::move(roots)), occupied_(std::move(occupied)),
-      streamer_(std::make_unique<decks::DeckStreamer>(threads)),
+      sharedScheduler_(scheduler),
+      streamer_(scheduler != nullptr ? std::make_unique<decks::DeckStreamer>(*scheduler)
+                                     : std::make_unique<decks::DeckStreamer>(threads)),
       songs_(songData.empty() ? nullptr : std::make_shared<decks::SongStore>(std::move(songData))),
       generation_(bus.generation())
 {
@@ -79,7 +81,8 @@ void DeckHost::Release::operator() (Player* p) const noexcept
 
 // ---- the files (a worker) ----
 
-void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* songs, Opened& out)
+void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* songs,
+                    const std::shared_ptr<dsp::StreamWake>& wake, Opened& out)
 {
     try
     {
@@ -106,8 +109,9 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
         std::unique_ptr<decks::SongListener> whole;
         if (auto again = lib::FileSource::open(file))
             whole = decks::SongListener::open(std::move(again).value(), reader.value()->info());
-        out.feed = std::make_shared<decks::SongFeed>(std::move(reader).value(), std::make_shared<dsp::SongWindow>(),
-                                                     std::move(whole));
+        out.feed = std::make_shared<decks::SongFeed>(
+            std::move(reader).value(), std::make_shared<dsp::SongWindow>(dsp::SongWindow::kDefaultBits, wake),
+            std::move(whole), file);
         auto& feed = *out.feed;
         if (auto known = songs != nullptr ? songs->read(out.id) : std::nullopt; known && known->frames == feed.frames())
         {
@@ -121,7 +125,8 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
         out.data.sampleRate = feed.sampleRate();
         out.data.framesPerColumn = feed.peaks().framesPerColumn();
         out.data.analysed = feed.analysed();
-        out.player.reset(new Player(feed.sharedWindow(), feed.frames(), feed.sampleRate(), feed.grid()));
+        out.player.reset(
+            new Player(feed.sharedWindow(), feed.frames(), feed.sampleRate(), feed.grid(), feed.sharedCueCache()));
     }
     catch (const std::bad_alloc&)
     {
@@ -155,7 +160,7 @@ void DeckHost::start(Deck& deck)
     }
     deck.file = *file;
     auto result = std::make_shared<Opened>();
-    workers_.run([file = *file, songs = songs_, result] { open(file, songs.get(), *result); },
+    workers_.run([file = *file, songs = songs_, wake = streamer_->wakeWord(), result] { open(file, songs.get(), wake, *result); },
                  [this, alive = std::weak_ptr<int>(alive_), ticket = deck.ticket, result] {
                      if (alive.expired())
                          return;
@@ -197,6 +202,7 @@ void DeckHost::opened(Deck& deck, Opened result)
             break;
         }
     latestCues(deck.kept, deck.data);
+    deck.feed->setCues(deck.data.cue, deck.data.hotCues);
     deck.pad = makePad(deck);
     deck.load = DeckStatus::Load::Ready;
     settled_ = false;
@@ -434,6 +440,8 @@ void DeckHost::followTrack(Deck& deck)
         player.setCuePoint(cues.cue);
         for (std::size_t i = 0; i < cues.hot.size(); ++i)
             player.setHotCue(static_cast<int>(i), cues.hot[i]);
+        if (deck.feed != nullptr)
+            deck.feed->setCues(cues.cue, cues.hot);
         if (! another) // an edit: the song keeps what it changed, and only that, on whatever deck it is
         {
             for (auto& d : decks_)
@@ -467,7 +475,7 @@ void DeckHost::followTrack(Deck& deck)
 
 void DeckHost::followLoad()
 {
-    if (! audioStats_ || decks_.empty())
+    if (sharedScheduler_ != nullptr || ! audioStats_ || decks_.empty())
         return;
     // The load is the latest period's alone, one of a dozen in a UI frame: the highest counts for about half a second,
     // and a period that came too late for two.
@@ -869,7 +877,7 @@ void DeckHost::load(int scene, int track, const std::filesystem::path& file,
     const auto ticket = ++tickets_;
     std::erase_if(loads_, [&](const Loading& l) { return l.scene == scene && l.track == track; });
     loads_.push_back({scene, track, ticket});
-    workers_.run([file, songs = songs_, result] { open(file, songs.get(), *result); },
+    workers_.run([file, songs = songs_, wake = streamer_->wakeWord(), result] { open(file, songs.get(), wake, *result); },
                  [this, alive = std::weak_ptr<int>(alive_), generation = bus_.generation(), file, result, ticket,
                   failed = std::move(failed)] {
                      if (alive.expired())

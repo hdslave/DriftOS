@@ -64,6 +64,31 @@ public:
         meta.seq.store(seq + 2u, std::memory_order_release);
     }
 
+    // Audio thread (wait-free, zero allocations): returns the largest contiguous frame count available starting at
+    // `frame` in any consistent slot (0 if no slot covers `frame` or the slot is mid-write).
+    int availableFrom(std::int64_t frame) const noexcept
+    {
+        if (frame < 0)
+            return 0;
+        int best = 0;
+        for (int slot = 0; slot < kMaxSlots; ++slot)
+        {
+            const auto& meta = slots_[static_cast<std::size_t>(slot)];
+            const auto s1 = meta.seq.load(std::memory_order_acquire);
+            if ((s1 & 1u) != 0)
+                continue;
+            const auto start = meta.startFrame.load(std::memory_order_relaxed);
+            const auto count = meta.count.load(std::memory_order_relaxed);
+            if (count <= 0 || frame < start || frame >= start + count)
+                continue;
+            const int avail = static_cast<int>(start + count - frame);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (s1 == meta.seq.load(std::memory_order_relaxed) && avail > best)
+                best = avail;
+        }
+        return best;
+    }
+
     // Audio thread (wait-free, zero allocations): reads `n` stereo frames starting at `frame` from any slot covering
     // [frame, frame + n). Returns true on a consistent hit; false on miss or concurrent write contention.
     bool read(std::int64_t frame, int n, float* l, float* r) const noexcept

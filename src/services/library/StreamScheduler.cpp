@@ -50,6 +50,14 @@ void StreamScheduler::removeClient(Client* client)
     std::lock_guard pass(passMutex_);
 }
 
+void StreamScheduler::observeAudioStats(float load, std::uint64_t xruns) noexcept
+{
+    constexpr float kLess = 0.97f, kLate = 20.0f;
+    const auto prevXruns = xruns_.exchange(xruns, std::memory_order_relaxed);
+    const float prevLoad = audioLoad_.load(std::memory_order_relaxed);
+    audioLoad_.store(std::max(prevLoad * kLess, xruns != prevXruns ? kLate : load), std::memory_order_relaxed);
+}
+
 bool StreamScheduler::cycle(std::int64_t nowMs)
 {
     std::lock_guard pass(passMutex_);
