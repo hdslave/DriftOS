@@ -2280,6 +2280,45 @@ TEST_CASE("surface in the app: BAR MODE is 8 BARS by default and 4 BARS from UTI
     CHECK(r.gui.shell().state().bars.shown() == 5);
 }
 
+TEST_CASE("surface in the app: the header's bar counter follows LENGTH, the audible bar and BAR MODE", "[bar-counter]")
+{
+    Rig r;
+    auto& state = r.gui.shell().state();
+    auto& perf = r.gui.surface().performer();
+    r.frame();
+    CHECK(state.patternSteps == base::kStepsPerBar);
+    CHECK(state.maxBars == base::kBarsPerPattern);
+    CHECK(state.playBar == -1);
+
+    REQUIRE(perf.setPatternLength(0, 0, 88)); // five bars and a half
+    CHECK(r.frame());                         // drawn at once, with nothing touched
+    CHECK(state.patternSteps == 88);
+    CHECK_FALSE(r.frame());
+
+    engine::UiFeed feed;
+    feed.playing = true;
+    feed.ppq = 8.04;
+    feed.heardPpq = 7.98; // bar 3 is rendered, bar 2 still heard
+    CHECK(r.gui.surface().frame(r.now, &feed));
+    CHECK(state.playBar == 1);
+    feed.ppq = feed.heardPpq = 21.0; // into the half bar
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.playBar == 5);
+    r.tap(Control::Bar2); // the bar in view moves alone
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 1);
+    CHECK(state.playBar == 5);
+    feed.playing = false;
+    CHECK(r.gui.surface().frame(r.now, &feed));
+    CHECK(state.playBar == -1);
+
+    r.gui.shell().values().set("seq.barMode", 0, 0); // 4 BARS: four cells, all of them in the pattern
+    r.now += 2000;
+    r.frame();
+    CHECK(state.maxBars == base::kStockBarsPerPattern);
+    CHECK(state.patternSteps == 64);
+}
+
 TEST_CASE("surface in the app: the mute latch's MUTE + TRACK gesture shows MUTE LATCH in the status row")
 {
     Rig r;

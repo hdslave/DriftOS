@@ -13,7 +13,8 @@ request() {
   alive || die "the launcher is not running"
   echo "$*" > $S/request
   c=$(cat $S/child.pid 2>/dev/null)
-  if [ -n "$c" ]; then
+  if [ "$(cat "/proc/$c/comm" 2>/dev/null)" = EP085_Main_R ]; then $S/bin/bootmenu stop-stock # as in runner.sh
+  elif [ -n "$c" ]; then
     kill "$c" 2>/dev/null; i=0
     while kill -0 "$c" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
     kill -9 "$c" 2>/dev/null

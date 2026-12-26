@@ -536,7 +536,14 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     const int previousBar = st.bars.shown();
     router_.setPlayStep(step);
     paintLamps(nowMs, feed, step);
-    const bool changed = changed_ || st.bars.shown() != previousBar;
+    // The header's bar counter shows what the BAR lamps do.
+    const int steps = perf_.patternLength(perf_.currentScene(), perf_.currentPattern());
+    const int maxBars = model::maxBars(perf_.barMode()), playBar = step < 0 ? -1 : step / base::kStepsPerBar;
+    const bool barsChanged = steps != st.patternSteps || maxBars != st.maxBars || playBar != st.playBar;
+    st.patternSteps = steps;
+    st.maxBars = maxBars;
+    st.playBar = playBar;
+    const bool changed = changed_ || barsChanged || st.bars.shown() != previousBar;
     changed_ = false;
     return changed;
 }
