@@ -928,6 +928,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::LiveDisarm: smp.liveDisarm(m.a, m.flag); break;
         case ControlId::LiveOverdub: smp.overdub(m.flag, m.a, m.b); break;
         case ControlId::LiveLength: smp.setLiveLength(v); break;
+        case ControlId::LiveStart: smp.setLiveStart(v); break;
         case ControlId::LiveLoopAfterRec: smp.setLiveLoopAfterRec(m.flag); break;
         case ControlId::LiveRetro: smp.setLiveRetro(m.flag); break;
         case ControlId::LiveNudge: smp.liveNudge(m.a, v); break;

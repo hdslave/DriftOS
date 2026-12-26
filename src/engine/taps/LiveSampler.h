@@ -78,6 +78,15 @@ namespace engine::taps
 {
 using base::capture::CaptureStatus;
 using base::capture::LiveState;
+using base::capture::LiveStart;
+
+struct LiveStartPoint
+{
+    int frame = -1;
+    double ppq = -1.0;
+};
+LiveStartPoint forwardLiveStart(const BlockContext& ctx, const BlockBuffers::Timing& timing, int patternSteps,
+                                LiveStart start) noexcept;
 
 // The frame (0 … kBlockFrames − 1) of the first PATTERN QUANTIZE boundary in this block, −1 when none (stopped,
 // pre-count). OFF = frame 0 (now); a queued pattern switch landing in the block is the boundary. The frame is the one
@@ -170,7 +179,9 @@ public:
     int takeInput() const noexcept { return takeInput_; } // the take's (armed, recording or last)
     // id: the app's number for this REC, echoed in CaptureStatus liveArmAck whether the arm is taken or refused.
     // now: start at once while the transport is stopped (a pad, see the header).
-    void arm(int scene, int track, std::uint32_t id = 0, bool now = false) noexcept;
+    void arm(int scene, int track, std::uint32_t id = 0, bool now = false,
+             LiveStart start = LiveStart::Follow) noexcept;
+    LiveStart armedStart() const noexcept { return retro_ ? LiveStart::Follow : armedStart_; }
     // An arm the SamplingStage refuses (another track records from another input pair): only the echo.
     void refuseArm(std::uint32_t id) noexcept;
     // Armed by a pad: a stopped transport starts the take in this block.
@@ -210,7 +221,7 @@ public:
     // nextBpm: the bars' tempo from that boundary on (> 0 when a switch there sets one); 0 = ctx.barTempo().
     void publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency, CaptureStatus* status,
                      int frame = -1, double nextBpm = 0.0, RetroBoundary rolling = {},
-                     double cycleBeats = 0.0) const noexcept;
+                     double cycleBeats = 0.0, bool perLane = false) const noexcept;
     // ---- after the ring write ----
     void afterWrite(std::int64_t head, CaptureStatus* status) noexcept;
 
@@ -268,6 +279,7 @@ private:
     bool stopping_ = false;         // disarm() while recording: the take ends on the next boundary
     double startPpq_ = -1.0;        // the boundary the forward take began on; -1 = none, or the run it belongs to ended
     bool tempoMoved_ = false;       // the bars' tempo left the take's while it recorded
+    LiveStart armedStart_ = LiveStart::Follow;
     bool now_ = false;              // armed by a pad (startsNow)
     int input_ = 0;                 // setInput(): the track's input for its next take
     int takeInput_ = 0;             // the take's input (arm)

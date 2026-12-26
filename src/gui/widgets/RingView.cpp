@@ -275,7 +275,10 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
         // Paused mid-pattern or counting in (PPQ < 0), it is ahead of the frozen NOW: the distance, as while playing.
         const double away = static_cast<double>(std::max<std::int64_t>(next_ - now_, 0)) / bar;
         const double shown = std::round(away * 10.0) / 10.0; // as %.1f prints it
-        if (! feed_.nextCompleted && ! feed_.playing && (feed_.nextAt < 0 || (feed_.ppq >= 0.0 && away < 1.0 / 32.0)))
+        if (state == LiveState::Armed && feed_.nextAt == base::capture::LiveWindow::kMissingBar)
+            std::snprintf(chip, sizeof chip, "BAR NOT IN PATTERN");
+        else if (! feed_.nextCompleted && ! feed_.playing &&
+                 (feed_.nextAt < 0 || (feed_.ppq >= 0.0 && away < 1.0 / 32.0)))
             std::snprintf(chip, sizeof chip, feed_.retro ? "ENDS WITH PLAY" : "STARTS WITH PLAY");
         else if (! feed_.nextCompleted && state == LiveState::Armed && feed_.nextAt >= 0)
             std::snprintf(chip, sizeof chip, shown > 1.0 ? "REC IN %.1f BARS" : "REC IN %.1f BAR", away);

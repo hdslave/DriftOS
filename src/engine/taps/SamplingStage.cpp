@@ -130,6 +130,11 @@ void SamplingStage::setLiveRetro(bool on) noexcept
 
 void SamplingStage::setLiveInput(int track, int code) noexcept { lane(track).setInput(code); }
 
+void SamplingStage::setLiveStart(int index) noexcept
+{
+    liveStart_ = static_cast<LiveStart>(std::clamp(index, 0, base::capture::kLiveLastStart));
+}
+
 void SamplingStage::liveArm(int scene, int track, std::uint32_t id, bool now) noexcept
 {
     auto& l = lane(track);
@@ -139,7 +144,7 @@ void SamplingStage::liveArm(int scene, int track, std::uint32_t id, bool now) no
         return;
     }
     const bool alone = ! ringLocked();
-    l.arm(scene, track, id, now);
+    l.arm(scene, track, id, now, liveStart_);
     if (alone && l.state() == LiveState::Armed)
         takeInputOf(l);
 }
@@ -315,13 +320,12 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
     {
         if (l.capturingOverdub() && (timing.scene != l.scene() || timing.sceneChanged))
             l.setOverdub(false, l.scene(), l.track());
-        if (sequencer == nullptr || ! l.needsTrackCycleBoundary())
-            continue;
         const auto state = l.state();
-        if (state == LiveState::Armed && l.scene() != timing.scene)
+        const bool cycle = sequencer != nullptr && l.needsTrackCycleBoundary();
+        if (state == LiveState::Armed && l.scene() != timing.scene && (cycle || l.armedStart() != LiveStart::Follow))
             l.disarm(); // A pending take belongs to the track in the scene where it was armed.
-        else if (state == LiveState::Armed || state == LiveState::LoopPending ||
-                 (state == LiveState::Looping && ctx.startedThisBlock))
+        else if (cycle && (state == LiveState::Armed || state == LiveState::LoopPending ||
+                          (state == LiveState::Looping && ctx.startedThisBlock)))
             captureOnCycle |= 1u << l.track();
     }
     const unsigned cycleTracks = previewCycle ? allTracks : captureOnCycle;
@@ -340,6 +344,10 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
     // A pad's arm while stopped: that track's take starts now (LiveSampler::arm), its length at this tempo.
     const bool now = frame < 0 && ! ctx.playing && ! timing.preCount;
     bool startedNow = false;
+    bool sharedPreviewPublished = false;
+    const auto previewStart = liveMode_ && ! lanes_.front().retro() ? liveStart_ : LiveStart::Follow;
+    const LiveStartPoint pattern {frame, boundary};
+    const auto preview = previewStart == LiveStart::Follow ? pattern : forwardLiveStart(ctx, timing, steps, previewStart);
     // The tempo a take starting at this block's switch, or at the queued one, lasts its bars at (0 = the block's).
     const double here = timing.boundary.has ? timing.boundary.barBpm : 0.0;
     const bool atQueued = ! timing.boundary.has && boundary >= timing.nextSwitchPpq - 1e-9;
@@ -352,26 +360,59 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
     for (auto& l : lanes_)
     {
         const unsigned trackBit = 1u << l.track();
+        const auto state = l.state();
+        const bool armed = state == LiveState::Armed;
+        const auto start = armed ? l.armedStart() : LiveStart::Follow;
+        auto edge = pattern;
+        double cycleBeats = 0.0;
+        const bool onCycle = (captureOnCycle & trackBit) != 0;
         if ((cycleTracks & trackBit) != 0)
         {
             const auto& next = cycles[static_cast<std::size_t>(l.track())];
-            const int edge = playing && next.nextPpq < ctx.ppqEnd - 1e-9
-                                 ? std::max<int>(ctx.startFrame, seq::frameAt(next.nextPpq, ctx.ppqStart, ppf)) : -1;
-            if (previewCycle)
-                l.publishNext(ctx, next.nextPpq, head, latency, &hub_->status, edge, here, {}, next.beats);
-            if ((captureOnCycle & trackBit) != 0)
+            cycleBeats = next.beats;
+            const int cycleFrame = playing && next.nextPpq < ctx.ppqEnd - 1e-9
+                                       ? std::max<int>(ctx.startFrame, seq::frameAt(next.nextPpq, ctx.ppqStart, ppf)) : -1;
+            const LiveStartPoint cycle {cycleFrame, next.nextPpq};
+            if (onCycle)
+                edge = cycle;
+            if (previewCycle && ! armed)
             {
-                l.schedule(ctx, edge, head, latency, router, &hub_->status, next.nextPpq, here, {}, next.beats);
-                continue;
+                const auto nextEdge = previewStart == LiveStart::Follow ? cycle : preview;
+                l.publishNext(ctx, nextEdge.ppq, head, latency, &hub_->status, nextEdge.frame, here, {}, cycleBeats);
             }
         }
-        const bool starts = now && ! l.retro() && l.startsNow();
-        startedNow |= starts;
-        l.schedule(ctx, starts ? 0 : frame, head, latency, router, &hub_->status, starts ? -1.0 : boundary, here, rolling);
+        if (start != LiveStart::Follow)
+            edge = start == previewStart ? preview : forwardLiveStart(ctx, timing, steps, start);
+        else if (now && ! onCycle && ! l.retro() && l.startsNow())
+        {
+            edge = {0, -1.0};
+            startedNow = true;
+        }
+        const auto retro = onCycle ? RetroBoundary{} : rolling;
+        l.schedule(ctx, edge.frame, head, latency, router, &hub_->status, edge.ppq, here, retro, cycleBeats);
+        if (armed)
+        {
+            const double nextTempo = atQueued && start == LiveStart::Follow && ! onCycle ? timing.nextSwitchBarBpm : here;
+            l.publishNext(ctx, edge.ppq, head, latency, &hub_->status, edge.frame, nextTempo, retro, cycleBeats, true);
+            if (! sharedPreviewPublished && start == previewStart && start != LiveStart::Follow && ! l.trackCycleMode())
+            {
+                // An armed lane and the shared preview can describe the same forward window.
+                auto& status = hub_->status;
+                const auto& next = status.lane(l.track()).next;
+                status.liveNextAt.store(next.at.load(rx), rx);
+                status.liveNextLength.store(next.length.load(rx), rx);
+                status.liveNextCompleted.store(next.completed.load(rx), rx);
+                status.liveNextBars.store(next.bars.load(rx), rx);
+                sharedPreviewPublished = true;
+            }
+        }
     }
-    if (! lanes_.front().trackCycleMode())
-        lanes_.front().publishNext(ctx, startedNow ? -1.0 : boundary, head, latency, &hub_->status, startedNow ? 0 : frame,
-                                  timing.boundary.has ? here : (atQueued ? timing.nextSwitchBarBpm : 0.0), rolling);
+    if (! sharedPreviewPublished && ! lanes_.front().trackCycleMode())
+    {
+        const double nextTempo = atQueued && previewStart == LiveStart::Follow ? timing.nextSwitchBarBpm : here;
+        lanes_.front().publishNext(ctx, startedNow ? -1.0 : preview.ppq, head, latency, &hub_->status,
+                                  startedNow ? 0 : preview.frame, nextTempo, rolling);
+    }
     // REC QUANTIZE: the take's boundary in this block (capture() starts it there) and the countdown for the UI.
     gridFrame_ = -1;
     if (state_ == RecState::Standby && takeBeats_ > 0)

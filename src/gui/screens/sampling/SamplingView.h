@@ -40,11 +40,12 @@ enum SamplingSetting : int
     kLiveNudge,       // live.nudge          frames
     kLiveRetro,       // live.retro          0 OFF, 1 ON: REC keeps the window of buffered audio shown on screen
     kLiveMonitor,     // live.monitor        INPUT MONITOR 0 OFF, 1 ON: the input is heard while LIVE SAMPLING is open
+    kLiveStart,       // live.start          base::capture::LiveStart
     kSamplingSettings
 };
 // v1's defaults (core/params/catalogue/sampling.cpp, samplingui.cpp); LIVE SAMPLING's are the stock unit's: REC LENGTH
 // 4 BEATS, LOOP AFTER REC ON, INPUT MONITOR OFF.
-inline constexpr std::array<float, kSamplingSettings> kSamplingDefaults = {{0, 0, 0, 0, 0, 4, 1, 0, 0, 0}};
+inline constexpr std::array<float, kSamplingSettings> kSamplingDefaults = {{0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0}};
 
 // SAMPLING/EDIT's selection: the stretch of the selected track's sample its edits act on, apart from what PLAYBACK
 // plays (as on the stock unit). It is the whole sample when the screen opens, and it is not saved. BAR and BPM describe

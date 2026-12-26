@@ -383,6 +383,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         case gui::screens::kSmpQuantize: return control(ControlId::SamplingQuantize, static_cast<float>(v));
         case gui::screens::kLiveLength:
             return control(ControlId::LiveLength, static_cast<float>(std::clamp(v, 0, base::capture::kLiveTrackCycle)));
+        case gui::screens::kLiveStart: return control(ControlId::LiveStart, static_cast<float>(v));
         case gui::screens::kLiveLoopAfterRec: return control(ControlId::LiveLoopAfterRec, 0, v != 0);
         case gui::screens::kLiveNudge: // the screen's track's
             return control(ControlId::LiveNudge, static_cast<float>(v), false, screenTrack());
@@ -2713,7 +2714,8 @@ void registerSampling(UiRouter& r, Shared& sh)
             part->nudgeLive(part->screenTrack(), c.b, edit::Coalesce::Yes);
             return true;
         }
-        part->settings[static_cast<std::size_t>(c.a)] = static_cast<float>(c.b);
+        const int value = c.a == gui::screens::kLiveStart ? std::clamp(c.b, 0, cap::kLiveLastStart) : c.b;
+        part->settings[static_cast<std::size_t>(c.a)] = static_cast<float>(value);
         part->send(static_cast<SamplingSetting>(c.a));
         if (c.a == gui::screens::kLiveRetro)
             part->retroRing();

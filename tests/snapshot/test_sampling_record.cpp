@@ -401,6 +401,40 @@ TEST_CASE("sampling live: REC LENGTH reaches MANUAL and TRACK CYCLE, starts at 4
     CHECK(sent.back() == "sampling.set 5 9 0"); // TRACK CYCLE
 }
 
+TEST_CASE("sampling live: SHIFT with knob 2 edits REC START without changing REC LENGTH", "[snapshot][sampling][live]")
+{
+    gui::screens::SamplingView sampling;
+    LiveFixture fx;
+    fx.views["sampling"] = &sampling;
+    fx.echo = &sampling;
+    REQUIRE(fx.shell->open("sampling.live"));
+    fx.settle();
+    CHECK(fx.drew("4 BEATS"));
+    CHECK(fx.drew("START FOLLOW"));
+    fx.take();
+
+    fx.input(hal::Control::Shift, hal::ControlEvent::Kind::Press);
+    CHECK(fx.drew("REC START"));
+    fx.input(hal::Control::Knob2, hal::ControlEvent::Kind::Turn, 1);
+    CHECK(fx.drew("FREE"));
+    const auto setting = std::to_string(gui::screens::kLiveStart);
+    CHECK(fx.take() == std::vector<std::string> {"sampling.set " + setting + " 1 0"});
+    fx.input(hal::Control::Shift, hal::ControlEvent::Kind::Release);
+    CHECK(fx.drew("4 BEATS"));
+    CHECK(fx.drew("START FREE"));
+
+    const auto column = gui::layout::column(1);
+    fx.tap(column.x + column.w / 2, column.y + column.h / 2);
+    CHECK(fx.drew("REC START"));
+    CHECK(fx.drew("BAR 1"));
+    for (int n = 0; n < 3; ++n)
+        fx.input(hal::Control::Selector, hal::ControlEvent::Kind::Turn, 1);
+    fx.input(hal::Control::SelectorPush, hal::ControlEvent::Kind::Press);
+    CHECK(fx.take() == std::vector<std::string> {"sampling.set " + setting + " 4 0"});
+    CHECK(fx.drew("4 BEATS"));
+    CHECK(fx.drew("START BAR 1"));
+}
+
 TEST_CASE("sampling live: the tracks view is the stock unit's: an empty SAMPLE track is framed red with the REC "
           "LENGTH's bar, RECORDABLE under a beat and at MANUAL; an unsaved take's name is red",
           "[snapshot][sampling][live]")
@@ -466,6 +500,9 @@ TEST_CASE("sampling live: the take's tile fills its bar while it records and bli
     hub.status.lane(3).liveState = static_cast<std::int32_t>(LiveState::Armed);
     fx.settle(); // now on a whole second: the blink's lit half
     CHECK(fx.strokes(p.rec, 1.5f) == 1); // the armed tile's bar, lit
+    hub.status.lane(3).next.at = base::capture::LiveWindow::kMissingBar;
+    fx.settle();
+    CHECK(fx.drew("BAR NOT IN PATTERN"));
     fx.now += 500;
     fx.dl.clear();
     fx.shell->frame(fx.dl, fx.now);

@@ -145,6 +145,7 @@ enum class ControlId : std::uint8_t
     LiveDisarm,           // a = track (flag = every track): Armed → Idle, Recording → ends on the next boundary
     LiveOverdub,          // flag = arm/cancel, a = scene, b = track
     LiveLength,           // value = LiveSampler length index (kLiveBeats, kLiveManual)
+    LiveStart,            // value = REC START mode or numbered bar (base::capture::LiveStart)
     LiveLoopAfterRec,     // flag
     LiveRetro,            // flag = RETRO: a take is the REC LENGTH that ends at the boundary
     LiveNudge,            // a = track, value = frames

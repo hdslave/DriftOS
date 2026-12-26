@@ -1439,6 +1439,95 @@ TEST_CASE("taps.live: the next boundary follows PATTERN QUANTIZE, a queued switc
     CHECK(next(SwitchUnit::Pattern) == Catch::Approx(32.0));
 }
 
+TEST_CASE("taps.live: REC START schedules forward takes independently of REC LENGTH", "[engine][taps][rec-start]")
+{
+    const auto mode = GENERATE(LiveStart::Free, LiveStart::Beat, LiveStart::Bar,
+                               static_cast<LiveStart>(static_cast<int>(LiveStart::Bar1) + 4));
+    const bool manual = GENERATE(false, true);
+    CAPTURE(static_cast<int>(mode), manual);
+
+    Rig rig;
+    rig.sw.setPatternLength(0, 0, 128);
+    rig.sw.setUnit(engine::seq::SwitchUnit::Pattern); // the separate start control must override this
+    rig.st->setLiveMode(true);
+    rig.st->setLiveLength(manual ? kLiveManual : 6); // manual or 16 beats
+    rig.st->setLiveStart(static_cast<int>(mode));
+
+    rig.playing = rig.wasPlaying = true;
+    rig.playFrames = 8 * kBeat + kBeat / 2; // between beats in bar 3
+    const auto firstPlayFrame = rig.playFrames;
+    const auto target = mode == LiveStart::Free ? firstPlayFrame
+                        : mode == LiveStart::Beat ? 9 * kBeat
+                        : mode == LiveStart::Bar ? 12 * kBeat
+                                                 : 16 * kBeat;
+    rig.st->liveArm(0, 3, 1, false);
+    rig.st->setLiveStart(static_cast<int>(LiveStart::Free)); // edits after arm affect the next take
+    rig.step();
+
+    const auto& lane = rig.hub->status.lane(3);
+    const auto start = target - firstPlayFrame + kBlockFrames; // LINE IN reaches the ring a block later
+    if (mode != LiveStart::Free)
+    {
+        REQUIRE(static_cast<LiveState>(lane.liveState.load()) == LiveState::Armed);
+        CHECK(lane.next.at.load() == start);
+    }
+    while (rig.playFrames <= target)
+        rig.step();
+    REQUIRE(static_cast<LiveState>(lane.liveState.load()) == LiveState::Recording);
+    CHECK(lane.liveStart.load() == start);
+
+    if (manual)
+    {
+        rig.run(16 * kBeat / kBlockFrames + 2);
+        CHECK(static_cast<LiveState>(lane.liveState.load()) == LiveState::Recording);
+    }
+    else
+    {
+        CHECK(lane.liveLength.load() == 16 * kBeat);
+        while (rig.head() < start + 16 * kBeat + kBlockFrames)
+            rig.step();
+        CHECK(static_cast<LiveState>(lane.liveState.load()) == LiveState::Done);
+    }
+}
+
+TEST_CASE("taps.live: a numbered REC START wraps and waits for a pattern that has the bar", "[engine][taps][rec-start]")
+{
+    constexpr auto bar5 = static_cast<LiveStart>(static_cast<int>(LiveStart::Bar1) + 4);
+    engine::BlockContext ctx;
+    ctx.bpm = kBpm;
+    ctx.sampleRate = kFs;
+    engine::BlockBuffers::Timing timing;
+    const auto locate = [&](double ppq) {
+        ctx.ppqStart = ppq;
+        ctx.ppqEnd = ppq + kBlockFrames * kPpf;
+    };
+    locate(0.0);
+    CHECK(forwardLiveStart(ctx, timing, 128, LiveStart::Free).frame == 0);
+    CHECK(forwardLiveStart(ctx, timing, 128, bar5).frame == -1);
+    CHECK(forwardLiveStart(ctx, timing, 128, bar5).ppq == 16.0);
+    ctx.playing = true;
+    locate(16.5);
+    CHECK(forwardLiveStart(ctx, timing, 128, bar5).ppq == 48.0);
+    CHECK_FALSE(std::isfinite(forwardLiveStart(ctx, timing, 64, bar5).ppq));
+
+    // A quantized pattern switch inside the block is the new pattern's bar 1.
+    locate(32.0 - 8 * kPpf);
+    timing.patternStartPpq = 32.0;
+    timing.boundary = {true, 8, 32.0};
+    CHECK(forwardLiveStart(ctx, timing, 128, LiveStart::Bar1).frame == 8);
+    CHECK(forwardLiveStart(ctx, timing, 128, bar5).ppq == 48.0);
+
+    Rig rig;
+    rig.st->setLiveMode(true);
+    rig.st->setLiveStart(static_cast<int>(bar5));
+    rig.st->liveArm(0, 3, 1, false);
+    rig.step();
+    const auto& lane = rig.hub->status.lane(3);
+    CHECK(static_cast<LiveState>(lane.liveState.load()) == LiveState::Armed);
+    CHECK(lane.next.at.load() == base::capture::LiveWindow::kMissingBar);
+    CHECK(lane.next.length.load() == 0);
+}
+
 TEST_CASE("taps.live: a fractional boundary belongs to the frame containing it, including frame 63", "[engine][taps]")
 {
     using engine::seq::SwitchUnit;

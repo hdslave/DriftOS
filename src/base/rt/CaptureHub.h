@@ -161,8 +161,12 @@ inline constexpr int kFinishedSlots = 16; // every track's take can finish betwe
 
 inline constexpr int kLiveTrackCycle = 9; // REC LENGTH enum, appended after MANUAL
 
+enum class LiveStart : int { Follow, Free, Beat, Bar, Bar1 }; // Bar1 through kLiveLastStart select a numbered bar
+inline constexpr int kLiveLastStart = static_cast<int>(LiveStart::Bar1) + base::kBarsPerPattern - 1;
+
 struct LiveWindow
 {
+    static constexpr std::int64_t kMissingBar = -2; // REC START targets a bar that the playing pattern does not have
     std::atomic<std::int64_t> at {-1}, length {0};
     std::atomic<bool> completed {false};
     std::atomic<float> bars {0.0f};
@@ -172,7 +176,7 @@ struct LiveWindow
 // last recorded on the track, and its OVERDUB.
 struct LiveLaneStatus
 {
-    LiveWindow cycle; // next TRACK CYCLE window, which can differ across tracks
+    LiveWindow next; // the next window for an armed take, or a track-specific cycle preview
     std::atomic<std::uint32_t> liveSeq {0};          // the take's liveSeq (CaptureStatus::lastLiveSeq when it started)
     std::atomic<std::int32_t> liveState {0};         // LiveState
     std::atomic<std::uint32_t> liveArmAck {0};       // the id of the last LIVE ARM of this track the engine processed,

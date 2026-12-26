@@ -806,21 +806,34 @@ SHIFT + TRACK opens LIVE SAMPLING on the current scene. Empty Sample tracks have
 ![Choose a red frame for a new take. The bottom strip controls the selected track.](images/live.png)
 
 1. In PLAY or TRACK mode, choose an empty track with knob 1. Use **SHIFT + knob 1** to choose SOURCE for this track. INPUT MONITOR starts off. Enable it with knob 6 if needed and set its level with SHIFT + knob 6.
-2. Set RETRO off, REC LENGTH to 4 BEATS, LOOP AFTER REC on and PATTERN QUANTIZE to BAR. Start playback. Strike the empty pad before beat one. Recording starts at the boundary. Play a one-bar phrase.
-3. Let the window finish or hit the pad again to end it on the next bar line. Listen to the loop against the beat. Push the selector or tap the framed track for waveform view. Use NUDGE to shift the window. The recording keeps a beat of margin on either side.
+2. Set RETRO off, REC LENGTH to 4 BEATS, LOOP AFTER REC on and REC START to BAR. Start playback. Strike the empty pad before beat one. Recording starts at the boundary. Play a one-bar phrase.
+3. Let the window finish or hit the pad again to end it at the next PATTERN QUANTIZE boundary. Listen to the loop against the beat. Push the selector or tap the framed track for waveform view. Use NUDGE to shift the window. The recording keeps a beat of margin on either side.
 4. Use SAVE for the selected take. In waveform view **RENAME**, **NORMALIZE** and **SAVE ALL LIVE TAKES** help finish the session. The last command includes other scenes. UNLOAD restores the previous assignment.
 
 ### Choose when to begin
 
-From stop with RETRO off, a pad starts immediately outside a count-in. REC arms and waits for PLAY. Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
+With **RETRO** off, tap the **REC LENGTH** column to open **REC START**, or hold **SHIFT** and turn knob 2.
+**REC LENGTH** still sets the duration, with **MANUAL** for a take you end yourself. REC START works the same with either length.
+
+| REC START | What happens when you arm |
+|---|---|
+| FOLLOW PATTERN | Uses the project's PATTERN QUANTIZE. TRACK CYCLE waits for the track's next cycle. For other lengths while stopped, REC waits for PLAY and an empty pad starts right away. |
+| FREE | Starts as soon as you press REC or the empty pad. |
+| BEAT | Starts at the next beat. |
+| BAR | Starts at the next bar. |
+| BAR 1–8 | Starts the next time that numbered bar begins in the playing pattern. If the bar has already passed, the take waits for the next pass. A shorter pattern leaves it armed until that bar is available. |
+
+BEAT, BAR and numbered bars wait for playback if the transport is stopped. The take keeps the start option chosen when you arm it. To capture bars 5–8 of an eight-bar pattern, set **REC START** to **BAR 5** and **REC LENGTH** to **16 BEATS**. Arm with REC or an empty pad.
+
+Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
 
 ## Sample one track {onetrack}
 
 Sing into a vocoder or play a synth part and keep just that part, with every other track still running.
 
 1. Select an empty Sample track. Tap **SOURCE**, choose **ONE TRACK** and pick the track to record, for example TRACK 5 OUT. SHIFT + knob 1 reaches the tracks after RESAMPLE.
-2. Set PATTERN QUANTIZE to BAR and choose a REC LENGTH, or MANUAL to stop by hand. Start playback and hit the empty pad. The take starts on the next bar line.
-3. Perform the part. To finish by hand, hit the pad again. Its tile blinks and the take ends on the next bar line. With PATTERN QUANTIZE off, or while stopped, it ends at once.
+2. Set REC START to BAR and choose a REC LENGTH, or MANUAL to stop by hand. Start playback and hit the empty pad. The take starts on the next bar line.
+3. Perform the part. To finish by hand, hit the pad again. Its tile blinks and the take ends on the next PATTERN QUANTIZE boundary. With PATTERN QUANTIZE set to BAR it ends at the next bar, and while stopped it ends at once.
 
 The take has the track after its inserts and fader. The other tracks, the SEND and MASTER effects and the monitored input are not in it. A muted track records silence. Several pads can record the same track at once, but not two different tracks.
 

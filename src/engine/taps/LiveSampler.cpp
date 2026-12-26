@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace engine::taps
 {
@@ -110,6 +111,42 @@ double nextBoundaryPpq(const BlockContext& ctx, const BlockBuffers::Timing& timi
     return timing.nextSwitchPpq < at ? timing.nextSwitchPpq : at;
 }
 
+LiveStartPoint forwardLiveStart(const BlockContext& ctx, const BlockBuffers::Timing& timing, int patternSteps,
+                                LiveStart start) noexcept
+{
+    if (start == LiveStart::Free)
+        return {0, -1.0};
+
+    const double pass = passQuarters(patternSteps);
+    const double origin = timing.preCount || (! ctx.playing && ctx.ppqStart <= kEps) ? 0.0 : timing.patternStartPpq;
+    const double from = std::max(origin, timing.boundary.has ? timing.boundary.ppq : firstPlayingPpq(ctx));
+    const double relative = from - origin + kEps;
+    // The switcher supplies the active pass during playback. Only a block crossing its end, or a
+    // stopped transport located beyond it, needs another pass calculation here.
+    const double passStart = relative < pass ? origin : origin + std::floor(relative / pass) * pass;
+    double at;
+    if (start >= LiveStart::Bar1)
+    {
+        const double offset = (static_cast<int>(start) - static_cast<int>(LiveStart::Bar1)) * seq::kQuartersPerBar;
+        if (offset >= pass)
+            return {-1, std::numeric_limits<double>::infinity()};
+        at = passStart + offset;
+        if (at < from - kEps)
+            at += pass;
+    }
+    else
+    {
+        const auto grid = start == LiveStart::Beat ? seq::SwitchUnit::Beat : seq::SwitchUnit::Bar;
+        at = quantizedPpq(from, passStart, grid, patternSteps);
+    }
+    if (! ctx.playing || timing.preCount || !(ctx.ppqEnd > ctx.ppqStart))
+        return {-1, at};
+    // Reuse the switch event's frame when its actual boundary is the recording start.
+    if (timing.boundary.has && std::abs(at - timing.boundary.ppq) <= kEps)
+        return {std::max<int>(ctx.startFrame, timing.boundary.frame), at};
+    return {frameIn(ctx, at), at};
+}
+
 int gridFrame(const BlockContext& ctx, const BlockBuffers::Timing& timing, double beats, int patternSteps,
               double& beatsLeft) noexcept
 {
@@ -207,7 +244,7 @@ void LiveSampler::refuseArm(std::uint32_t id) noexcept
     statusDirty_ = true; // the echo: the app stops holding the slot
 }
 
-void LiveSampler::arm(int scene, int track, std::uint32_t id, bool now) noexcept
+void LiveSampler::arm(int scene, int track, std::uint32_t id, bool now, LiveStart start) noexcept
 {
     armAck_ = id;
     statusDirty_ = true; // the echo, also for a refusal: the app stops holding the slot
@@ -218,6 +255,7 @@ void LiveSampler::arm(int scene, int track, std::uint32_t id, bool now) noexcept
     take_.track = static_cast<std::uint8_t>(track & (kTracks - 1));
     takeInput_ = input_;
     now_ = now;
+    armedStart_ = start;
     stopping_ = false;
     state_ = LiveState::Armed;
     pausedLoop_ = false;
@@ -606,35 +644,48 @@ double LiveSampler::takeBeats(double bpm, double cycleBeats) const noexcept
 
 void LiveSampler::publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
                               CaptureStatus* status, int frame, double nextBpm, RetroBoundary rolling,
-                              double cycleBeats) const noexcept
+                              double cycleBeats, bool perLane) const noexcept
 {
     if (status == nullptr)
         return;
-    const double bpm = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;                    // this block's rate
-    const double barBpm = rolling.at >= 0 ? rolling.bpm : ! retro_ && nextBpm > 0.0 ? nextBpm : barTempoOf(ctx);
-    double beats = takeBeats(barBpm, cycleBeats);
-    // Use the scheduled frame verbatim (including a queued switch). Ahead of playback the transport rounds
-    // the start up. During playback the preview predicts the sequencer's containing frame instead.
-    const double ppf = bpm / (kSecondsPerMinute * sampleRate_);
-    const int frames = frame >= 0 ? frame
-                       : ctx.ppqStart < 0.0 && boundaryPpq == 0.0 ? mt::frameOf(0.0, ctx.ppqStart, ppf)
-                                                                  : seq::framesUntil(boundaryPpq, ctx.ppqStart, ppf);
-    constexpr auto rx = std::memory_order_relaxed;
-    const auto at = rolling.at >= 0 ? rolling.at : head + frames;
-    const double ppq = rolling.at >= 0 ? rolling.ppq : boundaryPpq;
-    const auto length = beats > 0.0 ? windowFrames(beats, barBpm, ppq, at, cycleBeats) : 0;
-    const auto bars = static_cast<float>(beats / mt::kQuartersPerBar);
-    if (trackCycleMode())
+    std::int64_t atInRing = base::capture::LiveWindow::kMissingBar;
+    std::int64_t length = 0;
+    float bars = 0.0f;
+    if (std::isfinite(boundaryPpq))
     {
-        auto& next = status->lane(take_.track).cycle;
-        next.at.store(at + latency, rx);
+        const double barBpm = rolling.at >= 0 ? rolling.bpm : ! retro_ && nextBpm > 0.0 ? nextBpm : barTempoOf(ctx);
+        double beats = takeBeats(barBpm, cycleBeats);
+        // Use the exact scheduled frame when known. Only a future boundary needs a conversion.
+        auto at = rolling.at;
+        if (at < 0)
+        {
+            int frames = frame;
+            if (frames < 0)
+            {
+                const double bpm = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;
+                const double ppf = bpm / (kSecondsPerMinute * sampleRate_);
+                frames = ctx.ppqStart < 0.0 && boundaryPpq == 0.0 ? mt::frameOf(0.0, ctx.ppqStart, ppf)
+                                                               : seq::framesUntil(boundaryPpq, ctx.ppqStart, ppf);
+            }
+            at = head + frames;
+        }
+        const double ppq = rolling.at >= 0 ? rolling.ppq : boundaryPpq;
+        length = beats > 0.0 ? windowFrames(beats, barBpm, ppq, at, cycleBeats) : 0;
+        bars = static_cast<float>(beats / mt::kQuartersPerBar);
+        atInRing = at + latency;
+    }
+    constexpr auto rx = std::memory_order_relaxed;
+    if (perLane || trackCycleMode())
+    {
+        auto& next = status->lane(take_.track).next;
+        next.at.store(atInRing, rx);
         next.length.store(length, rx);
         next.completed.store(rolling.completed, rx);
         next.bars.store(bars, rx);
     }
     else
     {
-        status->liveNextAt.store(at + latency, rx);
+        status->liveNextAt.store(atInRing, rx);
         status->liveNextLength.store(length, rx);
         status->liveNextCompleted.store(rolling.completed, rx);
         status->liveNextBars.store(bars, rx);
