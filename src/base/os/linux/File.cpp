@@ -340,6 +340,12 @@ std::size_t InputFile::read(std::int64_t offset, void* dst, std::size_t bytes) c
     return done;
 }
 
+void InputFile::dropCache(std::int64_t offset, std::int64_t bytes) const noexcept
+{
+    if (fd_ >= 0)
+        (void) ::posix_fadvise64(fd_, offset, bytes, POSIX_FADV_DONTNEED);
+}
+
 OutputFile::~OutputFile()
 {
     if (fd_ >= 0)
@@ -417,12 +423,24 @@ Result<void> OutputFile::writeAlong(std::int64_t end)
     if (end < begun_)
         begun_ = 0;
     for (; end - begun_ >= kPiece; begun_ += kPiece)
-        if (failed(::sync_file_range(fd_, begun_, kPiece, SYNC_FILE_RANGE_WRITE)) ||
-            (begun_ >= kPiece &&
-             failed(::sync_file_range(fd_, begun_ - kPiece, kPiece,
-                                      SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER))))
+    {
+        if (failed(::sync_file_range(fd_, begun_, kPiece, SYNC_FILE_RANGE_WRITE)))
             return ioError("Could not write a file", path_);
+        if (begun_ >= kPiece)
+        {
+            if (failed(::sync_file_range(fd_, begun_ - kPiece, kPiece,
+                                         SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER)))
+                return ioError("Could not write a file", path_);
+            (void) ::posix_fadvise64(fd_, begun_ - kPiece, kPiece, POSIX_FADV_DONTNEED);
+        }
+    }
     return {};
+}
+
+void OutputFile::dropCache(std::int64_t offset, std::int64_t bytes) const noexcept
+{
+    if (fd_ >= 0)
+        (void) ::posix_fadvise64(fd_, offset, bytes, POSIX_FADV_DONTNEED);
 }
 
 Result<void> OutputFile::sync()

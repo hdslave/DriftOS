@@ -118,12 +118,15 @@ public:
     {
         std::int64_t limitBytes = defaultLimitBytes();
         std::int64_t cacheBytes = 64ll << 20; // unreferenced buffers kept for undo / preview / re-loads
+        std::int64_t keepSystemBytes = defaultKeepSystemBytes(); // OS headroom reserve on 32-bit SP-16
         LongSamples* longSamples = nullptr;   // plays the samples that are too long to load from the drive
         // Unreferenced samples that play from the drive: the length of the files kept open. They count little above.
         std::int64_t cacheOpenBytes = sizeof(void*) < 8 ? (256ll << 20) : (4ll << 30);
     };
     // 512 MB on a 32-bit build (the unit), 4 GB elsewhere.
     static std::int64_t defaultLimitBytes() noexcept;
+    // 96 MB reserve on a 32-bit build (the unit), 0 elsewhere (tests may override explicitly).
+    static std::int64_t defaultKeepSystemBytes() noexcept;
 
     struct Request
     {
@@ -147,9 +150,10 @@ public:
     float progress(RequestId) const;
 
     std::int64_t residentBytes() const noexcept { return resident_.load(std::memory_order_relaxed); }
+    std::int64_t inFlightBytes() const noexcept { return inFlightBytes_->load(std::memory_order_relaxed); }
     std::int64_t limitBytes() const noexcept { return config_.limitBytes; }
     std::int64_t cachedBytes() const; // unreferenced (evictable) bytes
-    std::int64_t availableBytes() const { return limitBytes() - residentBytes() + cachedBytes(); } // for new buffers
+    std::int64_t availableBytes() const; // for new buffers (pool cap, in-flight, streamed held, and OS memory)
     void setConfig(Config c) noexcept { config_ = c; }
 
     // Move cached aliases for every rate without replacing the decoded audio. Empty target drops the alias.
@@ -234,6 +238,7 @@ private:
     std::map<Key, Flight> inFlight_;
     std::map<RequestId, Key> requests_; // waiting requests → their flight
     std::atomic<std::int64_t> resident_ {0};
+    std::shared_ptr<std::atomic<std::int64_t>> inFlightBytes_ = std::make_shared<std::atomic<std::int64_t>>(0);
     std::uint64_t useClock_ = 0, lastZeroCount_ = ~std::uint64_t {0};
     int waitedFrames_ = 0; // retryWaiting
     RequestId nextId_ = 1;

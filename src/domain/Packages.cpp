@@ -13,10 +13,17 @@
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/interop/sp16/StockPackage.h"
+#include "services/library/AudioFile.h"
 #include "services/library/Decoder.h"
+#include "services/library/PcmReader.h"
+#include "services/library/Resampler.h"
 #include "services/universal/sp16app/TristanSidecar.h"
+#include "base/os/Memory.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
 #include <map>
 #include <system_error>
 
@@ -29,11 +36,226 @@ namespace sp = services::interop::sp16;
 
 constexpr std::size_t kMaxSampleBytes = std::size_t {1} << 30;   // lint-ok: 1 GiB (a WAV's practical limit here)
 constexpr std::size_t kMaxSidecarBytes = sp::kMaxWavDatBytes;
-constexpr std::int64_t kStockDecodeBytes = std::int64_t{64} << 20; // limit one package conversion's working buffer
+constexpr std::uint64_t kKeepOnDisk = std::uint64_t {32} << 20;
+constexpr std::uint64_t kKeepInMemory = std::uint64_t {32} << 20;
+constexpr std::size_t kWavHeaderBytes = 44;
+constexpr std::int64_t kConvertChunkFrames = 4096;
 
 bool compressed(const fs::path& path)
 {
     return projects::extensionIs(path, ".flac") || projects::extensionIs(path, ".mp3");
+}
+
+std::array<std::byte, kWavHeaderBytes> pcm16WavHeader(int channels, double rate, std::uint32_t dataBytes)
+{
+    std::array<std::byte, kWavHeaderBytes> h {};
+    std::size_t at = 0;
+    const auto text = [&](const char* s) {
+        std::memcpy(h.data() + at, s, 4);
+        at += 4;
+    };
+    const auto num = [&](std::uint32_t v, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i)
+            h[at++] = static_cast<std::byte>((v >> (8 * i)) & 0xFFu);
+    };
+    const auto frameBytes = static_cast<std::uint32_t>(channels * 2);
+    const auto hz = static_cast<std::uint32_t>(std::llround(rate));
+    text("RIFF");
+    num(static_cast<std::uint32_t>(kWavHeaderBytes - 8) + dataBytes + (dataBytes % 2), 4);
+    text("WAVE");
+    text("fmt ");
+    num(16, 4); // lint-ok: PCM fmt chunk size
+    num(1, 2);  // PCM
+    num(static_cast<std::uint32_t>(channels), 2);
+    num(hz, 4);
+    num(hz * frameBytes, 4);
+    num(frameBytes, 2);
+    num(16, 2);
+    text("data");
+    num(dataBytes, 4);
+    return h;
+}
+
+void encodeInt16Interleaved(const float* const* planes, int channels, std::int64_t frames, std::byte* out) noexcept
+{
+    std::size_t at = 0;
+    for (std::int64_t i = 0; i < frames; ++i)
+        for (int c = 0; c < channels; ++c)
+        {
+            const double x = static_cast<double>(planes[c][i]);
+            const auto q = static_cast<std::int32_t>(std::min(std::round(std::clamp(x, -1.0, 1.0) * 32768.0), 32767.0));
+            const auto u = static_cast<std::uint32_t>(q);
+            out[at++] = static_cast<std::byte>(u & 0xFFu);
+            out[at++] = static_cast<std::byte>((u >> 8) & 0xFFu);
+        }
+}
+
+base::Result<std::uint64_t> convertedWavSize(const fs::path& file)
+{
+    using namespace services::library;
+    auto source = FileSource::open(file);
+    if (! source)
+        return base::Result<std::uint64_t>::failure("Could not convert " + file.filename().string(),
+                                                     source.error().message);
+    auto probed = probeAudio(*source.value());
+    if (! probed)
+        return base::Result<std::uint64_t>::failure("Could not convert " + file.filename().string(),
+                                                     probed.error().message);
+    const auto& info = probed.value();
+    if (info.channels < 1)
+        return base::Result<std::uint64_t>::failure("Could not convert " + file.filename().string(),
+                                                     "no audio channels");
+    const int channels = std::min(info.channels, 2);
+    std::int64_t outFrames = info.frames;
+    if (info.frames > 0 && std::fabs(info.sampleRate - base::kEngineRate) >= 1e-6)
+        outFrames = Resampler(info.sampleRate, base::kEngineRate).outputFrames(info.frames);
+    if (outFrames < 0)
+        outFrames = 0;
+    return static_cast<std::uint64_t>(kWavHeaderBytes) +
+           static_cast<std::uint64_t>(outFrames) * static_cast<std::uint64_t>(channels) * 2ull;
+}
+
+// Stream-decodes a compressed file (.flac/.mp3) directly into a 16-bit PCM WAV zip entry using < 1 MiB scratch.
+base::Result<void> writeConvertedWavEntry(const fs::path& file, sp::ZipFileWriter& writer, std::string_view entryName,
+                                          int level)
+{
+    using namespace services::library;
+    using R = base::Result<void>;
+    auto source = FileSource::open(file);
+    if (! source)
+        return R::failure("Could not convert " + file.filename().string(), source.error().message);
+    auto probed = probeAudio(*source.value());
+    if (! probed)
+        return R::failure("Could not convert " + file.filename().string(), probed.error().message);
+    const auto& info = probed.value();
+    if (info.channels < 1)
+        return R::failure("Could not convert " + file.filename().string(), "no audio channels");
+    auto reader = PcmReader::open(*source.value(), info, base::kEngineRate, info.frames);
+    if (! reader)
+        return R::failure("Could not convert " + file.filename().string(), reader.error().message);
+    auto& pcm = reader.value();
+    const int channels = std::min(info.channels, 2);
+    std::optional<Resampler> resampler;
+    if (info.frames > 0 && std::fabs(info.sampleRate - base::kEngineRate) >= 1e-6)
+        resampler.emplace(info.sampleRate, base::kEngineRate);
+    const std::int64_t outFrames = resampler ? resampler->outputFrames(info.frames) : info.frames;
+    const std::uint64_t dataBytes = static_cast<std::uint64_t>(outFrames) * static_cast<std::uint64_t>(channels) * 2ull;
+    if (dataBytes > static_cast<std::uint64_t>(INT32_MAX) - kWavHeaderBytes)
+        return R::failure("A sample is too large for a package", file.filename().string());
+    const auto header = pcm16WavHeader(channels, base::kEngineRate, static_cast<std::uint32_t>(dataBytes));
+
+    std::size_t pendingOff = 0;
+    std::vector<std::byte> pending(header.begin(), header.end());
+    std::array<std::vector<float>, 2> in, part;
+    std::int64_t held = 0, readFrames = 0, emittedFrames = 0;
+    bool eof = false;
+
+    const auto appendEncoded = [&](const float* const* planes, std::int64_t frames) {
+        const auto bytes = static_cast<std::size_t>(frames) * static_cast<std::size_t>(channels) * 2u;
+        const auto before = pending.size();
+        pending.resize(before + bytes);
+        encodeInt16Interleaved(planes, channels, frames, pending.data() + before);
+        emittedFrames += frames;
+    };
+
+    const auto produceMore = [&]() -> R {
+        pending.clear();
+        pendingOff = 0;
+        while (pending.empty() && emittedFrames < outFrames)
+        {
+            if (! resampler)
+            {
+                if (! eof)
+                {
+                    const auto n = pcm.next();
+                    if (n == 0)
+                        eof = true;
+                    else
+                    {
+                        std::array<float*, 2> to {};
+                        for (int c = 0; c < channels; ++c)
+                        {
+                            in[static_cast<std::size_t>(c)].resize(static_cast<std::size_t>(n));
+                            to[static_cast<std::size_t>(c)] = in[static_cast<std::size_t>(c)].data();
+                        }
+                        convertPcm(pcm.data(), info.encoding, info.bigEndian, info.channels, n, to.data(), channels);
+                        const std::array<const float*, 2> planes {to[0], to[1]};
+                        appendEncoded(planes.data(), std::min(n, outFrames - emittedFrames));
+                        continue;
+                    }
+                }
+                const auto pad = std::min(kConvertChunkFrames, outFrames - emittedFrames);
+                pending.assign(static_cast<std::size_t>(pad) * static_cast<std::size_t>(channels) * 2u, std::byte {0});
+                emittedFrames += pad;
+                break;
+            }
+            const auto count = std::min(kConvertChunkFrames, outFrames - emittedFrames);
+            const auto needs = resampler->partNeeds(emittedFrames, count, info.frames);
+            while (! eof && readFrames < needs.end)
+            {
+                const auto n = pcm.next();
+                if (n == 0)
+                {
+                    eof = true;
+                    break;
+                }
+                std::array<float*, 2> to {};
+                for (int c = 0; c < channels; ++c)
+                {
+                    auto& plane = in[static_cast<std::size_t>(c)];
+                    const auto before = plane.size();
+                    plane.resize(before + static_cast<std::size_t>(n));
+                    to[static_cast<std::size_t>(c)] = plane.data() + before;
+                }
+                convertPcm(pcm.data(), info.encoding, info.bigEndian, info.channels, n, to.data(), channels);
+                readFrames += n;
+            }
+            for (int c = 0; c < channels; ++c)
+            {
+                auto& plane = in[static_cast<std::size_t>(c)];
+                const auto want = static_cast<std::size_t>(std::max<std::int64_t>(0, needs.end - held));
+                if (plane.size() < want)
+                    plane.resize(want, 0.0f);
+            }
+            std::array<const float*, 2> planes {};
+            for (int c = 0; c < channels; ++c)
+            {
+                auto& dst = part[static_cast<std::size_t>(c)];
+                dst.resize(static_cast<std::size_t>(count));
+                resampler->processPart(in[static_cast<std::size_t>(c)].data(), held, info.frames, dst.data(),
+                                       emittedFrames, count);
+                planes[static_cast<std::size_t>(c)] = dst.data();
+            }
+            appendEncoded(planes.data(), count);
+            if (emittedFrames < outFrames)
+            {
+                const auto next = std::min(resampler->partNeeds(emittedFrames, 1, info.frames).first,
+                                           held + static_cast<std::int64_t>(in[0].size()));
+                if (next > held)
+                {
+                    for (int c = 0; c < channels; ++c)
+                    {
+                        auto& plane = in[static_cast<std::size_t>(c)];
+                        plane.erase(plane.begin(), plane.begin() + static_cast<std::ptrdiff_t>(next - held));
+                    }
+                    held = next;
+                }
+            }
+        }
+        return {};
+    };
+
+    return writer.addStream(entryName, level, [&](std::span<std::byte> dst) -> base::Result<std::size_t> {
+        if (pendingOff >= pending.size())
+            if (auto r = produceMore(); ! r)
+                return r.error();
+        if (pendingOff >= pending.size())
+            return std::size_t {0};
+        const auto n = std::min(dst.size(), pending.size() - pendingOff);
+        std::memcpy(dst.data(), pending.data() + pendingOff, n);
+        pendingOff += n;
+        return n;
+    });
 }
 } // namespace
 
@@ -115,10 +337,10 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
     out.lost = static_cast<int>(std::ranges::count_if(ex.value().report.items(), [&](const auto& item) {
         return item.severity == sp::Severity::Lost && (scene < 0 || item.path.starts_with(place));
     })) - omitted;
-    std::optional<base::Error> readError;
-    auto packed = sp::packTree(
+    std::optional<base::Error> planError;
+    auto plan = sp::planPackTree(
         ex.value().tree, name,
-        [&](const std::string& url) -> std::optional<sp::PackSample> {
+        [&](const std::string& url) -> std::optional<sp::PackFileSource> {
             const auto it = files.find(url);
             std::error_code ec;
             if (it == files.end() || ! fs::is_regular_file(it->second, ec))
@@ -126,46 +348,63 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
                 ++out.missing;
                 return std::nullopt;
             }
+            sp::PackFileSource src;
+            src.file = it->second;
             if (compressed(it->second))
             {
-                using namespace services::library;
-                DecodeReport report;
-                auto decoded = Decoder::decode(it->second, base::kEngineRate, report,
-                                               {.limitBytes = kStockDecodeBytes, .keepFloat = true});
-                if (! decoded)
+                auto sz = convertedWavSize(it->second);
+                if (! sz)
                 {
-                    readError = base::Error {"Could not convert " + it->second.filename().string(), decoded.error().message};
+                    planError = sz.error();
                     return std::nullopt;
                 }
-                const auto& b = *decoded.value().buffer;
-                const auto frames = static_cast<std::size_t>(b.frames);
-                const std::span<const float> left(b.floats(0), frames);
-                const auto right =
-                    b.channels == 2 ? std::span<const float>(b.floats(1), frames) : std::span<const float> {};
-                double peakDb = 0;
-                ++out.samples;
-                return sp::PackSample {render::encodeWav(left, right, b.sampleRate, 16, false, peakDb), std::nullopt};
+                src.size = sz.value();
+                src.convertToWav = true;
             }
-            auto data = base::os::readFile(it->second.string(), kMaxSampleBytes);
-            if (! data)
+            else
             {
-                readError = base::Error {"Could not read " + it->second.filename().string(), data.error().detail};
+                const auto sz = fs::file_size(it->second, ec);
+                if (ec)
+                {
+                    planError = base::Error {"Could not read " + it->second.filename().string(), ec.message()};
+                    return std::nullopt;
+                }
+                src.size = static_cast<std::uint64_t>(sz);
+            }
+            if (src.size > kMaxSampleBytes)
+            {
+                planError = base::Error {"A sample is too large for a package", it->second.filename().string()};
                 return std::nullopt;
             }
-            sp::PackSample s {std::move(data.value()), std::nullopt};
             if (const auto dat = sp::sampleSidecar(it->second); ! dat.empty())
-                if (auto d = base::os::readFile(dat.string(), kMaxSidecarBytes))
-                    s.sidecar = std::move(d.value());
+            {
+                const auto dsz = fs::file_size(dat, ec);
+                if (! ec && dsz <= kMaxSidecarBytes)
+                {
+                    src.sidecar = dat;
+                    src.sidecarSize = static_cast<std::uint64_t>(dsz);
+                }
+            }
             ++out.samples;
-            return s;
+            return src;
         },
         scene);
-    if (readError)
-        return *readError;
-    if (! packed)
-        return packed.error();
+    if (planError)
+        return *planError;
+    if (! plan)
+        return plan.error();
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    const auto free = base::os::freeBytes(folder.string());
+    if (free && free.value() < plan->estimatedBytes + kKeepOnDisk)
+        return R::failure("Not enough space to save the package",
+                          std::to_string((plan->estimatedBytes + kKeepOnDisk) >> 20) + " MB needed, " +
+                              std::to_string(free.value() >> 20) + " MB free");
+    if (const auto mem = base::os::availableMemory(); mem != 0 && mem < kKeepInMemory)
+        return R::failure("Not enough memory to save the package",
+                          std::to_string(kKeepInMemory >> 20) + " MB needed, " + std::to_string(mem >> 20) + " MB free");
     // Bind both copies to the final stock tree, after scene selection and sample URL rewrites.
-    auto& tree = packed->project;
+    auto& tree = plan->project;
     std::erase_if(tree.props, [](const auto& prop) { return prop.first == sp::kInlineExtras; });
     auto sidecar = sp::makeProjectSidecar(project, tree, scene, {}, repacked);
     if (! sidecar)
@@ -173,32 +412,15 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
     if (scene < 0 && ! sidecar->empty())
         sidecar = sp::withPackagedTree(std::move(sidecar.value()), tree);
     out.inlineOnly = ! source.foreignSidecar.empty() && ! sidecar->empty();
-    packed->projectSidecar = std::move(source.foreignSidecar);
+    plan->projectSidecar = std::move(source.foreignSidecar);
     if (! sidecar->empty())
     {
-        if (packed->projectSidecar.empty())
-            packed->projectSidecar = sidecar.value();
+        if (plan->projectSidecar.empty())
+            plan->projectSidecar = sidecar.value();
         tree.props.emplace_back(sp::kInlineExtras, sp::Var::ofBinary(std::move(sidecar.value())));
     }
-    auto bytes = sp::writePackage(packed.value());
-    if (! bytes)
-        return bytes.error();
-    std::error_code ec;
-    fs::create_directories(folder, ec);
-    const fs::path staging = out.file.string() + ".new";
-    if (auto w = base::os::writeFileSynced(staging.string(), bytes.value()); ! w)
-    {
-        fs::remove(staging, ec); // a part of it would only take room
-        return R::failure("Could not write the package", w.error().detail);
-    }
-    fs::rename(staging, out.file, ec);
-    if (ec)
-    {
-        fs::remove(staging, ec);
-        return R::failure("Could not write the package", ec.message());
-    }
-    if (auto named = base::os::syncDirectory(folder.string()); ! named) // its name is on the medium too
-        return named.error();
+    if (auto w = sp::writeStreamedPackage(plan.value(), out.file, writeConvertedWavEntry); ! w)
+        return w.error();
     return out;
 }
 } // namespace

@@ -51,6 +51,7 @@ public:
 
     // The format `info` plays in as it is; nothing when it needs a copy.
     static std::optional<dsp::SampleFormat> playable(const AudioFileInfo& info, double engineRate) noexcept;
+    std::size_t heldBytes() const noexcept { return streamer_.heldBytes(); }
 
 private:
     using Path = std::filesystem::path;

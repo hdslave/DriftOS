@@ -34,6 +34,7 @@
 #include "services/interop/sp16/StockPackage.h"
 #include "services/library/Locations.h"
 #include "services/store/AtomicWriter.h"
+#include "services/store/Pace.h"
 #include "services/universal/Universal.h"
 
 #include "base/Limits.h"
@@ -586,9 +587,14 @@ public:
         const auto over = replace ? asked->seen : std::string {};
         if (samples_ != nullptr)
             doc_.setFileEditInProgress(true);
-        auto pack = [name, over, usb, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
+        auto* engine = context_.engine;
+        const bool playing = engine != nullptr && engine->playing();
+        auto pack = [name, over, usb, playing, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
                      roots = sampleRoots()](
                         const model::Project& project) -> base::Result<domain::packages::Saved> {
+            services::store::Pace pace;
+            pace.hurry(! playing);
+            const services::store::Pace::Scope paced(pace);
             auto output = folder;
             std::optional<base::os::OpenDirectory> directory;
             std::optional<base::os::FolderLock> lock;
@@ -609,6 +615,7 @@ public:
                 if (! acquired)
                     return acquired.error();
                 lock.emplace(std::move(acquired).value());
+                services::store::StagedFile::removeLeftovers(output, sp::kPackageExtension);
             }
             if (const auto still = stillThere(output / (name + std::string(sp::kPackageExtension)), over, "package"); ! still)
                 return still.error();
@@ -684,9 +691,13 @@ public:
         const auto asked = std::exchange(replaceOn_, std::nullopt); // else the question was about another file
         replace = replace && isAsked(asked, scenes / (name + std::string(sp::kScenePackExtension)), saving.value());
         auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
-        auto pack = [snapshot, scene, name, over = replace ? asked->seen : std::string {}, roots = sampleRoots(),
+        const bool playing = context_.engine != nullptr && context_.engine->playing();
+        auto pack = [snapshot, scene, name, playing, over = replace ? asked->seen : std::string {}, roots = sampleRoots(),
                      usb = std::move(saving).value(),
                      folder = std::move(scenes)]() -> base::Result<domain::packages::Saved> {
+            services::store::Pace pace;
+            pace.hurry(! playing);
+            const services::store::Pace::Scope paced(pace);
             auto output = folder;
             std::optional<base::os::OpenDirectory> held; // the write stays on this stick if another one takes its place
             if (usb)

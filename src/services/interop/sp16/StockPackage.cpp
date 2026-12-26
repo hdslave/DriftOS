@@ -3,6 +3,8 @@
 
 #include "base/Limits.h"
 #include "base/os/File.h"
+#include "services/store/AtomicWriter.h"
+#include "services/store/Pace.h"
 
 #include <algorithm>
 #include <cctype>
@@ -270,15 +272,30 @@ Result<void> checkPackageReplacement(const fs::path& file, std::span<const std::
     std::error_code ec;
     if (! fs::exists(file, ec) && ! ec)
         return {};
-    auto mapped = base::os::MappedFile::open(file.string());
-    if (! mapped)
-        return Result<void>::failure("Cannot check the existing package. Choose another name.");
-    auto entries = readZipEntries(mapped->bytes(), kMaxProjectSidecarBytes, ".prj.sp16x");
-    if (! entries)
-        return Result<void>::failure("Cannot check the existing package. Choose another name.", entries.error().message);
-    for (const auto& entry : entries.value())
-        if (! entry.data.empty() && ! isDriftSidecar(entry.data) && ! std::ranges::equal(entry.data, foreign))
+    auto reader = ZipFileReader::open(file, kMaxPackageBytes);
+    if (! reader)
+        return Result<void>::failure("Cannot check the existing package. Choose another name.", reader.error().message);
+    constexpr std::string_view kSuffix = ".prj.sp16x";
+    std::optional<std::size_t> match;
+    const auto& entries = reader->entries();
+    for (std::size_t i = 0; i < entries.size(); ++i)
+    {
+        if (! endsWithNoCase(entries[i].name, kSuffix))
+            continue;
+        if (match)
+            return Result<void>::failure("Cannot check the existing package. Choose another name.",
+                                         "multiple project sidecars");
+        match = i;
+    }
+    if (match)
+    {
+        auto data = reader->readEntry(*match, kMaxProjectSidecarBytes);
+        if (! data)
+            return Result<void>::failure("Cannot check the existing package. Choose another name.",
+                                         data.error().message);
+        if (! data->empty() && ! isDriftSidecar(data.value()) && ! std::ranges::equal(data.value(), foreign))
             return Result<void>::failure("Another app has settings in this package. Choose another name.");
+    }
     return {};
 }
 
@@ -392,6 +409,168 @@ Result<StockPackage> packTree(const Node& project, std::string_view name, const 
     return out;
 }
 
+Result<StreamedPackPlan> planPackTree(const Node& project, std::string_view name, const PackFileLocate& locate,
+                                      int scene, MigrationReport* report)
+{
+    StreamedPackPlan out;
+    out.projectEntry = std::string(name) + ".prj";
+    if (! isPlainEntryName(out.projectEntry))
+        return Result<StreamedPackPlan>::failure("This name cannot be used for a package", std::string(name));
+    if (scene >= 0)
+    {
+        bool suffixed = false;
+        const Node* s = sceneNode(project, scene, suffixed);
+        if (s == nullptr)
+            return Result<StreamedPackPlan>::failure("The project has no scene " + std::to_string(scene + 1));
+        out.project.type = project.type;
+        out.project.props = project.props;
+        out.project.children.push_back(*s);
+        out.project.children.back().type = suffixed ? "SceneData0" : "SceneData";
+    }
+    else
+        out.project = project;
+
+    struct Packed
+    {
+        std::string entry;
+        std::int32_t size = 0, adjunct = 0;
+    };
+    std::map<std::string, Packed> packed;
+    std::set<std::string> used {lower(out.projectEntry), lower(kScenePackIdEntry),
+                                lower(out.projectEntry + std::string(kProjectSidecarSuffix))};
+    struct Source
+    {
+        std::string url;
+        std::int32_t size = 0, adjunct = 0;
+    };
+    std::array<std::optional<Source>, base::kTracks> sources;
+    std::optional<Result<StreamedPackPlan>> failure;
+    auto visit = [&](Node& n, int track) {
+        Var* url = urlOf(n);
+        if (url == nullptr || url->s.empty() || failure)
+            return;
+        const std::string original = url->s;
+        auto it = packed.find(original);
+        if (it == packed.end())
+        {
+            Packed p;
+            if (auto sample = locate ? locate(original) : std::nullopt)
+            {
+                if (sample->size > static_cast<std::uint64_t>(INT32_MAX))
+                {
+                    failure = Result<StreamedPackPlan>::failure("A sample is too large for a package", original);
+                    return;
+                }
+                p.entry = uniqueName(fileNameOf(original), used);
+                p.size = static_cast<std::int32_t>(sample->size);
+                out.estimatedBytes += sample->size;
+                if (sample->sidecar)
+                {
+                    used.insert(lower(p.entry + std::string(kSidecarSuffix)));
+                    p.adjunct = static_cast<std::int32_t>(sample->sidecarSize);
+                    out.estimatedBytes += sample->sidecarSize;
+                }
+                out.files.emplace_back(p.entry, std::move(*sample));
+            }
+            else if (report != nullptr)
+                report->add(Severity::Lost, "Package › " + original, "string \"" + original + "\"", "—",
+                            "sample not found: left out (its track has no sample in the package)", Evidence::Firmware);
+            it = packed.emplace(original, std::move(p)).first;
+        }
+        url->s = it->second.entry.empty() ? std::string() : std::string(kTempUrlPrefix) + it->second.entry;
+        url->unterminated = false;
+        if (track >= 0 && track < base::kTracks && ! sources[static_cast<std::size_t>(track)] &&
+            ! it->second.entry.empty())
+            sources[static_cast<std::size_t>(track)] = Source {original, it->second.size, it->second.adjunct};
+    };
+    visitPlayback(out.project, visit);
+    if (failure)
+        return std::move(*failure);
+    if (scene >= 0)
+    {
+        Node id;
+        id.type = "ScenePackId";
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            Node c;
+            c.type = "SourceId" + std::to_string(t);
+            const auto& s = sources[static_cast<std::size_t>(t)];
+            c.props.emplace_back("size", Var::ofInt(s ? s->size : 0));
+            c.props.emplace_back("adjunctSize", Var::ofInt(s ? s->adjunct : 0));
+            c.props.emplace_back("url", Var::ofString(s ? s->url : std::string()));
+            id.children.push_back(std::move(c));
+        }
+        out.scenePack = std::move(id);
+    }
+    return out;
+}
+
+Result<void> writeStreamedPackage(const StreamedPackPlan& plan, const fs::path& target,
+                                  const WriteConvertedWav& writeConverted)
+{
+    constexpr std::size_t kChunk = 64 * 1024;
+    constexpr std::int64_t kDropEvery = 1024 * 1024;
+    std::error_code ec;
+    fs::create_directories(target.parent_path(), ec);
+    auto staged = store::StagedFile::create(target);
+    if (! staged)
+        return Result<void>::failure("Could not write the package", staged.error().detail);
+    ZipFileWriter writer(staged->file());
+    if (auto r = writer.addBytes(plan.projectEntry, writeContainer(plan.project), 0); ! r)
+        return r;
+    if (plan.scenePack)
+        if (auto r = writer.addBytes(kScenePackIdEntry, writeContainer(*plan.scenePack), 0); ! r)
+            return r;
+    if (! plan.projectSidecar.empty())
+        if (auto r = writer.addBytes(plan.projectEntry + std::string(kProjectSidecarSuffix), plan.projectSidecar,
+                                     kSidecarLevel);
+            ! r)
+            return r;
+    for (const auto& [entryName, src] : plan.files)
+    {
+        if (src.convertToWav)
+        {
+            if (! writeConverted)
+                return Result<void>::failure("Could not convert " + src.file.filename().string());
+            if (auto r = writeConverted(src.file, writer, entryName, kSampleLevel); ! r)
+                return r;
+        }
+        else
+        {
+            auto opened = base::os::InputFile::open(src.file.string());
+            if (! opened)
+                return Result<void>::failure("Could not read " + src.file.filename().string(), opened.error().detail);
+            auto& in = opened.value();
+            std::int64_t offset = 0, dropped = 0;
+            auto r = writer.addStream(entryName, kSampleLevel,
+                                      [&](std::span<std::byte> dst) -> Result<std::size_t> {
+                                          const auto want = std::min(dst.size(), kChunk);
+                                          const auto n = in.read(offset, dst.data(), want);
+                                          offset += static_cast<std::int64_t>(n);
+                                          if (offset - dropped >= kDropEvery)
+                                          {
+                                              in.dropCache(dropped, offset - dropped);
+                                              dropped = offset;
+                                          }
+                                          return n;
+                                      });
+            if (offset > dropped)
+                in.dropCache(dropped, offset - dropped);
+            if (! r)
+                return r;
+        }
+        if (src.sidecar)
+            if (auto d = base::os::readFile(src.sidecar->string(), kMaxWavDatBytes))
+                if (auto r = writer.addBytes(entryName + std::string(kSidecarSuffix), d.value(), kSidecarLevel); ! r)
+                    return r;
+    }
+    if (auto r = writer.finish(); ! r)
+        return r;
+    if (auto r = staged->commit(target); ! r)
+        return Result<void>::failure("Could not write the package", r.error().detail);
+    return {};
+}
+
 namespace
 {
 struct Destination
@@ -498,23 +677,261 @@ struct Unpacked
     fs::path folder;
 };
 
-Result<Unpacked> unpackFile(const fs::path& file, const fs::path& diskRoot, StockPackage& package)
+struct StreamedEntry
 {
-    auto bytes = base::os::readFile(file.string(), kMaxPackageBytes);
-    if (! bytes)
-        return Result<Unpacked>::failure("Could not read " + file.filename().string(), bytes.error().detail);
-    auto p = readPackage(bytes.value());
-    if (! p)
-        return p.error();
-    package = std::move(p.value());
-    // readPackage checked the sample names. Reuse a verified folder without rewriting it.
-    const auto [folder, reuse] = chooseFolder(package, diskRoot / "Samples", stemOf(file));
+    std::size_t index = 0;
+    std::string name;
+    std::uint32_t usize = 0;
+};
+
+struct StreamedPackageMeta
+{
+    std::string projectEntry;
+    Node project;
+    std::optional<Node> scenePack;
+    std::vector<StreamedEntry> files;
+    std::vector<std::byte> projectSidecar;
+};
+
+Result<void> checkStreamedNames(const StreamedPackageMeta& meta)
+{
+    std::set<std::string> names;
+    if (meta.scenePack)
+        names.emplace(kScenePackIdEntry);
+    for (const auto& file : meta.files)
+    {
+        if (! isPlainEntryName(file.name))
+            return Result<void>::failure("Invalid package file name", file.name);
+        if (! names.insert(lower(file.name)).second)
+            return Result<void>::failure("Conflicting file names in package: " + file.name);
+    }
+    return {};
+}
+
+bool sameContentsStreamed(const ZipFileReader& reader, const StreamedPackageMeta& meta, const fs::path& folder)
+{
+    if (meta.scenePack)
+    {
+        auto have = readSmall(folder / std::string(kScenePackIdEntry), kMaxPrjBytes);
+        if (! have)
+            return false;
+        auto tree = readContainer(have.value());
+        if (! tree || tree.value() != *meta.scenePack)
+            return false;
+    }
+    std::error_code scanError;
+    std::size_t entries = 0;
+    const auto expected = meta.files.size() + (meta.scenePack ? 1u : 0u);
+    for (fs::directory_iterator it(folder, scanError), end; ! scanError && it != end; it.increment(scanError))
+        if (++entries > expected || it->is_symlink(scanError))
+            return false;
+    if (scanError || entries != expected)
+        return false;
+    std::set<std::string> sidecars;
+    for (const auto& f : meta.files)
+        if (endsWithNoCase(f.name, kSidecarSuffix))
+            sidecars.insert(lower(f.name));
+    for (const auto& f : meta.files)
+    {
+        if (! endsWithNoCase(f.name, kSidecarSuffix))
+        {
+            const auto sidecar = f.name + std::string(kSidecarSuffix);
+            std::error_code ec;
+            if (! sidecars.contains(lower(sidecar)) && (fs::exists(folder / sidecar, ec) || ec))
+                return false;
+        }
+        auto eq = reader.entryEqualsFile(f.index, folder / f.name);
+        if (! eq || ! eq.value())
+            return false;
+    }
+    return true;
+}
+
+FolderState folderStateStreamed(const ZipFileReader& reader, const StreamedPackageMeta& meta, const fs::path& folder)
+{
+    std::error_code ec;
+    const auto status = fs::symlink_status(folder, ec);
+    if (status.type() == fs::file_type::not_found)
+        return FolderState::Free;
+    if (! fs::is_directory(status))
+        return FolderState::Occupied;
+    if (fs::is_empty(folder, ec))
+        return FolderState::Free;
+    return ! ec && sameContentsStreamed(reader, meta, folder) ? FolderState::Matching : FolderState::Occupied;
+}
+
+Destination chooseFolderStreamed(const ZipFileReader& reader, const StreamedPackageMeta& meta,
+                                 const fs::path& samplesRoot, std::string_view stem)
+{
+    const fs::path base = samplesRoot / std::string(kImportedFolder);
+    for (int n = 0; n <= kMaxFolderTries; ++n)
+    {
+        const auto name = n == 0 ? std::string(stem) : std::string(stem) + " (" + std::to_string(n) + ")";
+        const auto folder = base / name;
+        const auto state = folderStateStreamed(reader, meta, folder);
+        if (state != FolderState::Occupied)
+            return {folder, state == FolderState::Matching};
+    }
+    return {};
+}
+
+Result<void> writeSamplesStreamed(const ZipFileReader& reader, const StreamedPackageMeta& meta,
+                                  const fs::path& folder)
+{
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (ec)
+        return base::Error {"Could not create the folder " + folder.filename().string(), ec.message(), ec.value()};
+    for (const auto& f : meta.files)
+    {
+        const auto target = folder / f.name;
+        auto staged = store::StagedFile::create(target);
+        if (! staged)
+            return base::Error {"Could not write " + f.name, staged.error().detail, staged.error().code};
+        if (auto r = reader.extractEntry(f.index, staged->file()); ! r)
+            return base::Error {"Could not write " + f.name, r.error().detail, r.error().code};
+        if (auto r = staged->commit(target); ! r)
+            return base::Error {"Could not write " + f.name, r.error().detail, r.error().code};
+    }
+    if (meta.scenePack)
+        if (auto w = base::os::writeFileSynced((folder / std::string(kScenePackIdEntry)).string(),
+                                               writeContainer(*meta.scenePack));
+            ! w)
+            return base::Error {"Could not write the scene package's id", w.error().detail, w.error().code};
+    return {};
+}
+
+SceneSource sceneSourceMeta(const StreamedPackageMeta& meta, int track)
+{
+    if (meta.scenePack)
+        for (const auto& source : meta.scenePack->children)
+            if (source.type == "SourceId" + std::to_string(track))
+            {
+                const auto* url = source.prop("url");
+                const auto* size = source.prop("size");
+                if (url != nullptr && url->t == Var::T::String)
+                    return {url->s, size != nullptr && size->isNumber() ? static_cast<std::int64_t>(size->number()) : 0};
+            }
+    return {};
+}
+
+Node linkedTreeMeta(const StreamedPackageMeta& meta, const fs::path& folder)
+{
+    std::map<std::string, const StreamedEntry*> present;
+    for (const auto& f : meta.files)
+        if (! endsWithNoCase(f.name, kSidecarSuffix))
+            present.emplace(lower(f.name), &f);
+    Node tree = meta.project;
+    const auto prefix = unpackedPrefix(folder);
+    auto visit = [&](Node& n, int track) {
+        Var* url = urlOf(n);
+        if (url != nullptr && ! url->s.empty())
+        {
+            const auto file = fileNameOf(url->s);
+            const auto found = present.find(lower(file));
+            url->s = prefix + (found != present.end() ? found->second->name : file);
+            url->unterminated = false;
+            return;
+        }
+        auto source = sceneSourceMeta(meta, track);
+        if (source.url.empty())
+            return;
+        const auto found = present.find(lower(fileNameOf(source.url)));
+        if (found != present.end() &&
+            (source.size == 0 || source.size == static_cast<std::int64_t>(found->second->usize)))
+            source.url = prefix + found->second->name;
+        if (url == nullptr)
+            n.props.emplace_back(std::string(kUrlProp), Var::ofString(std::move(source.url)));
+        else
+            *url = Var::ofString(std::move(source.url));
+    };
+    visitPlayback(tree, visit);
+    return tree;
+}
+
+Result<Unpacked> unpackFile(const fs::path& file, const fs::path& diskRoot, StreamedPackageMeta& meta)
+{
+    constexpr std::uint64_t kKeepOnDisk = 32u << 20;
+    auto reader = ZipFileReader::open(file, kMaxPackageBytes);
+    if (! reader)
+        return reader.error();
+    const auto& entries = reader->entries();
+    bool haveProject = false;
+    meta = {};
+    for (std::size_t i = 0; i < entries.size(); ++i)
+    {
+        const auto& e = entries[i];
+        if (! haveProject && endsWithNoCase(e.name, ".prj"))
+        {
+            auto data = reader->readEntry(i, kMaxPrjBytes);
+            if (! data)
+                return data.error();
+            auto tree = readContainer(data.value());
+            if (! tree)
+                return Result<Unpacked>::failure("The package's project cannot be read", tree.error().message);
+            if (tree.value().type != "ProjectData")
+                return Result<Unpacked>::failure("The package holds no project", "the tree is a " + tree.value().type);
+            meta.projectEntry = e.name;
+            meta.project = std::move(tree.value());
+            haveProject = true;
+        }
+        else if (! meta.scenePack && e.name == kScenePackIdEntry)
+        {
+            auto data = reader->readEntry(i, kMaxPrjBytes);
+            if (! data)
+                return data.error();
+            auto tree = readContainer(data.value());
+            if (! tree || tree.value().type != "ScenePackId")
+                return Result<Unpacked>::failure("The scene package is damaged", "uid.spid");
+            meta.scenePack = std::move(tree.value());
+        }
+        else
+            meta.files.push_back({i, e.name, e.usize});
+    }
+    if (! haveProject)
+        return Result<Unpacked>::failure("The package holds no project");
+    const auto sidecar = lower(meta.projectEntry + std::string(kProjectSidecarSuffix));
+    const auto match = [&](const StreamedEntry& entry) { return lower(entry.name) == sidecar; };
+    if (const auto it = std::find_if(meta.files.begin(), meta.files.end(), match); it != meta.files.end())
+    {
+        if (it->usize > kMaxProjectSidecarBytes || std::any_of(it + 1, meta.files.end(), match))
+            return Result<Unpacked>::failure("The package has an oversized or duplicate project sidecar");
+        auto data = reader->readEntry(it->index, kMaxProjectSidecarBytes);
+        if (! data)
+            return data.error();
+        meta.projectSidecar = std::move(data.value());
+        meta.files.erase(it);
+    }
+    if (auto checked = checkStreamedNames(meta); ! checked)
+        return checked.error();
+    std::map<std::string, std::string> adjuncts;
+    for (const auto& f : meta.files)
+        if (! endsWithNoCase(f.name, kSidecarSuffix))
+            adjuncts.emplace(lower(f.name) + ".dat", f.name + ".dat");
+    for (auto& f : meta.files)
+        if (endsWithNoCase(f.name, kSidecarSuffix))
+            if (const auto found = adjuncts.find(lower(f.name)); found != adjuncts.end())
+                f.name = found->second;
+
+    const auto samplesRoot = diskRoot / "Samples";
+    const auto [folder, reuse] = chooseFolderStreamed(reader.value(), meta, samplesRoot, stemOf(file));
     if (folder.empty())
         return Result<Unpacked>::failure("Too many imported folders named " + stemOf(file));
     if (! reuse)
-        if (auto result = writeSamples(package, folder); ! result)
+    {
+        std::uint64_t needBytes = 0;
+        for (const auto& f : meta.files)
+            needBytes += f.usize;
+        std::error_code ec;
+        auto probeDir = fs::exists(samplesRoot, ec) ? samplesRoot : diskRoot;
+        if (auto free = base::os::freeBytes(probeDir.string()); free && free.value() < needBytes + kKeepOnDisk)
+            return Result<Unpacked>::failure("Not enough space to unpack the package",
+                                             std::to_string((needBytes + kKeepOnDisk) >> 20) + " MB needed, " +
+                                                 std::to_string(free.value() >> 20) + " MB free");
+        if (auto result = writeSamplesStreamed(reader.value(), meta, folder); ! result)
             return result.error();
-    return Unpacked {linkedTree(package, folder), folder};
+    }
+    return Unpacked {linkedTreeMeta(meta, folder), folder};
 }
 } // namespace
 
@@ -539,7 +956,7 @@ Result<Node> unpackSamples(const StockPackage& package, const fs::path& folder)
 Result<PrjBundleImport> openPackageFile(const fs::path& tpkg, const fs::path& diskRoot, const fs::path& bundle,
                                         const PrjBundleOptions& options)
 {
-    StockPackage package;
+    StreamedPackageMeta package;
     auto u = unpackFile(tpkg, diskRoot, package);
     if (! u)
         return u.error();
@@ -553,7 +970,7 @@ Result<PrjBundleImport> openPackageFile(const fs::path& tpkg, const fs::path& di
 Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path& diskRoot,
                                              const std::vector<StockVolume>& volumes)
 {
-    StockPackage package;
+    StreamedPackageMeta package;
     auto u = unpackFile(scn, diskRoot, package);
     if (! u)
         return u.error();

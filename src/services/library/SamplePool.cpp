@@ -3,6 +3,8 @@
 
 #include "base/Log.h"
 #include "base/os/File.h"
+#include "base/os/Memory.h"
+#include "dsp/SampleStream.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/library/Decoder.h"
 #include "services/library/Locations.h"
@@ -28,6 +30,8 @@ struct SamplePool::Job
     std::int64_t previousSize = -1;
     std::atomic<float> fraction {0.0f};
     std::atomic<bool> cancel {false};
+    std::shared_ptr<std::atomic<std::int64_t>> inFlightTotal;
+    std::atomic<std::int64_t> reserved {0};
     bool loadAnyway = false; // into memory, if it cannot play from the drive for now
     bool displaced = false; // message thread only
     bool waiting = false;   // the same: for other long samples to close (retryWaiting)
@@ -40,6 +44,14 @@ struct SamplePool::Job
     LoadInfo info;
     fs::file_time_type modified {};
     std::int64_t size = 0;
+
+    void releaseReserved() noexcept
+    {
+        const auto bytes = reserved.exchange(0, std::memory_order_relaxed);
+        if (bytes > 0 && inFlightTotal != nullptr)
+            inFlightTotal->fetch_sub(bytes, std::memory_order_relaxed);
+    }
+    ~Job() { releaseReserved(); }
 
     void run()
     {
@@ -89,10 +101,22 @@ struct SamplePool::Job
                          file.filename().string().c_str());
         }
         if (! fromDrive)
+        {
             report = {};
+            if (inFlightTotal != nullptr)
+            {
+                const auto est = std::min<std::int64_t>(limitBytes, std::max<std::int64_t>(0, size));
+                if (est > 0)
+                {
+                    reserved.store(est, std::memory_order_relaxed);
+                    inFlightTotal->fetch_add(est, std::memory_order_relaxed);
+                }
+            }
+        }
         auto decoded = fromDrive ? std::move(*fromDrive) : Decoder::decode(file, engineRate, report, options);
         if (! decoded)
         {
+            releaseReserved();
             error = decoded.error();
             return;
         }
@@ -139,6 +163,8 @@ Overview Overview::build(const dsp::SampleBuffer& b, int channel)
     level.min.assign(static_cast<std::size_t>(bins), 0.0f);
     level.max.assign(static_cast<std::size_t>(bins), 0.0f);
     level.power.assign(static_cast<std::size_t>(bins), 0.0f);
+    std::int64_t lastDropFrame = 0;
+    const std::int64_t dropEveryFrames = b.streamed() ? (4ll << 20) / std::max<std::int64_t>(1, static_cast<std::int64_t>(dsp::bytesPerSample(b.format)) * b.channels) : 0;
     for (std::int64_t bin = 0; bin < bins; ++bin)
     {
         float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
@@ -162,6 +188,31 @@ Overview Overview::build(const dsp::SampleBuffer& b, int channel)
         level.max[static_cast<std::size_t>(bin)] = hi;
         const int counted = channel >= 0 ? 1 : std::max(1, static_cast<int>(b.channels));
         level.power[static_cast<std::size_t>(bin)] = static_cast<float>(sum / static_cast<double>((end - begin) * counted));
+        if (b.streamed() && dropEveryFrames > 0 && end - lastDropFrame >= dropEveryFrames)
+        {
+            const auto frameBytes = static_cast<std::size_t>(dsp::bytesPerSample(b.format) * b.channels);
+            const auto baseOff = static_cast<std::size_t>(static_cast<const std::byte*>(b.data[0]) - b.stream->data());
+            const auto startOff = baseOff + static_cast<std::size_t>(lastDropFrame) * frameBytes;
+            const auto endOff = baseOff + static_cast<std::size_t>(end) * frameBytes;
+            const auto c0 = startOff / dsp::SampleStream::kChunkBytes;
+            const auto c1 = (endOff - 1) / dsp::SampleStream::kChunkBytes;
+            for (auto c = c0; c <= c1 && c < b.stream->chunks(); ++c)
+                if (! b.stream->held(static_cast<std::uint32_t>(c)))
+                    b.stream->adviseDontNeed(c * dsp::SampleStream::kChunkBytes, dsp::SampleStream::kChunkBytes);
+            lastDropFrame = end;
+        }
+    }
+    if (b.streamed() && b.frames > lastDropFrame)
+    {
+        const auto frameBytes = static_cast<std::size_t>(dsp::bytesPerSample(b.format) * b.channels);
+        const auto baseOff = static_cast<std::size_t>(static_cast<const std::byte*>(b.data[0]) - b.stream->data());
+        const auto startOff = baseOff + static_cast<std::size_t>(lastDropFrame) * frameBytes;
+        const auto endOff = baseOff + static_cast<std::size_t>(b.frames) * frameBytes;
+        const auto c0 = startOff / dsp::SampleStream::kChunkBytes;
+        const auto c1 = (endOff - 1) / dsp::SampleStream::kChunkBytes;
+        for (auto c = c0; c <= c1 && c < b.stream->chunks(); ++c)
+            if (! b.stream->held(static_cast<std::uint32_t>(c)))
+                b.stream->adviseDontNeed(c * dsp::SampleStream::kChunkBytes, dsp::SampleStream::kChunkBytes);
     }
     o.levels.push_back(std::move(level));
     while (o.levels.back().min.size() > 1)
@@ -203,6 +254,25 @@ std::size_t Overview::bytes() const noexcept
 std::int64_t SamplePool::defaultLimitBytes() noexcept
 {
     return sizeof(void*) < 8 ? (512ll << 20) : (4ll << 30); // the unit (32-bit, RAM shared with everything else)
+}
+
+std::int64_t SamplePool::defaultKeepSystemBytes() noexcept
+{
+    return sizeof(void*) < 8 ? (96ll << 20) : 0; // reserve OS/UI/plugin/package headroom on the SP-16
+}
+
+std::int64_t SamplePool::availableBytes() const
+{
+    const auto cached = cachedBytes();
+    const auto held = config_.longSamples != nullptr ? static_cast<std::int64_t>(config_.longSamples->heldBytes()) : 0;
+    const auto poolAvail = limitBytes() - residentBytes() - inFlightBytes_->load(std::memory_order_relaxed) - held + cached;
+    if (config_.keepSystemBytes > 0)
+        if (const auto osAvail = base::os::availableMemory(); osAvail != 0)
+        {
+            const auto osCap = std::max<std::int64_t>(0, static_cast<std::int64_t>(osAvail) - config_.keepSystemBytes + cached);
+            return std::min(poolAvail, osCap);
+        }
+    return poolAvail;
 }
 
 SamplePool::SamplePool(Workers& workers, Config config) : workers_(workers), config_(config) {}
@@ -329,6 +399,7 @@ void SamplePool::start(const Key& key, const Request& r, bool reload, bool idOnl
     job->engineRate = r.engineRate;
     job->longSamples = config_.longSamples;
     job->loadAnyway = loadAnyway;
+    job->inFlightTotal = inFlightBytes_;
     job->limitBytes = std::max<std::int64_t>(1, availableBytes());
     if (auto it = files_.find(key); reload && it != files_.end())
     {
@@ -377,6 +448,7 @@ void SamplePool::retryWaiting()
 
 void SamplePool::finish(const Key& key, Job& job)
 {
+    job.releaseReserved();
     if (job.tooManyOpen)
     {
         if (const auto it = inFlight_.find(key); it != inFlight_.end() && it->second.job.get() == &job)

@@ -17,7 +17,7 @@
 // the folder gets " (n)" until one matches or is free. The archived URLs are rewritten to
 // "$Int0/%Smp/[Imported]/<folder>/<file>" and the tree is imported like any stock project.
 //
-// Packages are read in memory (kMaxPackageBytes). Worker threads only (file access).
+// Packages are streamed to and from disk via ZipFileWriter / ZipFileReader. Worker threads only (file access).
 #pragma once
 
 #include "services/interop/sp16/Exporter.h"
@@ -70,6 +70,33 @@ using PackLocate = std::function<std::optional<PackSample>(const std::string& ur
 // extension). Missing samples are reported under "Package › <url>".
 Result<StockPackage> packTree(const Node& project, std::string_view name, const PackLocate& locate, int scene = -1,
                               MigrationReport* report = nullptr);
+
+struct PackFileSource
+{
+    std::filesystem::path file;
+    std::optional<std::filesystem::path> sidecar;
+    std::uint64_t size = 0;        // exact uncompressed bytes of the archived sample
+    std::uint64_t sidecarSize = 0; // 0: no sidecar
+    bool convertToWav = false;     // true for compressed inputs (.flac/.mp3)
+};
+struct StreamedPackPlan
+{
+    std::string projectEntry;
+    Node project;
+    std::optional<Node> scenePack;
+    std::vector<std::pair<std::string, PackFileSource>> files; // archive entry name -> source
+    std::vector<std::byte> projectSidecar;
+    std::uint64_t estimatedBytes = 0;
+};
+using PackFileLocate = std::function<std::optional<PackFileSource>(const std::string& url)>;
+using WriteConvertedWav = std::function<Result<void>(const std::filesystem::path& file, ZipFileWriter& writer,
+                                                     std::string_view entryName, int level)>;
+
+// Streaming counterpart to packTree() + writePackage(): never reads whole samples into RAM.
+Result<StreamedPackPlan> planPackTree(const Node& project, std::string_view name, const PackFileLocate& locate,
+                                      int scene = -1, MigrationReport* report = nullptr);
+Result<void> writeStreamedPackage(const StreamedPackPlan& plan, const std::filesystem::path& target,
+                                  const WriteConvertedWav& writeConverted = {});
 
 // The folder a package's samples go to under `samplesRoot` ("…/Samples"): "[Imported]/<stem>", or "<stem> (n)" when
 // that holds something else. Pure for the decision; reads the folders it compares.
