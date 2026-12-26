@@ -397,9 +397,20 @@ void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
     nowMs_ = std::max(nowMs_, nowMs);
     router_.handle(e, nowMs);
-    if (engine_)
-        engine_->triggers().setSilent(perf_.padsSilent());
+    updatePadsSilent();
     changed_ = true;
+}
+
+void SurfaceHost::holdPads(bool on)
+{
+    padsHeld_ = on;
+    updatePadsSilent();
+}
+
+void SurfaceHost::updatePadsSilent()
+{
+    if (engine_)
+        engine_->triggers().setSilent(padsHeld_ || perf_.padsSilent());
 }
 
 void SurfaceHost::readSettings()
@@ -514,8 +525,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
     router_.frame(nowMs);
-    if (engine_)
-        engine_->triggers().setSilent(perf_.padsSilent());
+    updatePadsSilent();
     // The status row: REC armed, the pads' MUTE / SOLO badge.
     auto& st = shell_.state();
     const auto copy = perf_.stepCopyStatus();

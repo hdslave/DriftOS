@@ -16,4 +16,9 @@ std::filesystem::path packageFolder(const std::filesystem::path& stick);
 // newer one. `stick` is the boot stick's root ("" without a boot menu).
 std::filesystem::path packagedFile(const std::filesystem::path& library, const std::filesystem::path& stick,
                                    const std::filesystem::path& name);
+
+// The file `name` that comes with DriftOS and that nobody replaces, or "": the one of `packageFolder`, on the stick or
+// in the unit, else the one in `resources`, the folder of a build or of an installation on a computer.
+std::filesystem::path packagedResource(const std::filesystem::path& stick, const std::filesystem::path& resources,
+                                       const std::filesystem::path& name);
 } // namespace app

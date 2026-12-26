@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory() as d:
         for rel in ["AppRun", "driftos.desktop", "driftos.png", "usr/bin/driftos",
                     "usr/share/applications/driftos.desktop", "usr/share/icons/hicolor/512x512/apps/driftos.png",
                     "usr/share/driftos/resources/atlas", "usr/share/driftos/resources/controllers",
+                    "usr/share/driftos/resources/film/driftos-boot.film",
                     "usr/share/doc/driftos/LICENSE", "usr/share/doc/driftos/LICENSING.md",
                     "usr/share/doc/driftos/THIRD_PARTY.md", "usr/share/doc/driftos/CLAP-LICENSE.txt",
                     "usr/share/doc/driftos/ZLIB-LICENSE.txt", "usr/share/doc/driftos/FDLIBM-LICENSE.txt",

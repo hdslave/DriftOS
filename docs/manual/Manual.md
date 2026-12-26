@@ -1583,6 +1583,8 @@ Choose a screen theme, adjust the touch response and set the pads to suit your p
 
 **Touch.** TOUCH BUTTON RESPONSE at ON RELEASE lets you drag off a button to cancel.
 
+**Start.** DriftOS starts with a short film that ends in HOME. Any press, turn or touch skips it. BOOT FILM off starts in HOME.
+
 ### Pads and clock
 
 **Feel.** Compare LINEAR, harder and softer pad curves and FIXED. Adjust threshold and sensitivity against light and firm taps. Use OVER 1sec to require a hold for mode changes. MUTE LED BRIGHTNESS keeps muted pads visible.
