@@ -813,20 +813,7 @@ SHIFT + TRACK opens LIVE SAMPLING on the current scene. Empty Sample tracks have
 
 ### Choose when to begin
 
-With **RETRO** off, tap the **REC LENGTH** column to open **REC START**, or hold **SHIFT** and turn knob 2.
-**REC LENGTH** still sets the duration, with **MANUAL** for a take you end yourself. REC START works the same with either length.
-
-| REC START | What happens when you arm |
-|---|---|
-| FOLLOW PATTERN | Uses the project's PATTERN QUANTIZE. TRACK CYCLE waits for the track's next cycle. For other lengths while stopped, REC waits for PLAY and an empty pad starts right away. |
-| FREE | Starts as soon as you press REC or the empty pad. |
-| BEAT | Starts at the next beat. |
-| BAR | Starts at the next bar. |
-| BAR 1–8 | Starts the next time that numbered bar begins in the playing pattern. If the bar has already passed, the take waits for the next pass. A shorter pattern leaves it armed until that bar is available. |
-
-BEAT, BAR and numbered bars wait for playback if the transport is stopped. The take keeps the start option chosen when you arm it. To capture bars 5–8 of an eight-bar pattern, set **REC START** to **BAR 5** and **REC LENGTH** to **16 BEATS**. Arm with REC or an empty pad.
-
-Available lengths run from a quarter beat to 32 beats, plus MANUAL and TRACK CYCLE. An unsaved take can block an edit, swap or undo that would replace its track, and IMPORT SCENE into its scene. Save it or unload it first. OPEN, CREATE NEW and the exit to the boot menu wait only for a take that is armed, recording or finishing.
+With **RETRO** off, tap **REC LENGTH** or turn **SHIFT + knob 2** for **REC START**: **FOLLOW PATTERN**, **FREE**, **BEAT**, **BAR**, or **BAR 1–8** (waits while stopped; for example **BAR 5** + **16 BEATS** records bars 5–8). The take keeps the choice made when armed. Lengths run from 1/4 to 32 beats, **MANUAL** or **TRACK CYCLE**; unsaved takes block track edits, swaps, undo and IMPORT SCENE until saved or unloaded.
 
 ## Sample one track {onetrack}
 
@@ -1266,7 +1253,7 @@ The full DECK page has the same song with more keys. The tab at the top right sh
 
 Cues are saved with the project. DriftOS also keeps them for the song itself, with its waveform and BPM, so another project that loads the song has them at once.
 
-**Clean up.** UTILITY > SYSTEM > **SONG DATA** lists every song DriftOS has data of. Tap rows to select them, or use SELECT NOT FOUND for songs whose file is gone, then tap DELETE. The songs themselves and the cues saved in projects stay. A song on a stick that is not plugged in also counts as not found.
+**Clean up.** UTILITY > SYSTEM > **SONG DATA** lists kept songs. Tap rows or SELECT NOT FOUND, then DELETE; song files and project cues stay (unplugged sticks count as not found).
 
 ## Build a device chain {rack}
 

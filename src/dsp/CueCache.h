@@ -24,7 +24,7 @@ public:
     static constexpr int kMaxSlots = 17;         // slot 0 = main CUE, slots 1..16 = hot cues
     static constexpr int kSlotFrames = 11025;    // 0.25 s at 44.1 kHz
 
-    CueCache() : pcm_(std::make_unique<std::int16_t[]>(static_cast<std::size_t>(kMaxSlots) * kSlotFrames * 2)) {}
+    CueCache() : pcm_(std::make_unique<std::int16_t[]>(static_cast<std::size_t>(kMaxSlots) * kSlotFrames * 2)) {} // rt-ok: worker thread
     CueCache(const CueCache&) = delete;
     CueCache& operator= (const CueCache&) = delete;
 
