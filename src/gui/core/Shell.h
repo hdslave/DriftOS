@@ -2,8 +2,8 @@
 // current screen's rail, body and meter, the navigation (Navigator), the knob-strip binding and the input dispatch.
 // frame() builds one DrawList of the whole canvas; dispatch() takes control events in the hal vocabulary.
 //
-// The frame, in v1's order: canvas background; body (rail items, meter, body component; a screen push/pop slides and
-// fades it over motion.slow); the static chrome (status row, context bar, knob strip); the popup stack (a scrim under
+// The frame, in v1's order: canvas background; body (rail items, meter, body component; a new screen fades in
+// over motion.slow); the static chrome (status row, context bar, knob strip); the popup stack (a scrim under
 // each modal level, open / close fade + 8 lpx rise, UID-065/914); caution chips and the toast above the scrim.
 //
 // Popups (v1 Shell popup stack, popups-and-feedback.md): open(id) presents a registered PopupSpec (its own factory,
@@ -217,8 +217,6 @@ private:
     int trackTextTravelPixels_ = 0;
     float textScale_ = 0.625f;
     bool animateTrackText_ = false, restartTrackText_ = true;
-    int screenDirection_ = 0;
-    DrawList slideList_{};
     bool changedSinceFrame_ = true;
 
     const StripSpec* stripOverride_ = nullptr;

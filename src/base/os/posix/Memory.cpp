@@ -1,5 +1,7 @@
 #include "base/os/Memory.h"
 
+#include "base/os/PagedFile.h"
+
 #include <alloca.h>
 #include <array>
 #include <atomic>
@@ -8,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -22,6 +25,44 @@ namespace
 {
 std::atomic<bool> gCurrentLocked {false};
 std::atomic<std::uint64_t> gAssumedAvailable {0};
+
+// mlockall(MCL_CURRENT) reads every mapped file whole, and the samples that play from their files are there to keep them out
+// of memory. With one open, each other mapping is locked by itself. What cannot be locked (a device's) is passed over, as
+// mlockall does.
+bool lockAllButPagedFiles() noexcept
+{
+    std::FILE* maps = std::fopen("/proc/self/maps", "r");
+    if (maps == nullptr)
+        return ::mlockall(MCL_CURRENT) == 0;
+    struct Range
+    {
+        std::uintptr_t begin, end;
+    };
+    static std::array<Range, 4096> ranges; // the list is read whole first: locking changes it
+    static std::mutex mutex;
+    const std::lock_guard lock(mutex);
+    std::size_t count = 0;
+    bool paged = false;
+    char line[512];
+    while (std::fgets(line, sizeof line, maps) != nullptr)
+    {
+        unsigned long long begin = 0, end = 0;
+        char access[5] {};
+        if (std::sscanf(line, "%llx-%llx %4s", &begin, &end, access) != 3)
+            continue; // the rest of a long name
+        if (PagedFile::contains(static_cast<std::uintptr_t>(begin)))
+            paged = true;
+        else if (access[0] == 'r' && count < ranges.size())
+            ranges[count++] = {static_cast<std::uintptr_t>(begin), static_cast<std::uintptr_t>(end)};
+    }
+    std::fclose(maps);
+    if (! paged)
+        return ::mlockall(MCL_CURRENT) == 0;
+    std::size_t locked = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        locked += ::mlock(reinterpret_cast<const void*>(ranges[i].begin), ranges[i].end - ranges[i].begin) == 0;
+    return locked != 0;
+}
 } // namespace
 
 void assumeAvailableMemory(std::uint64_t bytes) noexcept { gAssumedAvailable = bytes; }
@@ -65,7 +106,7 @@ bool lockAllMemory() noexcept { return ::mlockall(MCL_CURRENT | MCL_FUTURE) == 0
 
 bool lockCurrentMemory() noexcept
 {
-    if (::mlockall(MCL_CURRENT) != 0)
+    if (! lockAllButPagedFiles())
         return false;
     gCurrentLocked.store(true, std::memory_order_release);
     return true;

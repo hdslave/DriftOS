@@ -55,7 +55,6 @@ public:
     int focusOf(std::string_view id) const noexcept;            // remembered focus, −1 = none
     void rememberFocus(int focus) noexcept;                     // for the current screen
     std::uint32_t changes() const noexcept { return changes_; } // bumped on every screen change
-    int lastDirection() const noexcept { return direction_; }   // +1 deeper, −1 back up, 0 home / jump
 
 private:
     struct HistoryEntry
@@ -64,7 +63,7 @@ private:
         int returnTrack = 0; // 0 = keep current track, 1..16 = restore track on BACK
     };
 
-    void setCurrent(const ScreenSpec*, int direction);
+    void setCurrent(const ScreenSpec*);
     const ScreenSpec* parentOf(const ScreenSpec*) const;
 
     const ScreenRegistry& screens_;
@@ -84,6 +83,5 @@ private:
     std::array<Memory, 64> memory_ {};
     std::size_t memoryCount_ = 0;
     std::uint32_t changes_ = 0;
-    int direction_ = 0;
 };
 } // namespace gui

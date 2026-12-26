@@ -15,9 +15,11 @@
 
 #include "model/SliceTable.h"
 #include "model/Track.h"
+#include "services/library/LongSamples.h"
 #include "services/library/PreviewService.h"
 #include "services/library/SampleLibrary.h"
 #include "services/library/SamplePool.h"
+#include "services/library/SampleStreamer.h"
 #include "services/library/TrackSamples.h"
 #include "services/library/Workers.h"
 
@@ -55,6 +57,10 @@ public:
     void detach(); // before the engine goes: nothing reaches it any more
     // Once per UI frame: completed loads are delivered (and installed), unreferenced buffers beyond the cache freed.
     void frame();
+    // Once per UI frame, after frame(): the samples that play from the drive (services/library/LongSamples.h) keep the
+    // places in memory where notes of the project can start, those of the playing scene and the one that comes next
+    // first. `generation`: the command bus's.
+    void followStarts(const model::Project&, std::uint64_t generation, int scene, int nextScene);
     // The platform's volumes as BROWSE locations and sample roots (app/SampleVolumes: the internal disk, sticks).
     // When the list changed, the project's tracks whose sample was missing are loaded again. True when it changed.
     bool setVolumes(std::vector<services::library::Location> volumes, const model::Project* project);
@@ -65,6 +71,7 @@ public:
     // A long offline render must leave the decode and preview workers available.
     services::library::Workers& edits();
     services::library::Workers& workers() noexcept { return *workers_; }
+    const services::library::SampleStreamer& streamer() const noexcept { return *streamer_; }
     // BROWSE: the library tree ($Lib = the data root) and the preview feed (installed into the attached engine's
     // preview voice).
     services::library::SampleLibrary& library() noexcept { return *browser_; }
@@ -78,6 +85,13 @@ public:
 
 private:
     void installSlices(int scene, int track);
+    void ownFolders();
+    enum class Places
+    {
+        Track, // the track's own region and what the steps lock it to
+        Slices
+    };
+    void addStarts(const model::Project&, int scene, Places);
     void exchange(int scene, int a, int b); // EngineSync's exchange hook: the two tracks' slots and slice tables move
 
     std::filesystem::path library_;
@@ -87,6 +101,8 @@ private:
     std::function<std::filesystem::path()> bundle_;
     base::threads::ThreadMap threadMap_;
     std::unique_ptr<services::library::Workers> workers_, edits_;
+    std::unique_ptr<services::library::SampleStreamer> streamer_;
+    std::unique_ptr<services::library::LongSamples> longSamples_;
     std::unique_ptr<services::library::SamplePool> pool_;
     std::unique_ptr<services::library::TrackSamples> tracks_;
     std::unique_ptr<services::library::SampleLibrary> browser_;
@@ -99,5 +115,14 @@ private:
     std::vector<model::SliceSettings> sliceSettings_;
     std::vector<model::slice::SliceTable> slicesSent_;
     std::vector<bool> slicesValid_;
+    // What the starts were last collected for; `lanes_` counts the changes of the tracks' samples and slice tables.
+    struct Followed
+    {
+        std::uint64_t generation = 0, lanes = 0;
+        int scene = -1, nextScene = -1;
+        friend bool operator== (const Followed&, const Followed&) = default;
+    } followed_ {};
+    std::uint64_t lanes_ = 1;
+    std::vector<services::library::SampleStreamer::Start> starts_;
 };
 } // namespace app

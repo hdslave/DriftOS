@@ -39,6 +39,7 @@ Result<void> replaceFile(const std::string& from, const std::string& to);
 Result<std::uint64_t> volumeId(const std::string& path);
 // Bytes available to us on the file system holding `path`.
 Result<std::uint64_t> freeBytes(const std::string& path);
+Result<std::uint64_t> deviceOf(const std::string& path); // equal for two paths on the same mounted file system
 // Flushes a stdio stream and makes its data durable (the log file).
 bool syncStdioFile(std::FILE* f) noexcept;
 // The file-system type holding `path` ("vfat", "ext4", "tmpfs", …), from the mount table.

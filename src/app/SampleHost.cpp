@@ -1,6 +1,7 @@
 #include "app/SampleHost.h"
 
 #include "app/EngineHost.h"
+#include "app/SampleVolumes.h"
 #include "base/Limits.h"
 #include "base/Log.h"
 #include "base/StickFolders.h"
@@ -8,8 +9,11 @@
 #include "engine/bridge/EngineBridge.h"
 #include "engine/voice/PreviewVoice.h"
 #include "engine/voice/stretch/StretchMode.h"
+#include "model/PlaybackGrid.h"
+#include "model/Project.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace app
@@ -32,7 +36,15 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     constexpr std::size_t projectStackBytes = 8U * 1024U * 1024U;
     worker.stackBytes = std::max(worker.stackBytes, projectStackBytes);
     workers_ = std::make_unique<lib::Workers>(libraryThreads);
-    pool_ = std::make_unique<lib::SamplePool>(*workers_);
+    streamer_ = std::make_unique<lib::SampleStreamer>(threads);
+    lib::LongSamples::Config longSamples;
+    if (! library_.empty())
+        longSamples.cache = library_ / "System" / "LongSamples";
+    longSamples_ = std::make_unique<lib::LongSamples>(*streamer_, std::move(longSamples));
+    ownFolders();
+    lib::SamplePool::Config samples;
+    samples.longSamples = longSamples_.get();
+    pool_ = std::make_unique<lib::SamplePool>(*workers_, samples);
     browser_ = std::make_unique<lib::SampleLibrary>(*workers_);
     if (! bootUsbRoot_.empty())
     {
@@ -104,7 +116,90 @@ SampleHost::~SampleHost()
     preview_.reset(); // its own buffers, before the pool
     tracks_.reset(); // the slots' references back to the pool, then the pool frees what nobody holds
     pool_.reset();
-    workers_.reset();
+    workers_.reset(); // a load may still be running
+    longSamples_.reset();
+    streamer_.reset();
+}
+
+// The drives that stay while DriftOS runs: the data folder's, the boot stick and the internal disk. A sample on any other
+// one plays from a copy, so that the stick can be taken out.
+void SampleHost::ownFolders()
+{
+    std::vector<std::filesystem::path> folders {library_, bootUsbRoot_};
+    if (browser_)
+        if (const auto* internal = browser_->findLocation(kInternalAlias))
+            folders.push_back(internal->root);
+    longSamples_->setOwnFolders(folders);
+}
+
+void SampleHost::addStarts(const model::Project& p, int scene, Places places)
+{
+    const auto& s = p.scenes[static_cast<std::size_t>(scene)];
+    for (int track = 0; track < base::kTracks; ++track)
+    {
+        const auto* buffer = tracks_->current(base::SceneIndex(scene), base::TrackIndex(track));
+        if (buffer == nullptr || ! buffer->streamed())
+            continue;
+        const auto& play = s.tracks[static_cast<std::size_t>(track)].playback;
+        const auto speed = static_cast<float>(std::exp2(std::max(0, play.pitchCents) / 1200.0));
+        const auto add = [&](std::int64_t start, std::int64_t end, bool reverse) {
+            starts_.push_back({buffer, reverse ? end - 1 : start, reverse, speed});
+        };
+        if (places == Places::Slices)
+        {
+            const auto& table = slicesSent_[static_cast<std::size_t>(scene * base::kTracks + track)];
+            for (int i = 0; i < table.count(); ++i)
+                add(table.region(i).start, table.region(i).end, play.reverse != ((table.reversed >> i & 1) != 0));
+            continue;
+        }
+        const auto region = model::playback::clampRegion({play.start, play.loopStart, play.length}, buffer->frames);
+        add(region.start, region.end(), play.reverse);
+        if (play.loop)
+            add(region.loopStart, region.end(), false);
+        const auto mine = [track](const model::StepLock& l) { return l.track == track; };
+        bool reversed = play.reverse;
+        for (const auto& pattern : s.patterns)
+            reversed = reversed || std::any_of(pattern.locks.begin(), pattern.locks.end(), [&](const auto& l) {
+                           return mine(l) && l.slot == model::LockSlot::Reverse;
+                       });
+        if (reversed != play.reverse)
+            add(region.start, region.end(), true);
+        for (const auto& pattern : s.patterns)
+            for (const auto& l : pattern.locks)
+            {
+                if (! mine(l))
+                    continue;
+                const auto at = static_cast<std::int64_t>(l.value);
+                if (l.slot == model::LockSlot::Start || l.slot == model::LockSlot::LoopStart)
+                    add(at, at + region.length, false);
+                if (reversed && l.slot == model::LockSlot::Start)
+                    add(at, at + region.length, true);
+                if (reversed && l.slot == model::LockSlot::Length)
+                    add(region.start, region.start + at, true);
+            }
+    }
+}
+
+void SampleHost::followStarts(const model::Project& p, std::uint64_t generation, int scene, int nextScene)
+{
+    const Followed now {generation, lanes_, scene, nextScene};
+    if (now == followed_)
+        return;
+    followed_ = now;
+    starts_.clear();
+    const auto known = [](int s) { return s >= 0 && s < base::kScenes; };
+    const auto whole = [&](int s) {
+        addStarts(p, s, Places::Track);
+        addStarts(p, s, Places::Slices);
+    };
+    if (known(scene))
+        whole(scene);
+    if (known(nextScene) && nextScene != scene)
+        whole(nextScene);
+    for (int s = 0; s < base::kScenes; ++s)
+        if (s != scene && s != nextScene)
+            addStarts(p, s, Places::Track);
+    streamer_->setStarts(starts_);
 }
 
 float SampleHost::sourceBpm(base::SceneIndex scene, base::TrackIndex track) const noexcept
@@ -125,6 +220,7 @@ void SampleHost::attach(EngineHost& engine)
     engine_ = &engine;
     tracks_->onInstalled = [this](base::SceneIndex s, base::TrackIndex t, const dsp::SampleBuffer* buffer)
     {
+        ++lanes_;
         const bool sameTrack = s.value() == liveScene_ && t.value() == liveTrack_ && ! liveReplacement_.empty();
         const bool keepVoice = sameTrack && buffer != nullptr && tracks_->path(s, t) == liveReplacement_;
         if (engine_ != nullptr)
@@ -174,6 +270,7 @@ void SampleHost::exchange(int scene, int a, int b)
     tracks_->exchange(base::SceneIndex(scene), base::TrackIndex(a), base::TrackIndex(b));
     const auto ia = static_cast<std::size_t>(scene * base::kTracks + a);
     const auto ib = static_cast<std::size_t>(scene * base::kTracks + b);
+    ++lanes_;
     std::swap(sliceSettings_[ia], sliceSettings_[ib]);
     std::swap(slicesSent_[ia], slicesSent_[ib]);
     const bool valid = slicesValid_[ia]; // vector<bool>: no std::swap of its references
@@ -200,6 +297,7 @@ void SampleHost::installSlices(int scene, int track)
     }
     slicesSent_[at] = table;
     slicesValid_[at] = true;
+    ++lanes_;
 }
 
 void SampleHost::detach()
@@ -229,6 +327,7 @@ bool SampleHost::setVolumes(std::vector<lib::Location> volumes, const model::Pro
     roots.library = library_;
     roots.bundle = tracks_->roots().bundle;
     tracks_->setRoots(std::move(roots));
+    ownFolders();
     std::string names;
     for (const auto& l : browser_->locations())
         names += (names.empty() ? "" : ", ") + l.alias + " = " + l.root.string();

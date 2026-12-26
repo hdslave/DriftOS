@@ -185,8 +185,10 @@ struct MiscPart
         w.levels = lv;
         w.frames = b.frames;
         w.data = c >= 0 ? b.data + c : b.data;
-        w.int16 = b.format == dsp::SampleFormat::Int16;
-        w.int24 = b.format == dsp::SampleFormat::Int24;
+        w.int16 = dsp::valueFormat(b.format) == dsp::SampleFormat::Int16;
+        w.int24 = dsp::valueFormat(b.format) == dsp::SampleFormat::Int24;
+        w.onDrive = b.streamed();
+        w.step = b.streamed() ? b.channels : 1;
         w.channels = c >= 0 ? 1 : b.channels;
     }
 };

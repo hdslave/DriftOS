@@ -24,9 +24,10 @@ constexpr double kPeak = 0.9885530946569389; // -0.1 dBFS
 
 Format formatOf(const SampleRender& render)
 {
-    if (render.sample->format == dsp::SampleFormat::Float32)
+    const auto values = dsp::valueFormat(render.sample->format);
+    if (values == dsp::SampleFormat::Float32)
         return Format::Float32;
-    if (render.sample->format == dsp::SampleFormat::Int24)
+    if (values == dsp::SampleFormat::Int24)
         return Format::Pcm24;
     return Format::Pcm16;
 }
@@ -54,9 +55,21 @@ std::uint64_t SampleRender::wavBytes() const
     return n > 0 && stride && n <= (UINT32_MAX - 64u) / stride ? static_cast<std::uint64_t>(n) * stride + 64 : 0;
 }
 
+bool SampleRender::playsFromDrive() const
+{
+    return static_cast<double>(frames()) > services::library::LongSamples::kLoadSeconds * sample->sampleRate;
+}
+
+std::size_t SampleRender::memoryBytes() const
+{
+    return dsp::sampleBufferBytesFor(frames(), sample->channels, dsp::valueFormat(sample->format));
+}
+
 bool SampleRender::fits(std::int64_t available) const
 {
-    const auto bytes = dsp::sampleBufferBytesFor(frames(), sample->channels, sample->format);
+    if (playsFromDrive())
+        return wavBytes() > 0;
+    const auto bytes = memoryBytes();
     return bytes > 0 && available > 0 && bytes <= static_cast<std::uint64_t>(available) && wavBytes() > 0;
 }
 

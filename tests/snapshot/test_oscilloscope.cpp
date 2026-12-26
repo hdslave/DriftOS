@@ -1311,7 +1311,7 @@ TEST_CASE("snapshot.oscilloscope: silence and HOLD hand the graphics processor n
     CHECK(rig.surface.presents() == shown);
 }
 
-TEST_CASE("snapshot.oscilloscope: the traces come in with their page", "[snapshot][scope]")
+TEST_CASE("snapshot.oscilloscope: the traces come in with their page, in their place", "[snapshot][scope]")
 {
     ScopeRig rig;
     rig.scale = 0.625f;
@@ -1319,33 +1319,23 @@ TEST_CASE("snapshot.oscilloscope: the traces come in with their page", "[snapsho
     rig.play(1.0);
     rig.signal.view.held = true;
     REQUIRE(rig.shell->open("mixer.scope"));
-    std::vector<std::vector<gui::Bar>> frames; // the traces' rectangles, and where a line under them is
-    std::vector<float> places;
+    std::vector<std::vector<gui::Bar>> frames; // the traces' rectangles
     for (int f = 0; f < 40; ++f)
     {
         rig.now += 1000.0 / 60;
         rig.dl.clear();
         rig.shell->frame(rig.dl, rig.now, rig.scale);
         auto& bars = frames.emplace_back();
-        float place = -1.0f;
         for (const auto& cmd : rig.dl.commands())
-        {
             if (cmd.op == gui::DrawCmd::Op::Fills)
                 bars.insert(bars.end(), rig.dl.barsOf(cmd).begin(), rig.dl.barsOf(cmd).end());
-            const auto& r = cmd.rect;
-            if (place < 0 && cmd.op == gui::DrawCmd::Op::Fill && r.w > 1100 && r.h < 2 && r.y > 200)
-                place = cmd.rect.x; // the line in the middle of the first one's lane
-        }
-        places.push_back(place);
     }
     REQUIRE(frames.back().size() > 700);
-    REQUIRE(places.back() > 0);
-    int moved = 0;
+    int fading = 0;
+    unsigned before = 0;
     for (std::size_t f = 0; f < frames.size(); ++f)
     {
         CAPTURE(f);
-        const float by = places[f] - places.back();
-        moved += std::abs(by) > 0.5f ? 1 : 0;
         if (f == 0 && frames[f].empty())
             continue; // it comes out of nothing
         REQUIRE(frames[f].size() == frames.back().size());
@@ -1353,10 +1343,13 @@ TEST_CASE("snapshot.oscilloscope: the traces come in with their page", "[snapsho
         for (std::size_t i = 0; i < frames[f].size(); ++i)
         {
             const auto &a = frames[f][i].rect, &b = frames.back()[i].rect;
-            off = std::max({off, std::abs(a.x - by - b.x), std::abs(a.y - b.y), std::abs(a.w - b.w),
-                            std::abs(a.h - b.h)});
+            off = std::max({off, std::abs(a.x - b.x), std::abs(a.y - b.y), std::abs(a.w - b.w), std::abs(a.h - b.h)});
         }
         CHECK(off < 0.01f);
+        const unsigned light = frames[f].front().argb >> 24, full = frames.back().front().argb >> 24;
+        CHECK(light >= before);
+        fading += light < full ? 1 : 0;
+        before = light;
     }
-    CHECK(moved > 3);
+    CHECK(fading > 3); // they fade in with it
 }

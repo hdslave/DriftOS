@@ -213,6 +213,25 @@ APP_ALWAYS_INLINE int readS16(const std::int16_t* src, int count, float* dst) no
 #endif
 }
 
+// One channel (0 or 1) of interleaved stereo frames, as readS16 reads a channel of its own.
+APP_ALWAYS_INLINE int readS16Pairs(const std::int16_t* src, int channel, int count, float* dst) noexcept
+{
+#if APP_SIMD_NEON
+    return readGroupsOfEight(count, [&](int i) {
+        const auto frames = vld2q_s16(src + 2 * static_cast<std::ptrdiff_t>(i));
+        const auto v = channel == 0 ? frames.val[0] : frames.val[1];
+        vst1q_f32(dst + i, vcvtq_n_f32_s32(vmovl_s16(vget_low_s16(v)), 15));
+        vst1q_f32(dst + i + 4, vcvtq_n_f32_s32(vmovl_s16(vget_high_s16(v)), 15));
+    });
+#else
+    (void) src;
+    (void) channel;
+    (void) count;
+    (void) dst;
+    return 0;
+#endif
+}
+
 APP_ALWAYS_INLINE int readS24LE(const std::uint8_t* src, int count, float* dst) noexcept
 {
 #if APP_SIMD_NEON
