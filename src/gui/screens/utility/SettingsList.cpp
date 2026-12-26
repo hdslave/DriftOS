@@ -230,6 +230,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},
     {kValue, "TRACK TRIG FLASH", "ui.trackTrigFlash"}, // own: OFF keeps the track tiles still on a trigger
     {kValue, "SCROLL NAMES", "ui.scrollNames"},
+    {kValue, "BOOT FILM", "ui.bootFilm", {}, "needs:film"},
     {kValue, "TOUCH BUTTON RESPONSE", "ui.touchRelease"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};
@@ -560,6 +561,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue; // AUTO STANDBY: only where the platform has a standby (the unit)
             if (spec.info == "needs:temperature" && (view == nullptr || ! view->temperature))
                 continue; // CPU TEMP: only where the platform's sensor answered
+            if (spec.info == "needs:film" && (view == nullptr || ! view->bootFilm))
+                continue; // BOOT FILM: only where one is installed
             if (spec.info == "needs:bootmenu" && (view == nullptr || ! view->bootmenu))
                 continue; // EXIT TO BOOTMENU: only when launched from the bootmenu
             if (startsWith(spec.info, "audio.usb.") && (view == nullptr || view->interfaceState.empty()))

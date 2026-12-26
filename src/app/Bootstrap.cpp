@@ -41,6 +41,7 @@
 #include "base/os/Time.h"
 #include "base/simd/F32x4.h"
 #include "base/threads/Spawn.h"
+#include "gui/film/Player.h"
 #include "plugin/clap/Instance.h"
 #include "plugin/lv2/Metadata.h"
 #include "services/store/FreezeFiles.h"
@@ -54,6 +55,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace app
 {
@@ -270,6 +272,22 @@ int run(hal::PlatformSettings settings)
     }
     APP_LOG_DEBUG("tuning", "thread map: %s", map.describe().c_str());
     startLog.step("tuning");
+
+    // The boot film (gui/film/Player.h), read from now on so that it is ready with the first frame. By default only on the
+    // unit. A launcher that fades over to the first frame does so from static: the film's lasts until that is gone.
+    std::filesystem::path filmFile;
+    if (get(settings, "boot_film", unit ? "1" : "0") != "0" && get(settings, "gui", "1") != "0")
+        filmFile = packagedResource(unit ? bootStick : "", std::filesystem::path(atlasDirectory(settings)).parent_path(),
+                                    "film/driftos-boot.film");
+    std::unique_ptr<gui::film::Player> film;
+    if (! filmFile.empty() && utility.get("ui.bootFilm", 0) >= 0.5f)
+    {
+        gui::film::Player::Options options;
+        options.sixteenBit = unit;
+        constexpr int kUnderLauncher = 20; // pictures: with the film's own static, 0.93 s
+        options.stillRepeats = base::os::environment(FirstFrameReceipt::kVariable).value_or("").empty() ? 0 : kUnderLauncher;
+        film = std::make_unique<gui::film::Player>(filmFile.string(), map, options);
+    }
 
     // Audio.
     hal::AudioRequest request;
@@ -661,6 +679,7 @@ int run(hal::PlatformSettings settings)
         context.synthPresetFile = packagedFile(paths.data, unit ? bootStick : "", "MIDI/presets.tsv");
         if (context.synthPresetFile.empty())
             context.synthPresetFile = std::filesystem::path(atlas).parent_path() / "midi-guide" / "presets.tsv";
+        context.bootFilm = ! filmFile.empty();
         context.samples = &samples;
         context.waveTables = &waveTables;
         context.document = document.get();
@@ -682,6 +701,7 @@ int run(hal::PlatformSettings settings)
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
+        gui->playFilm(std::move(film));
         const auto caution = [&gui](const char* title, std::vector<std::string> lines) {
             gui::MessageRequest notice;
             notice.icon = gui::glyph::Kind::Caution;
@@ -902,6 +922,8 @@ int run(hal::PlatformSettings settings)
                 APP_LOG_INFO("app", "POWER key: saving, then standby");
                 standby.request(true);
             }
+            if (standby.requested() && gui)
+                gui->endFilm(nowMs); // its threads leave the processors and the stick to the save
             const bool busy = document && (document->saving() || document->fileEditInProgress());
             const bool waited = standby.waiting();
             std::uint64_t activity = 0;
