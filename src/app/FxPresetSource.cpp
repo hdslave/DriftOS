@@ -127,8 +127,8 @@ bool FxPresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& toke
     family_ = std::string(domain::fxPresetFamily(s.type));
     if (family_.empty() || s.type == model::EffectType::Off)
         return false;
-    for (auto& n : files_.names(family_))
-        entries_.push_back({Kind::User, std::move(n), {}});
+    for (auto& preset : files_.listed(family_))
+        entries_.push_back({Kind::User, std::move(preset.name), {}, std::move(preset.file)});
     for (const auto& f : domain::fxFactoryPresets(family_))
         entries_.push_back({Kind::Factory, std::string(f.name), std::string(f.payload)});
     entries_.push_back({Kind::Init, "INIT", {}});
@@ -140,7 +140,7 @@ bool FxPresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& toke
             current = e.kind == Kind::User ? mark.origin == model::PresetOrigin::User &&
                                                  presets::PresetFiles::sameName(mark.name, e.name)
                                            : mark.origin == originOf(e.kind) && mark.name == e.name;
-        out.push_back({e.name, e.kind, current});
+        out.push_back({e.name, e.kind, current, e.file});
     }
     token = token_;
     return true;
@@ -175,6 +175,26 @@ std::string FxPresetSource::validateName(std::string_view utf8) const
     return presets::PresetFiles::nameError(utf8);
 }
 
+bool FxPresetSource::savesInPlace(std::uint64_t token, const std::string& name)
+{
+    std::string message;
+    if (! bound(token, message))
+        return false;
+    if (pluginList_)
+        return plugin_->savesInPlace(pluginToken_, name);
+    return check_.same(files_, family_, name, [&] {
+        const auto& s = domain::fxSlotOf(bus_.project(), slot_, scene_, track_);
+        const auto payload = files_.read(family_, name);
+        if (! payload || s.preset.origin != model::PresetOrigin::User ||
+            ! presets::PresetFiles::sameName(s.preset.name, name))
+            return false;
+        // As loading it now would give it: an older version's payload can name fewer settings.
+        const auto loaded = domain::withFxPreset(s, payload.value(), slot_, track_, false);
+        return s.preset.snapshot == payload.value() ||
+               (loaded && s.preset.snapshot == domain::fxPresetPayload(loaded.value(), slot_));
+    });
+}
+
 FxPresetSource::Saved FxPresetSource::save(std::uint64_t token, const std::string& name, bool replace,
                                            std::string& message)
 {
@@ -184,18 +204,23 @@ FxPresetSource::Saved FxPresetSource::save(std::uint64_t token, const std::strin
         return plugin_->save(pluginToken_, name, replace, message);
     if (! files_.usable())
     {
-        message = "No data drive to save presets on";
+        message = files_.missing();
+        if (message.empty())
+            message = "No data drive to save presets on";
         return Saved::Failed;
     }
     const auto& s = domain::fxSlotOf(bus_.project(), slot_, scene_, track_);
-    auto r = files_.save(family_, name, domain::fxPresetPayload(s, slot_), replace);
+    auto r = files_.save(family_, name, domain::fxPresetPayload(s, slot_), replace, check_.take());
     if (! r)
     {
         message = r.error().message;
         return Saved::Failed;
     }
     if (! r.value())
+    {
+        check_.ask(files_, family_, name);
         return Saved::Exists;
+    }
     // The slot names the preset now, as the file keeps its name (a save over another case keeps that name).
     std::string kept = name;
     for (auto& n : files_.names(family_))
@@ -251,7 +276,7 @@ bool FxPresetSource::remove(std::uint64_t token, std::size_t index, std::string&
         message = "Only your own presets can be deleted";
         return false;
     }
-    auto r = files_.remove(family_, entries_[index].name);
+    auto r = files_.remove(family_, entries_[index].name, entries_[index].file);
     if (! r)
         message = r.error().message;
     return r.ok();
@@ -275,7 +300,7 @@ FxPresetSource::Saved FxPresetSource::rename(std::uint64_t token, std::size_t in
         return Saved::Failed;
     }
     const std::string from = entries_[index].name;
-    auto r = files_.rename(family_, from, to);
+    auto r = files_.rename(family_, from, to, entries_[index].file);
     if (! r)
     {
         message = r.error().message;

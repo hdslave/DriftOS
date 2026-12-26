@@ -29,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -38,12 +39,24 @@
 
 namespace presets
 {
-// New presets go to `path` ("" = none can be saved). `older`, the place an earlier version kept them, is read too, and
-// a preset there is replaced, renamed and deleted where it is.
+// New presets go to `path` ("" = none can be saved). `others`, such as the place an earlier version kept them, are read
+// too, in this order, and a preset there is replaced, renamed and deleted where it is. `missing`: why `path` is "".
+struct Places
+{
+    std::string path;
+    std::vector<std::string> others {};
+    std::string missing {};
+};
+// The places, or a function that says where they are now.
 struct Root
 {
-    Root(std::string newer = {}, std::string old = {}) : path(std::move(newer)), older(std::move(old)) {}
-    std::string path, older;
+    Root(std::string newer = {}, std::string old = {})
+        : now([at = Places {std::move(newer), old.empty() ? std::vector<std::string> {} : std::vector {std::move(old)}}]
+              { return at; })
+    {
+    }
+    explicit Root(std::function<Places()> places) : now(std::move(places)) {}
+    std::function<Places()> now;
 };
 
 class PresetFiles
@@ -63,9 +76,10 @@ public:
         : root_(std::move(root)), idMember_(std::move(idMember)), folder_(folder)
     {
     }
-    const std::string& root() const noexcept { return root_.path; }
+    std::string root() const { return root_.now().path; }
     const std::string& idMember() const noexcept { return idMember_; }
-    bool usable() const noexcept { return ! root_.path.empty(); }
+    bool usable() const { return ! root().empty(); }
+    std::string missing() const { return root_.now().missing; } // why it is not usable(); empty: there is no reason to give
 
     // Why `name` cannot be a preset name ("" = it can).
     static std::string nameError(std::string_view name);
@@ -73,24 +87,35 @@ public:
     static bool sameName(std::string_view a, std::string_view b) noexcept;
 
     // The family's folder under the root's path.
-    std::string folderOf(const std::string& family) const { return folderIn(root_.path, family); }
+    std::string folderOf(const std::string& family) const { return folderIn(root(), family); }
     // The names of the family's presets, sorted (ASCII case ignored, then byte order); files whose name breaks the
     // rule are left out.
+    struct Listed
+    {
+        std::string name;
+        std::string file {}; // which file it is: its path and when it was written
+    };
+    std::vector<Listed> listed(const std::string& family) const; // names(), with their files
     std::vector<std::string> names(const std::string& family) const;
     // The file of `name`: the existing one (same name first, else case ignored), else the one a save would create.
     std::string pathOf(const std::string& family, const std::string& name) const;
     bool exists(const std::string& family, const std::string& name) const;
     // The preset's payload (the "state" member's text).
     base::Result<std::string> read(const std::string& family, const std::string& name) const;
-    // Saves `payload` as `name`. False: a preset of that name exists (case ignored) and `replace` is false, nothing
-    // was written (the caller asks REPLACE PRESET).
+    // Saves `payload` as `name`. False: a preset of that name exists (case ignored) and `replace` is false, or it is
+    // not `file` (Listed::file, when given); nothing was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& family, const std::string& name, std::string_view payload,
-                            bool replace) const;
+                            bool replace, const std::string& file = {}) const;
+    // Which file has preset `name` now (Listed::file; empty: none).
+    std::string whichOf(const std::string& family, const std::string& name) const;
+    bool onePlace() const { return root_.now().others.empty(); }
     // Deletes preset `name` (a missing one is a failure). An older place's preset of that name then counts; the browser
-    // says so. The same goes for rename().
-    base::Result<void> remove(const std::string& family, const std::string& name) const;
+    // says so. The same goes for rename(). With `file` (Listed::file) only that file: when its stick went out, another
+    // place's preset of the same name is a different one.
+    base::Result<void> remove(const std::string& family, const std::string& name, const std::string& file = {}) const;
     // Renames preset `from` to `to` (a change of case only is allowed). False: another preset is named `to`.
-    base::Result<bool> rename(const std::string& family, const std::string& from, const std::string& to) const;
+    base::Result<bool> rename(const std::string& family, const std::string& from, const std::string& to,
+                              const std::string& file = {}) const;
 
     // The file's text for `payload` / the payload in a file's text (refused: not a preset of `family`).
     std::string encode(const std::string& family, std::string_view payload) const;
@@ -98,12 +123,30 @@ public:
 
 private:
     std::string folderIn(const std::string& root, const std::string& family) const;
-    // The folder that holds preset `name`: folderOf(), or the older place's when only that one has it.
-    std::string folderWith(const std::string& family, const std::string& name) const;
+    // The folder that holds preset `name`: the one of at.path, or the first other place's that has it when that one has
+    // not. Empty: no place has it, and none can be written.
+    std::string folderWith(const Places& at, const std::string& family, const std::string& name) const;
+    static std::string noFolder(const Places& at); // the message
 
     Root root_;
     std::string idMember_;
     Folder folder_;
+};
+
+// SAVE writes over a preset without a question when the file still holds what the sound started from, and REPLACE over the
+// file it was asked about: another stick, a stick that went out or SAVE TO can have put a different preset behind the name.
+class SaveCheck
+{
+public:
+    // SAVE as `name` needs no question. `holds`: the preset's file holds what the sound started from.
+    bool same(const PresetFiles& files, const std::string& family, const std::string& name,
+              const std::function<bool()>& holds);
+    // The question is about the file that `name` has now.
+    void ask(const PresetFiles& files, const std::string& family, const std::string& name);
+    std::string take() { return std::exchange(file_, {}); } // the file that the save may replace; empty: any
+
+private:
+    std::string file_;
 };
 
 // RFC 4648 base64 with '=' padding (the form SPEC 8.3 asks for a plug-in's state bytes).

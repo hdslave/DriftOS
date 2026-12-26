@@ -53,6 +53,10 @@ Your work is in one folder, and it is the one the original SP-16 software uses. 
 | PIONEER DJ SAMPLER/ | What you make: **Projects**, **Samples** with **Recordings**, **RenderedAudio** and **Scenes**. DriftOS makes each folder when you first save into it. |
 | kernel/ | Kept for the launcher. Most sticks don't have it. |
 
+### Save inside the SP-16
+
+What you make goes to the stick, also when DriftOS itself is installed inside. Set **UTILITY › SYSTEM › SAVE TO** to **INTERNAL** to keep new work on the internal storage. Projects and samples from both are listed, and a project stays where it is. Without the stick, SAVE offers INTERNAL.
+
 ### Samples from a computer
 
 Put a folder or a ZIP of sounds in **updates/**. The launcher asks at the next start, then adds them to the samples in BROWSE and never replaces a sound. You can also bring them on a second stick. Leave **PIONEER DJ SAMPLER** alone on the computer: Finder on a Mac replaces a folder of the same name, with everything in it.
@@ -92,7 +96,7 @@ Strike a square pad to play a sound. Press a narrow step key to decide when it p
 
 | Pads | The square bank starts at 1 in the bottom left. In ordinary PLAY mode each pad plays its track. Pressing a pad can make sound without changing the track you are editing. |
 | Step keys | The row of 16 runs left to right. In normal use each key places or removes a hit for the selected track. Other modes borrow the row to choose patterns, scenes and lengths. |
-| Rotary selector | Turn to move the highlight or change the focused value. Push to open or confirm. BACK returns one level. HOME brings you to the track grid. |
+| Rotary selector | Turn to move the highlight or change the focused value. Hold SHIFT and turn to go through a long list a screenful at a time. Push to open or confirm. BACK returns one level. HOME brings you to the track grid. |
 | Six knobs | The strip along the bottom of the display tells you what each encoder does now. Try holding SHIFT for finer control or a second row. SHIFT + tap an editable knob or readout to reset it. A small slip of the finger still counts as a tap. A longer drag edits the value. |
 | Transport | PLAY starts time moving. REC arms recording in the sequencer. STOP halts playback. Press STOP again to clear lingering sounds. |
 
@@ -197,9 +201,9 @@ Tap TRACK TYPE in TRACK MENU. Choose by what must travel into and out of the tra
 ![Changing the type also changes which controls appear in TRACK MENU.](images/types.png)
 
 | SAMPLE | Play recorded audio. Load a file, record a take or cut a loop into slices. Start at [[load]]. |
-| THRU | Process an incoming sound continuously. Use it to mix a synth you play by hand. See [[thru]]. |
-| EXTERNAL MIDI | Play another instrument over MIDI. See [[midi]]. It can also bring that instrument's audio back through the same track. See [[external]]. |
 | PLUGIN | Run an installed instrument inside DriftOS. Use a plug-in effect in a rack for processing instead. See [[plugin]]. |
+| EXTERNAL MIDI | Play another instrument over MIDI. See [[midi]]. It can also bring that instrument's audio back through the same track. See [[external]]. |
+| THRU | Process an incoming sound continuously. Use it to mix a synth you play by hand. See [[thru]]. |
 
 > Changing type drops that track's recorded motion lanes in this scene. Decide on the source before automating it.
 
@@ -637,6 +641,8 @@ Choose sounds in **BROWSE** and manage files in **FILES**. Both use the same pre
 
 Browse Samples, Recordings, RenderedAudio and other mounted locations. Preview or load WAV, AIFF, FLAC and MP3. Hidden files stay hidden. You can browse during loading.
 
+Samples longer than 40 seconds play from the drive. See [[storage]].
+
 > **UNLOAD TRACK** in SAMPLE ACTIONS clears a pad for a new take. **MOVE TO TRASH** acts on the file itself.
 
 ## Set the part that plays {playback}
@@ -993,7 +999,7 @@ The calculation applies extension, voice count, inversion, spread, transpose and
 
 Use **CHORD PADS** to audition a whole chord with one finger or keep a voicing you’ve just built.
 
-1. Tap the set name to browse 12 built-in sets and 272 Reverie sets in Original, Factory and Mood. Drag the list or scrollbar, or hold SHIFT and turn the selector to jump sections. Search by set name, category or chord.
+1. Tap the set name to browse 12 built-in sets and 272 Reverie sets in Original, Factory and Mood. Drag the list or scrollbar, or hold SHIFT and turn the selector to go a screenful at a time, stopping at each section. Search by set name, category or chord.
 2. Use the hardware pads to play chords. In TRACK MENU, focus **NOTE** and enable **CHORD LOCK** with knob 1 to keep playing the set while you edit the instrument on **PLUGIN**.
 3. Choose **KEEP** and a slot from 9 to 16 to store a voicing for this session. Tap again to replace it. **ORIGINAL** resets your edits. **MORE > TRANSPOSE ON KEYS** moves the voicing to the root you tap.
 
@@ -1514,6 +1520,10 @@ SYSTEM marks protected items. **LIBRARY LOCATIONS** adds folders to BROWSE.
 
 **Trash and cleanup.** MOVE TO TRASH checks references and offers a confirmation. Restore files to their original paths from Trash. FIND UNUSED SAMPLES checks the working project, saved projects and stock projects on mounted storage. An absent drive cannot be checked. TRASH AUTO-EMPTY at 7 or 30 days removes older entries when FILES opens.
 
+### Long samples
+
+Samples of up to 40 seconds load into memory. A longer one plays from the drive and takes a few megabytes at most, however long it is. All long samples in use can be 1 GB together, about 100 minutes in 16-bit stereo. One more is loaded into memory if it fits. A WAV on the boot stick or the internal disk plays as it is when it has 44.1 kHz, one or two channels, and 16, 24 or 32-bit float samples. DriftOS copies any other long sample to **System/LongSamples/** in its own data folder first, which takes a while the first time you load it. The copies take 2 GB at most, and the ones not used for longest go first. You can delete them while DriftOS is off.
+
 ### Eject a drive or leave DriftOS
 
 **Other media.** Hold **USB STOP** for two seconds and wait for confirmation. If reads or writes are busy, wait and retry. USB CONNECT can blink during reads, saves, eject or unverified mounts.
@@ -1566,7 +1576,7 @@ Open the gear on HOME. Read **INFORMATION** for build and disk space before repo
 | PADS & STRIP | Velocity response, sensitivity, mode select timing, lamps, slice colours, aftertouch and strip settings. |
 | AUDIO | Sound Mode, stretch backend, input latency, per-scene master, audio device, USB map, SP-16 audio and network audio. |
 | DISPLAY | Theme, brightness, screen saver, waveform, activity, calibration and Web Display. |
-| SYSTEM | Resume, autosave, standby, date and time, library, files, trash, keyboard map and boot menu exit. |
+| SYSTEM | Resume, autosave, save to stick or internal, standby, date and time, library, files, trash, keyboard map and boot menu exit. |
 
 Theme, pad feel and stop behaviour live on the machine. Live sampler inputs and waveform zoom belong to the session. Keep a native project when transferring stored musical settings.
 
@@ -1647,6 +1657,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | Held step, then SHIFT + tap a locked readout | Take that lock off. |
 | SLICE: held step then pad | Put that slice on the step. |
 | SCALE: held step then pad | Put that pitch on the step. |
+| SHIFT + turn the selector in a list | Go a screenful at a time. It stops at each section and at the ends. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / SLICE screen. |
 | SHIFT + strip HOLD / MODE | Generate / Scratch. |

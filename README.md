@@ -132,7 +132,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **PROJECT › OPEN** scans storage in the background. Tap NAME, TIME, SIZE, SCENES or LOCATION to sort.
   Tap the same heading again to reverse the order. TIME lists the most recently changed projects first.
   SCENES counts scenes with a name, a loaded track or a populated pattern. A dash means the count is unavailable.
-  Drag to scroll. Tap a project to select it, then tap it again to open it or use
+  Drag to scroll, or hold SHIFT and turn the selector to go eight projects at a time. Tap a project to select it,
+  then tap it again to open it or use
   **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
 - **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `PIONEER DJ SAMPLER/Projects/` on
   the chosen stick. When booted from USB, new projects go there by default and new samples go to `PIONEER DJ
@@ -288,6 +289,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
+- **Long lists**. Hold SHIFT and turn the selector to go a screenful of rows for each click. It works in the lists of
+  every menu and stops at each section on the way. In TRACK MENU it goes from line to line.
 - **Loading**. A moving waveform shows when DriftOS is reading a folder, searching, or opening a project.
   Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
   it finishes in the background and your current project stays open. Sample loads leave BROWSE available.
@@ -927,8 +930,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   use standard MIDI CC. Set MIDI CONTROL LoPage to CONTR on older models or Page A to Controller Data on the TI series.
   Type any part of the manufacturer or device name on the on-screen keyboard. Separate terms with spaces to
   narrow the results. The app uses a bundled search index and highlights the best match while you type. Press ENTER
-  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to jump between
-  manufacturers with the search field empty.
+  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to go a screenful at a
+  time, stopping at each manufacturer while the search field is empty.
   A preset fills CC1–CC4 and names the assigned controls. Tap a CC page in TRACK MENU to put its controls on the
   bottom strip. Tap it again for controller settings and ACTIVE switches. To change an assignment, use SHIFT plus
   the selector (or tap a focused parameter card) and choose SYNTH PARAMETERS. CC3 and CC4 also take 14-bit CC and
@@ -1280,6 +1283,23 @@ the old data folder where they are.
 
 The [SP-16 stick layout](https://github.com/hdslave/sp16plugins/blob/main/STICK.md) says where every kind of file goes and
 which program opens what. [The release ZIP](docs/release-zip.md) says how to make a ZIP for `updates/`.
+
+### Save on the stick or inside the SP-16
+
+What you make goes to the USB stick. That is so too when a start menu installed DriftOS on the SP-16's internal storage.
+**UTILITY › SYSTEM › SAVE TO** changes it to **INTERNAL**: new projects, recordings, samples, slices, renders, scenes and
+presets then go to `sp16boot/` on the internal storage, in the same folders as on a stick. DriftOS saves nothing in the
+stock software's own folder there; only FILES works in it, when you do. The row is shown when a start menu started DriftOS
+and the internal storage can be written.
+
+- Projects, samples and presets from both places are always listed. A project stays where it is, and SAVE writes it there.
+- A project can use samples from both. Without the stick, those on the stick are missing until you put it in again.
+- With SAVE TO on **USB STICK** and no stick in, SAVE, SAVE AS and CREATE NEW say so and offer INTERNAL for that project.
+  Recording, slices, renders and presets ask for the stick. If you pull it while you record, or it cannot be written, the
+  take is kept on INTERNAL.
+- If you pull the stick that the open project is on, SAVE AS on INTERNAL keeps a copy. Samples in the project's own folder
+  on that stick are not in the copy, and DriftOS says so.
+- DriftOS's settings and recovery copies stay where DriftOS was started from. POWER never asks for the stick.
 
 ### More about the launcher and shutdown
 

@@ -20,6 +20,7 @@
 #include "base/Result.h"
 #include "dsp/SampleBuffer.h"
 #include "services/library/AudioFile.h"
+#include "services/library/LongSamples.h"
 #include "services/library/Workers.h"
 
 #include <array>
@@ -89,9 +90,11 @@ struct LoadInfo
 // Min/max pyramid for waveform widgets: level 0 = kFinestBin frames per bin, each further level 4× coarser, down to one
 // bin; values are the min/max over all channels of the bin, and its power: the mean square of the bin's samples over
 // all channels (WAVEFORM STYLE TWO TONE's loudness band; ≈ 1/4 byte per frame in all). build(b, c) is channel c's alone.
+// Of a sample that plays from the drive, level 0 is as coarse as it takes to keep to kMostBins: 4 MB however long it is.
 struct Overview
 {
     static constexpr std::int64_t kFinestBin = 64;
+    static constexpr std::int64_t kMostBins = std::int64_t {1} << 18;
     struct Level
     {
         std::int64_t framesPerBin = 0;
@@ -100,6 +103,7 @@ struct Overview
     };
     std::vector<Level> levels;
     static Overview build(const dsp::SampleBuffer&, int channel = -1); // −1 = every channel
+    std::size_t bytes() const noexcept;
 };
 
 class SamplePool
@@ -114,6 +118,9 @@ public:
     {
         std::int64_t limitBytes = defaultLimitBytes();
         std::int64_t cacheBytes = 64ll << 20; // unreferenced buffers kept for undo / preview / re-loads
+        LongSamples* longSamples = nullptr;   // plays the samples that are too long to load from the drive
+        // Unreferenced samples that play from the drive: the length of the files kept open. They count little above.
+        std::int64_t cacheOpenBytes = sizeof(void*) < 8 ? (256ll << 20) : (4ll << 30);
     };
     // 512 MB on a 32-bit build (the unit), 4 GB elsewhere.
     static std::int64_t defaultLimitBytes() noexcept;
@@ -162,7 +169,8 @@ public:
     bool uses(const std::filesystem::path& file) const; // referenced at any rate (BROWSE refuses to move it)
 
     // Frees unreferenced buffers above the cache budget (oldest first) and replaced ones; call once per frame (cheap
-    // when no reference reached zero since the last call). Returns the number freed.
+    // when no reference reached zero since the last call). Returns the number freed. Also gives the loads that found too
+    // many long samples open their next try.
     std::size_t collect();
     // Frees every unreferenced buffer now (an engine-rate change, a project close).
     std::size_t purge();
@@ -204,13 +212,19 @@ private:
 
     static Key keyOf(const std::filesystem::path&, double rate);
     void enqueue(RequestId, const Request&, Done);
-    void start(const Key&, const Request&, bool reload, bool idOnly);
+    void start(const Key&, const Request&, bool reload, bool idOnly, bool loadAnyway = false);
     void finish(const Key&, Job&);
     void deliver(const dsp::SampleBuffer*, const LoadInfo&, std::vector<Waiter>&, double rate);
     void later(std::function<void()>);
     bool makeRoom(std::size_t bytes);
     void freeBuffer(const dsp::SampleBuffer*);
-    const dsp::SampleBuffer* oldestUnreferenced() const;
+    enum class Which
+    {
+        Any,
+        Streamed // plays from the drive
+    };
+    const dsp::SampleBuffer* oldestUnreferenced(Which = Which::Any) const;
+    void retryWaiting();
 
     Workers& workers_;
     Config config_;
@@ -221,6 +235,7 @@ private:
     std::map<RequestId, Key> requests_; // waiting requests → their flight
     std::atomic<std::int64_t> resident_ {0};
     std::uint64_t useClock_ = 0, lastZeroCount_ = ~std::uint64_t {0};
+    int waitedFrames_ = 0; // retryWaiting
     RequestId nextId_ = 1;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };

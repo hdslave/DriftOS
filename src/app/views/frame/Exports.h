@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -16,6 +17,7 @@
 namespace app
 {
 struct AppContext;
+class SavePlace;
 
 namespace frame
 {
@@ -31,6 +33,9 @@ std::vector<UsbStick> usbSticks(std::span<const hal::Volume> volumes);
 // The stick's folder. What is written through its path() stays on this stick if another one is mounted in its place.
 // Fails when the stick is gone or another one is there already.
 base::Result<base::os::OpenDirectory> openStick(const UsbStick&);
+// The stick that SAVE TO means, when it can come out while DriftOS runs: new files are written to it as an export is.
+// Nothing: they go to SavePlace::root(). A failure: that stick is not in, or cannot be written.
+base::Result<std::optional<UsbStick>> savingStick(const SavePlace&);
 
 // An export is often carried to a computer at once, on the stick this project is on too. So its unsaved changes are in
 // the recovery copy before `done` tells the user that the export is ready. A copy that could not be written has a box of

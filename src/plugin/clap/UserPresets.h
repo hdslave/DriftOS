@@ -53,7 +53,7 @@ public:
     };
 
     explicit UserPresets(presets::Root root) : files_(std::move(root), std::string(kIdMember)) {}
-    const std::string& root() const noexcept { return files_.root(); }
+    std::string root() const { return files_.root(); }
     const presets::PresetFiles& files() const noexcept { return files_; }
 
     // Why `name` cannot be a preset name ("" = it can).
@@ -62,6 +62,7 @@ public:
     std::string folderOf(const std::string& pluginId) const { return files_.folderOf(pluginId); }
     // The names of the plug-in's presets, sorted; files whose name breaks the rule are left out.
     std::vector<std::string> names(const std::string& pluginId) const { return files_.names(pluginId); }
+    std::vector<presets::PresetFiles::Listed> listed(const std::string& pluginId) const { return files_.listed(pluginId); }
     // The file of `name`: the existing one (same name first, else case ignored), else the one a save would create.
     std::string pathOf(const std::string& pluginId, const std::string& name) const
     {
@@ -73,14 +74,15 @@ public:
     // Saves `state` (Instance::saveState's bytes) as `name`. False: a preset of that name exists (case ignored) and
     // `replace` is false, nothing was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& pluginId, const std::string& name, std::span<const std::byte> state,
-                            bool replace, bool nativeState = false) const;
-    base::Result<void> remove(const std::string& pluginId, const std::string& name) const
+                            bool replace, bool nativeState = false, const std::string& file = {}) const;
+    base::Result<void> remove(const std::string& pluginId, const std::string& name, const std::string& file = {}) const
     {
-        return files_.remove(pluginId, name);
+        return files_.remove(pluginId, name, file);
     }
-    base::Result<bool> rename(const std::string& pluginId, const std::string& from, const std::string& to) const
+    base::Result<bool> rename(const std::string& pluginId, const std::string& from, const std::string& to,
+                              const std::string& file = {}) const
     {
-        return files_.rename(pluginId, from, to);
+        return files_.rename(pluginId, from, to, file);
     }
 
     // The file's text for `state` / the state in a file's text (refused: not a preset of `pluginId`).

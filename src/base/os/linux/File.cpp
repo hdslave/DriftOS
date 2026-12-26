@@ -1,15 +1,20 @@
 #include "base/os/File.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <functional>
+#include <string>
+#include <string_view>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <utility>
 
@@ -460,6 +465,12 @@ Result<OpenDirectory> OpenDirectory::open(const std::string& path)
         std::string rest;
         std::getline(fdInfo, rest);
     }
+    // A stick that takes another's place in the port has its device number, and on FAT the same root inode. The path of its
+    // device in sysfs names the connection ("…/host3/…/sda/sda1"), which older kernels count up at each plug-in.
+    std::array<char, 1024> link {};
+    const auto device = "/sys/dev/block/" + std::to_string(major(info.st_dev)) + ':' + std::to_string(minor(info.st_dev));
+    if (const auto length = ::readlink(device.c_str(), link.data(), link.size()); length > 0)
+        identity.mount ^= std::hash<std::string_view> {}({link.data(), static_cast<std::size_t>(length)});
     return OpenDirectory(fd, identity);
 }
 
@@ -482,6 +493,14 @@ OpenDirectory& OpenDirectory::operator= (OpenDirectory&& other) noexcept
 }
 
 std::string OpenDirectory::path() const { return "/proc/self/fd/" + std::to_string(fd_) + "/."; }
+
+Result<std::uint64_t> deviceOf(const std::string& path)
+{
+    struct stat64 st {};
+    if (::stat64(path.c_str(), &st) != 0)
+        return ioError("Could not read a file", path);
+    return static_cast<std::uint64_t>(st.st_dev);
+}
 
 Result<std::uint64_t> freeBytes(const std::string& path)
 {

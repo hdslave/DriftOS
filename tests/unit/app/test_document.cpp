@@ -1651,7 +1651,7 @@ TEST_CASE("document: a SAVE while music plays is copied in pieces, and rests unt
         other->settings.tempo = 77;
         const auto path = d.projectsDir() / "Other.sixteen";
         REQUIRE(services::store::saveBundle(*other, path));
-        auto prepared = app::Document::readProject(path, d.projectFolders());
+        auto prepared = app::Document::readProject(path, d.projectFolders(), {});
         REQUIRE(prepared);
         REQUIRE(d.applyOpen(std::move(prepared).value()));
         CHECK(tempo(d) == 77);

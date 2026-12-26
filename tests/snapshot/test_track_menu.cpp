@@ -712,6 +712,43 @@ TEST_CASE("snapshot.track_menu: the selector steps through the device chain's pl
     CHECK(c.tab() == "DEVICE 5 \xC2\xB7 LO-FI");
 }
 
+TEST_CASE("snapshot.track_menu: SHIFT + turn goes from line to line", "[snapshot][device-rack][fast-scroll]")
+{
+    constexpr std::string_view firstCard = "PLAYBACK";
+    ChainFixture c; // BROWSE focused
+    c.fx.shell->state().shift = true;
+    c.turn(1);
+    CHECK(c.tab() == firstCard);
+    c.turn(1);
+    const auto sequence = c.tab();
+    CHECK(sequence != firstCard);
+    CHECK(c.cursors().empty());
+    c.turn(-1); // the cards' first again
+    CHECK(c.tab() == firstCard);
+
+    // From inside the chain: back to the line's first card, on to the line below.
+    c.fx.shell->state().shift = false;
+    REQUIRE(c.toFirstDevice());
+    c.turn(2);
+    REQUIRE(c.tab() == "DEVICE 3 \xC2\xB7 CHORUS");
+    c.fx.shell->state().shift = true;
+    c.turn(-1);
+    CHECK(c.tab() == firstCard);
+    c.fx.shell->state().shift = false;
+    REQUIRE(c.toFirstDevice());
+    c.fx.shell->state().shift = true;
+    c.turn(1);
+    CHECK(c.tab() == sequence);
+
+    // Up past the actions to the header, whose first control is MUTE MODE.
+    c.turn(-3);
+    c.fx.shell->state().shift = false;
+    const auto scope = c.fx.shell->state().trackScope();
+    const float before = c.fx.values.get("track.muteMode", scope);
+    c.send(hal::ControlEvent::Kind::Press, hal::Control::SelectorPush);
+    CHECK(c.fx.values.get("track.muteMode", scope) != before);
+}
+
 TEST_CASE("snapshot.track_menu: a held step hides the chain's cursor", "[snapshot][device-rack]")
 {
     ChainFixture c;

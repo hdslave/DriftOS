@@ -4,6 +4,7 @@
 #include "services/interop/sp16/StockDisk.h"
 #include "services/interop/sp16/StockPackage.h"
 #include "services/library/FileOps.h"
+#include "services/store/AtomicWriter.h"
 #include "services/store/Bundle.h"
 #include "services/store/Cbor.h"
 #include "services/store/ModelCodec.h"
@@ -293,6 +294,7 @@ base::Result<fs::path> rename(const fs::path& bundle, std::string_view newName)
     fs::rename(bundle, target, ec);
     if (ec)
         return base::Result<fs::path>::failure("Could not rename the project", ec.message());
+    (void) base::os::syncDirectory(bundle.parent_path().string()); // the stick may be pulled any moment
     return target;
 }
 
@@ -308,18 +310,14 @@ base::Result<fs::path> duplicate(const fs::path& bundle)
         target = bundleFor(folder, stem + " " + std::to_string(n));
     if (validateName(target.stem().string()))
         return base::Result<fs::path>::failure("The copy's name would be too long");
-    // Copied under a hidden name first, then renamed: a half-copied bundle is never listed.
-    const auto staging = folder / ("." + target.filename().string() + ".copying");
-    fs::remove_all(staging, ec);
-    fs::copy(bundle, staging, fs::copy_options::recursive, ec);
-    if (! ec)
-        fs::rename(staging, target, ec);
-    if (ec)
-    {
-        std::error_code ignore;
-        fs::remove_all(staging, ignore);
-        return base::Result<fs::path>::failure("Could not duplicate the project", ec.message());
-    }
+    // Copied under another name first, then renamed: a half-copied bundle is never listed. On the medium before it is
+    // reported: the stick may be pulled any moment.
+    services::store::AtomicWriter copy(target);
+    auto copied = copy.copyOver(bundle);
+    if (copied)
+        copied = copy.commitNew();
+    if (! copied)
+        return base::Result<fs::path>::failure("Could not duplicate the project", copied.error().detail);
     return target;
 }
 

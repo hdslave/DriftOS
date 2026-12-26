@@ -45,6 +45,12 @@ struct WaveOverview
     bool int16 = false;
     bool int24 = false;
     int channels = 0;
+    // A sample that plays from the drive: the frames as the file has them, `step` values from one frame of a channel to the
+    // next. Its frames are read from the drive as they are drawn, so columns of kFromDrive frames or more take whole bins
+    // from the levels instead, even bins that are longer than a column.
+    static constexpr double kFromDrive = 64;
+    int step = 1;
+    bool onDrive = false;
 
     // A packed 24-bit value as float: moved to the top of an int32, times 2^−31 (the decode's own conversion).
     static float int24At(const void* channel, std::int64_t i) noexcept
@@ -57,6 +63,7 @@ struct WaveOverview
     }
     float sample(int c, std::int64_t i) const noexcept
     {
+        i *= step;
         if (int24)
             return int24At(data[c], i);
         return int16 ? static_cast<float>(static_cast<const std::int16_t*>(data[c])[i]) * (1.0f / 32768.0f)
