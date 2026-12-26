@@ -73,6 +73,9 @@ public:
     void setRefresh(double ms) noexcept { refreshMs_ = ms; } // UiContext::refreshMs for the frames to come
     void dispatch(const hal::ControlEvent&, double nowMs);
     bool dirty(double nowMs, std::optional<TextScrollTick> scrollTick = {}) const;
+    // Something lay over the whole screen until now (the boot film): what is open is there at once, and a toast's time
+    // starts again.
+    void uncovered(double nowMs);
     bool textScrollPending() const noexcept { return animateTrackText_ && trackTextWakeStep_ != kNoTextWake; }
 
     Navigator& navigator() noexcept { return nav_; }

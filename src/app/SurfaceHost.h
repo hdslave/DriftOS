@@ -63,6 +63,8 @@ public:
     ~SurfaceHost();
 
     void control(const hal::ControlEvent& e, double nowMs);
+    // While the boot film covers the screens a pad only ends it: the hits that go straight to the engine are silent.
+    void holdPads(bool on);
     // After the UI state is filled. True requests a redraw for an input event or a change to the shown bar.
     bool frame(double nowMs, const engine::UiFeed* feed);
     bool lampsAnimating() const noexcept { return lampsAnimating_; }
@@ -89,6 +91,7 @@ public:
 private:
     class Port;
     void readSettings();
+    void updatePadsSilent();
     // MOTION RECORD's clock: REC armed and the engine playing (else none); playClock: the engine playing.
     std::optional<domain::MotionClock> motionClock(const engine::UiFeed&) const;
     std::optional<domain::MotionClock> playClock(const engine::UiFeed&) const;
@@ -127,6 +130,7 @@ private:
     };
     std::vector<Lane> lanes_;
     bool changed_ = true;
+    bool padsHeld_ = false;
     bool lampsAnimating_ = false;
     double lanesFullMs_ = -1e12; // the last plug-in move the track had no lane for (one toast a gesture)
     std::uint16_t frozenBent_ = 0; // the frozen tracks the strip's PITCH last acted on (noticeFrozenPitch)

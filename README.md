@@ -1052,7 +1052,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Shutdown through the launcher**: rear POWER saves the open project for the next start and lets the launcher
   unmount the stick before cutting power. It always switches off ([below](#run-on-the-sp-16)).
 - **VHS launch transition**: DriftOS's own start animation. The launcher plays rolling VHS tracking and static, then
-  fades into HOME when the sampler's first frame is ready. [Set up a stick](#run-on-the-sp-16).
+  fades into the sampler's first picture when that is ready. [Set up a stick](#run-on-the-sp-16).
+- **Start-up film**: from VHS static over a spinning record, a car in a drift and the DriftOS logo to a splash into your own
+  HOME, silent, while the sampler goes on loading. Any press or touch skips it, and **BOOT FILM** (UTILITY › DISPLAY) turns
+  it off. It plays after any start menu. [The film](resources/film/README.md)
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
   unit build and its stick package.
 
@@ -1151,7 +1154,9 @@ click the eject symbol beside the stick in Finder. On Linux choose **Eject** or 
    the launcher checks every file and puts it in its place. Leave the stick in.
 3. DriftOS starts. If the stick has other programs too, a menu opens. Turn the **SELECT** knob to **DriftOS** and press it,
    or touch its row.
-4. A VHS picture plays, then the DriftOS home screen opens.
+4. A VHS picture comes up and the start-up film plays: six and a half seconds that end in the DriftOS home screen.
+   Press any button, turn a knob or touch the screen to skip it. That first operation does nothing else. To start
+   straight in HOME every time, set **UTILITY › DISPLAY › BOOT FILM** to **OFF**.
 5. Open **UTILITY › INFORMATION** and check that **Version No.** matches your download.
 
 With one program on the stick there is no menu. Hold **MODE** while the stick starts to see it. With more programs the menu
@@ -2001,6 +2006,7 @@ connections that use the old client name.
 | `window_scale` | `1` (800 × 480) or `1.6` (1280 × 768); by default the largest that fits the screen |
 | `render` | `soft` (default) or `gles2` (OpenGL ES 2 through EGL) |
 | `audio_device` | a device id from `--list_audio`, `jack`, or `file:<path.wav>` to record the output in real time |
+| `boot_film` | `1` plays the start-up film in an 800 × 480 window; `0` (default) starts in HOME |
 | `screenshot` | write the last frame (PPM) when the app quits |
 
 On the desktop, **Ctrl + mouse wheel** plays the touch strip (releasing Ctrl lifts the finger), **F11** is the strip's
