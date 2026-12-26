@@ -46,6 +46,10 @@ app_module(gui
         core/Feeds.cpp
         core/Navigator.cpp
         core/Shell.cpp
+        film/Film.cpp
+        film/Mixer.cpp
+        film/Player.cpp
+        film/VideoDecoder.cpp
         theme/Draw.cpp
         theme/Glyphs.cpp
         theme/ThemeArt.cpp

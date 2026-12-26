@@ -14,6 +14,7 @@
 #include "base/os/Time.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Touch.h"
+#include "gui/film/Player.h"
 #include "gui/render/GlesRenderer.h"
 #include "gui/screens/Screens.h"
 #include "hal/Platform.h"
@@ -24,6 +25,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace app
@@ -244,19 +246,45 @@ bool GuiHost::allowBootmenuExit()
     return true;
 }
 
+// A button, control, pad or touch: false when it only ended the film or the screen saver.
+bool GuiHost::operation(double nowMs)
+{
+    const bool film = filmShowing_;
+    // Before the first picture it was not meant for the film: a start menu starts DriftOS when a key goes down, and that
+    // key is often still down when the panel is first read.
+    if (film && film_->onScreen() >= 0)
+    {
+        APP_LOG_INFO("film", "skipped at picture %d", film_->onScreen());
+        endFilm(nowMs);
+    }
+    const bool awake = context_.power == nullptr || context_.power->operation(nowMs);
+    return awake && ! film;
+}
+
+// A knob with a position tells it as soon as the panel is first read: that is where it stands and no operation. True
+// once it has gone a fiftieth of its way from there, far more than a knob at rest trembles.
+bool GuiHost::filmKnobTurned(const hal::ControlEvent& e)
+{
+    const auto control = static_cast<std::size_t>(e.control);
+    if (control >= filmKnobs_.size())
+        return false;
+    auto& stood = filmKnobs_[control];
+    if (stood < 0)
+        stood = std::max<std::int16_t>(e.value, 0);
+    return std::abs(e.value - stood) * 50 > hal::info(e.control).maxValue;
+}
+
 bool GuiHost::admit(const hal::ControlEvent& e, double nowMs)
 {
-    if (context_.power == nullptr)
-        return true;
     using K = hal::ControlEvent::Kind;
-    if (e.kind == K::Touch)
+    if (e.kind == K::Touch && e.control == hal::Control::Screen)
     {
         if (e.value == gui::touch::kDown)
         {
-            swallowTouch_ = ! context_.power->operation(nowMs);
+            swallowTouch_ = ! operation(nowMs);
             return ! swallowTouch_;
         }
-        if (swallowTouch_) // the rest of the touch that woke the screen
+        if (swallowTouch_) // the rest of the touch that woke the screen or ended the film
         {
             if (e.value == gui::touch::kUp)
                 swallowTouch_ = false;
@@ -269,17 +297,25 @@ bool GuiHost::admit(const hal::ControlEvent& e, double nowMs)
         if (e.control == swallowControl_)
         {
             swallowControl_ = hal::Control::Count;
-            return false; // the release of the press that woke the screen
+            return false; // the release of the press that did
         }
         return true;
     }
+    if ((e.kind == K::Pressure || e.kind == K::Value) && e.control == swallowControl_)
+        return false; // the rest of it: a pad's pressure, the finger's way along the strip
     if (e.kind == K::Pressure)
-        return e.control != swallowControl_;
-    if (! context_.power->operation(nowMs))
+        return true;
+    if (filmShowing_ && e.kind == K::Value && e.control != hal::Control::Strip)
     {
-        if (e.kind == K::Press)
+        if (filmKnobTurned(e))
+            operation(nowMs);
+        return true; // where a knob stands counts, film or not
+    }
+    if (! operation(nowMs))
+    {
+        if (e.kind == K::Press || e.kind == K::Touch) // the strip's touch too: until it lifts
             swallowControl_ = e.control;
-        return false; // the operation that ends the screen saver does nothing else (manual p.43)
+        return false; // the operation that ends the screen saver does nothing else (manual p.43), nor does the film's
     }
     return true;
 }
@@ -403,6 +439,15 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     const bool moving = live && (feed.playing || wasPlaying); // draw the frame that clears playback
     // Input and transport updates can be reported for just one tick. Keep them until one draws.
     redrawPending_ = redrawPending_ || input || moving;
+    if (filmShowing_)
+    {
+        if (blank)
+            endFilm(nowMs);
+        else if (const auto drew = filmFrame(surface, nowMs, startNs, tickBeforeDrew))
+            return *drew;
+    }
+    else if (film_ != nullptr && filmDrawnOver_ && film_->atRest())
+        film_.reset(); // not before: until then the renderer may draw the film's last picture again, for a capture
     // Count opportunities before the dirty check. A delayed UI loop cannot skip pixels to catch up.
     const auto scrollTick = textScrollCadence_.atFrame(visibleFrame_);
     if (! blank)
@@ -430,10 +475,19 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         renderer_->invalidate();
     blanked_ = blank;
     if (presenter_ != nullptr)
-    {
         presenter_->setSurface(&surface);
+    render(nowMs, startNs, tickBeforeDrew);
+    filmDrawnOver_ = true;
+    if (! blank)
+        drawnPluginScan_ = pluginScan;
+    redrawPending_ = false;
+    return true;
+}
+
+void GuiHost::render(double nowMs, std::int64_t startNs, bool tickBeforeDrew)
+{
+    if (presenter_ != nullptr)
         renderer_->setDamageTracking(dl_.scrollingText());
-    }
     const std::int64_t renderNs = frameStats_ ? base::os::monotonicNs() : 0;
     gui::FrameTiming timing;
     auto* web = context_.webDisplay;
@@ -444,9 +498,6 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     }
     else
         renderer_->render(dl_, timing);
-    if (! blank)
-        drawnPluginScan_ = pluginScan;
-    redrawPending_ = false;
     ++drawn_;
     if (frameStats_)
     {
@@ -459,7 +510,83 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     }
     lastTickDrew_ = true;
     lastDrawnMs_ = nowMs;
-    return true;
+}
+
+void GuiHost::playFilm(std::unique_ptr<gui::film::Player> film)
+{
+    film_ = std::move(film);
+    filmShowing_ = film_ != nullptr;
+    filmDrawnOver_ = false;
+    filmKnobs_.fill(-1);
+    surface_->holdPads(filmShowing_);
+}
+
+void GuiHost::endFilm(double nowMs)
+{
+    if (! filmShowing_)
+        return;
+    filmShowing_ = false;
+    surface_->holdPads(false);
+    film_->stop();
+    filmHome_.reset();
+    filmHomePixels_ = {};
+    shell_->uncovered(nowMs);
+    if (renderer_)
+        renderer_->invalidate();
+    redrawPending_ = true;
+}
+
+std::optional<bool> GuiHost::filmFrame(hal::RenderSurface& surface, double nowMs, std::int64_t startNs, bool tickBeforeDrew)
+{
+    using gui::film::Player;
+    std::string error;
+    // First, because it takes its time once: the film's clock starts with its first picture.
+    const bool fits = ensureRenderer(surface, error) && canvasW_ == Player::kWidth && canvasH_ == Player::kHeight;
+    const auto show = fits ? film_->frame(nowMs) : Player::Show::Over;
+    if (show == Player::Show::Over)
+    {
+        endFilm(nowMs);
+        return std::nullopt;
+    }
+    const bool drew = show == Player::Show::Next;
+    if (drew)
+    {
+        dl_.clear();
+        dl_.image({0, 0, 1280, 768}, film_->image()); // lint-ok: the canvas
+        if (presenter_ != nullptr)
+            presenter_->setSurface(&surface);
+        render(nowMs, startNs, tickBeforeDrew);
+    }
+    // The splash needs HOME: once, soon after the first picture, then again when something on it changed. A frame without
+    // a new picture has time for it. A machine too slow to leave such a frame loses a picture or two to it instead.
+    if (filmHome_ == nullptr)
+        filmSinceMs_ = nowMs;
+    constexpr int kHomeByPicture = 15;
+    constexpr double kHomeEveryMs = 400;
+    const bool due = filmHome_ == nullptr
+                         ? film_->onScreen() >= (drew ? kHomeByPicture : 0)
+                         : ! drew && nowMs - filmHomeMs_ >= kHomeEveryMs && (redrawPending_ || shell_->dirty(filmSinceMs_));
+    if (due && film_->wantsHome())
+    {
+        filmHomeMs_ = nowMs;
+        showFilmHome();
+    }
+    return drew;
+}
+
+void GuiHost::showFilmHome()
+{
+    if (filmHome_ == nullptr)
+    {
+        filmHome_ = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas_), gui::makeMemoryPresenter(canvasW_, canvasH_), &atlas_);
+        shell_->uncovered(filmSinceMs_); // nothing half faded in
+    }
+    filmHomeList_.clear();
+    shell_->frame(filmHomeList_, filmSinceMs_, atlas_.scale(), textScrollCadence_.atFrame(visibleFrame_));
+    redrawPending_ = false;
+    gui::FrameTiming timing;
+    if (filmHome_->render(filmHomeList_, timing) && timing.damagedPixels != 0 && filmHome_->readPixels(filmHomePixels_))
+        film_->setHome(filmHomePixels_);
 }
 
 void GuiHost::setFrameDiagnostics(bool on)
@@ -481,7 +608,7 @@ void GuiHost::reportFrameStats() const
 
 bool GuiHost::canIdle() const noexcept
 {
-    return ! redrawPending_ && ! surface_->lampsAnimating() && (blanked_ || ! shell_->textScrollPending());
+    return ! filmShowing_ && ! redrawPending_ && ! surface_->lampsAnimating() && (blanked_ || ! shell_->textScrollPending());
 }
 
 bool GuiHost::captureFrame(gui::FrameCapture& out) const
