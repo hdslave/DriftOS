@@ -53,6 +53,10 @@ What the host does with a plug-in:
 - **BYPASS.** A bypassed instrument is not heard and gets no notes; the first block under BYPASS chokes what it
   holds, so nothing is left sounding when BYPASS ends. Leaving the audio thread (a restart, an unmount) chokes held
   notes the same way.
+- **STOP.** The first STOP releases an instrument's notes (an all-notes-off), a second one chokes them: a wildcard
+  NOTE_CHOKE / CC 120, which silences them at once. An effect gets nothing at the first STOP and rings out. At a second
+  one its slot fades out, then the host calls `reset`, and an effect with a note port gets the same choke with its next
+  block. End everything that sounds at that choke, a frozen recording included, or in `reset` if you take no notes.
 - **Restart.** `request_restart`, a latency change or a note-port change fades the output out over one block,
   stops processing on the audio thread, deactivates and re-activates on the main thread, and fades back in.
 - **Own sequencer.** An instrument that plays a pattern of its own hides the track's notes, GENERATE's included. Give it a

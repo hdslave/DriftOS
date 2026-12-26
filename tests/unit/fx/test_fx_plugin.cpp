@@ -1,7 +1,7 @@
 // PLUGIN (fx/effects/Plugin.h): the stand-in effect an FX slot of type PLUGIN runs. Without a hosted effect an insert
 // or MASTER slot passes its input and a SEND slot returns silence; with one, the hosted effect renders the slot's
-// output in place and gets the slot's MIX (k5) and BYPASS (option kBypass), also when it arrives after them. The
-// descriptor is listed in every slot kind's SELECT FX list.
+// output in place and gets the slot's MIX (k5) and BYPASS (option kBypass), also when it arrives after them. The second
+// STOP silences it once the slot has faded out. The descriptor is listed in every slot kind's SELECT FX list.
 #include "fx/EffectRegistry.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxProcessor.h"
@@ -10,6 +10,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -31,7 +32,8 @@ struct Halver final : fx::HostedEffect
 {
     float mix = -1.0f;
     bool bypass = false;
-    int processed = 0, drops = 0, latency = 0;
+    int processed = 0, drops = 0, latency = 0, silences = 0;
+    float held = 0.0f; // a sound of its own, until silence()
     double ppq = -1.0;
     void process(const fx::ProcessContext& ctx, float* l, float* r) noexcept override
     {
@@ -39,14 +41,19 @@ struct Halver final : fx::HostedEffect
         ppq = ctx.ppqStart;
         for (int i = 0; i < kN; ++i)
         {
-            l[i] *= 0.5f;
-            r[i] *= 0.5f;
+            l[i] = 0.5f * l[i] + held;
+            r[i] = 0.5f * r[i] + held;
         }
     }
     void setMix(float v) noexcept override { mix = v; }
     void setBypass(bool on) noexcept override { bypass = on; }
     int latencySamples() const noexcept override { return latency; }
     void drop(const fx::ProcessContext&) noexcept override { ++drops; }
+    void silence() noexcept override
+    {
+        ++silences;
+        held = 0.0f;
+    }
 };
 
 struct Block
@@ -179,4 +186,73 @@ TEST_CASE("fx plugin: the hosted effect renders in place and gets MIX, BYPASS an
     p.process(b.l.data(), b.r.data(), ctx);
     CHECK(h.processed == 1);
     CHECK(b.l == in.l);
+}
+
+TEST_CASE("fx plugin: the second STOP silences the hosted effect once the slot has faded out", "[fx][plugin][stop]")
+{
+    for (auto kind : {fx::SlotKind::Insert, fx::SlotKind::Master, fx::SlotKind::Send})
+    {
+        INFO("kind " << static_cast<int>(kind));
+        fx::FxProcessor proc;
+        const auto list = fx::listFor(fx::EffectRegistry::builtin(), kind);
+        proc.build(kind, list);
+        REQUIRE(proc.prepare(44100.0, kN));
+        const int t = fx::typeIndexOf(list, "plugin");
+        REQUIRE(t >= 0);
+        Halver h;
+        static_cast<Plugin*>(proc.effect(t))->setNode(&h);
+        proc.setSleepWhenSilent(true);
+        proc.requestType(t);
+        proc.setParam(t, Plugin::kMix, 1.0f);
+        proc.setOption(t, Plugin::kSend, kind == fx::SlotKind::Send ? 1 : 0);
+        const auto quiet = [&] // the peak of one block with nothing coming in
+        {
+            Block b;
+            b.l.fill(0.0f);
+            b.r.fill(0.0f);
+            if (! proc.process(b.l.data(), b.r.data(), context()))
+                return 0.0f;
+            return *std::max_element(b.l.begin(), b.l.end());
+        };
+        for (int k = 0; k < 40; ++k)
+            quiet();
+        proc.setOption(t, Plugin::kBypass, 1);
+        proc.setOption(t, Plugin::kBypass, 0);
+        quiet();
+        CHECK(h.silences == 0); // a type, a knob and BYPASS do not silence it
+
+        h.held = 0.25f;
+        REQUIRE(quiet() == 0.25f);
+        proc.silenceAndClear();
+        float last = 0.25f;
+        int blocks = 0;
+        for (; h.silences == 0 && blocks < 100; ++blocks) // fades out from the level it had before it is told
+        {
+            const float now = quiet();
+            CHECK(now <= last);
+            last = now;
+        }
+        CHECK(blocks > 1);
+        CHECK(blocks < 10);
+        CHECK(last < 0.02f);
+        CHECK(h.silences == 1);
+        const int ran = h.processed;
+        for (int k = 0; k < 40; ++k)
+            CHECK(quiet() == 0.0f);
+        CHECK(h.silences == 1);
+        CHECK(h.processed > ran); // it runs on
+        CHECK(h.drops == 0);
+        h.held = 0.25f; // and what it plays from here on is heard again
+        CHECK(quiet() == 0.25f);
+
+        // A slot that sleeps wakes for it.
+        h.held = 0.0f;
+        for (int k = 0; k < 5000 && ! proc.asleep(); ++k)
+            quiet();
+        CHECK(proc.asleep() == (kind != fx::SlotKind::Master)); // (MASTER never sleeps)
+        proc.silenceAndClear();
+        for (int k = 0; k < 40; ++k)
+            quiet();
+        CHECK(h.silences == 2);
+    }
 }

@@ -3,7 +3,8 @@
 // (the engine pads every path to the same latency), and the dry path (bypass, MIX, the plug-in asleep with a silent
 // input, detached for a restart) by the same target, so switching between them never shifts the audio. Bypass and
 // MIX changes crossfade over one block; MIX is v1's law (dry 1 − v, wet v). One the slot stops running (drop) is reset
-// and starts from empty delay lines when it runs again.
+// and starts from empty delay lines when it runs again. One the second STOP silences is reset too, and choked if it
+// takes notes: a reset need not end what it holds, such as a frozen sound. It runs on.
 //
 // Refcounted like PluginInstrument: the host and the engine each hold a reference; the last release deletes on the
 // message thread. The FX-slot hookup is engine/fx/FxPlugin.h: this is the hosted effect a PLUGIN slot runs
@@ -31,6 +32,7 @@ class PluginEffect final : public engine::fxbank::FxPlugin
 {
 public:
     static constexpr std::uint32_t kMaxLatency = 8192; // frames of compensation the slot can add
+    static constexpr int kChokeFade = 960; // frames a plug-in may fade at a choke: 20 ms (sp16plugins 4.5) at 48 kHz
 
     // Message thread: an activated Role::Effect instance. Takes one reference (the caller's).
     explicit PluginEffect(std::unique_ptr<clap::Instance> instance);
@@ -73,6 +75,7 @@ public:
     int tailFrames() const noexcept override { return instance_->tailFrames(); }
     const void* library() const noexcept override { return instance_->library(); }
     void drop(const ::fx::ProcessContext& ctx) noexcept override;
+    void silence() noexcept override;
 
 private:
     ~PluginEffect() = default;
@@ -97,5 +100,6 @@ private:
     std::vector<float> scratch_;
     float wetGain_ = 1.0f; // the wet share heard: MIX while the plug-in runs, 0 bypassed (ramps over a block)
     bool resume_ = false;  // dropped: the next block empties the delay lines first
+    int opening_ = 0;      // silenced: frames until the slot is fully heard again, the last block of them a fade in
 };
 } // namespace plugin::adapters

@@ -28,6 +28,8 @@ void Plugin::setOption(int which, int value) noexcept
     }
     else if (which == kSend)
         send_ = value != 0;
+    else if (which == kClearState && value != 0 && node_ != nullptr)
+        node_->silence();
 }
 
 void Plugin::setNode(HostedEffect* node) noexcept
