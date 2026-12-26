@@ -137,9 +137,9 @@ void PresetBrowser::select(int item)
 
 void PresetBrowser::refresh()
 {
-    std::string keep;
+    PresetItem keep;
     if (const int it = selectedItem(); it >= 0)
-        keep = items_[static_cast<std::size_t>(it)].name;
+        keep = items_[static_cast<std::size_t>(it)];
     std::vector<PresetItem> fresh;
     std::uint64_t token = 0;
     const bool listed = source_ != nullptr && source_->list(fresh, token);
@@ -169,9 +169,10 @@ void PresetBrowser::refresh()
         rows_.push_back({static_cast<int>(i), {}});
     }
     selected_ = -1;
-    if (! keep.empty())
+    // A USER preset and a FACTORY preset may have the same name. Keep the row that was auditioned.
+    if (! keep.name.empty())
         for (std::size_t i = 0; i < items_.size() && selected_ < 0; ++i)
-            if (items_[i].name == keep)
+            if (items_[i].kind == keep.kind && items_[i].file == keep.file && items_[i].name == keep.name)
                 select(static_cast<int>(i));
     if (selected_ < 0)
         for (int r = 0; r < static_cast<int>(rows_.size()) && selected_ < 0; ++r)
