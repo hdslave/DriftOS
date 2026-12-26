@@ -459,6 +459,51 @@ TEST_CASE("Project table sorts in place, scrolls without opening and keeps the s
     CHECK(shows("OPEN"));
 }
 
+TEST_CASE("OPEN PROJECT: SHIFT + turn goes through the projects eight at a time", "[file-workflows][fast-scroll]")
+{
+    snapshot::ShellFixture fx;
+    FakeSource source;
+    scr::ProjectView view {&source};
+    fx.views["project"] = &view;
+    for (int i = 1; i <= 30; ++i)
+    {
+        const auto name = (i < 10 ? "Set 0" : "Set ") + std::to_string(i);
+        source.entries.push_back({name, {}, 1, 31 - i, false, {}, "/" + name}); // Set 01 is the newest
+    }
+    const auto focused = [&]
+    {
+        fx.settle();
+        std::string name;
+        for (const auto& cmd : fx.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && cmd.style == gui::TextStyleId::BodyStrong &&
+                fx.dl.textOf(cmd).starts_with("Set "))
+                name = std::string(fx.dl.textOf(cmd));
+        return name;
+    };
+    REQUIRE(fx.shell->open("project.open"));
+    const auto first = focused();
+    REQUIRE((first == "Set 01" || first == "Set 30"));
+    const auto nth = [&](int row)
+    {
+        const int i = first == "Set 01" ? row + 1 : 30 - row;
+        return (i < 10 ? "Set 0" : "Set ") + std::to_string(i);
+    };
+    turn(fx, 1);
+    CHECK(focused() == nth(1));
+    turn(fx, -1);
+    fx.shell->state().shift = true;
+    turn(fx, 1);
+    CHECK(focused() == nth(8));
+    turn(fx, 2);
+    CHECK(focused() == nth(24));
+    turn(fx, 1); // the end, no wrap
+    CHECK(focused() == nth(29));
+    turn(fx, -1);
+    CHECK(focused() == nth(21));
+    turn(fx, -5);
+    CHECK(focused() == nth(0));
+}
+
 TEST_CASE("First SAVE can go straight to a USB stick by touch", "[file-workflows]")
 {
     snapshot::ShellFixture fx;

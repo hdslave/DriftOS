@@ -923,6 +923,35 @@ TEST_CASE("preset browser: the list scrolls by lpx, a row of context flush with 
     CHECK(b.rows()[static_cast<std::size_t>(rowOf(b, 2) - 1)].item < 0);
 }
 
+TEST_CASE("preset browser: SHIFT + turn goes by the screenful and stops at each group", "[snapshot][presets][fast-scroll]")
+{
+    ManyPresets source;
+    gui::PresetBrowser b(&source);
+    gui::FocusState focus;
+    gui::TextMeasure measure;
+    gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
+    gui::UiState state;
+    b.state = &state;
+    const auto turn = [&](int detents)
+    { b.handle({Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(detents)}, ctx); };
+    REQUIRE(b.selectedItem() == 0);
+    state.shift = true;
+    turn(1);
+    CHECK(b.selectedItem() == 2); // the first FACTORY preset
+    turn(1);
+    const int page = b.selectedItem() - 2; // the rows the list shows
+    CHECK(page >= 8);
+    turn(9);
+    CHECK(b.selectedItem() == 21);
+    turn(-1);
+    CHECK(b.selectedItem() == 21 - page);
+    turn(-9);
+    CHECK(b.selectedItem() == 0);
+    state.shift = false;
+    turn(1);
+    CHECK(b.selectedItem() == 1);
+}
+
 TEST_CASE("Track Menu Freeze is a one-tap toggle on instrument tracks", "[pluginfreeze][snapshot]")
 {
     PageFixture fx;
