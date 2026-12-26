@@ -330,25 +330,42 @@ public:
             return;
         }
         auto& job = *preparing_;
-        if (! job.started)
-            job.started = nowMs;
+        if (doc_.bus().generation() != job.generation)
+            return finishOpen(true, false);
+
         auto& bridge = context_.engine->bridge();
-        const bool replaced = doc_.bus().generation() != job.generation;
-        constexpr double kAudioSetupTimeoutMs = 30000.0;
-        const bool timedOut = nowMs - *job.started >= kAudioSetupTimeoutMs;
-        if (! replaced && ! timedOut)
+        const auto pending = samples_->pool().pendingCount();
+        if (! job.started)
         {
-            if (! samples_->workers().idle() || (context_.plugins && ! context_.plugins->projectReady()))
-            {
-                job.afterBlock.reset();
-                return;
-            }
-            if (! job.afterBlock)
-                job.afterBlock = bridge.engineBlock();
-            if (bridge.drainedBlock() <= *job.afterBlock || bridge.engineBlock() < *job.afterBlock + 2)
-                return;
+            job.started = nowMs;
+            job.lastProgress = nowMs;
         }
-        finishOpen(replaced, timedOut || job.dropped != bridge.dropped());
+        // Let a shrinking sample queue extend a slow USB load. A running audio callback
+        // or a redraw alone cannot extend the wait, and there is still an overall deadline.
+        if (pending < job.pending)
+            job.lastProgress = nowMs;
+        job.pending = pending;
+        const bool ready = samples_->workers().idle() && (! context_.plugins || context_.plugins->projectReady());
+        if (! ready)
+            job.afterBlock.reset();
+        else if (! job.afterBlock)
+            job.afterBlock = bridge.engineBlock();
+        else if (bridge.drainedBlock() > *job.afterBlock && bridge.engineBlock() >= *job.afterBlock + 2)
+        {
+            const bool dropped = job.dropped != bridge.dropped();
+            if (dropped)
+                APP_LOG_WARN("project", "audio setup lost %llu bridge messages",
+                             static_cast<unsigned long long>(bridge.dropped() - job.dropped));
+            return finishOpen(false, dropped);
+        }
+
+        constexpr double kStallMs = 30000.0, kMaximumMs = 120000.0;
+        if (nowMs - job.lastProgress >= kStallMs || nowMs - *job.started >= kMaximumMs)
+        {
+            APP_LOG_WARN("project", "audio setup timeout after %.0f ms, %zu pending samples, waiting for %s",
+                         nowMs - *job.started, pending, ready ? "audio blocks" : "workers or plug-ins");
+            finishOpen(false, true);
+        }
     }
 
     void open(const ProjectEntry& entry, std::function<void(float)> progress,
@@ -1467,6 +1484,8 @@ private:
         std::function<void(bool, std::string, std::vector<std::string>)> done;
         std::vector<std::string> missing;
         std::string notice;
+        double lastProgress = 0.0;
+        std::size_t pending = 0;
     };
 
     void finishOpen(bool replaced, bool incomplete)
