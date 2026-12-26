@@ -75,6 +75,8 @@ public:
     int tailFrames() const noexcept override { return instance_->tailFrames(); }
     const void* library() const noexcept override { return instance_->library(); }
     void drop(const ::fx::ProcessContext& ctx) noexcept override;
+    void setTracks(const base::TrackInputs& tracks) noexcept override { tracks_ = tracks; }
+    bool hearsTracks() noexcept override { return instance_->hearsTracks(tracks_); }
     void silence() noexcept override;
 
 private:
@@ -98,6 +100,7 @@ private:
     // audio thread
     Delay wet_, dry_;
     std::vector<float> scratch_;
+    base::TrackInputs tracks_;
     float wetGain_ = 1.0f; // the wet share heard: MIX while the plug-in runs, 0 bypassed (ramps over a block)
     bool resume_ = false;  // dropped: the next block empties the delay lines first
     int opening_ = 0;      // silenced: frames until the slot is fully heard again, the last block of them a fade in

@@ -7,6 +7,7 @@ what a plug-in needs beyond the CLAP headers (`third_party/clap/include`):
 |---|---|
 | `include/sixteen/screen.h` | `org.sixteen.screen/2`: the plug-in's own picture on the track's body screen |
 | `include/sixteen/audio-input.h` | Optional `org.sixteen.audio-input/1` for instruments using live audio and notes |
+| `include/sixteen/track-input.h` | Optional `org.sixteen.track-input/1` for plug-ins that listen to other tracks |
 | `include/sixteen/transpose.h` | Optional `org.sixteen.transpose/1` for instruments whose keys pick a chord, a step or a sound, or that play a sequence of their own |
 | `include/sixteen/sample-menu.h` | Optional `org.sixteen.sample-menu/1`: the host's BROWSE page, choosing a file for the plug-in |
 | `include/sixteen/screen-v1.h` | `org.sixteen.screen/1`, PR #16's version, frozen: for plug-ins built for it (new plug-ins use `/2`) |
@@ -43,8 +44,18 @@ What the host does with a plug-in:
   `SIXTEEN_EXT_AUDIO_INPUT` and declaring a mono or stereo main input. Before activation the host calls
   `set_source` with `SIXTEEN_INPUT_EXTERNAL` for LINE IN L/R or `SIXTEEN_INPUT_TRACK` for an effect.
   Read the main input and note events from the same process block. A mono port gets the stereo average.
-  Missing capture, additional ports and ordinary instruments get silence. A live signal wakes the instrument.
+  Missing capture, additional ports and ordinary instruments get silence (an additional port can listen to a track,
+  below). A live signal wakes the instrument.
   Store channel preferences in the plug-in and keep the instance route out of saved state.
+- **Listening to tracks.** A plug-in opts in by returning a valid `sixteen_plugin_track_input_t` for
+  `SIXTEEN_EXT_TRACK_INPUT` and declaring a mono or stereo input beside its main one. Before every activation the host
+  calls `set_tracks` with 16 and the plug-in's own track (0 in a SEND or MASTER slot). Every block it calls `wanted`
+  for each such input, on the audio thread and also while the plug-in sleeps, and supplies that track's last block:
+  after the track's effects, crossfader, pan and mute, before its send and fader, always 64 frames late. A track asked
+  for anew is heard one block later still. The port is silent for 0, for the plug-in's own track, for a track that
+  makes no sound, and in FREEZE and INDIVIDUAL TRACKS renders, which print one track by itself. A track that starts
+  wakes the plug-in. Keep the player's choice in the plug-in's state. After SWAP TRACK it still names the same track
+  number, and the plug-in learns its own new track from the `set_tracks` of a restart, once it rests.
 - **Track transpose.** The keys of a track's steps have its TRANSPOSE added. An instrument that returns a valid
   `sixteen_plugin_transpose_t` for `SIXTEEN_EXT_TRANSPOSE` gets every key as it was written or played instead, and
   adds the value it is given to the pitch of each note it starts: its steps, live notes and its own sequence. The host

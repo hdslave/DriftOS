@@ -3,6 +3,7 @@
 // strips and bus sums (its buffer content is then unspecified, never read).
 #pragma once
 
+#include "base/TrackFeed.h"
 #include "engine/Block.h"
 #include "engine/Topology.h"
 #include "model/InputCodes.h"
@@ -20,6 +21,7 @@ struct BlockBuffers
     // Each strip writes its own dry tap before the mixer changes it. Read only captured, active tracks after join.
     std::array<StereoBlock, kTracks> cueTap {};
     std::uint16_t cueCapture = 0; // selected pads and any still fading out
+    base::TrackFeed trackFeed;    // the last block of the tracks a plug-in listens to (each strip writes its own)
     StereoBlock mainBus {}, sendBus {}, aux {}, master {};
     bool sendActive = false, auxActive = false;
     // What only the headphones play, at unity whatever their cue: the BROWSE preview with PREVIEW MONITOR = HEADPHONES

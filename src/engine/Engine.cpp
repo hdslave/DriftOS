@@ -86,6 +86,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
                         this});
     sources_.prepare(fs, kBlockFrames);
     sources_.setContext(&ctx_);
+    sources_.setTrackFeed(&b_->trackFeed);
     sources_.setPluginPlay(&midi_); // what a PLUGIN track's trigger plays: NOTE … NOTE8, as the MIDI stage holds them
     // Even the NONE backend prepares the independent TWO BAND lanes. A print has no samples to stretch.
     if (! dryPrint)
@@ -129,6 +130,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     pressure_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
     fx_.setSleepWhenSilent(config.fxSleep);
+    fx_.setTrackFeed(&b_->trackFeed);
     fx_.prepare(fs, kBlockFrames);
     if (! dryPrint) // XY FX runs downstream of the dry tap
     {
@@ -1452,6 +1454,7 @@ void Engine::stepTracks() noexcept
     auto& b = *b_;
     b.auxActive = false; // the aux writers of this block (preview, metronome) start from nothing
     b.phonesAuxActive = b.masterAuxActive = false;
+    b.trackFeed.beginBlock(); // before any plug-in asks for a track
     fx_.beginBlock(fxContext(), ctx_.startedThisBlock);
     // Time stretch (step 8a): a queued backend swap, the governor (FX load + last block's MASTER TEMPO voices), the
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.

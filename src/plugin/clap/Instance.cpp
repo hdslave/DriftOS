@@ -24,6 +24,7 @@
 #include <clap/ext/timer-support.h>
 #include <clap/plugin-features.h>
 #include <sixteen/audio-input.h>
+#include <sixteen/track-input.h>
 #include <sixteen/transpose.h>
 
 #include <algorithm>
@@ -269,6 +270,11 @@ void Instance::queryExtensions()
                                  transpose->version != SIXTEEN_TRANSPOSE_VERSION || transpose->set_transpose == nullptr))
         transpose = nullptr;
     transposeExt_.store(transpose, std::memory_order_release);
+    const auto* tracks = static_cast<const sixteen_plugin_track_input_t*>(extension(SIXTEEN_EXT_TRACK_INPUT));
+    if (tracks != nullptr && (tracks->struct_size < sizeof(*tracks) || tracks->version != SIXTEEN_TRACK_INPUT_VERSION ||
+                              tracks->set_tracks == nullptr || tracks->wanted == nullptr))
+        tracks = nullptr;
+    trackExt_.store(tracks, std::memory_order_release);
 }
 
 base::Result<void> Instance::queryPorts()
@@ -286,6 +292,7 @@ base::Result<void> Instance::queryPorts()
         p.inputs = {2};
         p.outputs = {2};
         p.mainIn = role_ == Role::Effect ? 0 : -1;
+        p.declaredIn = 0;
         p.inChannels = role_ == Role::Effect ? 2 : 0;
         if (optedIn)
             inputExt->set_source(plugin_, SIXTEEN_INPUT_NONE);
@@ -316,6 +323,7 @@ base::Result<void> Instance::queryPorts()
     };
     p.outChannels = chans(p.outputs, p.mainOut);
     p.inChannels = chans(p.inputs, p.mainIn);
+    p.declaredIn = p.mainIn;
     const bool liveInput = optedIn && notePortsExt_ && dialect_ != NoteDialect::None &&
                            p.inChannels >= 1 && p.inChannels <= 2;
     if (role_ == Role::Instrument && ! liveInput)
@@ -575,6 +583,9 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     checkMain("activate");
     if (activated_)
         return {};
+    if (const auto* tracks = trackExt_.load(std::memory_order_acquire))
+        tracks->set_tracks(plugin_, base::kTracks, static_cast<std::uint32_t>(ownTrack_));
+    ownTrackTold_ = ownTrack_;
     if (auto ports = queryPorts(); ! ports)
         return ports.error();
     discardClearedParamEdits();
@@ -600,6 +611,7 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     scratch_.reserve(64);
     build(ports_.inputs, inPtrs_, inBufs_);
     build(ports_.outputs, outPtrs_, outBufs_);
+    routed_.assign(ports_.inputs.size(), {});
     if (plugin_->activate == nullptr || ! plugin_->activate(plugin_, sampleRate_, 1, maxFrames_))
         return base::Result<void>::failure("The plug-in could not start its audio", info_.id);
     gestureReplayAt_ = gestureReplaySize_ = 0;
@@ -736,6 +748,9 @@ void Instance::idle(std::uint32_t nowMs)
     }
     if (latencyChanged_.exchange(false, std::memory_order_acq_rel) && activated_)
         restartRequested_.store(true, std::memory_order_release); // query again after the next activation
+    if (activated_ && ownTrack_ != ownTrackTold_ && trackExt_.load(std::memory_order_acquire) != nullptr &&
+        ! processingNow())
+        restartRequested_.store(true, std::memory_order_release); // it moved: told now that nobody hears it restart
     advanceRestart();
     pumpTimers(nowMs);
     if (startFailed_.load(std::memory_order_acquire) && ! startFailLogged_)

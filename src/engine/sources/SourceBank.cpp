@@ -893,7 +893,9 @@ bool SourceBank::renderHandover(int track, InstrumentSource& inst, const BlockCo
     {
         auto before = stoppedAt(ctx);
         before.frames = f;
-        any = inst.render(before, hl, hr);
+        LineInput unheard; // as while the print carries on
+        unheard.tracks = {input.tracks.feed, input.tracks.own, false};
+        any = inst.renderWithInput(before, unheard, hl, hr);
     }
     auto& q = heldBack_[t];
     for (int i = 0; i < q.count; ++i)
@@ -949,6 +951,9 @@ bool SourceBank::render(int track, const float* const* in, int numIn, float* l, 
             if (numIn > model::input::kInLineR)
                 input.right = in[model::input::kInLineR];
         }
+        // A carried track asks already, to have the tracks it wants from the handover's first frame on.
+        if (types_[t] == notes::TrackType::Plugin)
+            input.tracks = {feed_, track + 1, ! carrying(track) || split_[t] >= 0};
         const bool stepsMuted = (stepsMuted_ >> t & 1u) != 0 && types_[t] == notes::TrackType::Plugin;
         if (split_[t] >= 0)
             wrote = renderHandover(track, *inst, ctx, l, r, wrote, input) || wrote;
