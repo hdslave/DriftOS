@@ -358,7 +358,7 @@ TEST_CASE("notes.params: the router's catalogue rows map to their fields", "[not
     CHECK(trackFieldOf(ParamId::MidiNote) == TrackField::MidiNote1);
     CHECK(trackFieldOf(ParamId::SeqTranspose) == TrackField::Transpose);
     CHECK(trackFieldOf(ParamId::EnvAttack) == TrackField::Count);
-    CHECK(params::spec(ParamId::TrackType).maxValue == static_cast<double>(TrackType::Plugin));
+    CHECK(params::spec(ParamId::TrackType).maxValue == static_cast<double>(TrackType::Deck));
     CHECK(params::spec(ParamId::TrackTriggerMode).maxValue == static_cast<double>(TriggerMode::Toggle));
     CHECK(params::spec(ParamId::TrackChoke).maxValue == static_cast<double>(kChokeGroups));
     CHECK(params::spec(ParamId::TrackInput).maxValue == static_cast<double>(model::input::kCodeMax));
