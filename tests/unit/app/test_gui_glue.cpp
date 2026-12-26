@@ -661,6 +661,25 @@ TEST_CASE("plug-in pickers: the order is A to Z by the names they show", "[plugi
     CHECK(shown == "Anvil bass Fonic Kerf Mist Zilla ");
 }
 
+TEST_CASE("plug-in pickers: what a plug-in is, in the app's words or its own first line", "[plugin][names]")
+{
+    const auto says = [](std::string_view text) { return gui::pluginDescription("org.test.any", text); };
+    CHECK(gui::pluginDescription("com.hdslave.anvil", "Two VCOs, noise and a filter") ==
+          "Morphing percussion synthesizer");
+    CHECK(gui::pluginDescription("com.hdslave.anvil", "") == "Morphing percussion synthesizer");
+    CHECK(says("").empty());
+    CHECK(says(" \r\n\t ").empty());
+    CHECK(says("A bass") == "A bass");
+    CHECK(says("\n  A \t warm\x01 bass \r\nMade in 2026") == "A warm bass");
+    // As much as is worth scrolling, in whole characters.
+    const std::string ascii(gui::kDescriptionBytes, 'a');
+    CHECK(says(ascii) == ascii);
+    CHECK(says(ascii + "b") == ascii + "\xE2\x80\xA6");
+    const std::string umlaut = ascii.substr(1) + "\xC3\xBC"; // ü across the limit
+    CHECK(says(umlaut) == umlaut);
+    CHECK(says(umlaut + "b") == umlaut + "\xE2\x80\xA6");
+}
+
 TEST_CASE("ModelParamSource: the SP16 and 2000 project flags switch in one undo step",
           "[stock-playback][mode2000]")
 {

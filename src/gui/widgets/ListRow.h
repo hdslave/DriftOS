@@ -2,7 +2,8 @@
 // label in title at x + 24, optional value column (from 50 % of the width, body text-2), trailing › (opens) or ✓
 // (current value). Zebra: even rows surface-2, odd surface-1. Focused: accent-weak + 3 lpx accent left bar. Current
 // value: accent text + ✓ at x + w − 32. Disabled: text-3, skipped by the rotary but kept in place. Group header: 36
-// tall, surface-3, body-strong text-2, never focused. Editing: the value cell becomes an inset with an accent border
+// tall, surface-3, body-strong text-2, never focused. A note after the label (noteX): body text-3, text-2 while
+// focused, cut at its end where it does not fit. Editing: the value cell becomes an inset with an accent border
 // and ‹ ›.
 #pragma once
 
@@ -22,6 +23,9 @@ struct ListRowModel
     float trailingValueWidth = 0; // space occupied by a warning after the value
     bool scrollValue = false;
     float labelX = 24; // 72 with an icon column
+    std::string_view note{}; // a quiet line between the label and the value
+    float noteX = -1;        // the note column's offset from the row's x; < 0 = the list has none
+    bool scrollNote = false; // a note wider than its room scrolls (ctx's trackTextStep) instead of being cut
 };
 
 class ListRow final : public Widget

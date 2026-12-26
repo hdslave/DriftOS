@@ -59,7 +59,8 @@ enum Kind
 const char* const kLive[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
 const clap_plugin_descriptor_t kDesc[Kinds] = {
     {.clap_version = CLAP_VERSION, .id = "test.synth.clap", .name = "Synth (CLAP notes)", .vendor = "test",
-     .version = "1.2.3-sp16.4", .features = kFeatures},
+     .version = "1.2.3-sp16.4", .description = "A test synth\twith CLAP notes\nand a second line",
+     .features = kFeatures},
     {.clap_version = CLAP_VERSION, .id = "test.synth.midi", .name = "Synth (MIDI notes)", .vendor = "test",
      .features = kFeatures},
     {.clap_version = CLAP_VERSION, .id = "test.synth.both", .name = "Synth (both)", .vendor = "test",

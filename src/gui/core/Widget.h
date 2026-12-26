@@ -4,6 +4,7 @@
 // colour, size and duration comes from the theme tokens (UID-050).
 #pragma once
 
+#include "gui/core/TextScroll.h"
 #include "gui/render/DrawList.h"
 #include "gui/theme/Theme.h"
 #include "hal/Controls.h"
@@ -81,6 +82,11 @@ struct UiContext
     // When the display's refresh that this frame is for begins, on nowMs's clock; 0 where the display does not tell.
     // From one frame to the next it goes by whole refreshes, whenever the frames themselves begin.
     double refreshMs = 0.0;
+    // The top popup's own scroll clock: the names behind a popup sit still, the text in it does not have to. Steps
+    // count on across popups, so a popup keeps the one it starts from. popupTextWake takes the step at which its text
+    // next moves; null: nothing scrolls (SCROLL NAMES off, REDUCE MOTION, a popup under another or closing).
+    TextScrollTick popupText {};
+    std::uint64_t* popupTextWake = nullptr;
 };
 
 class Widget

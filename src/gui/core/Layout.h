@@ -156,7 +156,7 @@ constexpr RectF trackTile(int track1Based, bool classicHome = false) noexcept
 
 // Popups (03-layout-grid.md "Popups and modals", popups-and-feedback.md "Catalogue").
 inline constexpr float popupW = 640, popupTitleH = 48, rowH = tk::sizeHitMin, groupRowH = 36;
-inline constexpr float pluginPopupW = 720; // SELECT PLUGIN and SELECT EFFECT PLUGIN: a name, a vendor and a version
+inline constexpr float pluginPopupW = 1040; // SELECT PLUGIN and SELECT EFFECT PLUGIN: name, vendor, what it is, version
 inline constexpr int listVisibleRows = 8;
 inline constexpr float popupMinY = 72;
 constexpr float floor4(float v) noexcept

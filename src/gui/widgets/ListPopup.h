@@ -6,6 +6,8 @@
 // without change. An editor's page (ListRequest::leave) stays open under what its rows do (ListItem::stays) and lets
 // the pads play (onPad). Keyboard: ↑ ↓ PgUp PgDn Home End, letters jump, Return, Esc. Rows may carry a TrackChip
 // before the label (ListRequest::chips, UID-842: the SOURCE list).
+// Rows may say what they are after the label (ListItem::note), in one column; the focused row's note scrolls when it
+// does not fit, from its start each time the focus moves.
 // Group headers take one 44 lpx slot inside popups, as the spec's mockups draw them (lfo-destination); the
 // 36 lpx header of controls.md is used by inline lists.
 #pragma once
@@ -61,6 +63,7 @@ private:
     float rowsTop() const noexcept;
     void buildBrowseRows();
     float detailWidth(const UiContext&) const;
+    float noteColumn(const UiContext&) const;
     void updateSearch();
     bool searchTouch(float x, float y, UiContext& ctx);
     void tapRow(float x, float y);
@@ -83,5 +86,8 @@ private:
     int browseFocus_ = -1, focus_ = -1, first_ = 0;
     bool chosen_ = false;
     mutable float fittedDetail_ = 0; // fitDetail's column, measured once at the first build
+    mutable float noteX_ = 0;        // the notes' column, likewise (< 0: no item has a note)
+    mutable int noteItem_ = -1;      // the focused item whose note was drawn last, …
+    mutable std::uint64_t noteSince_ = 0, noteStep_ = 0; // … the scroll step it got the focus at, and the steps since
 };
 } // namespace gui
