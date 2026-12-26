@@ -233,12 +233,13 @@ BENCH(plugin_motion_release, 18000)
     auto lanes = h.motion(8);
     base::ClipBlock clips;
     clips.motion = lanes;
+    const base::ClipBlock stopped {};
     h.timed([&] {
         h.notes(1);
         bool playing = false;
         state.run([&] {
             playing = ! playing;
-            h.inst->syncClips(playing ? clips : base::ClipBlock {}, -1);
+            h.inst->syncClips(playing ? clips : stopped, -1);
             h.block();
         });
     });

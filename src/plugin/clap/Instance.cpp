@@ -1144,6 +1144,10 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
         if (p.stepped())
             v = std::round(v);
         flushQueuedEdits();
+        // Before recycling a full edit history, consume reports that can still predate those edits.
+        // Do this before publishing the next turn so it cannot be counted as delivered by this drain.
+        if (activated_ && queuedValues_.size() == queuedValues_.capacity())
+            drainFromAudio();
     }
     if (activated_ && ! toAudio_.push({kind, false, id, v}))
         return false;
@@ -1168,13 +1172,9 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
     ++queued_;
     if (kind == OutputEvents::Param::Value)
     {
-        // Forget the values no report still to be read is older than (a prefix: the queue is FIFO), or, with no room
-        // left, all that were delivered. The reserve covers every undelivered value: no allocation here.
-        const std::uint64_t past = queuedValues_.size() < queuedValues_.capacity()
-                                       ? reportsRead_
-                                       : delivered_.load(std::memory_order_acquire);
+        // The queue is FIFO. Keep the prefix until every older report has been read.
         const auto keep = std::find_if(queuedValues_.begin(), queuedValues_.end(),
-                                       [past](const Queued& q) { return q.seq > past; });
+                                       [this](const Queued& q) { return q.seq > reportsRead_; });
         queuedValues_.erase(queuedValues_.begin(), keep);
         if (queuedValues_.size() < queuedValues_.capacity())
             queuedValues_.push_back({queued_, id, v});
