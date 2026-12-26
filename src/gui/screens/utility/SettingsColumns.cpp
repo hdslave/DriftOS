@@ -341,6 +341,8 @@ constexpr Setting kSettings[] = {
     // Names wider than their room (track and sample names, TRACK MENU's FX and PLUGIN cards) scroll, in every theme:
     // ON. OFF shortens them in the middle (gui::UiContext::scrollNames).
     choice("ui.scrollNames", "SCROLL NAMES", lOffOn, 1),
+    // BOOT FILM (gui/film/Player.h): ON, the film plays at start-up. A press or a touch ends it; OFF, HOME comes at once.
+    choice("ui.bootFilm", "BOOT FILM", lOffOn, 1, Kind::Bool),
     // TOUCH BUTTON RESPONSE (after tristantinus's SP-16 APP; gui::UiContext::touchOnRelease): ON TOUCH, the header's,
     // the rail's and messages' buttons act on the touch (UID-155); ON RELEASE, on the lift inside them, as on stock.
     choice("ui.touchRelease", "TOUCH BUTTON RESPONSE", lTouchResponse, 0),

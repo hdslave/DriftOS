@@ -217,12 +217,14 @@ class PackageTest(unittest.TestCase):
             files = {name: z.read(name) for name in z.namelist()}
             self.assertEqual((z.getinfo(PROGRAM).external_attr >> 16) & 0o777, 0o755)
         self.assertCountEqual(files, [LIST, BOOT_IMAGE, PROGRAM, "app/app.ini", LICENSES, "app/MIDI/presets.tsv",
-                                      "app/Chords/MIDI.tsv", "app/splash.png", "plugins/Test.clap"])
+                                      "app/Chords/MIDI.tsv", "app/film/driftos-boot.film", "app/splash.png",
+                                      "plugins/Test.clap"])
         self.assertEqual(files[PROGRAM], app)
         self.assertEqual(files[BOOT_IMAGE], self.boot_image)
         self.assertEqual(files["plugins/Test.clap"], self.clap)
         self.assertEqual(files["app/MIDI/presets.tsv"], (ROOT / "resources/midi-guide/presets.tsv").read_bytes())
         self.assertEqual(files["app/Chords/MIDI.tsv"], (ROOT / "resources/chords/Reverie.tsv").read_bytes())
+        self.assertEqual(files["app/film/driftos-boot.film"], (ROOT / "resources/film/driftos-boot.film").read_bytes())
         ini = dict(line.split("=") for line in files["app/app.ini"].decode().splitlines() if not line.startswith("#"))
         self.assertEqual(ini, {"name": DISPLAY, "exe": NAME, "data": "data", "conf": f"{NAME}.conf",
                                "prefix": "DRIFTOS_", "animation": "vhs", "splash": "splash.png"})

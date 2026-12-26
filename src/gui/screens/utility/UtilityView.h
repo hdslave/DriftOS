@@ -56,6 +56,7 @@ struct UtilityView
     bool temperature = false;           // the platform reads a CPU / SoC temperature: CPU TEMP is offered
     bool savePlace = false;             // started from a start menu with an internal storage: SAVE TO is offered
     bool bootmenu = false;              // launching from bootmenu: EXIT TO BOOTMENU is offered
+    bool bootFilm = false;              // a film to play at start-up is installed: BOOT FILM is offered
     bool files = false;                 // Files can browse the current document's library and removable storage
     std::vector<LibraryLocation> libraryLocations; // root first
     std::vector<std::string> savedLocations;       // the preference list "library.locations" (extra folders)

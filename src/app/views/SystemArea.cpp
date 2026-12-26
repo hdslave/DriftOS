@@ -227,6 +227,7 @@ public:
         }
         v.savePlace = ctx_.document != nullptr && ctx_.document->place().offered();
         v.bootmenu = static_cast<bool>(ctx_.exitToBootmenu);
+        v.bootFilm = ctx_.bootFilm;
         v.files = ctx_.document != nullptr;
         fillLibrary(v, now);
         v.selectedLocation = selectedLocation_;

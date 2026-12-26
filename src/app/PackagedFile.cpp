@@ -70,4 +70,13 @@ fs::path packagedFile(const fs::path& library, const fs::path& stick, const fs::
     }
     return earlier;
 }
+
+fs::path packagedResource(const fs::path& stick, const fs::path& resources, const fs::path& name)
+{
+    std::error_code ec;
+    for (const auto& folder : {packageFolder(stick), resources})
+        if (auto file = folder / name; ! folder.empty() && fs::is_regular_file(file, ec))
+            return file;
+    return {};
+}
 } // namespace app
