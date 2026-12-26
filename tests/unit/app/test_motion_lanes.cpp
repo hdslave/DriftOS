@@ -358,6 +358,46 @@ TEST_CASE("Take-over: REC off, a knob moved while its lane plays takes the lane 
     CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
 }
 
+TEST_CASE("MIXER: knob 3 records the selected track's SEND into the current pattern", "[app][mixer-motion]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[2].motionRec = true;
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& shell = gui.shell();
+    REQUIRE(shell.open("mixer"));
+    shell.state().selectedTrack = 3;
+    Blocks blocks {engine};
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    blocks.run(64);
+    auto feed = engine.feed();
+    gui.surface().frame(1000, &feed);
+    REQUIRE(gui.surface().performer().recArmed());
+    const auto scope = shell.state().trackScope(3);
+    const auto before = shell.values().get("send.amount", scope);
+    gui.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 12}, 1001);
+    blocks.run(32);
+    feed = engine.feed();
+    gui.surface().frame(1050, &feed);
+    gui.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 12}, 1051);
+    blocks.run(32);
+    feed = engine.feed();
+    gui.surface().frame(1300, &feed);
+    CHECK(shell.values().get("send.amount", scope) > before);
+    const auto& tracks = bus.project().scenes[0].tracks;
+    CHECK(tracks[0].motion.empty());
+    REQUIRE(tracks[2].motion.size() == 1);
+    const auto& recorded = tracks[2].motion.front();
+    CHECK(recorded.param == "send.amount");
+    CHECK(recorded.pattern == 0);
+    REQUIRE(recorded.points.size() >= 2);
+    CHECK(recorded.points.front().value < recorded.points.back().value);
+}
+
 TEST_CASE("MOTION RECORD in the app: a move just before the next pass is heard goes on at the pass's end",
           "[app][motion-lanes]")
 {
