@@ -28,7 +28,7 @@ rm -rf "$appdir"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/driftos/resources" "$appdir/usr/share/applications" \
     "$appdir/usr/share/icons/hicolor/512x512/apps"
 cp "$program" "$appdir/usr/bin/driftos"
-for dir in atlas controllers fonts icons midi-guide; do
+for dir in atlas controllers film fonts icons midi-guide; do
     cp -R "$source/resources/$dir" "$appdir/usr/share/driftos/resources/"
 done
 cp "$here/driftos.desktop" "$appdir/usr/share/applications/driftos.desktop"

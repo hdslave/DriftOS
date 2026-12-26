@@ -132,7 +132,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **PROJECT › OPEN** scans storage in the background. Tap NAME, TIME, SIZE, SCENES or LOCATION to sort.
   Tap the same heading again to reverse the order. TIME lists the most recently changed projects first.
   SCENES counts scenes with a name, a loaded track or a populated pattern. A dash means the count is unavailable.
-  Drag to scroll. Tap a project to select it, then tap it again to open it or use
+  Drag to scroll, or hold SHIFT and turn the selector to go eight projects at a time. Tap a project to select it,
+  then tap it again to open it or use
   **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
 - **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `PIONEER DJ SAMPLER/Projects/` on
   the chosen stick. When booted from USB, new projects go there by default and new samples go to `PIONEER DJ
@@ -288,6 +289,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
+- **Long lists**. Hold SHIFT and turn the selector to go faster. Each click goes to the next folder, preset group or
+  section, however long it is. Folders in a row go a screenful at a time. So do lists without groups, such as OPEN
+  PROJECT, and the rows of the last group. In TRACK MENU it goes from line to line, and in the SOURCE list from device to
+  device. In ARRANGER it moves the row.
 - **Loading**. A moving waveform shows when DriftOS is reading a folder, searching, or opening a project.
   Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
   it finishes in the background and your current project stays open. Sample loads leave BROWSE available.
@@ -490,6 +495,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
     the same role get different parts. Choose a role yourself for an unfamiliar sample. ROLE BEAT plays the suggested
     part and MY RHYTHM the cell you chose. Under **LISTEN TO**, pick a drum that has programmed steps: the part answers
     it at once. OFF removes the role from one track. **UNLINK ALL** clears the scene's roles in one undoable edit.
+    **DRUM MACHINE** on KIT plays the whole kit from one PLUGIN or EXTERNAL MIDI track, each drum on a note of
+    its own: for Foundry, or a drum machine on a MIDI cable. AUTO finds the notes by the plug-in's pad names or uses
+    the General MIDI drum map. Tap a drum to hear it, see its part, change its note or switch it off. It is off by
+    default.
   - **TRACKS** shows eight tracks at a time with their mutes, steps and chance.
   - **JAM** shapes a four-bar phrase in one tap per bar and holds or latches live gestures. STRIP BACK leaves the kick,
     the backbeat and an offbeat hat. LAY BACK drops the kit behind the kick. TRADE HITS keeps the closed hat's time
@@ -547,6 +556,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   extension receive LINE IN L/R alongside pad, sequencer and MIDI notes. Choose the input channel in the
   instrument. A separate THRU track can double the dry signal. As a chain effect the same plug-in receives
   the track audio. Other instruments keep silent inputs.
+- **Listening to other tracks.** A plug-in that supports the optional `org.sixteen.track-input/1` extension, such as
+  a vocoder, can take the sound of any other track on its own inputs. Choose the track in the plug-in. It works on a
+  PLUGIN track, as a chain effect and in the SEND and MASTER slots. The plug-in hears the track after its effects, pan
+  and mute and before its fader, one 64-frame block (1.5 ms) late, so turn the track down with its fader to hear it
+  through the plug-in alone. A muted track gives nothing. FREEZE and INDIVIDUAL TRACKS renders print one track by
+  itself, so the plug-in hears no other track there.
 - **TRANSPOSE on PLUGIN tracks.** An instrument that supports the optional `org.sixteen.transpose/1` extension
   adds the track's TRANSPOSE itself: to the steps, to the notes you play live and, while it runs, to a sequence of
   its own. Any other instrument gets the steps' keys transposed.
@@ -1045,7 +1060,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Shutdown through the launcher**: rear POWER saves the open project for the next start and lets the launcher
   unmount the stick before cutting power. It always switches off ([below](#run-on-the-sp-16)).
 - **VHS launch transition**: DriftOS's own start animation. The launcher plays rolling VHS tracking and static, then
-  fades into HOME when the sampler's first frame is ready. [Set up a stick](#run-on-the-sp-16).
+  fades into the sampler's first picture when that is ready. [Set up a stick](#run-on-the-sp-16).
+- **Start-up film**: from VHS static over a spinning record, a car in a drift and the DriftOS logo to a splash into your own
+  HOME, silent, while the sampler goes on loading. Any press or touch skips it, and **BOOT FILM** (UTILITY › DISPLAY) turns
+  it off. It plays after any start menu. [The film](resources/film/README.md)
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
   unit build and its stick package.
 
@@ -1144,7 +1162,9 @@ click the eject symbol beside the stick in Finder. On Linux choose **Eject** or 
    the launcher checks every file and puts it in its place. Leave the stick in.
 3. DriftOS starts. If the stick has other programs too, a menu opens. Turn the **SELECT** knob to **DriftOS** and press it,
    or touch its row.
-4. A VHS picture plays, then the DriftOS home screen opens.
+4. A VHS picture comes up and the start-up film plays: six and a half seconds that end in the DriftOS home screen.
+   Press any button, turn a knob or touch the screen to skip it. That first operation does nothing else. To start
+   straight in HOME every time, set **UTILITY › DISPLAY › BOOT FILM** to **OFF**.
 5. Open **UTILITY › INFORMATION** and check that **Version No.** matches your download.
 
 With one program on the stick there is no menu. Hold **MODE** while the stick starts to see it. With more programs the menu
@@ -1271,6 +1291,23 @@ the old data folder where they are.
 
 The [SP-16 stick layout](https://github.com/hdslave/sp16plugins/blob/main/STICK.md) says where every kind of file goes and
 which program opens what. [The release ZIP](docs/release-zip.md) says how to make a ZIP for `updates/`.
+
+### Save on the stick or inside the SP-16
+
+What you make goes to the USB stick. That is so too when a start menu installed DriftOS on the SP-16's internal storage.
+**UTILITY › SYSTEM › SAVE TO** changes it to **INTERNAL**: new projects, recordings, samples, slices, renders, scenes and
+presets then go to `sp16boot/` on the internal storage, in the same folders as on a stick. DriftOS saves nothing in the
+stock software's own folder there; only FILES works in it, when you do. The row is shown when a start menu started DriftOS
+and the internal storage can be written.
+
+- Projects, samples and presets from both places are always listed. A project stays where it is, and SAVE writes it there.
+- A project can use samples from both. Without the stick, those on the stick are missing until you put it in again.
+- With SAVE TO on **USB STICK** and no stick in, SAVE, SAVE AS and CREATE NEW say so and offer INTERNAL for that project.
+  Recording, slices, renders and presets ask for the stick. If you pull it while you record, or it cannot be written, the
+  take is kept on INTERNAL.
+- If you pull the stick that the open project is on, SAVE AS on INTERNAL keeps a copy. Samples in the project's own folder
+  on that stick are not in the copy, and DriftOS says so.
+- DriftOS's settings and recovery copies stay where DriftOS was started from. POWER never asks for the stick.
 
 ### More about the launcher and shutdown
 
@@ -1744,6 +1781,13 @@ On the SP-16 and DJS-1000, DriftOS scans for CLAP and LV2 plug-ins before audio 
 the list in memory. Restart DriftOS to pick up changes to `Plugins/`. The first start after installing or
 updating plug-ins can take longer. Loading a selected plug-in or preset can still read the stick.
 
+A start menu can also install DriftOS on the SP-16's internal storage. DriftOS then finds the plug-ins on the stick too,
+so have it in when DriftOS starts. The plug-ins you use then run from it: leave the stick in until you quit. USB STOP
+doesn't eject it while one is loaded.
+
+Plug-ins can be installed there as well, in `sp16boot/Plugins/`. DriftOS finds those whether it was started from the
+internal storage or from the stick. With a plug-in in both places, the one beside the DriftOS that is running is used.
+
 To scan in the background on first use, set `plugin_scan=lazy` in `driftos.conf`. This is the desktop
 default. Set `plugin_scan=boot` to scan at startup or `plugins=0` to disable plug-ins entirely.
 
@@ -1764,6 +1808,8 @@ Choose **PLUGIN** as the track type, use **TRACK MENU › SELECT PLUGIN**, then 
 to edit the instrument. **SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
 **Chord Lock** on to play the selected chord set while editing the instrument.
 For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
+A second STOP silences it as it does DriftOS's own effects, its tail and a frozen sound included, and so does letting go
+of PLAY in GATE PLAY. LV2 has no command to end a tail, so an LV2 effect can still ring out.
 
 Both pickers show each plug-in's version on the right, exactly as the plug-in reports it. An LV2 bundle's is its
 `lv2:minorVersion` and `lv2:microVersion`. No number there means the plug-in reports none. Include the version when you
@@ -1987,6 +2033,7 @@ connections that use the old client name.
 | `window_scale` | `1` (800 × 480) or `1.6` (1280 × 768); by default the largest that fits the screen |
 | `render` | `soft` (default) or `gles2` (OpenGL ES 2 through EGL) |
 | `audio_device` | a device id from `--list_audio`, `jack`, or `file:<path.wav>` to record the output in real time |
+| `boot_film` | `1` plays the start-up film in an 800 × 480 window; `0` (default) starts in HOME |
 | `screenshot` | write the last frame (PPM) when the app quits |
 
 On the desktop, **Ctrl + mouse wheel** plays the touch strip (releasing Ctrl lifts the finger), **F11** is the strip's

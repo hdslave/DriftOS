@@ -88,6 +88,7 @@ public:
         std::string name;                 // as listed
         std::string ref;                  // Factory: clap::presetRef (what the project records); else ""
         plugin::clap::PresetEntry preset; // Factory: what preset-load gets
+        std::string file {};              // User: which file it is (PresetFiles::Listed)
     };
     static constexpr std::string_view kInitName = "INIT (parameter defaults)";
 
@@ -96,15 +97,21 @@ public:
 
     std::vector<Entry> entries(PresetSlot& slot) const;
     static std::string nameError(std::string_view name) { return plugin::clap::UserPresets::nameError(name); }
-    base::Result<bool> save(PresetSlot& slot, const std::string& name, bool replace) const;
+    // `file`: replace only that one (presets::SaveCheck).
+    base::Result<bool> save(PresetSlot& slot, const std::string& name, bool replace, const std::string& file = {}) const;
+    const presets::PresetFiles& files() const noexcept { return users_.files(); }
     base::Result<void> load(PresetSlot& slot, const Entry& entry) const;
-    // Deletes / renames the plug-in's user preset (false: `to` exists); the slot follows a rename of its preset.
-    base::Result<void> remove(PresetSlot& slot, const std::string& name) const;
-    base::Result<bool> rename(PresetSlot& slot, const std::string& from, const std::string& to) const;
+    // Deletes / renames the plug-in's user preset (false: `to` exists); the slot follows a rename of its preset. With
+    // `file` (Entry's) only that file.
+    base::Result<void> remove(PresetSlot& slot, const std::string& name, const std::string& file = {}) const;
+    base::Result<bool> rename(PresetSlot& slot, const std::string& from, const std::string& to,
+                              const std::string& file = {}) const;
     // The slot was changed since its preset was loaded or saved.
     static bool modified(PresetSlot& slot);
     // Entry `e` is the preset the slot names.
     static bool current(const PresetSlot& slot, const Entry& e);
+    // User preset `name` still holds the state that the slot started from.
+    bool holds(const PresetSlot& slot, const std::string& pluginId, const std::string& name) const;
 
 private:
     plugin::clap::UserPresets users_;
@@ -119,6 +126,7 @@ public:
     bool info(gui::PresetInfo& out) const override;
     bool list(std::vector<gui::PresetItem>& out, std::uint64_t& token) override;
     std::string validateName(std::string_view utf8) const override { return PluginPresets::nameError(utf8); }
+    bool savesInPlace(std::uint64_t token, const std::string& name) override;
     Saved save(std::uint64_t token, const std::string& name, bool replace, std::string& message) override;
     bool load(std::uint64_t token, std::size_t index, std::string& message) override;
     bool remove(std::uint64_t token, std::size_t index, std::string& message) override;
@@ -133,5 +141,6 @@ private:
     std::unique_ptr<PresetSlot> bound_; // what the last list was made for
     std::string pluginId_;
     std::vector<PluginPresets::Entry> entries_;
+    presets::SaveCheck check_;
 };
 } // namespace app

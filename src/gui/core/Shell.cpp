@@ -171,7 +171,6 @@ Shell::Shell(ShellConfig cfg)
     }
     nav_.setPresenter(this);
     rail_.reserve(L::railCompactMax);
-    slideList_.reserve(2048, 16384);
     stack_.reserve(4);
     closing_.reserve(4);
     state_.tracks[0].hasContent = false;
@@ -229,7 +228,6 @@ void Shell::enterScreen(double nowMs)
     const auto& s = nav_.current();
     screenSinceMs_ = nowMs;
     restartTrackText_ = true;
-    screenDirection_ = nav_.lastDirection();
     stripOverride_ = nullptr;
     focus_.screen = s.id;
     focus_.stripBound = false;
@@ -921,6 +919,7 @@ void Shell::updateFrameModels(double nowMs)
     cb.pattern = patternText_.view();
     cb.position = state_.position.view();
     cb.playing = state_.playing;
+    cb.bars = {state_.maxBars, state_.patternSteps, state_.bars.shown(), state_.playBar, state_.playing};
     cb.sceneSelected = s.id == kSceneManager;
     cb.sceneDimmed = state_.sceneLocked; // UI-206
     cb.menuSelected = -1;
@@ -1043,68 +1042,32 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     trackTextLastTick_ = tick.step;
     trackTextHoldSteps_ = tick.holdSteps;
     animateTrackText_ = animate;
-    trackTextWakeStep_ = kNoTextWake;
+    trackTextWakeStep_ = popupTextWakeStep_ = kNoTextWake;
     auto ctx = context(base, nowMs);
     dl.setTextFace(face);
     dl.fill(L::canvas, base.bg);
     if (base.driftos) // the panel-sized backdrop under everything, never faded
         theme::drawFlare(dl, L::canvas);
 
-    // Body, with the screen push/pop transition: cross-fade + 16 lpx slide in the direction of travel (motion.slow).
+    // Body: a new screen fades in over motion.slow, in place in every theme.
     const double slowMs = state_.reduceMotion ? 0 : tk::motionSlowMs;
     const float t = theme::ease(theme::progress(nowMs, screenSinceMs_, slowMs));
     const auto bodyPalette = t < 1 ? theme::faded(base, t) : base;
     auto bodyCtx = context(bodyPalette, nowMs);
-    // During the transition the body is built into a scratch list and re-appended shifted by the slide offset (the
-    // DrawList has no transform); otherwise it is built in place.
-    const float slide =
-        t < 1 && screenDirection_ != 0 ? L::screenSlide * (1 - t) * static_cast<float>(screenDirection_) : 0;
-    auto& target = slide != 0 ? slideList_ : dl;
-    if (slide != 0)
-    {
-        slideList_.clear();
-        slideList_.setTextFace(face);
-    }
     for (std::size_t i = 0; i < rail_.size(); ++i)
     {
         const auto& item = rail_[i];
         if (isRailHole(*item.spec()))
             continue;
         if (railOwner_ == nullptr ||
-            ! railOwner_->railDraw(static_cast<int>(i), *item.spec(), item.state(), target, bodyCtx))
-            item.build(target, bodyCtx);
+            ! railOwner_->railDraw(static_cast<int>(i), *item.spec(), item.state(), dl, bodyCtx))
+            item.build(dl, bodyCtx);
     }
     if (meter_)
-        meter_->build(target, bodyCtx);
+        meter_->build(dl, bodyCtx);
     if (body_)
-        body_->build(target, bodyCtx);
+        body_->build(dl, bodyCtx);
     updateStripModel(nowMs); // a body can bind the strip it needs while building
-    if (slide != 0)
-    {
-        for (const auto& c : slideList_.commands())
-        {
-            const RectF r{c.rect.x + slide, c.rect.y, c.rect.w, c.rect.h};
-            if (c.op == DrawCmd::Op::Fill)
-                dl.fill(r, c.argb, c.radius);
-            else if (c.op == DrawCmd::Op::Stroke)
-                dl.stroke(r, c.argb, c.strokeWidth, c.radius);
-            else if (c.op == DrawCmd::Op::Image)
-                dl.image(r, *c.image, c.argb);
-            else if (c.op == DrawCmd::Op::Fills)
-            {
-                const DrawList::Together one(dl);
-                for (const auto& bar : slideList_.barsOf(c))
-                    dl.fill({bar.rect.x + slide, bar.rect.y, bar.rect.w, bar.rect.h}, bar.argb);
-            }
-            else
-            {
-                const auto clip =
-                    c.textClip.active() ? TextClip{c.textClip.left + slide, c.textClip.right + slide} : TextClip{};
-                dl.text(r.x, r.y, c.align, c.style, c.argb, slideList_.textOf(c), c.tracking, clip, c.scrollPixels,
-                        c.marquee, c.scrollTravelPixels);
-            }
-        }
-    }
 
     // Chrome stays fixed during navigation. NOIR animates only the figures inside its readouts.
     auto headerCtx = state_.skin == theme::Skin::Classic && focus_.screen == "home"
@@ -1168,6 +1131,9 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
         p->dy = L::popupRise * (1 - e) + p->dx;
         const auto pal = e < 1 ? theme::faded(base, e) : base;
         auto pctx = context(pal, nowMs);
+        pctx.popupText = {trackTextLastTick_, trackTextHoldSteps_};
+        if (p == stack_.back() && scrollNames_ && ! state_.reduceMotion)
+            pctx.popupTextWake = &popupTextWakeStep_;
         p->build(dl, pctx);
         ++level;
     }
@@ -1181,6 +1147,7 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
         p->dy = L::popupRise * (1 - e) + p->dx;
         const auto pal = theme::faded(base, e);
         auto pctx = context(pal, nowMs);
+        pctx.popupText = {trackTextLastTick_, trackTextHoldSteps_};
         p->build(dl, pctx);
     }
     closing_.erase(
@@ -1219,6 +1186,12 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
             tick.step - trackTextLastTick_ >= trackTextWakeStep_ - trackTextStep_)
             return true;
     }
+    if (popupTextWakeStep_ != kNoTextWake)
+    {
+        const auto tick = scrollTick ? *scrollTick : TextScrollCadence::atTime(nowMs);
+        if (tick.step < trackTextLastTick_ || tick.step >= popupTextWakeStep_)
+            return true;
+    }
     if (changedSinceFrame_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 || strip_.dirty(nowMs) ||
         contextBar_.dirty(nowMs) || statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
         state_.cpuTemp.view() != drawnCpuTemp_.view() || state_.wallClock.view() != drawnWallClock_.view())
@@ -1245,6 +1218,15 @@ void Shell::interruptAnimations() noexcept
     for (auto& p : stack_)
         if (p->kind() != PopupSpec::Kind::Message || p->visibleAt(nowMs_))
             p->openedMs = std::min(p->openedMs, nowMs_ - tk::motionBaseMs);
+}
+
+void Shell::uncovered(double nowMs)
+{
+    nowMs_ = nowMs;
+    interruptAnimations();
+    if (toast_)
+        toast_->restart(nowMs);
+    changedSinceFrame_ = true;
 }
 
 bool Shell::railAvailable(int i) const noexcept

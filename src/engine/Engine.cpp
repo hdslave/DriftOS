@@ -70,8 +70,23 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     sequencer_.prepare(fs);
     perf_.prepare(fs);
     perf_.setSequencer(&sequencer_);
+    drums_.prepare(fs);
+    sequencer_.setDrumMachines(&drums_);
+    drums_.setStepKeys({[](const void* user, int scene, int track, const notes::LockSet* locks, int velocity) noexcept
+                        {
+                            const auto& e = *static_cast<const Engine*>(user);
+                            notes::NoteEvent step;
+                            step.track = static_cast<std::uint8_t>(track);
+                            step.velocity = static_cast<std::uint8_t>(velocity);
+                            step.source = notes::NoteSource::Sequencer;
+                            step.locks = locks;
+                            const auto play = e.midi_.stepPlay(step, scene, e.router_.settings(scene, track).type);
+                            return seq::StepNotes{play.keys, play.velocity};
+                        },
+                        this});
     sources_.prepare(fs, kBlockFrames);
     sources_.setContext(&ctx_);
+    sources_.setTrackFeed(&b_->trackFeed);
     sources_.setPluginPlay(&midi_); // what a PLUGIN track's trigger plays: NOTE … NOTE8, as the MIDI stage holds them
     // Even the NONE backend prepares the independent TWO BAND lanes. A print has no samples to stretch.
     if (! dryPrint)
@@ -115,6 +130,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     pressure_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
     fx_.setSleepWhenSilent(config.fxSleep);
+    fx_.setTrackFeed(&b_->trackFeed);
     fx_.prepare(fs, kBlockFrames);
     if (! dryPrint) // XY FX runs downstream of the dry tap
     {
@@ -186,6 +202,19 @@ void Engine::setPluginKey(int s, int t, std::uint64_t key) noexcept
         sources_.freezeState(s, t, playback_.at(s, t).printed, sources_.type(t) == notes::TrackType::Plugin, key);
 }
 
+void Engine::setDrumKit(int s, int t, const seq::drums::Kit& kit) noexcept
+{
+    drums_.setKit(s, t, kit);
+    auto spec = sequencer_.generative(s, t);
+    spec.drums = kit.on;
+    sequencer_.setGenerative(s, t, spec);
+}
+
+void Engine::performGenerators(int key, int value) noexcept
+{
+    drums_.perform(sequencer_, key, value);
+}
+
 void Engine::setAnalogFilter(int s, const afs::AfsConfig& config) noexcept
 {
     afsScenes_[static_cast<std::size_t>(s)] = config;
@@ -220,6 +249,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         sequencer_.setTrackCondition(s, t, tr.condition);
         sequencer_.setTrackProbability(s, t, tr.probability);
         sequencer_.setGenerative(s, t, tr.generative);
+        drums_.setKit(s, t, tr.drumKit);
         const base::Scope ts = base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t});
         outputs_.set(mix::RoutingParam::OutAssign, ts, tr.outAssign);
         outputs_.set(mix::RoutingParam::DirectAssign, ts, tr.directOut);
@@ -828,6 +858,7 @@ void Engine::publishFeed() noexcept
     {
         feedAcc_.genPlayed = bar->played;
         feedAcc_.genRolls = bar->rolls;
+        drums_.addTo(feedAcc_.genPlayed, feedAcc_.genRolls);
     }
     feedAcc_.genStarts = sequencer_.chanceStarts();
     std::array<seq::HeldNote, UiFeed::kMaxHeldNotes> held;
@@ -1225,6 +1256,12 @@ std::uint16_t Engine::stepProducers() noexcept
     stepMidiFxBegin();
     sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
     sources_.endOwnNotes(); // after the chase: a note it starts may end in this block
+    const bool kits = drums_.begin(sequencer_, perf_, b.timing, ctx_.playing); // DRUM MACHINE
+    if (kits)
+    {
+        drums_.collect(ctx_, b.timing, router_);
+        drums_.sendEnds(router_);
+    }
     sequencer_.collect(ctx_, b.timing, router_);
     slots_.wakeForNotes(router_.pendingEvents()); // the helper wakes while they are routed and prepared
     const auto top = sequencer_.top();
@@ -1236,6 +1273,8 @@ std::uint16_t Engine::stepProducers() noexcept
                             print.tempo, ctx_.bpm, print.wrap);
     liveQuant_.collect(ctx_, router_); // LIVE QNT: before PerfStage reads the presses (a choke group's RETRIG cut)
     perf_.process(ctx_, b.timing, router_);
+    if (kits && drums_.send(router_)) // after the rolls, as each kit places its own
+        slots_.wakeForNotes(router_.pendingEvents());
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
     const int scaleTrack = pads.selected;
     const bool scalePads =
@@ -1415,6 +1454,7 @@ void Engine::stepTracks() noexcept
     auto& b = *b_;
     b.auxActive = false; // the aux writers of this block (preview, metronome) start from nothing
     b.phonesAuxActive = b.masterAuxActive = false;
+    b.trackFeed.beginBlock(); // before any plug-in asks for a track
     fx_.beginBlock(fxContext(), ctx_.startedThisBlock);
     // Time stretch (step 8a): a queued backend swap, the governor (FX load + last block's MASTER TEMPO voices), the
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.

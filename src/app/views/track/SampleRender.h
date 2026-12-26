@@ -33,6 +33,8 @@ struct SampleRender
     bool trim() const { return op == Edit::Trim || op == Edit::AutoTrim; }
     Frame frames() const;
     std::uint64_t wavBytes() const;
+    bool playsFromDrive() const;     // the edited sample is too long to load (services/library/LongSamples.h)
+    std::size_t memoryBytes() const; // what it takes when it is loaded
     bool fits(std::int64_t available) const;
     // Worker only. Publishes a new file after a complete write and a final cancellation check.
     base::Result<std::filesystem::path> write(const std::filesystem::path& dir, const std::string& name,

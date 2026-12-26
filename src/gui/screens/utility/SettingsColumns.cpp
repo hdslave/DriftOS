@@ -106,6 +106,7 @@ constexpr std::string_view kMutedBrightness[] = {"OFF", "FAINT", "LOW", "MEDIUM"
 constexpr std::string_view kSlicePadColour[] = {"PER SLICE", "TRACK COLOR"};                   // own: LampModel
 constexpr std::string_view kBpmPolicy[] = {"APPLY", "ASK", "IGNORE"};                           // SCN-005
 constexpr std::string_view kAutosave[] = {"OFF", "1 min", "5 min"};                             // PRJ-030
+constexpr std::string_view kSaveTo[] = {"USB STICK", "INTERNAL"};
 constexpr std::string_view kTheme[] = {"DARK", "LIGHT", "DRIFTOS", "SP-16 CLASSIC", "NOIR"};    // UID-051 (Skin.h)
 constexpr std::string_view kSwitchMode[] = {"RESTART", "CONTINUE"};                             // SCN-025
 constexpr std::string_view kSongEnd[] = {"STOP", "LOOP"};                                       // ARR-005
@@ -145,6 +146,7 @@ APP_LABELS(lMutedBrightness, kMutedBrightness)
 APP_LABELS(lSlicePadColour, kSlicePadColour)
 APP_LABELS(lBpmPolicy, kBpmPolicy)
 APP_LABELS(lAutosave, kAutosave)
+APP_LABELS(lSaveTo, kSaveTo)
 APP_LABELS(lTheme, kTheme)
 APP_LABELS(lSwitchMode, kSwitchMode)
 APP_LABELS(lSongEnd, kSongEnd)
@@ -319,6 +321,7 @@ constexpr Setting kSettings[] = {
     choice("scene.bpmPolicy", "SCENE BPM", lBpmPolicy, 0),
     choice("project.resume", "RESUME", lOffOn, 1, Kind::Bool),
     choice("settings.autosave", "AUTOSAVE", lAutosave, 1),
+    choice("storage.saveTo", "SAVE TO", lSaveTo, 0), // where new files go (app/SavePlace.h)
     choice("ui.theme", "THEME", lTheme, 3), // SP-16 CLASSIC unless a theme is saved
     choice("ui.envAutoZoom", "AMP ENV AUTO ZOOM", lOffOn, 0),
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),
@@ -338,6 +341,8 @@ constexpr Setting kSettings[] = {
     // Names wider than their room (track and sample names, TRACK MENU's FX and PLUGIN cards) scroll, in every theme:
     // ON. OFF shortens them in the middle (gui::UiContext::scrollNames).
     choice("ui.scrollNames", "SCROLL NAMES", lOffOn, 1),
+    // BOOT FILM (gui/film/Player.h): ON, the film plays at start-up. A press or a touch ends it; OFF, HOME comes at once.
+    choice("ui.bootFilm", "BOOT FILM", lOffOn, 1, Kind::Bool),
     // TOUCH BUTTON RESPONSE (after tristantinus's SP-16 APP; gui::UiContext::touchOnRelease): ON TOUCH, the header's,
     // the rail's and messages' buttons act on the touch (UID-155); ON RELEASE, on the lift inside them, as on stock.
     choice("ui.touchRelease", "TOUCH BUTTON RESPONSE", lTouchResponse, 0),

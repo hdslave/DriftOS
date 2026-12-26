@@ -18,6 +18,8 @@
 //                                 program change (`key` = the program), for the plugin sink
 #pragma once
 
+#include "base/Limits.h"
+
 #include <cstdint>
 
 namespace engine::notes
@@ -62,6 +64,9 @@ struct LockSet
 
 inline constexpr std::int32_t kNoNote = 0; // noteId of events that name no note (Choke, AllOff, LockOnly)
 
+inline constexpr std::uint8_t kEveryNote = 0xff; // NoteEvent::restNotes, a bit for each NOTE of a step
+static_assert(base::kMidiNotesPerStep == 8);     // lint-ok: its bits
+
 struct NoteEvent
 {
     std::uint8_t track = 0;    // 0–15
@@ -95,6 +100,7 @@ struct NoteEvent
     std::uint8_t ratchetSpeed = 0;  // native speed index + 1, 0 uses the track
     std::uint8_t rollShape = 0;     // generated or printed strokes, 0 leaves ordinary retriggers untouched
     bool toStep = false;            // a pad press that a held step took, or a repeat of it: not recorded
+    std::uint8_t restNotes = 0;     // bit i: the step's NOTE i + 1 is left out (DRUM MACHINE: the kit dropped it)
     std::int32_t gateFrames = 0;    // a sequenced note's scheduled duration, also used by retriggers and MIDI FX
     std::int8_t transposed = 0;     // of `semitones`, the TRANSPOSE the router added (a step's)
     bool ownTranspose = false;      // the track's plug-in adds TRANSPOSE itself, live notes included: none is in here

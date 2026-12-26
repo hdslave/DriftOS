@@ -4,6 +4,10 @@
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/TrackTile.h"
 
+#include <algorithm>
+#include <cstring>
+#include <span>
+
 namespace gui
 {
 namespace tk = ::gui::tokens;
@@ -18,6 +22,33 @@ void rowText(DrawList& dl, const UiContext& ctx, float x, float right, float y, 
     const float room = right - x;
     text = TrackTile::middleTruncate(text, room, style, ctx.measure, fitted, sizeof fitted);
     dl.text(x, CapMid{y}, Align::Left, style, ink, text, 0, {x, right});
+}
+
+// `text`, or its start and "…" where it is wider than `room`. "" where not even one letter fits.
+std::string_view endTruncate(std::string_view text, float room, TextStyleId style, const TextMeasure& measure,
+                             std::span<char> out)
+{
+    if (! measure || measure(style, text) <= room)
+        return text;
+    const auto cut = [&](std::size_t keep) -> std::string_view
+    {
+        while (keep > 0 && (static_cast<unsigned char>(text[keep]) & 0xC0) == 0x80)
+            --keep;
+        while (keep > 0 && text[keep - 1] == ' ')
+            --keep;
+        if (keep == 0)
+            return {};
+        std::memcpy(out.data(), text.data(), keep);
+        std::memcpy(out.data() + keep, "\xE2\x80\xA6", 3);
+        return {out.data(), keep + 3};
+    };
+    std::size_t fits = 0, over = std::min(text.size(), out.size() - 2);
+    while (over - fits > 1)
+    {
+        const auto middle = fits + (over - fits) / 2;
+        (measure(style, cut(middle)) <= room ? fits : over) = middle;
+    }
+    return cut(fits);
 }
 } // namespace
 
@@ -54,14 +85,15 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
         return;
     }
     dl.fill(r, m.zebra % 2 == 0 ? p.surface2 : p.surface1);
-    // With a detail column, the Classic cursor lights the focused label cell.
+    // With another column, the Classic cursor lights the focused label cell.
     draw::hline(dl, r.x, r.right(), r.bottom() - 1, p.border);
-    const bool litLabel = m.valueX >= 0 && p.classic && m.focused && ! p.driftos;
+    const float labelEnd = m.noteX >= 0 ? m.noteX : m.valueX;
+    const bool litLabel = labelEnd >= 0 && p.classic && m.focused && ! p.driftos;
     if (m.focused)
     {
         draw::selectedRow(dl, p, r);
         if (litLabel)
-            dl.fill({r.x, r.y, m.valueX - 16, r.h}, p.text1);
+            dl.fill({r.x, r.y, labelEnd - 16, r.h}, p.text1);
         dl.fill({r.x, r.y, 3, r.h}, p.accent);
     }
     const auto ink = m.disabled ? p.text3 : (m.current ? p.accent : p.text1);
@@ -69,8 +101,21 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
     const float lx = r.x + m.labelX + m.indent;
     const float vx = r.x + (m.valueX >= 0 ? m.valueX : r.w / 2);
     const float textRight = r.right() - (m.current || m.opens ? 48.0f : 24.0f);
-    const float labelRight = m.valueX >= 0 || ! m.value.empty() ? vx - 24 : textRight;
-    rowText(dl, ctx, lx, labelRight, cy, labelStyle, litLabel ? p.onAccent : ink, m.label);
+    const float beforeValue = m.valueX >= 0 || ! m.value.empty() ? vx - 24 : textRight;
+    const bool noted = m.noteX >= 0 && ! m.note.empty();
+    const float nx = r.x + m.noteX;
+    rowText(dl, ctx, lx, noted ? nx - 24 : beforeValue, cy, labelStyle, litLabel ? p.onAccent : ink, m.label);
+    if (noted && nx < beforeValue)
+    {
+        const auto quiet = m.focused && ! m.disabled ? p.text2 : p.text3;
+        char fitted[256];
+        if (m.scrollNote)
+            drawValue(dl, ctx, nx, beforeValue, cy, TextStyleId::Body, quiet, m.note, true);
+        else
+            dl.text(nx, CapMid{cy}, Align::Left, TextStyleId::Body, quiet,
+                    endTruncate(m.note, beforeValue - nx, TextStyleId::Body, ctx.measure, fitted), 0,
+                    {nx, beforeValue});
+    }
     if (m.editing)
     {
         const RectF cell{vx - 8, r.y + 4, r.x + r.w - (vx - 8) - 8, r.h - 8};

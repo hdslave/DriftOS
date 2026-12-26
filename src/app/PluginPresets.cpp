@@ -1,6 +1,7 @@
 #include "app/PluginPresets.h"
 
 #include "base/Log.h"
+#include "base/Sha256.h"
 #include "gui/core/PluginLabel.h"
 
 #include <algorithm>
@@ -33,11 +34,12 @@ std::vector<PluginPresets::Entry> PluginPresets::entries(PresetSlot& slot) const
     if (live == nullptr)
         return out;
     const auto& info = live->info();
-    for (auto& name : users_.names(info.id))
+    for (auto& preset : users_.listed(info.id))
     {
         Entry e;
         e.kind = Kind::User;
-        e.name = std::move(name);
+        e.name = std::move(preset.name);
+        e.file = std::move(preset.file);
         out.push_back(std::move(e));
     }
     bool factory = false;
@@ -74,7 +76,8 @@ std::vector<PluginPresets::Entry> PluginPresets::entries(PresetSlot& slot) const
     return out;
 }
 
-base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name, bool replace) const
+base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name, bool replace,
+                                       const std::string& file) const
 {
     using R = base::Result<bool>;
     if (auto why = nameError(name); ! why.empty())
@@ -87,7 +90,7 @@ base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name
     auto state = slot.captureState();
     if (! state)
         return state.error();
-    auto r = users_.save(live->info().id, name, state.value(), replace, live->hasNativeState());
+    auto r = users_.save(live->info().id, name, state.value(), replace, live->hasNativeState(), file);
     if (! r || ! r.value())
         return r;
     // The slot names the preset now (with the case the file keeps: a save over another case keeps that name).
@@ -100,15 +103,16 @@ base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name
     return true;
 }
 
-base::Result<void> PluginPresets::remove(PresetSlot& slot, const std::string& name) const
+base::Result<void> PluginPresets::remove(PresetSlot& slot, const std::string& name, const std::string& file) const
 {
     auto* live = slot.instance();
     if (live == nullptr)
         return base::Result<void>::failure("No plug-in is loaded");
-    return users_.remove(live->info().id, name);
+    return users_.remove(live->info().id, name, file);
 }
 
-base::Result<bool> PluginPresets::rename(PresetSlot& slot, const std::string& from, const std::string& to) const
+base::Result<bool> PluginPresets::rename(PresetSlot& slot, const std::string& from, const std::string& to,
+                                         const std::string& file) const
 {
     using R = base::Result<bool>;
     if (auto why = nameError(to); ! why.empty())
@@ -116,7 +120,7 @@ base::Result<bool> PluginPresets::rename(PresetSlot& slot, const std::string& fr
     auto* live = slot.instance();
     if (live == nullptr)
         return R::failure("No plug-in is loaded");
-    auto r = users_.rename(live->info().id, from, to);
+    auto r = users_.rename(live->info().id, from, to, file);
     if (! r || ! r.value())
         return r;
     auto m = slot.mark();
@@ -126,6 +130,15 @@ base::Result<bool> PluginPresets::rename(PresetSlot& slot, const std::string& fr
         slot.rename(std::move(m), "RENAME PRESET");
     }
     return true;
+}
+
+bool PluginPresets::holds(const PresetSlot& slot, const std::string& pluginId, const std::string& name) const
+{
+    const auto m = slot.mark();
+    if (m.origin != model::PresetOrigin::User || ! presets::PresetFiles::sameName(m.name, name))
+        return false;
+    const auto state = users_.read(pluginId, name);
+    return state && base::Sha256::contentId(state.value().bytes) == m.snapshot;
 }
 
 bool PluginPresets::modified(PresetSlot& slot)
@@ -287,9 +300,17 @@ bool PresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& token)
                        e.kind == Kind::User      ? Item::Kind::User
                        : e.kind == Kind::Factory ? Item::Kind::Factory
                                                  : Item::Kind::Init,
-                       PluginPresets::current(*bound_, e)});
+                       PluginPresets::current(*bound_, e), e.file});
     token = token_;
     return true;
+}
+
+bool PresetSource::savesInPlace(std::uint64_t token, const std::string& name)
+{
+    std::string message;
+    const auto* slot = bound(token, message);
+    return slot != nullptr &&
+           check_.same(library_.files(), pluginId_, name, [&] { return library_.holds(*slot, pluginId_, name); });
 }
 
 PresetSource::Saved PresetSource::save(std::uint64_t token, const std::string& name, bool replace, std::string& message)
@@ -297,13 +318,18 @@ PresetSource::Saved PresetSource::save(std::uint64_t token, const std::string& n
     auto* slot = bound(token, message);
     if (slot == nullptr)
         return Saved::Failed;
-    auto r = library_.save(*slot, name, replace);
+    auto r = library_.save(*slot, name, replace, check_.take());
     if (! r)
     {
         message = r.error().message;
         return Saved::Failed;
     }
-    return r.value() ? Saved::Done : Saved::Exists;
+    if (! r.value())
+    {
+        check_.ask(library_.files(), pluginId_, name);
+        return Saved::Exists;
+    }
+    return Saved::Done;
 }
 
 bool PresetSource::load(std::uint64_t token, std::size_t index, std::string& message)
@@ -332,7 +358,7 @@ bool PresetSource::remove(std::uint64_t token, std::size_t index, std::string& m
         message = "Only your own presets can be deleted";
         return false;
     }
-    auto r = library_.remove(*slot, entries_[index].name);
+    auto r = library_.remove(*slot, entries_[index].name, entries_[index].file);
     if (! r)
         message = r.error().message;
     return r.ok();
@@ -349,7 +375,7 @@ PresetSource::Saved PresetSource::rename(std::uint64_t token, std::size_t index,
         message = "Only your own presets can be renamed";
         return Saved::Failed;
     }
-    auto r = library_.rename(*slot, entries_[index].name, to);
+    auto r = library_.rename(*slot, entries_[index].name, to, entries_[index].file);
     if (! r)
     {
         message = r.error().message;

@@ -272,7 +272,7 @@ TEST_CASE("fx delay: KILL INPUT gallery frame (SP-16 CLASSIC)", "[.][delay-galle
     REQUIRE(shell.open("track.fx1"));
     platform::shared::MemorySurface surface({800, 480});
     double t = 2000.0;
-    for (int i = 0; i < 8; ++i) // load the atlas, then let the slide into the panel settle
+    for (int i = 0; i < 8; ++i) // load the atlas, then let the panel finish fading in
         (void) r.gui->frame(surface, t += 200.0);
     const std::string path = std::string(APP_ARTIFACT_DIR) + "/delay-kill-classic.ppm";
     REQUIRE(r.gui->writeScreenshot(path));

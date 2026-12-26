@@ -818,7 +818,7 @@ void renderGallery(bool dynamic)
         }
         engine.process({{}, outputs, n});
         REQUIRE(engine.takeFeed().fx.dynamicEq[1] < -1.0f);
-        b.now += 1000; // let the slide into the panel finish
+        b.now += 1000; // let the panel finish fading in
         const auto capture = [&](std::string_view name) {
             b.host.router().frame(b.now);
             const auto& dl = b.render();

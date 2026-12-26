@@ -55,6 +55,10 @@ namespace fxbank
 {
 class FxSlotBank;
 }
+namespace scene
+{
+struct SceneImage;
+}
 } // namespace engine
 
 namespace domain
@@ -102,6 +106,10 @@ public:
     // Fresh offline engine. Loop one pattern with its choke peers, without samples, FX or arrangement.
     void installPrintScene(const model::Project& project, int scene, int pattern, int track, double bpm);
     void sendMasks(const model::Project& project, int scene, int pattern); // a pattern's mute and solo masks
+    // DRUM MACHINE: a track's drums and notes, if it has the mode on or was just switched. The players the image's kits
+    // need, and both tracks' when an exchange moves one.
+    void sendDrumKit(const model::Project& project, int scene, int track, bool switched = false);
+    void makeDrumMachines(const engine::scene::SceneImage& image, int a = 0, int b = 0);
 
     struct Stats
     {

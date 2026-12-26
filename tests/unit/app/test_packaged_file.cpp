@@ -83,3 +83,31 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
         ::unsetenv("BOOTMENU_APP_DIR");
     }
 }
+
+TEST_CASE("the boot film is the one of the program's own folder, on the stick or in the unit", "[app][package][boot-film]")
+{
+    libtest::TempDir temp("packaged-resource");
+    const fs::path name = "film/driftos-boot.film", stick = temp / "stick", unit = temp / "unit/sp16boot",
+                   resources = temp / "resources";
+    const auto put = [](const fs::path& path)
+    {
+        fs::create_directories(path.parent_path());
+        std::ofstream(path, std::ios::binary) << "x";
+    };
+    CHECK(app::packagedResource(stick, resources, name).empty());
+    CHECK(app::packagedResource({}, {}, name).empty());
+    put(resources / name);
+    CHECK(app::packagedResource(stick, resources, name) == resources / name);
+    put(stick / "apps/driftos" / name);
+    CHECK(app::packagedResource(stick, resources, name) == resources / name); // no folder that a start menu made
+    put(stick / "apps/driftos/app.ini");
+    CHECK(app::packagedResource(stick, resources, name) == stick / "apps/driftos" / name);
+    CHECK(app::packagedResource({}, resources, name) == resources / name); // on a computer
+    // Installed in the unit: the start menu gives the program both.
+    put(unit / "apps/driftos/package.txt");
+    ::setenv("BOOTMENU_APP_DIR", (unit / "apps/driftos").c_str(), 1);
+    CHECK(app::packagedResource(unit, {}, name).empty()); // a ZIP from before the film
+    put(unit / "apps/driftos" / name);
+    CHECK(app::packagedResource(unit, resources, name) == unit / "apps/driftos" / name);
+    ::unsetenv("BOOTMENU_APP_DIR");
+}

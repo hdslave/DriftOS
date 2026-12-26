@@ -50,12 +50,13 @@ base::Result<UserPresets::State> UserPresets::read(const std::string& pluginId, 
 }
 
 base::Result<bool> UserPresets::save(const std::string& pluginId, const std::string& name,
-                                     std::span<const std::byte> state, bool replace, bool nativeState) const
+                                     std::span<const std::byte> state, bool replace, bool nativeState,
+                                     const std::string& file) const
 {
     using R = base::Result<bool>;
     if (pluginId.empty() || pluginId.find('\0') != std::string::npos || ! base::isValidUtf8(pluginId) || state.empty())
         return R::failure("The plug-in did not give a state to save", pluginId);
-    return files_.save(pluginId, name, payloadOf(state, nativeState), replace);
+    return files_.save(pluginId, name, payloadOf(state, nativeState), replace, file);
 }
 
 std::string UserPresets::encode(const std::string& pluginId, std::span<const std::byte> state, bool nativeState)

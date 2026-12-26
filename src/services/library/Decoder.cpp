@@ -1,8 +1,7 @@
 // File → SampleBuffer at the engine rate (Decoder.h).
 #include "services/library/Decoder.h"
 
-#include "services/library/CompressedAudio.h"
-#include "services/library/Hash.h"
+#include "services/library/PcmReader.h"
 #include "services/library/Resampler.h"
 
 #include <algorithm>
@@ -16,14 +15,6 @@ namespace services::library
 namespace
 {
 using base::Result;
-constexpr std::size_t kChunkBytes = 256 * 1024;
-
-struct HashSeed // the format the PCM bytes are read with, and the rate the buffer is made for
-{
-    std::uint32_t encoding, bigEndian, channels, pad;
-    std::uint64_t sourceRateMilliHz, engineRateMilliHz, frames;
-};
-
 std::int64_t framesWanted(const AudioFileInfo& info, double maxSeconds) noexcept
 {
     if (maxSeconds <= 0)
@@ -51,12 +42,22 @@ void s16leToInt16(const unsigned char* src, int channels, std::int64_t frames, s
     }
 }
 
-
 bool cancelled(const DecodeOptions& o) noexcept { return o.cancel != nullptr && o.cancel->load(std::memory_order_relaxed); }
+} // namespace
 
-void notesFor(DecodeReport& report, const AudioFileInfo& info, std::int64_t frames, double engineRate,
-              std::size_t bytes)
+void Decoder::describe(DecodeReport& report, const AudioFileInfo& info, std::int64_t frames, double engineRate)
 {
+    report.source = info;
+    report.partial = frames < info.frames;
+    report.truncated = info.truncated;
+    report.mixedDown = info.channels > 2;
+    report.resampled = ! sameRate(info.sampleRate, engineRate) && frames > 0;
+    report.longSample = static_cast<double>(frames) / info.sampleRate > kLongSampleSeconds;
+}
+
+void Decoder::addNotes(DecodeReport& report, std::int64_t frames, double engineRate, std::size_t bytes)
+{
+    const auto& info = report.source;
     if (report.mixedDown)
         report.notes.push_back(std::to_string(info.channels) + " channels mixed down to stereo");
     char buf[160];
@@ -69,13 +70,29 @@ void notesFor(DecodeReport& report, const AudioFileInfo& info, std::int64_t fram
         report.notes.push_back("The file is shorter than its header says: the available audio was loaded");
     if (report.longSample)
     {
-        std::snprintf(buf, sizeof buf, "Long sample (%.1f min): it uses %.0f MB of memory",
-                      static_cast<double>(frames) / info.sampleRate / 60.0,
-                      static_cast<double>(bytes) / (1024.0 * 1024.0));
+        const double minutes = static_cast<double>(frames) / info.sampleRate / 60.0;
+        if (bytes == 0)
+            std::snprintf(buf, sizeof buf, "Long sample (%.1f min): it plays from the drive", minutes);
+        else
+            std::snprintf(buf, sizeof buf, "Long sample (%.1f min): it uses %.0f MB of memory", minutes,
+                          static_cast<double>(bytes) / (1024.0 * 1024.0));
         report.notes.push_back(buf);
     }
 }
-} // namespace
+
+DecodedAudio Decoder::finish(SampleBufferPtr buffer, const AudioFileInfo& info, std::int64_t frames, double engineRate)
+{
+    DecodedAudio result;
+    const double scale = engineRate / info.sampleRate;
+    if (info.loopStart && info.loopEnd && *info.loopEnd <= frames)
+    {
+        result.loopStart = std::llround(static_cast<double>(*info.loopStart) * scale);
+        result.loopEnd =
+            std::min<std::int64_t>(buffer->frames, std::llround(static_cast<double>(*info.loopEnd) * scale));
+    }
+    result.buffer = std::move(buffer);
+    return result;
+}
 
 dsp::SampleFormat Decoder::storageFor(const AudioFileInfo& info, double engineRate, bool keepFloat) noexcept
 {
@@ -149,11 +166,7 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
     if (bytes == 0 || (options.limitBytes > 0 && bytes + scratch > static_cast<std::size_t>(options.limitBytes)))
         return Result<DecodedAudio>::failure(kNoMemory, std::to_string(bytes + scratch) + " bytes needed");
 
-    report.partial = frames < info.frames;
-    report.truncated = info.truncated;
-    report.mixedDown = srcChannels > 2;
-    report.resampled = resample;
-    report.longSample = static_cast<double>(frames) / info.sampleRate > kLongSampleSeconds;
+    describe(report, info, frames, engineRate);
 
     SampleBufferPtr buffer(dsp::allocateSampleBuffer(outFrames, channels, engineRate, format));
     if (buffer == nullptr)
@@ -166,18 +179,11 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
 
     std::vector<float> native[2], staging[2];
     float* dst[2] = {nullptr, nullptr};
-    std::vector<unsigned char> chunk;
-    std::vector<float> compressedPcm;
-    std::unique_ptr<CompressedAudio> compressed;
-    if (info.container == AudioContainer::Flac || info.container == AudioContainer::Mp3)
-    {
-        auto reader = CompressedAudio::open(stream, info.container, false, info.dataOffset);
-        if (! reader)
-            return reader.error();
-        compressed = std::move(reader.value());
-    }
-    const int frameBytes = info.bytesPerFrame;
-    const std::int64_t chunkFrames = std::max<std::int64_t>(1, static_cast<std::int64_t>(kChunkBytes) / frameBytes);
+    auto opened = PcmReader::open(stream, info, engineRate, frames);
+    if (! opened)
+        return opened.error();
+    auto& reader = opened.value();
+    const std::int64_t chunkFrames = reader.chunkFrames();
     try
     {
         for (int c = 0; c < channels; ++c)
@@ -192,44 +198,24 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
             else
                 dst[c] = dsp::writableChannel(buffer.get(), c);
         }
-        if (compressed)
-            compressedPcm.resize(static_cast<std::size_t>(chunkFrames * srcChannels));
-        else
-            chunk.resize(static_cast<std::size_t>(chunkFrames * frameBytes));
     }
     catch (const std::bad_alloc&)
     {
         return Result<DecodedAudio>::failure(kNoMemory, "scratch allocation failed");
     }
 
-    const HashSeed seedFields {static_cast<std::uint32_t>(info.encoding),
-                               info.bigEndian ? 1u : 0u,
-                               static_cast<std::uint32_t>(srcChannels),
-                               compressed ? static_cast<std::uint32_t>(info.container) : 0u,
-                               static_cast<std::uint64_t>(std::llround(info.sampleRate * 1000)),
-                               static_cast<std::uint64_t>(std::llround(engineRate * 1000)),
-                               static_cast<std::uint64_t>(frames)};
-    Xxh64 hash(Xxh64::of(&seedFields, sizeof seedFields));
-
-    std::int64_t done = 0, at = info.dataOffset;
+    std::int64_t done = 0;
     while (done < frames)
     {
         if (cancelled(options))
             return Result<DecodedAudio>::failure(kCancelled);
-        const std::int64_t want = std::min(chunkFrames, frames - done);
-        const auto gotFrames = compressed
-                                   ? compressed->read(want, compressedPcm.data())
-                                   : static_cast<std::int64_t>(
-                                         stream.read(at, chunk.data(), static_cast<std::size_t>(want * frameBytes))) /
-                                         frameBytes;
+        const std::int64_t gotFrames = reader.next();
         if (gotFrames <= 0)
         {
             report.truncated = true; // the rest stays silent (the buffer is zero-filled)
             break;
         }
-        at += gotFrames * frameBytes;
-        const auto* pcm = compressed ? reinterpret_cast<const unsigned char*>(compressedPcm.data()) : chunk.data();
-        hash.update(pcm, static_cast<std::size_t>(gotFrames * frameBytes));
+        const auto* pcm = reader.data();
         if (packing && s16Direct)
             s16leToInt16(pcm, channels, gotFrames, dsp::writableInt16(buffer.get(), 0) + done,
                          channels > 1 ? dsp::writableInt16(buffer.get(), 1) + done : nullptr);
@@ -284,17 +270,8 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
         }
     if (options.progress != nullptr)
         options.progress->store(1.0f, std::memory_order_relaxed);
-    notesFor(report, info, frames, engineRate, dsp::sampleBufferBytes(buffer.get()));
-
-    buffer->contentId = hash.digest();
-    DecodedAudio result;
-    const double scale = engineRate / info.sampleRate;
-    if (info.loopStart && info.loopEnd && *info.loopEnd <= frames)
-    {
-        result.loopStart = std::llround(static_cast<double>(*info.loopStart) * scale);
-        result.loopEnd = std::min<std::int64_t>(outFrames, std::llround(static_cast<double>(*info.loopEnd) * scale));
-    }
-    result.buffer = std::move(buffer);
-    return result;
+    addNotes(report, frames, engineRate, dsp::sampleBufferBytes(buffer.get()));
+    buffer->contentId = reader.contentId();
+    return finish(std::move(buffer), info, frames, engineRate);
 }
 } // namespace services::library

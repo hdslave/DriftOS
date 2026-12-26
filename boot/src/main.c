@@ -599,6 +599,17 @@ static int run_menu(const char* stick, int seconds, int* alone)
     return -1;
 }
 
+static void open_controls(void)
+{
+    char info[200];
+    if (panel_is_open())
+        return;
+    panel_calibrate("/root/data");
+    if (panel_open(info, sizeof info) != 0)
+        boot_log("no controls yet, trying again");
+    boot_log("%s", info);
+}
+
 static int menu(const char* stick, const char* out, const char* start)
 {
     char info[200], ended[sizeof message];
@@ -606,6 +617,8 @@ static int menu(const char* stick, const char* out, const char* start)
     snprintf(ended, sizeof ended, "%s", message); /* from the runner */
     (void) setenv("BM_STICK", stick, 1);
     (void) screen_open();
+    if (! stock_running()) /* or it answers POWER until it is stopped. Before the stick, which can stall */
+        open_controls();
     programs_find(stick);
     load_icons();
     const int first = programs_first(stick, &alone, &missing);
@@ -614,10 +627,7 @@ static int menu(const char* stick, const char* out, const char* start)
         boot_log("the unit's own software did not stop");
     (void) backlight_wake(SETTINGS_FILE, info, sizeof info);
     boot_log("%s", info);
-    panel_calibrate("/root/data");
-    if (panel_open(info, sizeof info) != 0)
-        boot_log("no controls yet, trying again");
-    boot_log("%s", info);
+    open_controls();
     look_at_stick(stick, 0);
     choose_message(stick, ended);
     ask_about_samples(stick, ended);

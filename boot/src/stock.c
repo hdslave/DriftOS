@@ -4,11 +4,17 @@
 
 #include <dirent.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+#define QUIET_S 0.5   /* no file is open for writing: a save of several files has short gaps */
+#define STILL_S 3     /* or some are, and nothing happens to them: files that it always keeps open */
+#define MOST_S 10     /* and then in any case */
 
 static int stock_pids(int *pids, int max)
 {
@@ -37,10 +43,75 @@ static int stock_pids(int *pids, int max)
     return n;
 }
 
+int stock_running(void)
+{
+    int pid;
+    return stock_pids(&pid, 1) > 0;
+}
+
+/* The files that it has open for writing where a user's work is. `sum` changes when one is opened, written or closed. */
+static int files_written(const int *pids, int n, unsigned *sum)
+{
+    static const char *const work[] = {"/mnt/emmc/", "/media/", "/root/data/"};
+    int i, count = 0;
+    *sum = 2166136261u;
+    for (i = 0; i < n; i++) {
+        char path[80], at[PATH_LEN], all[PATH_LEN + 100];
+        struct dirent *e;
+        DIR *d;
+        snprintf(path, sizeof path, "/proc/%d/fd", pids[i]);
+        if (!(d = opendir(path))) continue;
+        while ((e = readdir(d)) != NULL) {
+            const int fd = atoi(e->d_name);
+            long long pos = 0;
+            unsigned flags = 0, k;
+            struct stat st;
+            const char *c;
+            FILE *f;
+            snprintf(path, sizeof path, "/proc/%d/fd/%d", pids[i], fd);
+            const ssize_t len = readlink(path, at, sizeof at - 1);
+            if (e->d_name[0] == '.' || len <= 0) continue;
+            at[len] = 0;
+            for (k = 0; k < 3 && strncmp(at, work[k], strlen(work[k])); k++) {}
+            if (k == 3) continue;
+            if (stat(path, &st)) st.st_size = 0;
+            snprintf(path, sizeof path, "/proc/%d/fdinfo/%d", pids[i], fd);
+            if (!(f = fopen(path, "r"))) continue;
+            if (fscanf(f, "pos: %lld flags: %o", &pos, &flags) == 2 && (flags & O_ACCMODE) != O_RDONLY) {
+                count++;
+                snprintf(all, sizeof all, "%d %d %s %lld %lld;", pids[i], fd, at, pos, (long long)st.st_size);
+                for (c = all; *c; c++) *sum = (*sum ^ (unsigned char)*c) * 16777619u;
+            }
+            fclose(f);
+        }
+        closedir(d);
+    }
+    return count;
+}
+
+/* A save takes the place of the old file from its first byte on: cut off there, both are gone. The stick can come in just
+ * then. */
+static void let_it_save(const int *pids, int n)
+{
+    const double from = boot_now();
+    double since = from, now = from;
+    unsigned sum, last;
+    int open_ones = files_written(pids, n, &last);
+    while (now - since < (open_ones ? STILL_S : QUIET_S) && now - from < MOST_S) {
+        usleep(50000);
+        open_ones = files_written(pids, n, &sum);
+        now = boot_now();
+        if (sum != last) last = sum, since = now;
+    }
+    if (now - from > 1) boot_log("stock: waited %.1f s for its files, %d still open", now - from, open_ones);
+}
+
 int stock_stop(void)
 {
     int pids[16], n = stock_pids(pids, 16), i, t;
     if (n == 0) return 0;
+    let_it_save(pids, n);
+    n = stock_pids(pids, 16); /* a number can belong to something else by now */
     for (i = 0; i < n; i++) { boot_log("stock: SIGKILL pid %d", pids[i]); kill(pids[i], SIGKILL); }   /* never SIGTERM */
     for (t = 0; t < 200 && stock_pids(pids, 16) > 0; t++) usleep(10000);
     if (stock_pids(pids, 16) > 0) { boot_log("stock: still there after 2 s"); return -1; }

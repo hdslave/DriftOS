@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace gui::screens
@@ -32,6 +33,7 @@ struct ProjectEntry
     bool v1 = false;              // saved by freesp16 v1 (V1 badge): OPEN imports its stock project again
     std::array<std::uint64_t, 3> volumeId {}; // USB volume identity at scan time
     std::string mount {}; // the removable volume it is on: native projects and scene packages
+    std::string seen {};  // a native project on a removable volume: what was there at scan time (app::Document::seenAt)
 };
 
 enum class ProjectSort : std::uint8_t
@@ -45,15 +47,17 @@ enum class ProjectSort : std::uint8_t
 void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool reverse = false);
 enum class SaveTarget : std::uint8_t
 {
-    Save,   // the current file (an unsaved project takes `name`)
-    SaveAs, // `name` in the projects folder
-    SaveTo  // `name` on an external location (SAVE TO USB, PRJ-060)
+    Save,    // the current file (an unsaved project takes `name`)
+    SaveAs,  // `name` in the projects folder
+    SaveTo,  // `name` on an external location (SAVE TO USB, PRJ-060)
+    Internal // `name` on the internal storage, whatever SAVE TO says: offered when saveProblem() has something to say
 };
 
 enum class PackageTarget : std::uint8_t
 {
     Projects,
     Usb,
+    ReplaceProjects, // the player said so
     ReplaceUsb
 };
 
@@ -80,6 +84,8 @@ public:
         return {};
     }
     virtual void chooseUsbTarget(int index) { (void)index; }
+    // Why nothing can be saved where UTILITY's SAVE TO points, and INTERNAL would do: no USB stick is in. Empty: it can.
+    virtual std::string saveProblem() { return {}; }
     // PRJ-004 (UTF-8 in): empty = valid, else the reason in UI wording.
     virtual std::string validateName(std::string_view utf8) const = 0;
     // Why the open project may not be replaced now (CREATE NEW, OPEN): a take still armed, recording or finishing.
@@ -94,6 +100,12 @@ public:
     // The project has takes not saved yet. Replacing it leaves their files in Recordings/.
     virtual bool unsavedTakes() const { return false; }
     virtual void create(const std::string& name, std::function<void(bool ok, std::string error)> done) = 0;
+    // The same, in SaveAs's place or in Internal's.
+    virtual void createIn(SaveTarget target, const std::string& name, std::function<void(bool ok, std::string error)> done)
+    {
+        (void)target;
+        create(name, std::move(done));
+    }
     virtual void open(const ProjectEntry&, std::function<void(float)> progress,
                       std::function<void(bool ok, std::string message, std::vector<std::string> missing)> done) = 0;
     // `done`: why it failed, or, when it saved, what the user should know (empty: nothing; the screen shows "Saved").
@@ -110,7 +122,7 @@ public:
     }
     // SAVE AS PACKAGE (PRJ-007, manual A p.74): the project with its samples as one stock .tpkg named `name`. `done`
     // gets the message to show (what was written, or why not).
-    virtual bool wouldReplaceUsbPackage(std::string_view) { return false; }
+    virtual bool wouldReplacePackage(PackageTarget, std::string_view) { return false; }
     virtual void savePackage(const std::string& name, std::function<void(bool ok, std::string message)> done,
                              PackageTarget target = PackageTarget::Projects)
     {
@@ -120,9 +132,12 @@ public:
     }
     // Export or import a stock .scn. PROJECT defaults to the current scene. SCENE MANAGER passes its focused slot.
     virtual std::string sceneExportName(int scene = -1) const { return "SCENE " + std::to_string(scene < 0 ? 1 : scene + 1); }
-    virtual void exportScene(const std::string& name, std::function<void(bool ok, std::string message)> done, int scene = -1)
+    // One of that name stays unless `replace`: the screen asks first.
+    virtual bool wouldReplaceScene(std::string_view) { return false; }
+    virtual void exportScene(const std::string& name, std::function<void(bool ok, std::string message)> done, int scene = -1,
+                             bool replace = false)
     {
-        (void) name, (void) scene;
+        (void) name, (void) scene, (void) replace;
         done(false, "EXPORT SCENE is not available yet");
     }
     virtual std::vector<ProjectEntry> scenePacks() { return {}; }

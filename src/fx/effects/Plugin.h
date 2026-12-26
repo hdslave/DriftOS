@@ -7,11 +7,13 @@
 //   kBypass  the slot's BYPASS (engine/fx/FxModel puts it here instead of the processor's own bypass, whose dry copy
 //            would not be delayed by the plug-in's latency)
 //   kSend    the slot is the Send FX (FxModel)
+// The second STOP (kClearState) silences the hosted effect as it clears a built-in one.
 // Without a hosted effect (none chosen, not installed, the scan still running) an insert or MASTER slot passes its
 // input, a SEND slot returns silence. Registered as "plugin", every slot kind; the model's EffectType::Plugin.
 #pragma once
 
 #include "base/PluginClips.h"
+#include "base/TrackFeed.h"
 
 #include "fx/EffectBase.h"
 #include "fx/effects/Effects.h"
@@ -33,10 +35,18 @@ public:
     // The slot runs it no more (another scene's took its place, it was uninstalled): a plug-in that is processing
     // stops processing in this call, on the audio thread. Run again later, it starts again.
     virtual void drop(const ProcessContext& ctx) noexcept = 0;
+    // The second STOP (FX-036), once the slot has faded out: what still sounds in it ends here. It runs on, and what
+    // the slot hears from here on sounds as before. Audio thread.
+    virtual void silence() noexcept {}
     // The code it runs in, as engine::sources::InstrumentSource::library(): one key per loaded plug-in binary; null =
     // not known (every null key counts as one binary). Any thread.
     virtual void syncClips(const base::ClipBlock&, int) noexcept {}
     virtual const void* library() const noexcept { return nullptr; }
+    // The tracks it may listen to and the one it is on. Audio thread, when a slot takes it and after a track exchange.
+    virtual void setTracks(const base::TrackInputs&) noexcept {}
+    // A track it listens to sounds: its slot does not sleep, or wakes. It asks for its tracks in this call too, so one
+    // that nothing runs hears them start. Audio thread.
+    virtual bool hearsTracks() noexcept { return false; }
 
 protected:
     ~HostedEffect() = default; // owned above fx (refcounted by the plug-in host and the bridge)
@@ -64,6 +74,10 @@ public:
     void process(float* left, float* right, const ProcessContext& ctx) noexcept override;
     int latencySamples() const noexcept override { return node_ != nullptr ? node_->latencySamples() : 0; }
     int quietWindowFrames() const noexcept override;
+    bool needsSilentInput(const ProcessContext&) const noexcept override
+    {
+        return node_ != nullptr && node_->hearsTracks();
+    }
 
     // The slot's hosted effect (FxSlotBank; null = none), given the slot's MIX and BYPASS. The one it replaces is not
     // called again here (the bank drops it).

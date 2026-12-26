@@ -3,7 +3,9 @@
 
 #include "base/NearMath.h"
 #include "base/simd/Pcm.h"
+#include "dsp/SampleStream.h"
 
+#include <algorithm>
 #include <bit>
 #include <cassert>
 #include <cmath>
@@ -11,6 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <new> // rt-ok: allocation lives on worker threads (allocateSampleBuffer / freeSampleBuffer)
+#include <utility>
 
 namespace dsp
 {
@@ -28,6 +31,7 @@ struct alignas(kAlign) Block
     SampleBuffer buffer;
     std::size_t bytes;
     std::size_t stride; // bytes per channel, a multiple of kAlign
+    std::shared_ptr<const SampleStream> stream {}; // a streamed sample's file; it has no channels here
 };
 static_assert(offsetof(Block, buffer) == 0, "a SampleBuffer* is its Block*");
 constexpr std::size_t kHeader = (sizeof(Block) + kAlign - 1) / kAlign * kAlign;
@@ -55,7 +59,89 @@ Block* blockOf(const SampleBuffer* b) noexcept
 
 std::size_t bytesPerSample(SampleFormat f) noexcept
 {
-    return f == SampleFormat::Int16 ? sizeof(std::int16_t) : f == SampleFormat::Int24 ? sizeof(Int24) : sizeof(float);
+    switch (f)
+    {
+        case SampleFormat::Int16:
+        case SampleFormat::FileInt16: return sizeof(std::int16_t);
+        case SampleFormat::Int24:
+        case SampleFormat::FileInt24: return sizeof(Int24);
+        case SampleFormat::Float32:
+        case SampleFormat::FileFloat32: break;
+    }
+    return sizeof(float);
+}
+
+namespace
+{
+// `count` frames of channel c, all of them inside the sample and in memory.
+void readFile(const SampleBuffer& b, int c, std::int64_t start, int count, float* out) noexcept
+{
+    const auto convert = [&](const auto* s) {
+        for (int i = 0; i < count; ++i)
+            out[i] = toFloat(s[i]);
+    };
+    const void* data = b.data[c & 1];
+    if (b.channels == 2)
+    {
+        if (b.format == SampleFormat::FileInt16)
+        {
+            const auto* s = static_cast<const Interleaved<std::int16_t>*>(data) + start;
+            const int done = base::simd::readS16Pairs(&(static_cast<const Interleaved<std::int16_t>*>(b.data[0]) + start)->v,
+                                                      c & 1, count, out);
+            for (int i = done; i < count; ++i)
+                out[i] = toFloat(s[i]);
+        }
+        else if (b.format == SampleFormat::FileInt24)
+            convert(static_cast<const Interleaved<Int24>*>(data) + start);
+        else
+            convert(static_cast<const Interleaved<FileFloat>*>(data) + start);
+        return;
+    }
+    if (b.format == SampleFormat::FileInt16)
+    {
+        const auto* s = static_cast<const std::int16_t*>(data) + start;
+        for (int i = base::simd::readS16(s, count, out); i < count; ++i)
+            out[i] = toFloat(s[i]);
+    }
+    else if (b.format == SampleFormat::FileInt24)
+    {
+        const auto* s = static_cast<const Int24*>(data) + start;
+        for (int i = base::simd::readS24LE(reinterpret_cast<const std::uint8_t*>(s), count, out); i < count; ++i)
+            out[i] = toFloat(s[i]);
+    }
+    else
+        std::memcpy(out, static_cast<const FileFloat*>(data) + start, static_cast<std::size_t>(count) * sizeof(float));
+}
+
+// The same where a part may not be in memory yet: that part is silence.
+void readStream(const SampleBuffer& b, int c, std::int64_t start, int count, float* out) noexcept
+{
+    const auto frame = bytesPerSample(b.format) * b.channels;
+    const auto first = static_cast<std::size_t>(static_cast<const std::byte*>(b.data[0]) - b.stream->data());
+    const auto at = [&](std::int64_t i) { return first + static_cast<std::size_t>(i) * frame; };
+    if (b.stream->ready(at(start), at(start + count))) [[likely]]
+        return readFile(b, c, start, count, out);
+    while (count > 0)
+    {
+        // Up to the end of the first frame's chunk; a frame across two chunks goes with the first.
+        const auto left = SampleStream::kChunkBytes - at(start) % SampleStream::kChunkBytes;
+        const int n = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(count), (left + frame - 1) / frame));
+        if (b.stream->ready(at(start), at(start + n)))
+            readFile(b, c, start, n, out);
+        else
+            std::memset(out, 0, static_cast<std::size_t>(n) * sizeof(float));
+        start += n;
+        out += n;
+        count -= n;
+    }
+}
+} // namespace
+
+float streamedSampleAt(const SampleBuffer& b, int c, std::int64_t i) noexcept
+{
+    float v = 0.0f;
+    readFrames(b, c, i, 1, &v);
+    return v;
 }
 
 void readFrames(const SampleBuffer& b, int c, std::int64_t start, int count, float* out) noexcept
@@ -83,7 +169,9 @@ void readFrames(const SampleBuffer& b, int c, std::int64_t start, int count, flo
             return;
         count = valid;
     }
-    if (b.format == SampleFormat::Int16)
+    if (b.streamed())
+        readStream(b, c, start, count, out);
+    else if (b.format == SampleFormat::Int16)
     {
         const std::int16_t* s = static_cast<const std::int16_t*>(b.data[c & 1]) + start;
         for (int i = base::simd::readS16(s, count, out); i < count; ++i)
@@ -221,6 +309,35 @@ SampleBuffer* allocateSampleBuffer(std::int64_t frames, int channels, double sam
     b.data[1] = channels == 2 ? data + block->stride + kAlign : b.data[0];
     b.contentId = 0;
     b.refs.store(0, std::memory_order_relaxed);
+    return &b;
+}
+
+SampleBuffer* streamedSampleBuffer(std::shared_ptr<const SampleStream> stream, std::size_t offset, std::int64_t frames,
+                                   int channels, double sampleRate, SampleFormat format) noexcept
+{
+    if (stream == nullptr || frames <= 0 || channels < 1 || channels > 2 || format < SampleFormat::FileFloat32)
+        return nullptr;
+    const auto value = bytesPerSample(format);
+    const auto frame = value * static_cast<std::size_t>(channels);
+    if (offset >= stream->size() || static_cast<std::uint64_t>(frames) > (stream->size() - offset) / frame ||
+        (format == SampleFormat::FileInt16 && offset % value != 0))
+        return nullptr;
+    void* memory = ::operator new(kHeader, std::align_val_t{kAlign}, std::nothrow); // rt-ok: worker thread
+    if (memory == nullptr)
+        return nullptr;
+    auto* block = new (memory) Block{}; // rt-ok: placement new into the block just allocated
+    block->bytes = kHeader + stream->tableBytes();
+    SampleBuffer& b = block->buffer;
+    b.managed = true;
+    b.frames = frames;
+    b.channels = static_cast<std::uint8_t>(channels);
+    b.format = format;
+    b.sampleRate = sampleRate;
+    b.data[0] = stream->data() + offset;
+    b.data[1] = channels == 2 ? stream->data() + offset + value : b.data[0];
+    b.stream = stream.get();
+    b.refs.store(0, std::memory_order_relaxed);
+    block->stream = std::move(stream);
     return &b;
 }
 

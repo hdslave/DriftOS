@@ -13,6 +13,7 @@
 // where it has one; bypassed devices too); on the place to add one they stay the chain's. A push opens the device
 // (adds one on an empty place; BYPASS mode toggles its bypass). Past the first or last place it goes on to AMP /
 // MIXER. BACK from the rack returns to the device it opened. A held step hides the cursor (the knobs lock the step).
+// SHIFT + turn goes from line to line: header, actions, cards with the chain, sequence.
 // The place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill, no dashes.
 //   - First tap / rotary focus binds the strip to the focused item (UI-223, UID-155), the second tap or a push opens
 //     it; BACK from a module page returns with the focus on that module (UI-009).
@@ -53,6 +54,7 @@
 #include "gui/screens/plugin/PluginKnobs.h"
 #include "gui/screens/plugin/PluginView.h"
 
+#include "gui/core/FastScroll.h"
 #include "gui/core/Feeds.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
@@ -337,6 +339,8 @@ constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1
 constexpr int kFocusOrder[] = {
     kFreezeItem, kMuteItem,     kNameItem, kAudioInItem, kSynthItem,   0,          1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     kSeqItem,    kGenerateItem, kMidiFx0,  kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
+constexpr int kActionsAt = 5; // the header controls before the actions in kFocusOrder
+static_assert(kFocusOrder[kActionsAt] == 0);
 
 class TrackPanel final : public Widget, public StripOwner, public HoldOwner
 {
@@ -533,7 +537,10 @@ public:
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            moveFocus(e.value);
+            if (host_->state().shift)
+                moveLine(e.value);
+            else
+                moveFocus(e.value);
             bindFocused();
             return true;
         }
@@ -755,6 +762,41 @@ private:
             }
         }
         focus_ = kFocusOrder[at];
+    }
+
+    // SHIFT + turn: the first item of the next line of the screen (header, actions, cards, sequence), or of the focus's
+    // own line and then the one before it. Past the last line, its last item.
+    void moveLine(int d)
+    {
+        constexpr int n = static_cast<int>(std::size(kFocusOrder));
+        const auto line = [](int at)
+        { return at < kActionsAt ? 0 : kFocusOrder[at] < kCard0 ? 1 : kFocusOrder[at] < kSeqItem ? 2 : 3; };
+        const auto takesFocus = [this](int at) { return focusable(kFocusOrder[at]); };
+        int at = 0;
+        while (at < n - 1 && kFocusOrder[at] != focus_)
+            ++at;
+        const auto begins = [&](int item)
+        {
+            for (int k = item - 1; k >= 0 && line(k) == line(item); --k)
+                if (takesFocus(k))
+                    return false;
+            return true;
+        };
+        if (d < 0 && rackFocused() && rackCursor_ > 0 && begins(at)) // the chain is its line's first card (THRU)
+        {
+            rackCursor_ = 0;
+            revealRackCursor();
+            ++d;
+        }
+        at = fastScroll(at, d, 0, n, n, takesFocus, begins);
+        if (focus_ == kFocusOrder[at])
+            return;
+        focus_ = kFocusOrder[at];
+        if (rackFocused())
+        {
+            rackCursor_ = 0;
+            revealRackCursor();
+        }
     }
 
     const StripSpec* stripOf(int i) const

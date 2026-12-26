@@ -25,6 +25,7 @@
 // another save, create, shutdown, standby, a file operation) first waits for a save in flight.
 #pragma once
 
+#include "app/SavePlace.h"
 #include "base/Result.h"
 #include "base/os/File.h"
 #include "base/threads/ThreadMap.h"
@@ -59,6 +60,7 @@ public:
         const base::threads::ThreadMap* threads = nullptr;
         std::filesystem::path bootUsbRoot {};
         std::vector<std::filesystem::path> olderData {}; // hal::StoragePaths::older
+        std::shared_ptr<const SavePlace> place {}; // SAVE TO; null: bootUsbRoot, else the data folder
     };
 
     explicit Document(Config config);
@@ -81,7 +83,12 @@ public:
     {
         std::filesystem::path directory;
         std::optional<base::os::OpenDirectory::Identity> identity;
+        // What the player agreed to write over there, as seenAt() gave it: "" = nothing. Not set: whatever there is.
+        std::optional<std::string> over {};
     };
+    // What is at `path`, to know it again: another stick can have a project or a file of the same name, and an older
+    // kernel does not tell two sticks in one port apart. A project by its content, a file by its size and time. "": nothing.
+    static std::string seenAt(const std::filesystem::path& path);
     void saveInBackground(const std::filesystem::path& bundle, SaveDone done,
                           std::optional<UsbVolume> volume = {});
     bool saving() const noexcept { return request_.has_value() || job_ != nullptr; }
@@ -107,14 +114,25 @@ public:
         std::string manifest;
         TemporaryFolder temporary {}; // holds `bundle`, a stock import that could not be saved: it opens as unsaved
     };
+    struct Disks
+    {
+        std::filesystem::path inside, stick; // SavePlace's
+    };
+    Disks disks() const { return {place_->inside(), place_->stickRoot()}; }
     static base::Result<PreparedOpen> readProject(const std::filesystem::path& bundle,
-                                                 const std::vector<std::filesystem::path>& ownFolders);
+                                                 const std::vector<std::filesystem::path>& ownFolders,
+                                                 const Disks& disks);
+    // DriftOS 0.0.7 called the Samples folder of the place it was started from the stick's, also on the internal
+    // storage. A project gets the internal storage's own name for those of its samples that are there: the same audio,
+    // by its content id. On the stick, only when the stick does not have it: a file of that name can be another one.
+    static void samplesOfInsideStart(model::Project& project, const std::filesystem::path& bundle, const Disks& disks);
     base::Result<void> applyOpen(PreparedOpen prepared);
     void newProject();
     // Writes every chunk to `bundle` and makes it the document's file (SAVE AS; SAVE of a never-saved project).
     base::Result<void> saveAs(const std::filesystem::path& bundle);
     // CREATE NEW (PRJ-002): a new default project, saved at once as `bundle`.
-    base::Result<void> create(const std::filesystem::path& bundle);
+    // `volume`: the stick it is made on, when that can come out while DriftOS runs.
+    base::Result<void> create(const std::filesystem::path& bundle, std::optional<UsbVolume> volume = {});
     // The document's bundle was renamed on disk: the document, the autosave and the resume state follow it.
     void moved(const std::filesystem::path& bundle);
     // Leaving: unsaved changes go to the autosave copy, the resume state keeps the selection, the watch ends.
@@ -162,14 +180,21 @@ public:
     // How many values the last save replaced by their defaults (0 when it failed): values this build does not name (a
     // newer version's) that the file held in the chunks the save rewrote. SAVE says so.
     int replacedByLastSave() const noexcept { return replacedByLastSave_; }
+    // The last save put a project whose stick is out on the internal storage: the samples, recordings and plug-in states
+    // that only that stick holds are not in it. SAVE says so.
+    bool leftByLastSave() const noexcept { return leftByLastSave_; }
     std::string describe() const;
 
     const std::filesystem::path& dataDir() const noexcept { return config_.dataDir; }
     const std::filesystem::path& bootUsbRoot() const noexcept { return config_.bootUsbRoot; }
     const std::vector<std::filesystem::path>& olderData() const noexcept { return config_.olderData; }
-    // Where new projects go.
-    std::filesystem::path projectsDir() const { return projectFolders().front(); }
-    // projectsDir(), then the folders earlier versions used on the stick: read and saved to in place, never moved.
+    // Where new projects go. Empty: to a stick that is not in (SavePlace::problem()). On a stick that can come out
+    // while DriftOS runs a new project is a USB project: placeVolume().
+    std::filesystem::path projectsDir() const;
+    std::optional<UsbVolume> placeVolume() const;
+    const SavePlace& place() const noexcept { return *place_; }
+    // The folders of this session's own disk and of the internal storage, with those that earlier versions used: read
+    // and saved to in place, never moved.
     std::vector<std::filesystem::path> projectFolders() const;
     static bool isIn(const std::filesystem::path& bundle, const std::vector<std::filesystem::path>& folders);
     // The data folder's own, on every kind of set-up.
@@ -201,7 +226,9 @@ private:
     void imported(TemporaryFolder folder, std::filesystem::path bundle);
 
     Config config_;
+    std::shared_ptr<const SavePlace> place_; // never null
     std::vector<std::filesystem::path> stickProjects_; // the boot stick's, as it lists them; empty: no boot stick
+    std::filesystem::path insideProjects_;             // the internal storage's; empty: SAVE TO is not offered
     edit::CommandBus bus_;
     services::store::Resume resume_;
     // An import not saved yet, until it is or another project is open. It outlives the autosave, which reads it.
@@ -221,6 +248,7 @@ private:
     // a chunk replaces its values by the defaults the model holds.
     std::array<int, 1 + base::kScenes> unknownValues_ {};
     int replacedByLastSave_ = 0;
+    bool leftByLastSave_ = false;
     bool fileEditInProgress_ = false;
     std::string startNotice_;
     std::function<void(const base::Result<void>&)> recoveryDone_; // of writeRecovery, while its copy is written

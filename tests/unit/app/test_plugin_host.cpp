@@ -199,6 +199,76 @@ TEST_CASE("PluginHost: the shared documentation tree stays out of both plug-in s
     CHECK(host.scanner()->plugin("lv2:urn:hdslave:test:synth") != nullptr);
 }
 
+TEST_CASE("PluginHost: a stick's plug-ins beside a shared folder without any", "[plugin][scan]")
+{
+    Rig rig;
+    const auto root = fs::canonical(rig.dir);
+    const auto shared = root / "sp16boot" / "Plugins", stick = root / "stick", onStick = stick / "Plugins";
+    fs::create_directories(shared);
+    fs::create_directories(onStick);
+    fs::rename(rig.clapDir / "synth.clap", onStick / "synth.clap");
+    fs::copy(LV2_FIXTURE_DIR, onStick / "instrument.lv2", fs::copy_options::recursive);
+    const auto open = [&]
+    {
+        auto options = rig.options();
+        options.searchPaths = {shared.string(), onStick.string(), (root / "no stick" / "Plugins").string()};
+        options.lv2Paths = options.searchPaths;
+        return std::make_unique<app::PluginHost>(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                                                 [&] { return rig.bundle; }, std::move(options));
+    };
+
+    SECTION("they are found, and USB STOP can tell when one is loaded")
+    {
+        auto host = open();
+        CHECK_FALSE(host->loadedFrom(stick)); // no scan yet
+        host->scanAtBoot();
+        std::string where;
+        REQUIRE(host->scanner()->plugin("test.synth.clap", &where) != nullptr);
+        CHECK(where == (onStick / "synth.clap").string());
+        REQUIRE(host->scanner()->plugin("lv2:urn:hdslave:test:synth") != nullptr);
+        CHECK_FALSE(host->loadedFrom(stick)); // the check runs in a program of its own
+
+        rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, kTrack, "lv2:urn:hdslave:test:synth"));
+        host->frame(1, 0, -1);
+        REQUIRE(host->tracks().live(0, kTrack));
+        CHECK(host->loadedFrom(stick));
+        CHECK_FALSE(host->loadedFrom(shared.parent_path()));
+        rig.bus.replaceProject(std::make_unique<model::Project>());
+        host->frame(2, 0, -1);
+        CHECK_FALSE(host->loadedFrom(stick));
+
+        rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, kTrack, "test.synth.clap"));
+        host->frame(3, 0, -1);
+        REQUIRE(host->tracks().live(0, kTrack));
+        CHECK(host->loadedFrom(stick));
+        CHECK_FALSE(host->loadedFrom(root / "sti")); // a folder, not the start of a name
+        rig.bus.replaceProject(std::make_unique<model::Project>());
+        host->frame(4, 0, -1);
+        CHECK(host->loadedFrom(stick)); // a CLAP binary stays loaded
+    }
+    SECTION("the shared folder's copy comes first")
+    {
+        fs::copy_file(onStick / "synth.clap", shared / "synth.clap");
+        auto host = open();
+        host->scanAtBoot();
+        std::string where;
+        REQUIRE(host->scanner()->plugin("test.synth.clap", &where) != nullptr);
+        CHECK(where == (shared / "synth.clap").string());
+    }
+    SECTION("the stick went after an earlier start")
+    {
+        fs::rename(stick, root / "pulled");
+        auto host = open();
+        host->scanAtBoot();
+        CHECK(host->scanner()->files().empty());
+        rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, kTrack, "test.synth.clap"));
+        host->frame(1, 0, -1);
+        CHECK_FALSE(host->tracks().live(0, kTrack));
+        CHECK(host->lastError() == "The plug-in is not installed");
+        CHECK(rig.slot(0, kTrack).id == "test.synth.clap"); // the project keeps it for the next start with the stick
+    }
+}
+
 TEST_CASE("PluginHost: new assignments respect DSP headroom and an occupied slot can be reused at the limit")
 {
     Rig rig;
@@ -620,6 +690,8 @@ TEST_CASE("PluginHost: SELECT PLUGIN lists the scanned instruments; a choice mou
         if (view->plugins[i].id == "test.synth.clap")
             synth = static_cast<int>(i);
     REQUIRE(synth >= 0);
+    // What the plug-in says it is: the first line of it.
+    CHECK(view->plugins[static_cast<std::size_t>(synth)].description == "A test synth with CLAP notes");
 
     // SELECT PLUGIN on the empty track is one undo step, and the host mounts it.
     REQUIRE(router.command({"plugin.select", 0, 0, synth}));
@@ -1178,13 +1250,16 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
         CHECK(view->plugins[i].id != "test.synth.clap");
         CHECK(view->plugins[i].id != "test.unsupported"); // 6 channels
     }
-    CHECK(names == std::vector<std::string>{"Live stereo", "LV2 Gain", "Mono gain", "Stereo gain"}); // A→Z
+    CHECK(names == std::vector<std::string>{"Live stereo", "LV2 Gain", "Mono gain", "Stereo gain",
+                                            "Track listener"}); // A→Z
     peek = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect.peek"));
     CHECK(peek->scanned); // after the scan, the caption's view lists the same effects
     CHECK(peek->plugins.size() == names.size());
     REQUIRE(stereo >= 0);
     REQUIRE(lv2 >= 0);
     CHECK(view->current[0] == -1);
+    CHECK(view->plugins[static_cast<std::size_t>(stereo)].description == "Turns both sides up or down");
+    CHECK(view->plugins[static_cast<std::size_t>(lv2)].description.empty()); // an LV2 bundle says nothing here
 
     // SELECT FX lists PLUGIN as a picker (it opens this list instead of choosing).
     const auto* grid = static_cast<const gui::popups::FxSelectView*>(router.view("fx.select"));

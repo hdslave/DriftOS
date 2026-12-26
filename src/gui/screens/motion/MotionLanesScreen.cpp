@@ -5,12 +5,14 @@
 //   - Header: the track chip, the scene / pattern / length, MOTION RECORD (track.motionRec).
 //   - Rows (4 visible, the list scrolls with the selection): the picture in the theme's accent (text-3 when OFF, the
 //     REC colour while a move records it) under the playhead while the pattern plays.
-//   - The rotary walks rows and CLEAR ALL; a push on a row = ON / OFF, SHIFT + push = CLEAR (asks). A touch on ON /
-//     OFF toggles, on CLEAR clears that lane (asks; SHIFT = every lane of the track, asks), elsewhere selects.
+//   - The rotary walks rows and CLEAR ALL (SHIFT: four for each detent); a push on a row = ON / OFF, SHIFT + push =
+//     CLEAR (asks). A touch on ON / OFF toggles, on CLEAR clears that lane (asks; SHIFT = every lane of the track,
+//     asks), elsewhere selects.
 //   - A badge's tap (motion.open) selects its lane. Commands in motion/Commands.md; the rows come from the
 //     "motion.lanes" view (MotionLanesView.h).
 #include "gui/screens/motion/MotionLanesView.h"
 
+#include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
@@ -105,7 +107,9 @@ public:
         const bool shift = host_->state().shift;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            focus_ = std::clamp(focus_ + e.value, kRecItem, n);
+            focus_ = shift ? fastScroll(focus_, e.value, kRecItem, n + 1, kVisibleRows, [](int) { return true; },
+                                        [n](int item) { return item == 0 || item == n; })
+                           : std::clamp(focus_ + e.value, kRecItem, n);
             keepVisible(n);
             return true;
         }

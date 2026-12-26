@@ -59,7 +59,8 @@ OfflinePlugins::~OfflinePlugins()
 
 base::Result<std::unique_ptr<clap::Instance>> OfflinePlugins::make(const std::string& path, const std::string& pluginId,
                                                                    clap::Role role, std::span<const std::byte> state,
-                                                                   const std::string& presetRef, bool strictState)
+                                                                   const std::string& presetRef, int track,
+                                                                   bool strictState)
 {
     auto made = clap::Instance::create(registry_, path, pluginId, role, info_);
     if (! made)
@@ -90,6 +91,7 @@ base::Result<std::unique_ptr<clap::Instance>> OfflinePlugins::make(const std::st
     // Before activate (CLAP lets it be set at any time on the main thread; a plug-in may size its work by it).
     if (inst.setOfflineRender(true))
         ++offline_;
+    inst.setTrack(track);
     if (auto r = inst.activate(sampleRate_); ! r)
         return r.error();
     inst.clearDirty();
@@ -100,7 +102,7 @@ base::Result<void> OfflinePlugins::addInstrument(int scene, int track, const std
                                                  const std::string& pluginId, std::span<const std::byte> state,
                                                  bool bypass, const std::string& presetRef, PrintCapture* capture)
 {
-    auto made = make(path, pluginId, clap::Role::Instrument, state, presetRef, capture != nullptr);
+    auto made = make(path, pluginId, clap::Role::Instrument, state, presetRef, track + 1, capture != nullptr);
     if (! made)
         return made.error();
     adapters::PluginInstrument* node = capture ? new PrintingInstrument(std::move(made.value()), *capture)
@@ -118,7 +120,7 @@ base::Result<void> OfflinePlugins::addInstrument(int scene, int track, const std
 base::Result<void> OfflinePlugins::addEffect(int scene, int slot, const std::string& path, const std::string& pluginId,
                                              std::span<const std::byte> state, const std::string& presetRef)
 {
-    auto made = make(path, pluginId, clap::Role::Effect, state, presetRef);
+    auto made = make(path, pluginId, clap::Role::Effect, state, presetRef, engine::fxbank::trackOf(slot) + 1);
     if (! made)
         return made.error();
     auto* node = new adapters::PluginEffect(std::move(made.value()));

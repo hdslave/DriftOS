@@ -889,13 +889,20 @@ public:
         bool playing = false, started = false;
         double ppq = 0.0;
         std::vector<engine::notes::NoteEvent> notes;
+        base::TrackInputs tracks;
     };
     void push(const engine::notes::NoteEvent& e) noexcept override { pending_.push_back(e); }
     void allNotesOff(int) noexcept override { held_ = 0; }
     bool render(const engine::BlockContext& ctx, float* l, float* r) noexcept override
     {
+        return renderWithInput(ctx, {}, l, r);
+    }
+    bool renderWithInput(const engine::BlockContext& ctx, engine::sources::LineInput input, float* l,
+                         float* r) noexcept override
+    {
         using engine::notes::NoteKind;
-        calls.push_back({ctx.frames, ctx.offset, ctx.playing, ctx.startedThisBlock, ctx.ppqStart, pending_});
+        calls.push_back(
+            {ctx.frames, ctx.offset, ctx.playing, ctx.startedThisBlock, ctx.ppqStart, pending_, input.tracks});
         for (const auto& e : pending_)
             held_ += e.kind == NoteKind::On ? 1 : (e.kind == NoteKind::Off ? -1 : 0);
         pending_.clear();
@@ -984,6 +991,8 @@ TEST_CASE("instrument: UNFREEZE while playing, the print plays to the pattern's 
     ctx.playing = true;
     ctx.ppqEnd = kBlockPpq;
     bank.setContext(&ctx);
+    const auto feed = std::make_unique<base::TrackFeed>();
+    bank.setTrackFeed(feed.get());
     int track = kTrack; // (Exchanged moves it)
     const auto sample = [&]() -> engine::sources::SampleInstrument& { return bank.sample(track); };
     sample().setSample(print.get());
@@ -1360,6 +1369,9 @@ TEST_CASE("instrument: UNFREEZE while playing, the print plays to the pattern's 
     run(-1, [&] { step(3, NoteKind::On, NoteSource::Pad); });
     REQUIRE(calls.calls.size() == 1);
     CHECK_FALSE(calls.calls[0].playing);
+    CHECK(calls.calls[0].tracks.feed == feed.get()); // it asks for the tracks it listens to, unheard so far
+    CHECK(calls.calls[0].tracks.own == track + 1);
+    CHECK_FALSE(calls.calls[0].tracks.heard);
     REQUIRE(calls.calls[0].notes.size() == 1);
     CHECK(calls.calls[0].notes[0].source == NoteSource::Pad);
     run(-1, [&] { step(4, NoteKind::Off, NoteSource::Pad); });
@@ -1381,6 +1393,11 @@ TEST_CASE("instrument: UNFREEZE while playing, the print plays to the pattern's 
     REQUIRE(calls.calls.size() == 2);
     const auto& before = calls.calls[0];
     const auto& from = calls.calls[1];
+    CHECK(before.tracks.feed == feed.get()); // the tracks it listens to are heard from the top on, as it is
+    CHECK_FALSE(before.tracks.heard);
+    CHECK(from.tracks.feed == feed.get());
+    CHECK(from.tracks.own == track + 1);
+    CHECK(from.tracks.heard);
     CHECK(before.frames == 40);
     CHECK(before.offset == 0);
     CHECK_FALSE(before.playing);
@@ -1410,6 +1427,7 @@ TEST_CASE("instrument: UNFREEZE while playing, the print plays to the pattern's 
     CHECK(calls.calls.back().frames == engine::kBlockFrames);
     CHECK(calls.calls.back().playing);
     CHECK_FALSE(calls.calls.back().started);
+    CHECK(calls.calls.back().tracks.heard);
     // Each buffer's references go with the bank.
     CHECK(own->refs.load() >= 1u);
     banked.reset();

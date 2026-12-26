@@ -3,7 +3,7 @@
 // hosted effect (FxModel); the bank gives the current scene's hosted effect to the slot's PLUGIN instance (built, or
 // adopted on demand), runs it in FX1 / FX2 / FX3 / SEND / MASTER, passes inserts and MASTER without one and silences the
 // SEND return; a scene switch or an uninstall drops the one the bank stops running, on the audio thread; the bridge
-// retires the replaced one.
+// retires the replaced one; a second STOP silences every slot's, the first none.
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
@@ -40,7 +40,7 @@ struct Scaler final : fx::HostedEffect
 {
     float gain = 0.5f, mix = -1.0f;
     bool bypass = false;
-    int processed = 0, drops = 0;
+    int processed = 0, drops = 0, silences = 0;
     std::thread::id dropThread{};
     void process(const fx::ProcessContext&, float* l, float* r) noexcept override
     {
@@ -59,6 +59,7 @@ struct Scaler final : fx::HostedEffect
         ++drops;
         dropThread = std::this_thread::get_id();
     }
+    void silence() noexcept override { ++silences; }
 };
 
 struct Block
@@ -353,6 +354,45 @@ TEST_CASE("fx plugin slots: a track exchange moves a PLUGIN insert's hosted effe
     CHECK(e->fx().plugin(from) == nullptr);
     CHECK(hosted.drops == 0); // the scene's image found it where it now is
     CHECK(hosted.processed > before);
+    e->clearFxPlugins();
+    bridge.reset();
+}
+
+TEST_CASE("fx plugin slots: a second STOP silences the hosted effects of inserts, SEND and MASTER, the first does not",
+          "[engine][fx][plugin][transport][stop]")
+{
+    auto e = makeEngine();
+    auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
+    auto project = model::newProject();
+    project->scenes[0].tracks[kTrack].insertFx[1] = pluginSlot();
+    project->scenes[0].sendFx = pluginSlot();
+    project->scenes[0].masterFx = pluginSlot();
+    REQUIRE(bridge->install(engine::bridge::InstallKind::Scene, 0, 0,
+                            engine::scene::buildSceneImage(*project, 0, e->fx())));
+    const std::array<int, 3> slots{engine::fxbank::insertSlot(kTrack, 1), kSendSlot, kMasterSlot};
+    std::array<Scaler, 3> hosted;
+    for (std::size_t k = 0; k < slots.size(); ++k)
+        REQUIRE(bridge->installRaw(engine::bridge::InstallKind::FxPlugin, 0, slots[k],
+                                   static_cast<const engine::fxbank::FxPlugin*>(&hosted[k]), &countRelease));
+    const auto silences = [&] { return std::array{hosted[0].silences, hosted[1].silences, hosted[2].silences}; };
+    using Kind = engine::TransportCmd::Kind;
+    blocks(*e, 20);
+    REQUIRE(bridge->transport(Kind::Play));
+    blocks(*e, 20);
+    REQUIRE(bridge->transport(Kind::Stop, 1));
+    blocks(*e, 20);
+    CHECK(silences() == std::array{0, 0, 0});
+    REQUIRE(bridge->transport(Kind::Stop, 1));
+    blocks(*e, 20);
+    CHECK(silences() == std::array{1, 1, 1});
+    REQUIRE(bridge->transport(Kind::Play));
+    blocks(*e, 20);
+    CHECK(silences() == std::array{1, 1, 1});
+    REQUIRE(bridge->transport(Kind::HardStop, 1)); // GATE PLAY's release cuts tails too
+    blocks(*e, 20);
+    CHECK(silences() == std::array{2, 2, 2});
+    for (const auto& h : hosted)
+        CHECK(h.drops == 0);
     e->clearFxPlugins();
     bridge.reset();
 }

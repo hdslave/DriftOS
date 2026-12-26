@@ -58,6 +58,7 @@
 
 #include "base/PluginClips.h"
 #include "base/Result.h"
+#include "base/TrackFeed.h"
 #include "base/rt/SpscQueue.h"
 #include "base/rt/TimingHistogram.h"
 #include "engine/BlockContext.h"
@@ -93,6 +94,7 @@ struct clap_plugin_tail;
 struct clap_plugin_timer_support;
 struct clap_plugin_render;
 struct sixteen_plugin_transpose;
+struct sixteen_plugin_track_input;
 
 namespace plugin::lv2 { struct Description; }
 
@@ -141,12 +143,14 @@ struct RecentParams
 };
 
 // The audio ports as the host uses them: the main input / output (1 or 2 channels) carry track or live audio. Every
-// other port gets silent input or a discarded output buffer.
+// other input gets the track the plug-in asks for (org.sixteen.track-input/1) or silence, every other output a
+// discarded buffer.
 struct PortLayout
 {
     std::uint32_t inChannels = 0;  // main input channels (0 = none)
     std::uint32_t outChannels = 2; // main output channels
     int mainIn = -1, mainOut = 0;  // port indices
+    int declaredIn = -1;           // the main input as declared: mainIn, or an instrument's that gets nothing
     std::vector<std::uint32_t> inputs, outputs; // channel counts of every port
 };
 
@@ -173,6 +177,9 @@ public:
     const PluginInfo& info() const noexcept { return info_; }
     Role role() const noexcept { return role_; }
     Lifecycle lifecycle() const noexcept;
+    // The track it is on, counted from 1; 0 = a SEND or MASTER slot. activate() tells a plug-in that listens to tracks
+    // (org.sixteen.track-input/1). One that is active learns of a move (SWAP TRACK) once it rests: idle() restarts it.
+    void setTrack(int own) noexcept { ownTrack_ = own; }
     base::Result<void> activate(double sampleRate, std::uint32_t maxFrames = engine::kBlockFrames);
     void deactivate();
     bool active() const noexcept { return activated_; }
@@ -360,9 +367,12 @@ public:
     // ---- audio thread ----
     void pushNote(const engine::notes::NoteEvent& e) noexcept; // this block's notes, in frame order
     // One block of ctx.frames: in = the main input (null = silence), out = the main output (written). false = the
-    // plug-in did not run (asleep, detached, inactive): out untouched.
-    bool process(const engine::BlockContext& ctx, const float* inL, const float* inR, float* outL,
-                 float* outR) noexcept;
+    // plug-in did not run (asleep, detached, inactive): out untouched. tracks = where the other inputs of a plug-in
+    // that listens to tracks get their sound (none: silence).
+    bool process(const engine::BlockContext& ctx, const float* inL, const float* inR, float* outL, float* outR,
+                 const base::TrackInputs& tracks = {}) noexcept;
+    // Asks the plug-in which tracks it wants, without running it: true = one of them sounds (process() would wake it).
+    bool hearsTracks(const base::TrackInputs& tracks) noexcept;
     // The engine's automation in this block (before process(), and before the block's notes reach the plug-in): the
     // track's step locks, MOTION RECORD lanes and matrix offsets of the plug-in in `insert` (Parameters, above). A lane
     // sends at most one value a block, at its start, and none while it stays where it is.
@@ -556,6 +566,11 @@ private:
     const clap_plugin_timer_support* timerExt_ = nullptr;
     const clap_plugin_render* renderExt_ = nullptr;
     std::atomic<const sixteen_plugin_transpose*> transposeExt_ {nullptr}; // an instrument's, checked (takesTranspose)
+    std::atomic<const sixteen_plugin_track_input*> trackExt_ {nullptr}; // checked; null: it listens to no track
+    int ownTrack_ = 0, ownTrackTold_ = 0; // setTrack(), and at the last activation (main thread)
+    // Audio side: asks for the tracks it wants on its other inputs and fills routed_ with their last block from
+    // `offset` on. True = one of them sounds.
+    bool routeTracks(const base::TrackInputs& tracks, int offset, int frames) noexcept;
     const void* mainToken_ = nullptr;
     std::atomic<const void*> audioToken_ {nullptr};
 
@@ -699,6 +714,11 @@ private:
     std::vector<std::vector<float>> scratch_;
     std::vector<std::vector<float*>> inPtrs_, outPtrs_;
     std::vector<clap_audio_buffer_t> inBufs_, outBufs_;
+    struct Routed
+    {
+        const float *left = nullptr, *right = nullptr;
+    };
+    std::vector<Routed> routed_; // per input port, the track it hears in this process(); null = none
     // Diagnostics, kept clear of the members process() uses on every call.
     inline static std::atomic<bool> processTimingOn_ {false};
     base::rt::TimingHistogram processTiming_; // written by the thread that runs process()

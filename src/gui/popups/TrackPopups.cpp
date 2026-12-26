@@ -30,15 +30,16 @@ namespace gui::popups
 {
 namespace
 {
-// TRACK TYPE items in the mockup's order, valued by the catalogue's track.type. EXTERNAL MIDI is one row for the two
-// stored types (2 MIDI, 3 AS-1; domain/ExternalMidi.h): the TORAIZ AS-1 is one of its synth presets. PLUGIN (a CLAP
-// instrument, freesp16 PR #16) last: choosing it switches the type only, SELECT PLUGIN picks the plug-in.
+// TRACK TYPE items, the most used first (hdslave's order), each valued by the catalogue's track.type, so the order here
+// is free. EXTERNAL MIDI is one row for the two stored types (2 MIDI, 3 AS-1; domain/ExternalMidi.h): the TORAIZ AS-1
+// is one of its synth presets. PLUGIN (a CLAP instrument, freesp16 PR #16) switches the type only, SELECT PLUGIN picks
+// the plug-in.
 void trackTypes(std::string_view, std::vector<ListItem>& out)
 {
     out.push_back({"SAMPLE", {}, {}, 0});
-    out.push_back({"THRU", {}, {}, 1});
-    out.push_back({"EXTERNAL MIDI", {}, {}, 2});
     out.push_back({"PLUGIN", {}, {}, 4});
+    out.push_back({"EXTERNAL MIDI", {}, {}, 2});
+    out.push_back({"THRU", {}, {}, 1});
 }
 constexpr ListSpec kTrackTypeList {
     .id = "track.type", .title = "TRACK TYPE", .source = &trackTypes, .binds = "track.type"};
@@ -230,20 +231,21 @@ std::unique_ptr<PopupWidget> makeProgChange(const PopupSpec&, ScreenHost& h)
 }
 } // namespace
 
-// ---- PLUGIN track (PR #16's plugin.select): NONE, then the scanned instruments ("name · vendor" and the version); a row
-// while the scan runs (the list is built again when it has finished: ScanList) or finds nothing. The labels are owned
-// by the request's onChoose (it lives as long as the list).
+// ---- PLUGIN track (PR #16's plugin.select): NONE, then the scanned instruments ("name · vendor", what it is and the
+// version); a row while the scan runs (the list is built again when it has finished: ScanList) or finds nothing. The
+// labels are owned by the request's onChoose (it lives as long as the list).
 ListRequest selectPluginList(ScreenHost& h)
 {
     const auto* view = h.viewAs<PluginSelectView>("plugin.select");
     auto labels = std::make_shared<std::vector<std::string>>();
     const std::size_t n = view != nullptr ? view->plugins.size() : 0;
-    labels->reserve(2 * n + 1); // the items view them: never moved
+    labels->reserve(3 * n + 1); // the items view them: never moved
     for (std::size_t i = 0; i < n; ++i)
     {
         const auto& p = view->plugins[i];
         labels->push_back(pluginLabel(p.id, p.name, p.vendor));
         labels->push_back(pluginDetail(p.version, {}));
+        labels->emplace_back(p.description);
     }
     ListRequest req;
     req.title = "SELECT PLUGIN";
@@ -251,7 +253,10 @@ ListRequest selectPluginList(ScreenHost& h)
     req.fitDetail = true;
     req.items.push_back({"NONE", {}, {}, -1});
     for (std::size_t i = 0; i < n; ++i)
-        req.items.push_back({(*labels)[2 * i], {}, {}, static_cast<int>(i), true, (*labels)[2 * i + 1]});
+    {
+        const std::string* text = &(*labels)[3 * i];
+        req.items.push_back({text[0], {}, {}, static_cast<int>(i), true, text[1], false, text[2]});
+    }
     if (view == nullptr)
         req.items.push_back({"NO PLUG-IN HOST", {}, {}, -2, false});
     else if (view->scanning)

@@ -1,6 +1,7 @@
 #include "gui/widgets/ListPopup.h"
 
 #include "base/Limits.h"
+#include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -14,6 +15,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace gui
 {
@@ -180,43 +182,26 @@ void ListPopup::scrollToFocus()
         first_ = std::min(rowCount() - visible, focus_ + 2 - visible);
 }
 
-void ListPopup::moveFocus(int detents, bool byGroup)
+void ListPopup::moveFocus(int detents, bool fast)
 {
     const int before = focus_;
-    const int dir = detents > 0 ? 1 : -1;
-    for (int d = std::abs(detents); d > 0; --d)
+    const auto takesFocus = [this](int r) { return focusable(r); };
+    if (fast)
     {
-        int r = focus_;
-        if (byGroup) // next / previous group header, then the first focusable row below it
+        const auto header = [this](int r) { return row(r).item < 0; };
+        focus_ = scrollSections(focus_, detents, rowCount(), visibleRows(), takesFocus, header);
+    }
+    else
+    {
+        const int dir = detents > 0 ? 1 : -1;
+        for (int d = std::abs(detents); d > 0; --d)
         {
-            auto header = [&](int row)
-            { return row >= 0 && row < rowCount() && this->row(row).item < 0; };
-            int h = -1;
-            if (dir > 0)
-            {
-                for (int k = r + 1; k < rowCount() && h < 0; ++k)
-                    h = header(k) ? k : -1;
-            }
-            else
-            {
-                int own = -1;
-                for (int k = r - 1; k >= 0 && own < 0; --k)
-                    own = header(k) ? k : -1;
-                for (int k = own - 1; k >= 0 && h < 0; --k)
-                    h = header(k) ? k : -1;
-            }
-            int t = h + 1; // h = -1 going back past the first group: the first focusable row
-            while (t < rowCount() && ! focusable(t))
-                ++t;
-            if ((h >= 0 || dir < 0) && t < rowCount())
-                focus_ = t;
-            continue;
+            int t = focus_ + dir;
+            while (t >= 0 && t < rowCount() && ! focusable(t))
+                t += dir;
+            if (t >= 0 && t < rowCount())
+                focus_ = t; // no wrap
         }
-        int t = r + dir;
-        while (t >= 0 && t < rowCount() && ! focusable(t))
-            t += dir;
-        if (t >= 0 && t < rowCount())
-            focus_ = t; // no wrap
     }
     scrollToFocus();
     notifyFocus(before);
@@ -387,7 +372,7 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext& ctx)
     const bool shift = state != nullptr && state->shift;
     if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
     {
-        moveFocus(e.value, shift && ! filtered());
+        moveFocus(e.value, shift);
         return true;
     }
     if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -535,6 +520,24 @@ float ListPopup::detailWidth(const UiContext& ctx) const
     return fittedDetail_;
 }
 
+// The notes start behind the longest label that has one, and leave them more than half of the list.
+float ListPopup::noteColumn(const UiContext& ctx) const
+{
+    if (noteX_ == 0)
+    {
+        noteX_ = -1;
+        for (std::size_t i = 0; i < req_.items.size(); ++i)
+            if (const auto& it = req_.items[i]; ! it.note.empty())
+            {
+                const float labelX = it.icon.empty() && ! hasChip(static_cast<int>(i)) ? 24.0f : 72.0f;
+                const float label = ctx.measure ? std::ceil(ctx.measure(ListRow::labelStyle(ctx, false), it.label)) : 0;
+                noteX_ = std::max(noteX_, labelX + (req_.grouped ? 16.0f : 0.0f) + label + 24);
+            }
+        noteX_ = std::min(noteX_, std::round(bounds().w * 0.4f));
+    }
+    return noteX_;
+}
+
 void ListPopup::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
@@ -554,6 +557,23 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
     }
     const int n = std::min(rowCount(), visibleRows());
     const float detailW = detailWidth(ctx);
+    const float noteX = noteColumn(ctx);
+    // The focused row's note scrolls on the popup's own clock, from the step the row got the focus at. A list that is
+    // closing keeps it where it was.
+    if (const int item = focusedItem(); item != noteItem_ || ctx.popupText.step < noteSince_)
+    {
+        noteItem_ = item;
+        noteSince_ = ctx.popupText.step;
+        noteStep_ = 0;
+    }
+    if (ctx.popupTextWake != nullptr)
+        noteStep_ = ctx.popupText.step - noteSince_;
+    auto noteWake = std::numeric_limits<std::uint64_t>::max();
+    auto focusedCtx = ctx;
+    focusedCtx.trackTextStep = noteStep_;
+    focusedCtx.trackTextHoldSteps = ctx.popupText.holdSteps;
+    focusedCtx.trackTextWakeStep = ctx.popupTextWake != nullptr ? &noteWake : nullptr;
+    focusedCtx.sharedTextScroll = false;
     for (int i = 0; i < n; ++i)
     {
         const int r = first_ + i;
@@ -575,12 +595,17 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
                 m.valueX = b.w - detailW;
             m.indent = req_.grouped ? 16.0f : 0.0f;
             m.labelX = it.icon.empty() && ! hasChip(entry.item) ? 24.0f : 72.0f;
+            m.note = it.note;
+            m.noteX = noteX;
+            m.scrollNote = m.focused && (ctx.popupTextWake != nullptr || noteStep_ > 0);
         }
-        ListRow::draw(dl, ctx, rr, m);
+        ListRow::draw(dl, m.focused ? focusedCtx : ctx, rr, m);
         if (entry.item >= 0 && hasChip(entry.item)) // UID-842: the track's chip before the name
             drawChip(dl, ctx, rr.x + 24 + m.indent, rr.y + (L::rowH - 24) / 2,
                      req_.chips[static_cast<std::size_t>(entry.item)]);
     }
+    if (noteWake != std::numeric_limits<std::uint64_t>::max())
+        *ctx.popupTextWake = std::min(*ctx.popupTextWake, noteSince_ + noteWake);
     if (rowCount() > visibleRows())
         Scrollbar::draw(
             dl, ctx, {b.x + b.w - 8, b.y + rowsTop() + 4, 4, b.h - rowsTop() - 8},

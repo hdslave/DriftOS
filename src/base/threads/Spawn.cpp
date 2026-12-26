@@ -1,6 +1,7 @@
 #include "base/threads/Spawn.h"
 
 #include "base/os/Fpu.h"
+#include "base/rt/RealtimeContract.h"
 
 namespace base::threads
 {
@@ -23,6 +24,7 @@ Result<os::Thread> spawn(const ThreadMap& map, Role role, std::function<void()> 
     auto wrapped = [role, body = std::move(body)]() {
         if (runsDsp(role))
             os::setDenormalsFlushToZero(true);
+        rt::setDeadline(runsDsp(role));
         body();
     };
     return os::Thread::start(specFor(map, role, std::move(name)), std::move(wrapped), std::move(onApplied));
@@ -39,6 +41,7 @@ os::Applied adopt(const ThreadMap& map, Role role, const char* name) noexcept
     s.cores = r.cores;
     if (runsDsp(role))
         os::setDenormalsFlushToZero(true);
+    rt::setDeadline(runsDsp(role));
     return os::applyToCurrentThread(s);
 }
 } // namespace base::threads

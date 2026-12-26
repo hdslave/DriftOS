@@ -218,7 +218,8 @@ static int is_drive(const char* source) /* never the unit's own flash: that is n
     return ! strncmp(source, "/dev/mmcblk", 11) || ! strncmp(source, DRIVES, strlen(DRIVES));
 }
 
-/* Makes each drive read-only, once. The number that still can be written, -1 when that cannot be told. */
+/* Makes each drive read-only, once: `change` is 1, or 2 for another try. The number that still can be written, -1 when
+ * that cannot be told. */
 static int close_drives(int change)
 {
     static const struct
@@ -252,7 +253,8 @@ static int close_drives(int change)
         }
         if (mount("none", at, NULL, MS_REMOUNT | MS_RDONLY | flags, NULL) != 0)
         {
-            boot_log("linux: %s stays writable: %s", at, strerror(errno));
+            if (change == 1)
+                boot_log("linux: %s stays writable: %s", at, strerror(errno));
             open_ones++;
             continue;
         }
@@ -326,6 +328,15 @@ static void wake_everything(void)
         if (mount("none", closed[i].at, NULL, MS_REMOUNT | closed[i].flags, NULL) != 0)
             boot_log("linux: %s stays read-only: %s", closed[i].at, strerror(errno));
     panel_close(); /* the sound comes back with it */
+}
+
+/* The unit's own software can give the internal drive to a computer, and then it is in no list of ours. The computer would
+ * lose it in the middle of a write. This Linux does not say whether one is connected. */
+static int drive_is_shared(void)
+{
+    Path path;
+    snprintf(path, sizeof path, "%s/sys/module/g_mass_storage2", sys_root());
+    return exists(path);
 }
 
 static int power_went_off(void)
@@ -491,6 +502,8 @@ int linux_start(int argc, char** argv)
 #endif
     if (strncmp(system.release, UNITS_LINUX, strlen(UNITS_LINUX)) != 0)
         failed("this unit has Linux %.60s, not " UNITS_LINUX, system.release);
+    else if (drive_is_shared())
+        failed("a computer uses the storage. Eject it, switch off and on");
     else if ((data = load_file(image, in_ram, MOST_IMAGE, &image_size)) != NULL &&
              (loader = load_file(loader_file, NULL, MOST_LOADER, &loader_size)) != NULL && make_words(&p, stick) == 0)
     {
@@ -525,8 +538,17 @@ int linux_start(int argc, char** argv)
     }
     if (rc == 0)
     {
+#ifdef BM_HOST
+        if (fails("stall"))
+            sleep(60);
+#endif
         sync();
-        const int still_open = close_drives(1);
+        int still_open = close_drives(1);
+        for (int i = 0; i < 20 && still_open > 0; i++) /* a file can be open for a moment longer, as after losetup -d */
+        {
+            usleep(100000);
+            still_open = close_drives(2);
+        }
         if (still_open != 0 || close_drives(0) != 0)
             rc = failed("a drive is still being written to");
         else if (boot_log("linux: %d drives are read-only", closed_count), rest_cpus() != 0)

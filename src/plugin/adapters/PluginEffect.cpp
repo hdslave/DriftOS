@@ -103,7 +103,7 @@ void PluginEffect::process(const engine::BlockContext& ctx, float* l, float* r) 
 
     // A block the plug-in did not run (asleep on silence, detached for a restart) is a bypassed one: silence into
     // the wet line, the dry path faded in.
-    const bool ran = instance_->process(ctx, inL, inR, outL, outR);
+    const bool ran = instance_->process(ctx, inL, inR, outL, outR, tracks_);
     if (! ran)
     {
         std::memset(outL, 0, frames * sizeof(float));
@@ -130,6 +130,17 @@ void PluginEffect::process(const engine::BlockContext& ctx, float* l, float* r) 
         r[i] = g * outR[i] + (1.0f - g) * inR[i];
     }
     wetGain_ = to;
+    if (opening_ > 0) // silenced: closed, then a block's fade in
+    {
+        for (std::uint32_t i = 0; i < frames; ++i)
+        {
+            const float g = std::clamp(1.0f - static_cast<float>(opening_ - static_cast<int>(i)) / engine::kBlockFrames,
+                                       0.0f, 1.0f);
+            l[i] *= g;
+            r[i] *= g;
+        }
+        opening_ = std::max(0, opening_ - static_cast<int>(frames));
+    }
 }
 engine::BlockContext PluginEffect::blockOf(const ::fx::ProcessContext& ctx) noexcept
 {
@@ -161,5 +172,26 @@ void PluginEffect::drop(const ::fx::ProcessContext&) noexcept
     instance_->stopNow();
     wetGain_ = 0.0f;
     resume_ = true;
+    opening_ = 0;
+}
+
+void PluginEffect::silence() noexcept
+{
+    // The slot's own fade opens again from the next block on. Kept closed here for longer: until what the delay lines
+    // hold has passed, and a choked plug-in for as long as it may fade.
+    int closed = static_cast<int>(latency());
+    if (instance_->processingNow()) // (asleep or detached: nothing sounds)
+    {
+        instance_->resetNow();
+        if (instance_->noteDialect() != clap::NoteDialect::None)
+        {
+            engine::notes::NoteEvent choke;
+            choke.kind = engine::notes::NoteKind::Choke; // (no note id: every note)
+            instance_->pushNote(choke); // the last word: at the start of its next block, after the reset
+            if (wetGain_ > 0.0f)
+                closed = std::max(closed, kChokeFade);
+        }
+    }
+    opening_ = closed > 0 ? closed + engine::kBlockFrames : 0;
 }
 } // namespace plugin::adapters

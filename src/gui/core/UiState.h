@@ -109,10 +109,14 @@ struct UiState
     bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
     bool sequenceOnStep = false;      // the next SEQUENCE opens on STEP, whatever NOTE TRACKS OPEN IN says
     base::BarSelection bars;
+    // The playing pattern for the header's bar counter, read as the panel's BAR lamps are (the composition root, each
+    // frame): the steps it plays, the bars BAR MODE allows, and the 0-based bar being heard (-1 = stopped).
+    int patternSteps = base::kStepsPerBar, maxBars = base::kBarsPerPattern, playBar = -1;
     int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
     int generateTab = 0;       // GENERATE's last tab: the screen opens on it again
     bool generatePart = false; // its beats go to the selected track's part of the kit, not to all of it
     int generateSeed = 0;      // the kit seed its KIT SEED key brings back
+    int generateDrum = 0;      // the drum its ring and steps show on a DRUM MACHINE track
     // BYPASS mode (UI-221): lit by the context bar's BYPASS; while on, a tap or push on a bypassable module toggles
     // its bypass instead of focusing or opening it. Ends with a second BYPASS tap or when the screen changes.
     bool bypassMode = false;

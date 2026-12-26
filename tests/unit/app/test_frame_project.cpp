@@ -161,11 +161,36 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
     auto& src = *view->source;
     bool ok = false;
     std::string text;
+    const auto tempo = [&](double value) {
+        doc.bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), value));
+    };
+    tempo(90);
     src.savePackage("Live Set", [&](bool k, std::string t) { ok = k, text = std::move(t); });
     INFO(text);
     REQUIRE(ok);
     CHECK(text == "Saved Live Set.tpkg");
-    CHECK(fs::is_regular_file(doc.projectsDir() / "Live Set.tpkg"));
+    const auto package = doc.projectsDir() / "Live Set.tpkg";
+    REQUIRE(fs::is_regular_file(package));
+    // One of that name stays until the player says REPLACE.
+    using gui::screens::PackageTarget;
+    CHECK_FALSE(src.wouldReplacePackage(PackageTarget::Projects, "Other Set"));
+    CHECK(src.wouldReplacePackage(PackageTarget::Projects, "Live Set"));
+    const auto bytes = [&] { return base::os::readFile(package.string()).value(); };
+    const auto first = bytes();
+    tempo(133);
+    const auto done = [&](bool k, std::string t) { ok = k, text = std::move(t); };
+    src.savePackage("Live Set", done);
+    CHECK_FALSE(ok);
+    CHECK(text == "There is a package with this name already");
+    CHECK(bytes() == first);
+    src.savePackage("Live Set", done, PackageTarget::ReplaceProjects); // the answer to no question
+    CHECK_FALSE(ok);
+    CHECK(bytes() == first);
+    CHECK(src.wouldReplacePackage(PackageTarget::Projects, "Live Set"));
+    src.savePackage("Live Set", done, PackageTarget::ReplaceProjects);
+    CHECK(ok);
+    CHECK(bytes() != first); // opened below
     src.savePackage("a:b", [&](bool k, std::string) { ok = k; });
     CHECK_FALSE(ok);
 
@@ -181,6 +206,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
     REQUIRE(ok);
     CHECK(missing.empty());
     CHECK(src.currentName() == "Live Set");
+    CHECK(doc.bus().project().settings.tempo == 133);
     CHECK(fs::is_directory(doc.projectsDir() / "Live Set.sixteen"));
     src.open(rows[0], {}, [&](bool k, std::string, std::vector<std::string>) { ok = k; }); // again: a second copy
     REQUIRE(ok);
@@ -215,6 +241,12 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     CHECK(src.scenePacks().empty());
     bool ok = false;
     std::string text;
+    const auto tempo = [&](double value) {
+        doc.bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), value));
+        doc.bus().checkpoint(); // nothing unsaved: an export's answer waits for no copy
+    };
+    tempo(90);
     src.exportScene("Intro", [&](bool k, std::string t) { ok = k, text = std::move(t); });
     CHECK_FALSE(ok);
     CHECK(doc.fileEditInProgress());
@@ -223,7 +255,22 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     INFO(text);
     REQUIRE(ok);
     CHECK(text == "Saved Intro.scn");
-    CHECK(fs::is_regular_file(dir / "Scenes" / "Intro.scn"));
+    const auto written = dir / "Scenes" / "Intro.scn";
+    REQUIRE(fs::is_regular_file(written));
+    // One of that name stays until the player says REPLACE.
+    const auto bytes = [&] { return base::os::readFile(written.string()).value(); };
+    const auto first = bytes();
+    CHECK_FALSE(src.wouldReplaceScene("Outro"));
+    tempo(120);
+    for (const bool replace : {false, true})
+    {
+        CHECK(src.wouldReplaceScene("Intro"));
+        src.exportScene("Intro", [&](bool k, std::string t) { ok = k, text = std::move(t); }, -1, replace);
+        samples.workers().drain();
+        CHECK(ok == replace);
+        CHECK(text == (replace ? "Saved Intro.scn" : "There is a scene with this name already"));
+        CHECK((bytes() == first) == ! replace);
+    }
     const auto packs = src.scenePacks();
     REQUIRE(packs.size() == 1);
     CHECK(packs[0].name == "Intro");
@@ -758,10 +805,11 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     const auto listed = rig.src->list(gui::screens::ProjectSort::Name);
     CHECK(std::ranges::count(listed, "My Set", &gui::screens::ProjectEntry::name) == 1); // and DriftOS's OPEN too
     CHECK_FALSE(fs::exists(rig.doc->projectsDir() / "My Set.tpkg"));
-    CHECK(rig.src->wouldReplaceUsbPackage("My Set"));
+    CHECK(rig.src->wouldReplacePackage(PackageTarget::Usb, "My Set"));
 
     rig.src->savePackage("My Set", done, PackageTarget::Usb);
     CHECK_FALSE(ok);
+    CHECK(rig.src->wouldReplacePackage(PackageTarget::Usb, "My Set"));
     rig.src->savePackage("My Set", done, PackageTarget::ReplaceUsb);
     CHECK(ok);
 }
@@ -778,7 +826,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE uses the stick's own stock folder, whatev
     std::string why;
     REQUIRE(rig.src->usbTargets(why).size() == 1);
     rig.src->chooseUsbTarget(0);
-    CHECK_FALSE(rig.src->wouldReplaceUsbPackage("Set"));
+    CHECK_FALSE(rig.src->wouldReplacePackage(PackageTarget::Usb, "Set"));
     bool ok = false;
     rig.src->savePackage(
         "Set",
@@ -1021,7 +1069,10 @@ TEST_CASE("Frame area: an export is done once the project it came from can come 
                 std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), tempo));
         };
         const auto exportIt = [&](std::function<void(bool, std::string)> done) {
-            scene ? src.exportScene("Beat", std::move(done)) : src.savePackage("Beat", std::move(done));
+            using gui::screens::PackageTarget;
+            (void) (scene ? src.wouldReplaceScene("Beat") : src.wouldReplacePackage(PackageTarget::Projects, "Beat"));
+            scene ? src.exportScene("Beat", std::move(done), -1, true)
+                  : src.savePackage("Beat", std::move(done), PackageTarget::ReplaceProjects);
         };
         edit(101);
         if (saved)

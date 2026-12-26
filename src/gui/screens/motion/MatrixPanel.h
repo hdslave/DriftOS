@@ -61,13 +61,46 @@ class MatrixPanel
         selected_ = index;
         selectedId_ = index < 0 ? "" : row(index).id;
         if (index >= 0)
+            if (const int at = place(index); at < static_cast<int>(items().size()))
+                page_ = at / kRows;
+    }
+    // Where the open tab shows a link: its own line in List, its destination's in Grid.
+    int place(int index) const
+    {
+        const auto& all = items();
+        return static_cast<int>(
+            std::ranges::find_if(all, [&](int n)
+                                 { return list_ ? n == index : row(n).target == row(index).target; }) -
+            all.begin());
+    }
+    // The selector goes link by link, SHIFT a page of the open tab for each detent. Both stop at the ends.
+    void turnSelection(int detents, bool shift)
+    {
+        if (selected_ < 0)
+            return;
+        if (shift)
         {
+            // By the tab's lines: the links are in the order of their sources, so the last one can be on any line.
             const auto& all = items();
-            const auto found = std::ranges::find_if(
-                all, [&](int n) { return list_ ? n == index : row(n).target == row(index).target; });
-            if (found != all.end())
-                page_ = static_cast<int>(found - all.begin()) / kRows;
+            const int at = place(selected_);
+            const int to = std::clamp(at + detents * kRows, 0, static_cast<int>(all.size()) - 1);
+            if (to != at || detents < 0)
+                select(all[static_cast<unsigned>(to)]);
+            return;
         }
+        if (visible_.empty())
+            return;
+        // A destination that has only a clip is no link: the turn goes on to the link beside it.
+        const auto next = std::ranges::lower_bound(visible_, selected_);
+        int to = static_cast<int>(next - visible_.begin()) + detents;
+        if (detents > 0 && (next == visible_.end() || *next != selected_))
+            --to;
+        if (to < 0)
+            select(std::min(selected_, visible_.front()));
+        else if (to >= static_cast<int>(visible_.size()))
+            select(std::max(selected_, visible_.back()));
+        else
+            select(visible_[static_cast<unsigned>(to)]);
     }
     void rebuild()
     {
@@ -382,12 +415,7 @@ public:
         using Kind = hal::ControlEvent::Kind;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            if (! visible_.empty())
-            {
-                const int current = static_cast<int>(std::ranges::find(visible_, selected_) - visible_.begin());
-                select(visible_[static_cast<unsigned>(
-                    std::clamp(current + e.value, 0, static_cast<int>(visible_.size()) - 1))]);
-            }
+            turnSelection(e.value, host.state().shift);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)

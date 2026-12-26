@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1837,4 +1838,265 @@ TEST_CASE("KIT SEED keeps its seed while the screen is away", "[snapshot][genera
     s.open();
     s.press(911, 410);
     CHECK(s.get("seq.gen.beat") == 8);
+}
+
+namespace
+{
+// A PLUGIN track with DRUM MACHINE on, its SNARE selected, CLAP switched off and no SHAKER in the instrument.
+struct Drums : Stage
+{
+    gui::screens::GenerateDrumsView tiles;
+    static constexpr int kNotes[] = {36, 38, 39, 42, 46, -1, 56, 45};
+    Drums() : Stage(Kit)
+    {
+        constexpr std::string_view names[] = {"KICK",     "SNARE",  "CLAP", "CLOSED HAT",
+                                              "OPEN HAT", "SHAKER", "PERC", "TOM"};
+        constexpr std::string_view sounds[] = {"Kick 1", "Snare", "Clap", "Closed Hat", "Open Hat", "", "Cowbell", ""};
+        constexpr std::uint16_t hits[] = {0x0449, 0x1010, 0, 0xDDDD, 0x4004, 0, 0x2492, 0xA000};
+        for (std::size_t i = 0; i < tiles.drums.size(); ++i)
+            tiles.drums[i] = {names[i], sounds[i], kNotes[i], hits[i], static_cast<std::uint16_t>(i == 3 ? 0x8080 : 0)};
+        tiles.plugin = "Foundry";
+        v.drumsFit = v.drums = true;
+        v.drumsOff = 1 << 2;
+        v.style = 11;
+        fx.views["generate.drums"] = &tiles;
+        select(1);
+        open();
+    }
+    // What the app answers once a drum is picked.
+    void select(int drum)
+    {
+        v.drum = drum;
+        v.drumNote = kNotes[drum];
+        v.drumName = v.roleName = tiles.drums[static_cast<std::size_t>(drum)].name;
+    }
+    // The notes heard since the last look, 0 = let go.
+    std::vector<int> heard()
+    {
+        std::vector<int> out;
+        for (const auto& c : sent)
+            if (c.id == "note.audition")
+                out.push_back(c.c == 0 ? 0 : c.b);
+        sent.clear();
+        return out;
+    }
+};
+} // namespace
+
+TEST_CASE("GENERATE KIT shows a DRUM MACHINE's eight drums in every theme", "[snapshot][generative][drums]")
+{
+    Drums d;
+    auto& [fx, v, kit, sent, sh] = static_cast<Stage&>(d);
+    using gui::theme::Skin;
+    for (const auto& [skin, name] :
+         {std::pair{Skin::Classic, "classic"}, std::pair{Skin::Dark, "dark"}, std::pair{Skin::DriftOS, "driftos"},
+          std::pair{Skin::Light, "light"}, std::pair{Skin::Noir, "noir"}})
+    {
+        INFO(name);
+        sh.state().skin = skin;
+        openTab(fx, Kit);
+        for (const auto* text : {"KICK", "CLOSED HAT", "TOM", "PLAYS Foundry", "Cowbell", "NO NOTE", "OFF", "SNARE ON",
+                                 "SNARE NOTE", "D3  38", "PERC: MY RHYTHM", "1-16  ALL DRUMS"})
+            CHECK(shows(fx.dl, text));
+        CHECK_FALSE(shows(fx.dl, "LISTEN TO"));
+        snapshot::writePpm(snapshot::render(fx.dl), std::string(APP_ARTIFACT_DIR "/generate-") + name + "-drums.ppm");
+    }
+    d.tiles.plugin = {};
+    d.tiles.channel = 10;
+    fx.settle();
+    openTab(fx, Kit);
+    CHECK(shows(fx.dl, "PLAYS MIDI CHANNEL 10"));
+    v.drums = false; // the track could play a kit
+    v.roleName = {};
+    sh.state().skin = Skin::Classic;
+    openTab(fx, Kit);
+    CHECK(shows(fx.dl, "DRUM MACHINE"));
+    CHECK(shows(fx.dl, "LINK GEN"));
+    CHECK(shows(fx.dl, "LISTEN TO"));
+    snapshot::writePpm(snapshot::render(fx.dl), APP_ARTIFACT_DIR "/generate-classic-drums-off.ppm");
+    d.press(547, 512);
+    CHECK(d.get("seq.gen.drums") == 1);
+    v.drumsFit = false; // a SAMPLE track has one sound
+    openTab(fx, Kit);
+    CHECK_FALSE(shows(fx.dl, "DRUM MACHINE"));
+    CHECK(shows(fx.dl, "LINK ACTIVE GEN"));
+    fx.values.set("seq.gen.drums", sh.state().trackScope(), 0);
+    d.press(547, 512); // UNLINK ALL, shut
+    CHECK(d.get("seq.gen.drums") == 0);
+}
+
+TEST_CASE("GENERATE KIT picks, hears, tunes and rests a DRUM MACHINE's drums", "[snapshot][generative][drums]")
+{
+    Drums d;
+    const auto scope = d.sh.state().trackScope();
+    d.fx.values.set("seq.gen.drums", scope, 1);
+    d.press(500, 290); // KICK, heard under the finger. The app picks the drum the state names.
+    CHECK(d.sh.state().generateDrum == 0);
+    CHECK(d.heard() == std::vector{38, 0}); // this fixture's app still answers SNARE
+    d.select(0);
+    d.sh.state().playing = true; // while the pattern plays it is only shown
+    d.press(1148, 380);
+    CHECK(d.sh.state().generateDrum == 7);
+    CHECK(d.heard().empty());
+    d.sh.state().playing = false;
+    d.select(7);
+    d.fx.settle();
+
+    // NOTE goes on from what AUTO has found, a semitone a tap, and AUTO comes back.
+    CHECK(d.get("seq.gen.drumNote.p8") == 120);
+    d.press(1096, 456);
+    CHECK(d.get("seq.gen.drumNote.p8") == 46);
+    CHECK(d.heard() == std::vector{46, 0});
+    d.press(748, 456);
+    CHECK(d.get("seq.gen.drumNote.p8") == 44); // from the 45 this fixture's app keeps answering
+    d.press(1194, 456);
+    CHECK(d.get("seq.gen.drumNote.p8") == 120);
+    d.sent.clear();
+
+    // ON / OFF is this drum's own, beside the CLAP that is off already.
+    d.press(547, 456);
+    CHECK(d.get("seq.gen.drumsOff") == ((1 << 7) | (1 << 2)));
+    d.v.drumsOff = (1 << 7) | (1 << 2);
+    d.press(547, 456);
+    CHECK(d.get("seq.gen.drumsOff") == 1 << 2);
+    d.v.drumsOff = 1 << 2;
+
+    // PERC's rhythm, wherever it is chosen, is PERC's.
+    d.press(1120, 512);
+    CHECK(d.get("seq.gen.kitCell") == 1);
+    CHECK(d.sh.state().generateDrum == 6);
+    d.select(1);
+    d.sh.state().generateDrum = 1;
+    openTab(d.fx, Rhythm);
+    CHECK(shows(d.fx.dl, "SNARE beat from KIT. Tap a rhythm for PERC."));
+    d.press(560, 330);
+    CHECK(d.sh.state().generateDrum == 6);
+
+    openTab(d.fx, Kit);
+    d.press(547, 512);
+    CHECK(d.get("seq.gen.drums") == 0);
+
+    // A drum the instrument does not have: no switch, and NOTE starts at the kick's.
+    d.select(5);
+    d.fx.settle();
+    d.sent.clear();
+    d.press(547, 456);
+    CHECK(d.get("seq.gen.drumsOff") == 1 << 2);
+    d.press(1096, 456);
+    CHECK(d.get("seq.gen.drumNote.p6") == 37);
+}
+
+TEST_CASE("A DRUM MACHINE's steps and first knob are the selected drum's", "[snapshot][generative][drums]")
+{
+    Drums d;
+    const auto stepTaps = [&]
+    {
+        std::vector<std::array<int, 3>> out;
+        for (const auto& c : d.sent)
+            if (c.id == "seq.gen.drumStep")
+                out.push_back({c.a, c.b, c.c});
+            else
+                CHECK(c.id != "seq.toggleStep");
+        d.sent.clear();
+        return out;
+    };
+    for (const auto tab : {Kit, Feel, Jam, Rhythm}) // no pins on any of them
+    {
+        CAPTURE(static_cast<int>(tab));
+        openTab(d.fx, tab);
+        d.sent.clear();
+        d.press(290, 590); // step 3
+        CHECK(stepTaps() == std::vector{std::array{0, 2, 1}});
+        CHECK(shows(d.fx.dl, "STORED"));
+    }
+    openTab(d.fx, Feel);
+    CHECK(shows(d.fx.dl, "OFF IN DRUM MACHINE"));
+    d.select(5);
+    d.sent.clear();
+    d.press(290, 590); // no note to write
+    CHECK(stepTaps().empty());
+
+    d.select(1);
+    openTab(d.fx, Kit);
+    CHECK(shows(d.fx.dl, "DRUM NOTE"));
+    const auto knob = [&](int by)
+    {
+        d.event(hal::Control::Knob1, hal::ControlEvent::Kind::Turn, by);
+        d.fx.settle();
+    };
+    knob(1);
+    CHECK(d.get("seq.gen.drumNote.p2") == 39); // on from the 38 AUTO found
+    d.fx.values.set("seq.gen.drumNote.p2", d.sh.state().trackScope(), 120);
+    knob(-1);
+    CHECK(d.get("seq.gen.drumNote.p2") == 37);
+    d.select(3); // another drum, another knob
+    d.fx.settle();
+    knob(1);
+    CHECK(d.get("seq.gen.drumNote.p4") == 43);
+    CHECK(d.get("seq.gen.drumNote.p2") == 37);
+}
+
+TEST_CASE("The selector reaches every control of a DRUM MACHINE", "[snapshot][generative][drums]")
+{
+    Drums d;
+    d.sh.state().skin = gui::theme::Skin::Dark;
+    const auto accent = gui::theme::palette(gui::theme::Skin::Dark).accent;
+    const auto ring = [&]
+    {
+        for (const auto& c : d.fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Stroke && c.argb == accent && std::abs(c.strokeWidth - 3.2f) < 0.01f)
+                return std::pair{std::lround(c.rect.x), std::lround(c.rect.y)};
+        return std::pair{0L, 0L};
+    };
+    const auto lap = [&]
+    {
+        std::vector<std::pair<long, long>> seen{ring()};
+        for (int i = 0; i < 60; ++i)
+        {
+            d.turn(1);
+            if (ring() == seen.front())
+                break;
+            seen.push_back(ring());
+        }
+        return seen;
+    };
+    d.fx.values.set("seq.gen.drums", d.sh.state().trackScope(), 1);
+    openTab(d.fx, Kit);
+    const auto stops = lap();
+    CHECK(stops.size() == 4 + 6 + 16 + 3); // the top row, KIT, the steps, and BAR with their knobs
+    CHECK(std::set(stops.begin(), stops.end()).size() == stops.size());
+    // The tiles are one stop: taken in hand, a turn goes through the drums.
+    for (int i = 0; i < 60 && ring().second != 248; ++i)
+        d.turn(1);
+    REQUIRE(ring().second == 248);
+    d.push();
+    d.release();
+    d.turn(2);
+    CHECK(d.sh.state().generateDrum == 3);
+    d.push();
+    d.release();
+    d.turn(1); // ON / OFF
+    d.push();
+    d.release();
+    CHECK(d.get("seq.gen.drumsOff") == ((1 << 2) | (1 << 1)));
+    d.turn(1); // NOTE
+    d.push();
+    d.release();
+    d.turn(3);
+    CHECK(d.get("seq.gen.drumNote.p2") == 41);
+}
+
+TEST_CASE("TRACKS leaves a DRUM MACHINE's steps to its KIT tab", "[snapshot][generative][drums]")
+{
+    Drums d;
+    d.kit.enabled[0] = d.kit.drums[0] = true;
+    d.kit.names[0] = "DRUMS";
+    openTab(d.fx, Tracks);
+    CHECK(shows(d.fx.dl, "01 DRUMS"));
+    d.sent.clear();
+    d.press(345, 296);
+    CHECK(d.sent.empty());
+    d.kit.drums[0] = false;
+    d.press(345, 296);
+    CHECK(d.sent.size() == 1);
 }

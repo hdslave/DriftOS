@@ -88,7 +88,10 @@ void TrackSamples::sync(const model::Project& project, SceneIndex s, TrackIndex 
     if (sl.request != 0 ? (sl.pending == wanted && sl.pendingFile == file && sameRate(sl.pendingRate, engineRate))
                         : (sl.path == wanted && sl.file == file && sameRate(sl.rate, engineRate)))
         return;
-    start(s, t, wanted, std::move(file), engineRate, false, std::move(done));
+    std::string expected; // the content id, without the number of a copy (refFor)
+    if (ref != nullptr && ref->id.starts_with("sha256:") && verify && verify(ref->path))
+        expected = ref->id.substr(0, ref->id.find('#'));
+    start(s, t, wanted, std::move(file), engineRate, false, std::move(done), std::move(expected));
 }
 
 int TrackSamples::retryFailed(const model::Project& project, double engineRate, Done done)
@@ -129,7 +132,7 @@ void TrackSamples::syncAll(const model::Project& project, double engineRate, Don
 }
 
 void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::path file, double engineRate,
-                         bool needContentId, Done done)
+                         bool needContentId, Done done, std::string expected)
 {
     if (! s.valid() || ! t.valid())
         return;
@@ -152,9 +155,10 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
     const std::size_t at = slotOf_[static_cast<std::size_t>(index(s, t))];
     // An unresolvable path goes through the pool too (an empty path is never a file): the error then arrives on the
     // message thread like every other result.
+    const bool identify = needContentId || ! expected.empty(); // here: the call below may move `expected` first
     sl.request = pool_.request(
-        {std::move(file), engineRate, needContentId},
-        [this, alive, at, generation, epoch = bundleEpoch_, needContentId,
+        {std::move(file), engineRate, identify},
+        [this, alive, at, generation, epoch = bundleEpoch_, needContentId, expected = std::move(expected),
          done = std::move(done)](Result<SampleHandle> r, const LoadInfo& info)
         {
             if (alive.expired())
@@ -185,6 +189,8 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
                 return;
             }
             x.error.clear();
+            if (! expected.empty() && ! info.contentId.empty() && info.contentId != expected && onDifferent)
+                onDifferent(x.file.stem().string());
             install(scene, track, r.value());
             if (done)
                 done(scene, track, std::move(r), info);

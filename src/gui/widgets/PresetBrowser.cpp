@@ -1,6 +1,7 @@
 #include "gui/widgets/PresetBrowser.h"
 
 #include "base/Names.h"
+#include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -260,38 +261,26 @@ bool PresetBrowser::enabled(Action a) const
     return false;
 }
 
-void PresetBrowser::moveSelection(int detents, bool byGroup)
+void PresetBrowser::moveSelection(int detents, bool fast)
 {
     const int n = static_cast<int>(rows_.size());
-    const int dir = detents > 0 ? 1 : -1;
-    for (int d = std::abs(detents); d > 0; --d)
+    const auto preset = [this](int r) { return rows_[static_cast<std::size_t>(r)].item >= 0; };
+    if (fast)
     {
-        int t = selected_ + dir;
-        if (byGroup) // the first preset of the next / previous group
+        const auto header = [&](int r) { return ! preset(r); };
+        selected_ = scrollSections(selected_, detents, n, static_cast<int>(kListH / L::rowH), preset, header);
+    }
+    else
+    {
+        const int dir = detents > 0 ? 1 : -1;
+        for (int d = std::abs(detents); d > 0; --d)
         {
-            const int r0 = selected_;
-            int h = -1;
-            if (dir > 0)
-            {
-                for (int k = r0 + 1; k < n && h < 0; ++k)
-                    h = rows_[static_cast<std::size_t>(k)].item < 0 ? k : -1;
-            }
-            else
-            {
-                int own = -1;
-                for (int k = r0 - 1; k >= 0 && own < 0; --k)
-                    own = rows_[static_cast<std::size_t>(k)].item < 0 ? k : -1;
-                for (int k = own - 1; k >= 0 && h < 0; --k)
-                    h = rows_[static_cast<std::size_t>(k)].item < 0 ? k : -1;
-            }
-            if (h < 0 && dir > 0)
-                continue;
-            t = h + 1;
+            int t = selected_ + dir;
+            while (t >= 0 && t < n && ! preset(t))
+                t += dir;
+            if (t >= 0 && t < n)
+                selected_ = t; // no wrap
         }
-        while (t >= 0 && t < n && rows_[static_cast<std::size_t>(t)].item < 0)
-            t += dir;
-        if (t >= 0 && t < n)
-            selected_ = t; // no wrap
     }
     scrollToSelection();
 }
@@ -378,7 +367,7 @@ void PresetBrowser::renameSelected()
     const int it = selectedItem();
     if (host == nullptr || source_ == nullptr || it < 0)
         return;
-    const std::string from = items_[static_cast<std::size_t>(it)].name;
+    const std::string from = items_[static_cast<std::size_t>(it)].name, file = items_[static_cast<std::size_t>(it)].file;
     DialogRequest d;
     d.title = "RENAME PRESET";
     d.prompt = "New name for " + from;
@@ -388,14 +377,14 @@ void PresetBrowser::renameSelected()
     d.primary = 1;
     d.cancel = 0;
     d.validate = [source = source_](std::string_view t) { return source->validateName(t); };
-    d.onResult = [this, alive = alive_, from](int button, std::string_view text)
+    d.onResult = [this, alive = alive_, from, file](int button, std::string_view text)
     {
         if (! *alive || button != 1 || source_ == nullptr)
             return;
         // The list may have changed under the dialog: find the preset by its name again.
         int index = -1;
         for (std::size_t i = 0; i < items_.size() && index < 0; ++i)
-            if (items_[i].kind == PresetKind::User && items_[i].name == from)
+            if (items_[i].kind == PresetKind::User && items_[i].name == from && items_[i].file == file)
                 index = static_cast<int>(i);
         std::string message;
         const std::string to(text);
@@ -421,20 +410,20 @@ void PresetBrowser::deleteSelected()
     const int it = selectedItem();
     if (host == nullptr || source_ == nullptr || it < 0)
         return;
-    const std::string name = items_[static_cast<std::size_t>(it)].name;
+    const std::string name = items_[static_cast<std::size_t>(it)].name, file = items_[static_cast<std::size_t>(it)].file;
     MessageRequest confirm;
     confirm.icon = glyph::Kind::Caution;
     confirm.title = "DELETE PRESET";
     confirm.lines = {"Delete " + name + " from the data drive?", "Every project loses it. This cannot be undone."};
     confirm.buttons = {{"CANCEL", ButtonStyle::Plain}, {"DELETE", ButtonStyle::Destructive}};
     confirm.defaultButton = 0;
-    confirm.onResult = [this, alive = alive_, name](int button)
+    confirm.onResult = [this, alive = alive_, name, file](int button)
     {
         if (! *alive || button != 1 || source_ == nullptr)
             return;
         int index = -1;
         for (std::size_t i = 0; i < items_.size() && index < 0; ++i)
-            if (items_[i].kind == PresetKind::User && items_[i].name == name)
+            if (items_[i].kind == PresetKind::User && items_[i].name == name && items_[i].file == file)
                 index = static_cast<int>(i);
         std::string message;
         const bool deleted = index >= 0 && source_->remove(token_, static_cast<std::size_t>(index), message);
@@ -457,7 +446,7 @@ void PresetBrowser::act(Action a)
         loadSelected();
         break;
     case Action::Save:
-        saveNamed(info_.name, true);
+        saveNamed(info_.name, source_ != nullptr && source_->savesInPlace(token_, info_.name));
         break;
     case Action::SaveAs:
         saveAs(hasInfo_ && info_.origin == PresetKind::User ? info_.name : std::string());

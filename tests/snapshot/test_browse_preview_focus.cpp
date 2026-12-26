@@ -132,6 +132,101 @@ TEST_CASE("browse: the focus landing on another file at the previewed row's inde
     CHECK(rig.previews.size() == sent + 1);
 }
 
+TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files between them",
+          "[browse][preview][fast-scroll]")
+{
+    BrowseRig rig;
+    using RowKind = gui::TreeRowModel::Kind;
+    const auto add = [&](RowKind kind, int count = 1)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            const bool file = kind == RowKind::File;
+            rig.rows.push_back({kind == RowKind::ClosedFolder || kind == RowKind::OpenFolder ? 0 : 1, kind,
+                                file ? "kick.wav" : "Folder"});
+            rig.info.push_back(file ? gui::screens::BrowseRowInfo {true, 0.1f} : gui::screens::BrowseRowInfo {});
+        }
+    };
+    const auto open = [&]
+    {
+        rig.view.rows = rig.rows;
+        rig.view.info = rig.info;
+        rig.view.focusRow = 0;
+        ++rig.view.focusSerial;
+        REQUIRE(rig.shell->open("track.browse"));
+        rig.settle();
+    };
+    // A push on a folder says which row holds the focus; a file's row is the one previewed.
+    const auto row = [&]
+    {
+        rig.settle();
+        const bool shift = std::exchange(rig.shell->state().shift, false); // SHIFT + push is the metronome
+        const auto toggled = rig.toggles.size();
+        const int loads = rig.loads;
+        rig.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++rig.now);
+        rig.settle();
+        rig.shell->state().shift = shift;
+        if (rig.loads != loads)
+            return rig.previews.empty() ? -1 : rig.previews.back();
+        return rig.toggles.size() > toggled ? rig.toggles.back() : -1;
+    };
+    const auto fast = [&](int by)
+    {
+        rig.shell->state().shift = true;
+        rig.turn(by);
+        rig.shell->state().shift = false;
+        return row();
+    };
+
+    SECTION("a folder of 1000 files takes one detent, a run of folders one for each screenful")
+    {
+        add(RowKind::ClosedFolder, 3); // 0-2
+        add(RowKind::OpenFolder);      // 3
+        add(RowKind::File, 1000);      // 4-1003
+        add(RowKind::ClosedFolder, 3); // 1004-1006
+        add(RowKind::OpenFolder);      // 1007, empty
+        add(RowKind::Message);         // 1008, "Empty"
+        add(RowKind::ClosedFolder, 8); // 1009-1016
+        open();
+        REQUIRE(row() == 0);
+        CHECK(fast(1) == 3); // the folder right above the files
+        CHECK(fast(1) == 1004);
+        CHECK(fast(1) == 1014); // nine folders on; the "Empty" row is none
+        CHECK(fast(3) == 1016); // the end, no wrap
+        CHECK(fast(-1) == 1006);
+        CHECK(fast(-1) == 1004);
+        CHECK(fast(-1) == 3);
+        CHECK(fast(-9) == 0);
+        rig.turn(500); // into the files: back to their folder, on to the next one
+        REQUIRE(row() == 500);
+        CHECK(fast(-1) == 3);
+        rig.turn(500);
+        CHECK(fast(1) == 1004);
+    }
+    SECTION("the last folder's files go by the screenful")
+    {
+        add(RowKind::ClosedFolder); // 0
+        add(RowKind::OpenFolder);   // 1
+        add(RowKind::File, 30);     // 2-31
+        open();
+        CHECK(fast(1) == 1);
+        CHECK(fast(1) == 10);
+        CHECK(fast(1) == 19);
+        CHECK(fast(9) == 31);
+        CHECK(fast(-1) == 1);
+        CHECK(fast(-1) == 0);
+    }
+    SECTION("so do the results of a search, both ways")
+    {
+        add(RowKind::File, 30);
+        open();
+        CHECK(fast(1) == 9);
+        CHECK(fast(9) == 29);
+        CHECK(fast(-1) == 20);
+        CHECK(fast(-9) == 0);
+    }
+}
+
 TEST_CASE("browse: opened for a plug-in it hands the file over, says what it cannot take and has no LOAD TO",
           "[browse][sample-menu]")
 {

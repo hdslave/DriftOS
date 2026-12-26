@@ -171,7 +171,8 @@ int ScratchScrubber::render(const dsp::SampleBuffer& buf, float* outL, float* ou
     const double step = static_cast<double>(rate_);
     float mute = muteGain_;
 
-    dsp::visitChannels(buf, [&](const auto* left, const auto* right) noexcept
+    // value(c, frame): one value of channel c.
+    const auto play = [&](const auto& value) noexcept
     {
         for (int i = 0; i < frames; ++i)
         {
@@ -194,17 +195,22 @@ int ScratchScrubber::render(const dsp::SampleBuffer& buf, float* outL, float* ou
             const auto im1 = std::max(idx - 1, first);
             const auto i1 = std::min(idx + 1, last);
             const auto i2 = std::min(idx + 2, last);
-            const auto mix = [&](const auto* channel) noexcept
-            {
-                return wm1 * dsp::toFloat(channel[im1]) + w0 * dsp::toFloat(channel[idx])
-                       + w1 * dsp::toFloat(channel[i1]) + w2 * dsp::toFloat(channel[i2]);
-            };
+            const auto mix = [&](int c) noexcept
+            { return wm1 * value(c, im1) + w0 * value(c, idx) + w1 * value(c, i1) + w2 * value(c, i2); };
 
-            outL[i] = flushSubnormal(mix(left) * mute);
-            outR[i] = left == right ? outL[i] : flushSubnormal(mix(right) * mute);
+            outL[i] = flushSubnormal(mix(0) * mute);
+            outR[i] = buf.data[0] == buf.data[1] ? outL[i] : flushSubnormal(mix(1) * mute);
             pos = next;
         }
-    });
+    };
+    if (buf.streamed())
+        play([&](int c, std::int64_t frame) noexcept { return dsp::sampleAt(buf, c, frame); });
+    else
+        dsp::visitChannels(buf, [&](const auto* left, const auto* right) noexcept
+        {
+            const decltype(left) channel[] = {left, right};
+            play([&](int c, std::int64_t frame) noexcept { return dsp::toFloat(channel[c][frame]); });
+        });
 
     positionFrames_ = pos;
     muteGain_ = flushSubnormal(mute);

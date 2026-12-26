@@ -363,6 +363,50 @@ TEST_CASE("resume: a newer autosave of the resumed project is offered", "[servic
     CHECK(load(*d.newerAutosave)->scenes[1].tracks[1].volume == 11);
 }
 
+TEST_CASE("resume: unsaved changes are offered while the project's stick is out, and when it is back",
+          "[services][resume][autosave]")
+{
+    const auto dir = scratch("stick-out");
+    const auto project = dir / "usb" / "Song.sixteen", copy = dir / "System" / "autosave" / "Song.sixteen";
+    const auto out = [&] { fs::rename(dir / "usb", dir / "out"); };
+    edit::CommandBus bus;
+    REQUIRE(saveBundle(bus.project(), project).ok());
+    const Resume::Config config {.systemDir = dir / "System", .autosaveDir = dir / "System" / "autosave"};
+    Resume resume(config);
+    REQUIRE(resume.markLoaded(project, {}, {}, bundleManifestId(project)).ok());
+    Autosave with(bus, {.folder = config.autosaveDir});
+    with.setTarget("Song", project);
+    volume(bus, 0, 0, 3);
+    REQUIRE(with.writeBlocking().ok());
+    out();
+    auto d = resume.atStartup(true);
+    CHECK(d.source == resume.copyBundle());
+    CHECK(d.newerAutosave == copy);
+
+    Autosave without(bus, {.folder = config.autosaveDir}); // a session that has only the resume copy
+    without.setTarget("Song", project);
+    without.refreshBase(d.source);
+    volume(bus, 0, 0, 5);
+    REQUIRE(without.writeBlocking().ok());
+    CHECK(resume.atStartup(true).newerAutosave == copy);
+    fs::rename(dir / "out", dir / "usb");
+    d = resume.atStartup(true);
+    CHECK(d.source == project);
+    CHECK(d.newerAutosave == copy);
+    without.refreshBase(dir / "nothing"); // what cannot be read changes nothing
+    volume(bus, 0, 0, 7);
+    REQUIRE(without.writeBlocking().ok());
+    CHECK(resume.atStartup(true).newerAutosave == copy);
+
+    auto other = model::newProject(); // saved elsewhere since: those changes are of another state
+    other->settings.tempo = 99;
+    REQUIRE(saveBundle(*other, project).ok());
+    REQUIRE(resume.markLoaded(project, {}, {}, bundleManifestId(project)).ok());
+    CHECK_FALSE(resume.atStartup(true).newerAutosave);
+    out();
+    CHECK_FALSE(resume.atStartup(true).newerAutosave);
+}
+
 TEST_CASE("autosave: recovery flags belong only to their target", "[services][autosave][project-io]")
 {
     const auto dir = scratch("protection");

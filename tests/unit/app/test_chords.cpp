@@ -202,7 +202,7 @@ TEST_CASE("Chord set browser groups Reverie pads and scrolls by touch", "[app][c
     frame();
     CHECK(list->focusedItem() == 58);
     CHECK(drew("Reverie Factory"));
-    host.control({Turn, Selector, 1}, now++);
+    host.control({Turn, Selector, 1}, now++); // past 208 sets
     frame();
     CHECK(list->focusedItem() == 266);
     CHECK(drew("Reverie Mood"));

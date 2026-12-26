@@ -19,8 +19,10 @@
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
+#include "app/SavePlace.h"
 #include "app/SettingsValues.h"
 #include "app/StandbyHandoff.h"
+#include "app/StickPlugins.h"
 #include "app/ThermalWatch.h"
 #include "app/StripLive.h"
 #include "app/Loop.h"
@@ -33,12 +35,14 @@
 #include "base/os/Cpu.h"
 #include "base/os/File.h"
 #include "base/os/Os.h"
+#include "base/os/PagedFile.h"
 #include "base/os/Process.h"
 #include "base/os/Signals.h"
 #include "base/os/Thread.h"
 #include "base/os/Time.h"
 #include "base/simd/F32x4.h"
 #include "base/threads/Spawn.h"
+#include "gui/film/Player.h"
 #include "plugin/clap/Instance.h"
 #include "plugin/lv2/Metadata.h"
 #include "services/store/FreezeFiles.h"
@@ -52,6 +56,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace app
 {
@@ -196,9 +201,18 @@ int run(hal::PlatformSettings settings)
 
     const bool unit = platform.id() == "imx6";
     const auto bootStick = base::os::environment("BOOTMENU_STICK").value_or("");
-    const auto mount = std::filesystem::path(bootStick).lexically_normal();
+    auto mount = std::filesystem::path(bootStick).lexically_normal();
+    if (! mount.has_filename()) // "/mnt/emmc/sp16boot/" is the same folder
+        mount = mount.parent_path();
     const auto bootUsbRoot = unit && mount.is_absolute() && mount != mount.root_path()
                                  ? mount : std::filesystem::path {};
+    // SAVE TO (UTILITY › SYSTEM): what follows asks it where new files go.
+    const auto savePlace = std::make_shared<const SavePlace>(
+        bootUsbRoot, [&platform] { return platform.storage().volumes(); },
+        [&utility] { return utility.get(SavePlace::kSetting, 0) > 0.5f; });
+    const auto volumeLocations = [&platform, &paths, &savePlace] {
+        return sampleLocations(platform.storage().volumes(), paths.data, savePlace->stickRoot());
+    };
     const std::vector<std::filesystem::path> olderData(paths.older.begin(), paths.older.end());
     const std::filesystem::path shared = paths.shared.empty() ? paths.data : paths.shared;
     std::map<std::string, std::string, std::less<>> audioOverrides;
@@ -269,6 +283,22 @@ int run(hal::PlatformSettings settings)
     APP_LOG_DEBUG("tuning", "thread map: %s", map.describe().c_str());
     startLog.step("tuning");
 
+    // The boot film (gui/film/Player.h), read from now on so that it is ready with the first frame. By default only on the
+    // unit. A launcher that fades over to the first frame does so from static: the film's lasts until that is gone.
+    std::filesystem::path filmFile;
+    if (get(settings, "boot_film", unit ? "1" : "0") != "0" && get(settings, "gui", "1") != "0")
+        filmFile = packagedResource(unit ? bootStick : "", std::filesystem::path(atlasDirectory(settings)).parent_path(),
+                                    "film/driftos-boot.film");
+    std::unique_ptr<gui::film::Player> film;
+    if (! filmFile.empty() && utility.get("ui.bootFilm", 0) >= 0.5f)
+    {
+        gui::film::Player::Options options;
+        options.sixteenBit = unit;
+        constexpr int kUnderLauncher = 20; // pictures: with the film's own static, 0.93 s
+        options.stillRepeats = base::os::environment(FirstFrameReceipt::kVariable).value_or("").empty() ? 0 : kUnderLauncher;
+        film = std::make_unique<gui::film::Player>(filmFile.string(), map, options);
+    }
+
     // Audio.
     hal::AudioRequest request;
     request.id = get(settings, "audio_device", defaultAudioDevice(platform));
@@ -314,7 +344,7 @@ int run(hal::PlatformSettings settings)
     std::unique_ptr<Document> document;
     SampleHost samples(map, std::filesystem::path(paths.data), // $Lib = the data root (Samples/, Recordings/, …)
                        [&document]
-                       { return document ? document->bundle() : std::filesystem::path {}; }, bootUsbRoot, olderData);
+                       { return document ? document->bundle() : std::filesystem::path {}; }, bootUsbRoot, olderData, savePlace);
     // The CLAP libraries (app/PluginHost) outlive the engine: its queues may still hold plug-ins to release.
     plugin::clap::DsoRegistry clapLibraries;
     std::unique_ptr<EngineHost> engine;
@@ -372,7 +402,7 @@ int run(hal::PlatformSettings settings)
     WaveTables waveTables(samples.workers(), samples.tracks(), engine->bridge());
     // BROWSE's INTERNAL and USB sample folders (the unit's stock disk, sticks), before the resumed project loads its
     // samples; the frame below follows plugged / pulled volumes.
-    samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data, bootUsbRoot), nullptr);
+    samples.setVolumes(volumeLocations(), nullptr);
     double volumesAtMs = 0;
 
     // The standby (POWER, AUTO STANDBY): saved, then the launcher switches the unit off.
@@ -420,6 +450,7 @@ int run(hal::PlatformSettings settings)
         dc.dataDir = paths.data;
         dc.bootUsbRoot = bootUsbRoot;
         dc.olderData = olderData;
+        dc.place = savePlace;
         dc.resume = resumesLastProject(&utility, get(settings, "resume", "1") != "0");
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));
@@ -462,18 +493,27 @@ int run(hal::PlatformSettings settings)
         o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
         o.scan.abi.unit = unit;
         // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
-        // /root/data; the desktop's data folder), then the CLAP paths. On the stick the boot menu files DriftOS's
-        // own plug-ins there.
+        // /root/data; the desktop's data folder), then the other storage's (a stick's when DriftOS runs from the internal
+        // storage, and the other way round), then the CLAP paths. A plug-in in both is the first one's. On the stick the boot menu files DriftOS's own plug-ins there.
         if (! shared.empty())
         {
             const auto folder = shared / "Plugins";
             std::error_code ec;
             std::filesystem::create_directories(folder, ec);
             o.installFolder = folder.string();
-            o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
-            o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
+            std::vector<std::string> folders {o.installFolder};
+            if (unit)
+                for (auto& onStick : stickPluginFolders(platform.storage()))
+                    folders.push_back(std::move(onStick));
+            if (folders.size() > 1)
+                o.installFolder = folders[1]; // the pickers name the one a computer can fill
+            if (unit)
+                if (auto inside = internalPluginFolder(platform.storage()); ! inside.empty())
+                    folders.push_back(std::move(inside));
+            o.searchPaths.insert(o.searchPaths.begin(), folders.begin(), folders.end());
+            o.lv2Paths.insert(o.lv2Paths.begin(), folders.begin(), folders.end());
             o.scan.documentationFolder = shared / "PluginDocs";
-            o.presetsFolder = presetsRoot(shared, bootUsbRoot, "Plugins");
+            o.presetsFolder = presetsRoot(shared, savePlace, "Plugins");
         }
         o.autosaveCopy = [&document] { return document ? document->autosaveCopy() : std::filesystem::path{}; };
         if (! settingsFile.empty())
@@ -650,6 +690,7 @@ int run(hal::PlatformSettings settings)
         context.synthPresetFile = packagedFile(paths.data, unit ? bootStick : "", "MIDI/presets.tsv");
         if (context.synthPresetFile.empty())
             context.synthPresetFile = std::filesystem::path(atlas).parent_path() / "midi-guide" / "presets.tsv";
+        context.bootFilm = ! filmFile.empty();
         context.samples = &samples;
         context.waveTables = &waveTables;
         context.document = document.get();
@@ -665,12 +706,13 @@ int run(hal::PlatformSettings settings)
         context.power = &power;
         context.webDisplay = &web;
         context.plugins = plugins.get();
-        context.fxPresetsFolder = presetsRoot(shared, bootUsbRoot, "FX");
+        context.fxPresetsFolder = presetsRoot(shared, savePlace, "FX");
         context.analogLoop = filterBoard;
         context.analogCv = hasCvWriter ? &filterCv : nullptr;
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
+        gui->playFilm(std::move(film));
         const auto caution = [&gui](const char* title, std::vector<std::string> lines) {
             gui::MessageRequest notice;
             notice.icon = gui::glyph::Kind::Caution;
@@ -799,6 +841,18 @@ int run(hal::PlatformSettings settings)
                       static_cast<unsigned long long>(st.patterns), static_cast<unsigned long long>(st.failed));
         return std::string(text);
     });
+    console.add("samples", "the samples in memory and those that play from the drive", [&](std::string_view) {
+        const auto& s = samples.streamer();
+        char text[200];
+        std::snprintf(text, sizeof text,
+                      "loaded %.1f MB; from the drive: files of %.1f MB open (%.1f MB at most), %.1f MB read ahead, "
+                      "%llu chunks too late\n",
+                      static_cast<double>(samples.pool().residentBytes()) / 1e6,
+                      static_cast<double>(base::os::PagedFile::openBytes()) / 1e6, static_cast<double>(s.mostOpen()) / 1e6,
+                      static_cast<double>(s.heldBytes()) / 1e6,
+                      static_cast<unsigned long long>(s.lateChunks()));
+        return std::string(text);
+    });
     console.add("shot", "shot <file.ppm>: write the last GUI frame", [&](std::string_view file) {
         if (! gui)
             return std::string("no GUI\n");
@@ -879,6 +933,8 @@ int run(hal::PlatformSettings settings)
                 APP_LOG_INFO("app", "POWER key: saving, then standby");
                 standby.request(true);
             }
+            if (standby.requested() && gui)
+                gui->endFilm(nowMs); // its threads leave the processors and the stick to the save
             const bool busy = document && (document->saving() || document->fileEditInProgress());
             const bool waited = standby.waiting();
             std::uint64_t activity = 0;
@@ -979,6 +1035,7 @@ int run(hal::PlatformSettings settings)
             {
                 syncMachineSettings();
                 syncAutosave();
+                samples.followPlace();
                 machineRevision = utility.revision();
             }
             stretchBank.collect();
@@ -995,10 +1052,12 @@ int run(hal::PlatformSettings settings)
             if (nowMs - volumesAtMs >= 2000.0)
             {
                 volumesAtMs = nowMs;
-                samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data, bootUsbRoot),
-                                   &bus.project());
+                samples.setVolumes(volumeLocations(), &bus.project());
+                samples.followPlace();
             }
             samples.frame();
+            const auto feed = engine->feed();
+            samples.followStarts(bus.project(), bus.generation(), feed.scene, feed.pendingScene);
             waveTables.frame(bus);
             if (pass == 0)
                 startLog.step("first update");

@@ -2,8 +2,8 @@
 // current screen's rail, body and meter, the navigation (Navigator), the knob-strip binding and the input dispatch.
 // frame() builds one DrawList of the whole canvas; dispatch() takes control events in the hal vocabulary.
 //
-// The frame, in v1's order: canvas background; body (rail items, meter, body component; a screen push/pop slides and
-// fades it over motion.slow); the static chrome (status row, context bar, knob strip); the popup stack (a scrim under
+// The frame, in v1's order: canvas background; body (rail items, meter, body component; a new screen fades in
+// over motion.slow); the static chrome (status row, context bar, knob strip); the popup stack (a scrim under
 // each modal level, open / close fade + 8 lpx rise, UID-065/914); caution chips and the toast above the scrim.
 //
 // Popups (v1 Shell popup stack, popups-and-feedback.md): open(id) presents a registered PopupSpec (its own factory,
@@ -73,7 +73,13 @@ public:
     void setRefresh(double ms) noexcept { refreshMs_ = ms; } // UiContext::refreshMs for the frames to come
     void dispatch(const hal::ControlEvent&, double nowMs);
     bool dirty(double nowMs, std::optional<TextScrollTick> scrollTick = {}) const;
-    bool textScrollPending() const noexcept { return animateTrackText_ && trackTextWakeStep_ != kNoTextWake; }
+    // Something lay over the whole screen until now (the boot film): what is open is there at once, and a toast's time
+    // starts again.
+    void uncovered(double nowMs);
+    bool textScrollPending() const noexcept
+    {
+        return (animateTrackText_ && trackTextWakeStep_ != kNoTextWake) || popupTextWakeStep_ != kNoTextWake;
+    }
 
     Navigator& navigator() noexcept { return nav_; }
     FocusState& focus() noexcept { return focus_; }
@@ -212,10 +218,9 @@ private:
     std::uint64_t trackTextStep_ = 0, trackTextLastTick_ = 0, trackTextWakeStep_ = kNoTextWake;
     unsigned trackTextHoldSteps_ = 0;
     int trackTextTravelPixels_ = 0;
+    std::uint64_t popupTextWakeStep_ = kNoTextWake; // UiContext::popupTextWake, in display steps
     float textScale_ = 0.625f;
     bool animateTrackText_ = false, restartTrackText_ = true;
-    int screenDirection_ = 0;
-    DrawList slideList_{};
     bool changedSinceFrame_ = true;
 
     const StripSpec* stripOverride_ = nullptr;

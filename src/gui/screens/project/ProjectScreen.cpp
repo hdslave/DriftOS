@@ -197,17 +197,34 @@ void savePackage(ScreenHost& shell, const std::string& name, PackageTarget targe
     }, target);
 }
 
-void savePackageToChosenUsb(ScreenHost& shell, const std::string& name)
+// Asks REPLACE first when there is a package of that name.
+void savePackageChecked(ScreenHost& shell, const std::string& name, bool usb)
 {
     if (const auto why = projectSource(&shell).validateName(name); ! why.empty())
         return error(shell, why);
-    if (! projectSource(&shell).wouldReplaceUsbPackage(name))
-        return savePackage(shell, name, PackageTarget::Usb);
+    const auto target = usb ? PackageTarget::Usb : PackageTarget::Projects;
+    if (! projectSource(&shell).wouldReplacePackage(target, name))
+        return savePackage(shell, name, target);
     message(shell, glyph::Kind::Caution, "SAVE AS PACKAGE", {"Replace the existing package " + name + "?"},
             {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
-            [&shell, name](int b) {
+            [&shell, name, usb](int b) {
                 if (b == 1)
-                    savePackage(shell, name, PackageTarget::ReplaceUsb);
+                    savePackage(shell, name, usb ? PackageTarget::ReplaceUsb : PackageTarget::ReplaceProjects);
+            });
+}
+
+// Goes on with `target`. Where UTILITY's SAVE TO points to a stick that is not in, it says so and offers INTERNAL.
+void withPlace(ScreenHost& shell, std::string_view title, SaveTarget target, std::function<void(SaveTarget)> go)
+{
+    auto why = projectSource(&shell).saveProblem();
+    if (why.empty())
+        return go(target);
+    message(shell, glyph::Kind::Caution, std::string(title), {std::move(why), "Save this project on INTERNAL?"},
+            {{"CANCEL", ButtonStyle::Plain}, {"SAVE TO INTERNAL", ButtonStyle::Primary}}, -1,
+            [go = std::move(go)](int b)
+            {
+                if (b == 1)
+                    go(SaveTarget::Internal);
             });
 }
 
@@ -224,7 +241,7 @@ void saveToUsb(ScreenHost& shell, const std::string& name, bool package = false)
     const auto choose = [&shell, name, package](int index) {
         projectSource(&shell).chooseUsbTarget(index);
         if (package)
-            savePackageToChosenUsb(shell, name);
+            savePackageChecked(shell, name, true);
         else
             saveChecked(shell, SaveTarget::SaveTo, name);
     };
@@ -248,7 +265,8 @@ void saveAs(ScreenHost& shell, std::string proposal)
                    if (button == 2)
                        saveToUsb(shell, name);
                    else if (button == 1)
-                       saveChecked(shell, SaveTarget::SaveAs, name);
+                       withPlace(shell, "SAVE AS", SaveTarget::SaveAs,
+                                 [&shell, name](SaveTarget target) { saveChecked(shell, target, name); });
                });
 }
 
@@ -275,16 +293,16 @@ void createNew(ScreenHost& shell)
                    {
                        if (button != 1)
                            return;
-                       projectSource(&shell).create(name,
-                                                       [&shell](bool ok, std::string why)
-                                                       {
-                                                           if (! ok)
-                                                               return error(shell, std::move(why));
-                                                           // A new project starts on track 1: the selection is the
-                                                           // UI's and would otherwise stay on the old project's track.
-                                                           shell.selectTrack(1);
-                                                           shell.home(); // after CREATE NEW: HOME
-                                                       });
+                       withPlace(shell, "CREATE NEW", SaveTarget::SaveAs, [&shell, name](SaveTarget target) {
+                           projectSource(&shell).createIn(target, name, [&shell](bool ok, std::string why) {
+                               if (! ok)
+                                   return error(shell, std::move(why));
+                               // A new project starts on track 1: the selection is the UI's and would otherwise stay on
+                               // the old project's track.
+                               shell.selectTrack(1);
+                               shell.home(); // after CREATE NEW: HOME
+                           });
+                       });
                    });
     };
     if (! src.dirty())
@@ -315,7 +333,8 @@ void save(ScreenHost& shell)
                        if (button == 2)
                            saveToUsb(shell, name);
                        else if (button == 1)
-                           saveChecked(shell, SaveTarget::Save, name);
+                           withPlace(shell, "SAVE", SaveTarget::Save,
+                                     [&shell, name](SaveTarget target) { saveChecked(shell, target, name); });
                    });
         return;
     }
@@ -407,7 +426,7 @@ public:
         auto& row = memory().lastRow;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            row = std::clamp(row + e.value, 0, kRowCount - 1);
+            row = std::clamp(row + e.value * (shell_->state().shift ? kRowCount : 1), 0, kRowCount - 1);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -465,7 +484,7 @@ public:
                            if (button == 2)
                                saveToUsb(shell, name, true);
                            else if (button == 1)
-                               savePackage(shell, name, PackageTarget::Projects);
+                               savePackageChecked(shell, name, false);
                        });
             break;
         case 6:
@@ -697,7 +716,7 @@ public:
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            move(e.value);
+            move(e.value * (shell_->state().shift ? kVisible : 1)); // SHIFT: a screenful for each detent
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
