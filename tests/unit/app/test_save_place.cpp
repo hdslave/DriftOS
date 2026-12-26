@@ -411,11 +411,12 @@ TEST_CASE("SAVE TO: REPLACE is for the stick it was asked about", "[save-to]")
 {
     PlaceRig rig("replace");
     rig.start(true);
-    for (const char* name : {"One", "Two"})
-    {
-        rig.save(name);
-        REQUIRE(rig.ok);
-    }
+    const bool openInside = GENERATE(false, true); // else the open project's own stick is out too
+    CAPTURE(openInside);
+    rig.save("One");
+    REQUIRE(rig.ok);
+    rig.save("Two", openInside ? SaveTarget::Internal : SaveTarget::SaveAs);
+    REQUIRE(rig.ok);
     REQUIRE(rig.src->wouldReplace(SaveTarget::SaveAs, "One"));
     const bool swapped = GENERATE(false, true);
     CAPTURE(swapped);
@@ -971,13 +972,14 @@ TEST_CASE("SAVE TO: FILES changes a project's link only for the recording it has
     REQUIRE(kickPath.starts_with("$Ext:"));
 
     // The project's sample, the file that its name means now, and the one that it has.
-    enum { Older, Mine, Others, MyKick, OthersKick };
-    const int which = GENERATE(+Older, +Mine, +Others, +MyKick, +OthersKick);
-    const std::string path = which == Older                          ? "$Ext:DriftOSBootSamples/LIVE 1.wav" // by 0.0.7, inside
+    enum { Older, OthersOlder, Mine, Others, MyKick, OthersKick };
+    const int which = GENERATE(+Older, +OthersOlder, +Mine, +Others, +MyKick, +OthersKick);
+    const bool older = which == Older || which == OthersOlder;
+    const std::string path = older                              ? "$Ext:DriftOSBootSamples/LIVE 1.wav" // by 0.0.7, inside
                              : which == Mine || which == Others ? "$Ext:DriftOSSamples/LIVE 1.wav"
                                                                 : kickPath;
     const std::string id = which == Older ? mine : which == Mine ? taken + "#2" : which == MyKick ? kicked : "sha256:a";
-    const auto named = which == Older ? oldStick : which == Mine || which == Others ? take : kick;
+    const auto named = older ? oldStick : which == Mine || which == Others ? take : kick;
     const auto used = which == Older ? old : which == Mine || which == MyKick ? named : fs::path {};
     CAPTURE(which, path);
     auto project = model::newProject();
@@ -1002,13 +1004,13 @@ TEST_CASE("SAVE TO: FILES changes a project's link only for the recording it has
         CHECK(others.size() == (file == named && file != used ? 1u : 0u));
         const auto other = [&](const model::SampleRef& ref) { return ! others.empty() && others.front() == ref; };
         CHECK(files::uses(open, catalog.roots, {&rename, 1}, other) == (which != Older && file == used));
-        CHECK(files::uses(open, catalog.roots, {&trash, 1}) == (file == named || file == used));
+        CHECK(files::uses(open, catalog.roots, {&trash, 1}) == (file == named || file == used || (older && file == old)));
         CHECK(files::rebind(open, catalog.roots, {&rename, 1}, other) == (file == named && file == used));
 
-        // Nothing that could be a project's goes to the Trash.
+        // Nothing that could be a project's goes to the Trash: nor what has its name inside, changed since.
         const auto kept = files::references(catalog, {&trash, 1});
         REQUIRE(kept);
-        CHECK(kept->native.size() == (file == named || file == used ? 1u : 0u));
+        CHECK(kept->native.size() == (file == named || file == used || (older && file == old) ? 1u : 0u));
         const auto unused = files::unused(catalog, file.parent_path(), {});
         REQUIRE(unused);
         CHECK(unused->empty() == (kept->native.size() == 1));
@@ -1113,6 +1115,28 @@ TEST_CASE("SAVE TO: a stock project opens as a copy in the chosen place, and wit
     REQUIRE(rig.ok);
     CHECK(rig.doc->bundle() == rig.project(rig.inside, "House"));
     CHECK(std::distance(fs::directory_iterator(rig.emmc / kPlayer / "Projects"), fs::directory_iterator()) == 1);
+}
+
+TEST_CASE("SAVE TO: a package is opened only with a place for the files it brings", "[save-to]")
+{
+    PlaceRig rig("open-package");
+    rig.start(true);
+    rig.internal = true;
+    rig.package("Beat");
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    rig.internal = false;
+    rig.insert({});
+    const auto before = rig.doc->bus().generation();
+    rig.open("Beat");
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.why == app::SavePlace::kNoStick);
+    CHECK(rig.doc->bus().generation() == before); // the open project stays
+    CHECK_FALSE(fs::exists(rig.project(rig.inside, "Beat")));
+    rig.internal = true;
+    rig.open("Beat");
+    CHECK(rig.ok);
+    CHECK(rig.doc->bundle() == rig.project(rig.inside, "Beat"));
 }
 
 TEST_CASE("SAVE TO: presets are saved in the chosen place and read from both", "[save-to]")

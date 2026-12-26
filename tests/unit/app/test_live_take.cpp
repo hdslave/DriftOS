@@ -2476,7 +2476,7 @@ struct InsideRig
             if (in)
                 all.push_back({"sda1", "STICK", stick.string(), "vfat", true});
             return all;
-        }, [] { return false; }, stick);
+        }, [this] { return internal; }, stick);
         app::Document::Config cfg;
         cfg.dataDir = inside / "data" / "driftos";
         cfg.bootUsbRoot = inside;
@@ -2509,7 +2509,7 @@ struct InsideRig
         rig->settle();
     }
     fs::path root, emmc, inside, stick;
-    bool in = true;
+    bool in = true, internal = false; // the stick; SAVE TO
     std::shared_ptr<const app::SavePlace> place;
     std::optional<app::Document> doc;
     std::optional<Rig> rig;
@@ -2588,6 +2588,22 @@ TEST_CASE("live take: a take on the internal storage gets its name there while t
     REQUIRE(r.cmd("sampling.saveRecording.KICK", 1, 0, 1));
     t.edits();
     CHECK(t.wavs(t.inside) == std::vector<std::string> {"KICK.wav", "REC S01 T02 001.wav"});
+}
+
+TEST_CASE("live take: with SAVE TO on INTERNAL a take on a stick that is out gets its new name there", "[save-to]")
+{
+    InsideRig t("save-to-switched");
+    auto& r = *t.rig;
+    r.sampleTake(0, 1);
+    REQUIRE(t.wavs(t.stick).size() == 1);
+    const auto take = r.track(0, 1).playback.sample;
+    t.in = false;
+    t.internal = true;
+    r.samples.followPlace(); // as the program's loop does
+    REQUIRE(r.cmd("sampling.saveRecording.KICK", 1, 0, 1));
+    t.edits();
+    CHECK(t.wavs(t.inside) == std::vector<std::string> {"KICK.wav"});
+    CHECK(r.track(0, 1).playback.sample != take);
 }
 
 TEST_CASE("live take: ZERO SNAP writes no file and needs no stick", "[save-to]")
