@@ -407,7 +407,7 @@ public:
         auto& row = memory().lastRow;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            row = std::clamp(row + e.value, 0, kRowCount - 1);
+            row = std::clamp(row + e.value * (shell_->state().shift ? kRowCount : 1), 0, kRowCount - 1);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -697,7 +697,7 @@ public:
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            move(e.value);
+            move(e.value * (shell_->state().shift ? kVisible : 1)); // SHIFT: a screenful for each detent
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)

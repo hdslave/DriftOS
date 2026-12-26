@@ -1,11 +1,12 @@
 // BROWSE (07-ui-design/screens/browse.md; UI-310…315, UI-346, UID-675…686; v1 ui/screens/browse). Template
 // rail+content with the compact five-item rail, context bar trackContext. ListTable tree of the library's locations
 // (virtualised, 9 rows); push on a folder expands / collapses, push on a file loads it onto the selected track (inline
-// progress, never blocking, UID-686); SHIFT + turn jumps folder to folder (LIB-017); PREVIEW on plays the focused file
-// (UI-313); the assigned file is accent with ✓; USB marks removable files; UNLOAD acts at once with a toast, undoable
-// (UID-683). FILTER TYPE = TEXT opens the search dialog. The BACK key goes up a folder (closes the focused row's
-// folder, or the open folder under the focus; a search goes back to FOLDER) and leaves the screen only from the
-// closed roots; the context bar's BACK button leaves to the TRACK MENU at once.
+// progress, never blocking, UID-686); SHIFT + turn goes a screenful on and stops at the folders before and after a
+// run of files (LIB-017, gui/core/FastScroll.h); PREVIEW on plays the focused file (UI-313); the assigned file is
+// accent with ✓; USB marks removable files; UNLOAD acts at once with a toast, undoable (UID-683). FILTER TYPE = TEXT
+// opens the search dialog. The BACK key goes up a folder (closes the focused row's folder, or the open folder under
+// the focus; a search goes back to FOLDER) and leaves the screen only from the closed roots; the context bar's BACK
+// button leaves to the TRACK MENU at once.
 // The compact rail is the shell's; every item runs this screen's action (RailOwner: FILTER TYPE list, PREVIEW,
 // SETTING popup, ASSIGNED SAMPLE, UNLOAD) and its state (value, on, disabled).
 // The same body is "plugin.browse": the selected track's plug-in asked for a file (org.sixteen.sample-menu/1). A push
@@ -18,6 +19,7 @@
 #include "gui/screens/browse/BrowseView.h"
 
 #include "base/FileOrder.h"
+#include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
 #include "gui/widgets/FileListTouch.h"
 #include "gui/core/Owners.h"
@@ -186,20 +188,9 @@ public:
         sync();
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            if (host_->state().shift) // SHIFT + turn: folder to folder (LIB-017)
-            {
-                int i = focus_;
-                for (int n = 0; n < std::abs(e.value); ++n)
-                {
-                    int j = i + (e.value > 0 ? 1 : -1);
-                    while (j >= 0 && j < rowCount() && ! isFolder(j))
-                        j += e.value > 0 ? 1 : -1;
-                    if (j < 0 || j >= rowCount())
-                        break;
-                    i = j;
-                }
-                setFocus(i);
-            }
+            if (host_->state().shift)
+                setFocus(fastScroll(focus_, e.value, 0, rowCount(), ListTable::kVisible, [](int) { return true; },
+                                    [this](int i) { return besideFiles(i); }));
             else
                 setFocus(focus_ + e.value);
             return true;
@@ -357,6 +348,12 @@ private:
     {
         const auto k = view()->rows[static_cast<std::size_t>(i)].kind;
         return k == TreeRowModel::Kind::ClosedFolder || k == TreeRowModel::Kind::OpenFolder;
+    }
+    // A folder with a file right above or below it: where SHIFT + turn stops. Folders in a row are passed by the
+    // screenful, since a plain turn goes through those one by one.
+    bool besideFiles(int i) const noexcept
+    {
+        return isFolder(i) && ((i > 0 && ! isFolder(i - 1)) || (i + 1 < rowCount() && ! isFolder(i + 1)));
     }
     bool loadable(int i) const noexcept
     {

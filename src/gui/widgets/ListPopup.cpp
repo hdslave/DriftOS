@@ -1,6 +1,7 @@
 #include "gui/widgets/ListPopup.h"
 
 #include "base/Limits.h"
+#include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -180,43 +181,27 @@ void ListPopup::scrollToFocus()
         first_ = std::min(rowCount() - visible, focus_ + 2 - visible);
 }
 
-void ListPopup::moveFocus(int detents, bool byGroup)
+void ListPopup::moveFocus(int detents, bool fast)
 {
     const int before = focus_;
-    const int dir = detents > 0 ? 1 : -1;
-    for (int d = std::abs(detents); d > 0; --d)
+    const auto takesFocus = [this](int r) { return focusable(r); };
+    if (fast)
     {
-        int r = focus_;
-        if (byGroup) // next / previous group header, then the first focusable row below it
+        const auto header = [this](int r) { return row(r).item < 0; };
+        focus_ = fastScroll(focus_, detents, 0, rowCount(), visibleRows(), takesFocus,
+                            [&](int r) { return firstUnderHeader(r, takesFocus, header); });
+    }
+    else
+    {
+        const int dir = detents > 0 ? 1 : -1;
+        for (int d = std::abs(detents); d > 0; --d)
         {
-            auto header = [&](int row)
-            { return row >= 0 && row < rowCount() && this->row(row).item < 0; };
-            int h = -1;
-            if (dir > 0)
-            {
-                for (int k = r + 1; k < rowCount() && h < 0; ++k)
-                    h = header(k) ? k : -1;
-            }
-            else
-            {
-                int own = -1;
-                for (int k = r - 1; k >= 0 && own < 0; --k)
-                    own = header(k) ? k : -1;
-                for (int k = own - 1; k >= 0 && h < 0; --k)
-                    h = header(k) ? k : -1;
-            }
-            int t = h + 1; // h = -1 going back past the first group: the first focusable row
-            while (t < rowCount() && ! focusable(t))
-                ++t;
-            if ((h >= 0 || dir < 0) && t < rowCount())
-                focus_ = t;
-            continue;
+            int t = focus_ + dir;
+            while (t >= 0 && t < rowCount() && ! focusable(t))
+                t += dir;
+            if (t >= 0 && t < rowCount())
+                focus_ = t; // no wrap
         }
-        int t = r + dir;
-        while (t >= 0 && t < rowCount() && ! focusable(t))
-            t += dir;
-        if (t >= 0 && t < rowCount())
-            focus_ = t; // no wrap
     }
     scrollToFocus();
     notifyFocus(before);
@@ -387,7 +372,7 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext& ctx)
     const bool shift = state != nullptr && state->shift;
     if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
     {
-        moveFocus(e.value, shift && ! filtered());
+        moveFocus(e.value, shift);
         return true;
     }
     if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)

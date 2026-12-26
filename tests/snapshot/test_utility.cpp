@@ -273,7 +273,7 @@ TEST_CASE("snapshot.utility: push on a › row opens its page, BACK returns thro
     REQUIRE(fx.shell->open("utility"));
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
-    shiftTurn(fx, 1); // TOUCH STRIP: USER1 SETTING
+    shiftTurn(fx, 2); // a screenful of PADS, then TOUCH STRIP: USER1 SETTING
     turn(fx, 1);      // USER2 SETTING
     push(fx);
     CHECK(fx.shell->current().id == "utility.touchStrip.user2");
@@ -613,7 +613,7 @@ TEST_CASE("snapshot.utility: PITCH RANGE steps the ribbon's symmetric range", "[
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
-    shiftTurn(fx, 1); // TOUCH STRIP: USER1 SETTING
+    shiftTurn(fx, 2); // a screenful of PADS, then TOUCH STRIP: USER1 SETTING
     turn(fx, 2);      // PITCH RANGE: its list popup opens on ±2
     push(fx);
     CHECK(fx.shell->popupDepth() == 1);

@@ -132,7 +132,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **PROJECT › OPEN** scans storage in the background. Tap NAME, TIME, SIZE, SCENES or LOCATION to sort.
   Tap the same heading again to reverse the order. TIME lists the most recently changed projects first.
   SCENES counts scenes with a name, a loaded track or a populated pattern. A dash means the count is unavailable.
-  Drag to scroll. Tap a project to select it, then tap it again to open it or use
+  Drag to scroll, or hold SHIFT and turn the selector to go eight projects at a time. Tap a project to select it,
+  then tap it again to open it or use
   **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
 - **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `PIONEER DJ SAMPLER/Projects/` on
   the chosen stick. When booted from USB, new projects go there by default and new samples go to `PIONEER DJ
@@ -288,6 +289,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
+- **Long lists**. Hold SHIFT and turn the selector to go a screenful of rows for each click. It works in the lists of
+  every menu and stops at each section on the way. In TRACK MENU it goes from line to line.
 - **Loading**. A moving waveform shows when DriftOS is reading a folder, searching, or opening a project.
   Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
   it finishes in the background and your current project stays open. Sample loads leave BROWSE available.
@@ -933,8 +936,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   use standard MIDI CC. Set MIDI CONTROL LoPage to CONTR on older models or Page A to Controller Data on the TI series.
   Type any part of the manufacturer or device name on the on-screen keyboard. Separate terms with spaces to
   narrow the results. The app uses a bundled search index and highlights the best match while you type. Press ENTER
-  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to jump between
-  manufacturers with the search field empty.
+  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to go a screenful at a
+  time, stopping at each manufacturer while the search field is empty.
   A preset fills CC1–CC4 and names the assigned controls. Tap a CC page in TRACK MENU to put its controls on the
   bottom strip. Tap it again for controller settings and ACTIVE switches. To change an assignment, use SHIFT plus
   the selector (or tap a focused parameter card) and choose SYNTH PARAMETERS. CC3 and CC4 also take 14-bit CC and

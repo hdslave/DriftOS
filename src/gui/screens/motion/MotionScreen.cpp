@@ -18,6 +18,7 @@
 #include "gui/screens/motion/ClipsPanel.h"
 #include "gui/screens/motion/MatrixPanel.h"
 
+#include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
@@ -255,7 +256,7 @@ public:
         const int zoom = zoomLane();
         if (clips_.active())
         {
-            const bool handled = clips_.handle(e);
+            const bool handled = clips_.handle(e, host_->state().shift);
             if (! clips_.active())
             {
                 bound_ = false;
@@ -275,6 +276,8 @@ public:
         {
             if (zoom >= 0)
                 cursor_ = std::clamp(cursor_ + e.value, 0, length_ - 1);
+            else if (host_->state().shift)
+                moveFast(e.value);
             else
                 moveFocus(e.value);
             return true;
@@ -626,6 +629,15 @@ private:
             f = next;
         }
         focus_ = f;
+        refresh();
+    }
+
+    // SHIFT + turn: a screenful of lanes on, stopping at the first lane and at the first button.
+    void moveFast(int d)
+    {
+        focus_ = fastScroll(focus_, d, kRecItem, laneCount_ + kButtons, kVisibleLanes,
+                            [this](int item) { return focusable(item); },
+                            [this](int item) { return item == 0 || item == laneCount_; });
         refresh();
     }
 
