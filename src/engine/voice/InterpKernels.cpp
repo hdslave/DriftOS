@@ -235,6 +235,81 @@ APP_ALWAYS_INLINE Weights cycleWeights(HermiteCycle& cycle, F32x4 x) noexcept
 }
 #endif
 
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+// hermiteBody<2>, under rounding to nearest: a frame's four taps go straight into the lanes that they are summed in.
+APP_HOT APP_NOINLINE void hermiteStereo(const float* const* src, Fixed pos, Fixed step, float* const* dst,
+                                        int groups) noexcept
+{
+    if (groups <= 0)
+        return;
+    const auto start = static_cast<std::uint64_t>(pos) - kOne, increment = static_cast<std::uint64_t>(step);
+    auto lo = static_cast<std::uint32_t>(start), hi = static_cast<std::uint32_t>(start >> 32);
+    const uint32x4_t lanes {0, 1, 2, 3};
+    const auto delta = vdupq_n_u32(static_cast<std::uint32_t>(increment));
+    auto phase = vmlaq_u32(vdupq_n_u32(lo), delta, lanes);
+    float *l = dst[0], *r = dst[1];
+    const float* at;
+    asm volatile("1:\n\t"
+                 "vcvt.f32.u32 q8, %q[phase], #32\n\t"
+                 "add %[at], %[left], %[hi], lsl #2\n\t"
+                 "vmov.f32 q9, #0.5\n\t"
+                 "vadd.i32 %q[phase], %q[phase], %q[stride]\n\t"
+                 "vmov.f32 q1, #1.0\n\t"
+                 "vmul.f32 q10, q8, q9\n\t" // x / 2
+                 "vmul.f32 q11, q8, q8\n\t" // x * x
+                 "vmov.f32 q0, #-0.5\n\t"
+                 "vadd.f32 q12, q8, q10\n\t"
+                 "vsub.f32 q13, q1, q10\n\t"
+                 "vsub.f32 q3, q10, q9\n\t"
+                 "vmla.f32 q0, q13, q8\n\t"
+                 "vsub.f32 q14, q12, %q[twoHalf]\n\t"
+                 "vsub.f32 q15, %q[two], q12\n\t"
+                 "vmla.f32 q1, q14, q11\n\t" // w0
+                 "vmla.f32 q9, q15, q8\n\t"
+                 "vmul.f32 q3, q3, q11\n\t" // w2
+                 "vmul.f32 q0, q0, q8\n\t" // wm1
+                 "vmul.f32 q2, q9, q8\n\t" // w1
+                 "vld4.32 {d16[0], d18[0], d20[0], d22[0]}, [%[at]], %[right]\n\t"
+                 "adds %[lo], %[lo], %[stepLo]\n\t"
+                 "adc %[hi], %[hi], %[stepHi]\n\t"
+                 "vld4.32 {d24[0], d26[0], d28[0], d30[0]}, [%[at]]\n\t"
+                 "add %[at], %[left], %[hi], lsl #2\n\t"
+                 "vld4.32 {d16[1], d18[1], d20[1], d22[1]}, [%[at]], %[right]\n\t"
+                 "adds %[lo], %[lo], %[stepLo]\n\t"
+                 "adc %[hi], %[hi], %[stepHi]\n\t"
+                 "vld4.32 {d24[1], d26[1], d28[1], d30[1]}, [%[at]]\n\t"
+                 "add %[at], %[left], %[hi], lsl #2\n\t"
+                 "vld4.32 {d17[0], d19[0], d21[0], d23[0]}, [%[at]], %[right]\n\t"
+                 "adds %[lo], %[lo], %[stepLo]\n\t"
+                 "adc %[hi], %[hi], %[stepHi]\n\t"
+                 "vld4.32 {d25[0], d27[0], d29[0], d31[0]}, [%[at]]\n\t"
+                 "add %[at], %[left], %[hi], lsl #2\n\t"
+                 "vld4.32 {d17[1], d19[1], d21[1], d23[1]}, [%[at]], %[right]\n\t"
+                 "adds %[lo], %[lo], %[stepLo]\n\t"
+                 "adc %[hi], %[hi], %[stepHi]\n\t"
+                 "vld4.32 {d25[1], d27[1], d29[1], d31[1]}, [%[at]]\n\t"
+                 "vmul.f32 q8, q8, q0\n\t"
+                 "vmul.f32 q12, q12, q0\n\t"
+                 "vmla.f32 q8, q9, q1\n\t"
+                 "vmla.f32 q12, q13, q1\n\t"
+                 "vmla.f32 q8, q10, q2\n\t"
+                 "vmla.f32 q12, q14, q2\n\t"
+                 "vmla.f32 q8, q11, q3\n\t"
+                 "vmla.f32 q12, q15, q3\n\t"
+                 "subs %[groups], %[groups], #1\n\t"
+                 "vst1.32 {d16-d17}, [%[l]]!\n\t"
+                 "vst1.32 {d24-d25}, [%[r]]!\n\t"
+                 "bne 1b"
+                 : [phase] "+&w"(phase), [lo] "+&r"(lo), [hi] "+&r"(hi), [l] "+&r"(l), [r] "+&r"(r), [groups] "+&r"(groups),
+                   [at] "=&r"(at)
+                 : [left] "r"(src[0]), [stepLo] "r"(static_cast<std::uint32_t>(increment)),
+                   [right] "r"(reinterpret_cast<std::intptr_t>(src[1]) - reinterpret_cast<std::intptr_t>(src[0])),
+                   [stepHi] "r"(static_cast<std::uint32_t>(increment >> 32)), [stride] "w"(vshlq_n_u32(delta, 2)),
+                   [two] "w"(vdupq_n_f32(2.0f)), [twoHalf] "w"(vdupq_n_f32(2.5f))
+                 : "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15", "cc", "memory");
+}
+#endif
+
 template <int Channels, bool Reuse = false>
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
 // On ARMv7, keeping this loop out of the interpolator dispatch reduces stack traffic.
@@ -335,6 +410,10 @@ void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, floa
     if (groups <= 0)
         return scalar::hermite4(src, channels, pos, step, dst, frames);
     const auto body = [&](Fixed at, float* const* to, int count) {
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+        if (channels == 2 && base::simd::nearestRounding())
+            return hermiteStereo(src, at, step, to, count);
+#endif
         if (channels == 2)
             hermiteBody<2>(src, at, step, to, count);
         else
@@ -616,6 +695,62 @@ APP_ALWAYS_INLINE base::simd::F32x4 sincFraction(std::uint32_t low) noexcept
 #endif
 }
 
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+// sincWeights() for a place `fraction` / 2^32 of the way from a phase to the next, then sincSums() and storeSum() for
+// both channels, in the fewest steps ARMv7 has for it: one load takes eight values. (GCC loads four, and keeps sums that
+// it must have in order in memory.) VMLA rounds twice, see accumulateTap(). Volatile: it writes to memory, and GCC would
+// drop it where nothing uses the pointers after it.
+APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, const float* left, const float* right,
+                                 float*& l, float*& r) noexcept
+{
+    asm volatile("vld1.32 {d0-d3}, [%[c]]!\n\t"
+        "vdup.32 q15, %[f]\n\t"
+        "vld1.32 {d4-d7}, [%[c]]!\n\t"
+        "vcvt.f32.u32 q15, q15, #32\n\t"
+        "vld1.32 {d16-d19}, [%[c]]!\n\t"
+        "vsub.f32 q8, q8, q0\n\t"
+        "vld1.32 {d20-d23}, [%[c]]\n\t"
+        "vsub.f32 q9, q9, q1\n\t"
+        "vsub.f32 q10, q10, q2\n\t"
+        "vsub.f32 q11, q11, q3\n\t"
+        "vmla.f32 q0, q8, q15\n\t"
+        "vmla.f32 q2, q10, q15\n\t"
+        "vmla.f32 q1, q9, q15\n\t"
+        "vld1.32 {d16-d19}, [%[a]]!\n\t"
+        "vmla.f32 q3, q11, q15\n\t"
+        "vld1.32 {d20-d23}, [%[a]]\n\t"
+        "vmul.f32 q8, q8, q0\n\t"
+        "vld1.32 {d24-d27}, [%[b]]!\n\t"
+        "vmul.f32 q10, q10, q2\n\t"
+        "vld1.32 {d28-d31}, [%[b]]\n\t"
+        "vmul.f32 q12, q12, q0\n\t"
+        "vmla.f32 q8, q9, q1\n\t"
+        "vmul.f32 q14, q14, q2\n\t"
+        "vmla.f32 q10, q11, q3\n\t"
+        "vmla.f32 q12, q13, q1\n\t"
+        "vmla.f32 q14, q15, q3\n\t"
+        "vadd.f32 q8, q8, q10\n\t"
+        "vadd.f32 q12, q12, q14\n\t"
+        "vpadd.f32 d16, d16, d17\n\t"
+        "vpadd.f32 d24, d24, d25\n\t"
+        "vpadd.f32 d16, d16, d24\n\t"
+        "vst1.32 {d16[0]}, [%[l]]!\n\t"
+        "vst1.32 {d16[1]}, [%[r]]!"
+        : [c] "+&r"(phase), [a] "+&r"(left), [b] "+&r"(right), [l] "+&r"(l), [r] "+&r"(r)
+        : [f] "r"(fraction)
+        : "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15", "memory");
+}
+#else
+APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, const float* left, const float* right,
+                                 float*& l, float*& r) noexcept
+{
+    base::simd::F32x4 w[kSincQuads];
+    sincWeights(phase, phase + kSincTaps, sincFraction(fraction >> 8), w);
+    base::simd::storeSum(l++, sincSums(left, w));
+    base::simd::storeSum(r++, sincSums(right, w));
+}
+#endif
+
 // Two channels with every tap readable, apart from its callers: on ARMv7 their other variables would take the
 // registers of its places and pointers. The step grows by `bend` a frame.
 template <bool Bends>
@@ -629,11 +764,7 @@ APP_HOT APP_NOINLINE void sincStereo(const float (*table)[kSincTaps], const floa
     {
         const auto low = static_cast<std::uint32_t>(pos);
         const auto at = static_cast<std::ptrdiff_t>(indexOf(pos));
-        const float* const phase = table[low >> 24];
-        base::simd::F32x4 w[kSincQuads];
-        sincWeights(phase, phase + kSincTaps, sincFraction(low), w);
-        base::simd::storeSum(l++, sincSums(left + at, w));
-        base::simd::storeSum(r++, sincSums(right + at, w));
+        sincFrame(table[low >> 24], low << 8, left + at, right + at, l, r);
         pos += step;
         if constexpr (Bends)
             step += bend;
@@ -692,24 +823,40 @@ int halve(float* x, int frames) noexcept
     using base::simd::F32x4;
     // 15 taps, every other one is 0: half the middle one, and pairs 1, 3, 5 and 7 away from it (Kaiser, β = 4.5).
     constexpr float kPairs[4] = {0.309312382f, -0.079788483f, 0.027225448f, -0.006749347f};
+    const F32x4 half = F32x4::splat(0.5f), p0 = F32x4::splat(kPairs[0]), p1 = F32x4::splat(kPairs[1]);
+    const F32x4 p2 = F32x4::splat(kPairs[2]), p3 = F32x4::splat(kPairs[3]);
     const int count = std::max(0, (frames - 2 * kHalveDelay + 1) / 2);
-    F32x4 e0, e1, e2, o0, o1;
-    base::simd::loadPairs(x, e0, o0);
-    base::simd::loadPairs(x + 8, e1, o1);
-    for (int k = 0; k < count; k += 4)
+    const float* from = x;
+    F32x4 e0, e1, e2, o0, o1, o2;
+    const auto load = [&](F32x4& even, F32x4& odd) {
+        base::simd::loadPairs(from, even, odd);
+        from += 8;
+    };
+    // Four of them, with the eight frames before these and those before them.
+    const auto four = [&](float* to, F32x4 a0, F32x4 a1, F32x4& a2, F32x4 b0, F32x4 b1, F32x4& b2) {
+        using vector::accumulateTap;
+        load(a2, b2);
+        const F32x4 first = earlier<1>(a0, a1) + a1;
+        const F32x4 second = earlier<2>(a0, a1) + earlier<3>(a1, a2);
+        const F32x4 third = earlier<3>(a0, a1) + earlier<2>(a1, a2);
+        const F32x4 fourth = a0 + earlier<1>(a1, a2);
+        const F32x4 inner = accumulateTap(earlier<1>(b0, b1) * half, first, p0);
+        accumulateTap(inner + accumulateTap(second * p1, third, p2), fourth, p3).store(to);
+    };
+    load(e0, o0);
+    load(e1, o1);
+    int k = 0;
+    for (; k + 8 < count; k += 12) // three at a time: they come round to the same registers
     {
-        F32x4 o2;
-        base::simd::loadPairs(x + 2 * k + 16, e2, o2);
-        const F32x4 near = earlier<1>(e0, e1) + e1;
-        const F32x4 next = earlier<2>(e0, e1) + earlier<3>(e1, e2);
-        const F32x4 third = earlier<3>(e0, e1) + earlier<2>(e1, e2);
-        const F32x4 far = e0 + earlier<1>(e1, e2);
-        (earlier<1>(o0, o1) * 0.5f + near * kPairs[0] + (next * kPairs[1] + third * kPairs[2]) + far * kPairs[3])
-            .store(x + k);
-        e0 = e1;
-        e1 = e2;
-        o0 = o1;
-        o1 = o2;
+        four(x + k, e0, e1, e2, o0, o1, o2);
+        four(x + k + 4, e1, e2, e0, o1, o2, o0);
+        four(x + k + 8, e2, e0, e1, o2, o0, o1);
+    }
+    if (k < count)
+    {
+        four(x + k, e0, e1, e2, o0, o1, o2);
+        if (k + 4 < count)
+            four(x + k + 4, e1, e2, e0, o1, o2, o0);
     }
     return count;
 }

@@ -9,6 +9,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -193,6 +194,86 @@ TEST_CASE("stretch kernels: the vector kernels match the scalar references bit f
     s::atan2(o1.data(), ys.data(), xs.data(), static_cast<int>(ys.size()));
     v::atan2(o2.data(), ys.data(), xs.data(), static_cast<int>(ys.size()));
     CHECK(same(o1, o2));
+}
+
+TEST_CASE("stretch kernels: the overlap, the sums, the powers and the steepest step match their references bit for bit",
+          "[stretch][kernels][simd]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    namespace s = k::scalar;
+    namespace v = k::vector;
+    constexpr float kUntouched = 7.0f;
+    const auto same = [](const std::vector<float>& a, const std::vector<float>& b) {
+        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+    };
+    for (int n = 0; n <= 67; ++n)
+        for (int offset = 0; offset <= 1; ++offset)
+        {
+            INFO("n = " << n << ", offset = " << offset);
+            const auto u = static_cast<unsigned>(n);
+            auto x = noise(2 * n + 1, 51u + u);
+            const auto w = noise(2 * n + 1, 53u + u), t = noise(n + 1, 57u + u), y = noise(n + 1, 59u + u);
+            if (n > 0) // a silent end: its products are zeros of either sign, and the tail never has a −0
+                std::fill(x.begin() + 2 * n - n / 2, x.end(), 0.0f);
+            std::vector<float> o1(t.size() + 1, kUntouched), o2 = o1, t1 = t, t2 = t;
+            s::overlapAdd(o1.data() + offset, t1.data() + offset, x.data() + offset, w.data() + offset, n);
+            v::overlapAdd(o2.data() + offset, t2.data() + offset, x.data() + offset, w.data() + offset, n);
+            CHECK(same(o1, o2));
+            CHECK(same(t1, t2));
+            CHECK(o2[static_cast<std::size_t>(n + offset)] == kUntouched);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto at = static_cast<std::size_t>(i + offset), later = at + static_cast<std::size_t>(n);
+                REQUIRE(o1[at] == t[at] + x[at] * w[at]);
+                REQUIRE(t1[at] == x[later] * w[later]);
+                REQUIRE((t2[at] != 0.0f || ! std::signbit(t2[at])));
+            }
+            s::sum(o1.data() + offset, t.data() + offset, y.data() + offset, n);
+            v::sum(o2.data() + offset, t.data() + offset, y.data() + offset, n);
+            CHECK(same(o1, o2));
+            CHECK(o2[static_cast<std::size_t>(n + offset)] == kUntouched);
+            for (int i = offset; i < n + offset; ++i)
+                REQUIRE(o1[static_cast<std::size_t>(i)] == t[static_cast<std::size_t>(i)] + y[static_cast<std::size_t>(i)]);
+        }
+    for (int n = 0; n <= 68; n += 4)
+        for (int offset = 0; offset <= 1; ++offset)
+        {
+            INFO("n = " << n << ", offset = " << offset);
+            const auto x = noise(4 * n + 1, 71u + static_cast<unsigned>(n));
+            std::vector<float> o1(static_cast<std::size_t>(n) + 2, kUntouched), o2 = o1;
+            s::quarter(o1.data() + offset, x.data() + offset, n);
+            v::quarter(o2.data() + offset, x.data() + offset, n);
+            CHECK(same(o1, o2));
+            CHECK(o2[static_cast<std::size_t>(n + offset)] == kUntouched);
+            for (int window : {4, 12, 32, 64, 128})
+            {
+                const auto y = noise(window + n + 1, 73u + static_cast<unsigned>(window));
+                std::vector<float> p1(static_cast<std::size_t>(n) + 3, kUntouched), p2 = p1;
+                s::windowPowers(p1.data() + offset, y.data() + offset, window, n);
+                v::windowPowers(p2.data() + offset, y.data() + offset, window, n);
+                CHECK(same(p1, p2));
+                CHECK(p2[static_cast<std::size_t>(n + offset) + 1] == kUntouched);
+                for (int m = 0; m <= n; ++m)
+                {
+                    const float* const from = y.data() + offset + m;
+                    REQUIRE(p1[static_cast<std::size_t>(offset + m)] ==
+                            Catch::Approx(s::dot(from, from, window)).epsilon(1e-5));
+                }
+            }
+        }
+    for (int n : {0, 8, 16, 64, 128})
+        for (int peak = 0; peak < n; ++peak) // the steepest step at every place in turn
+        {
+            INFO("n = " << n << ", peak = " << peak);
+            auto l = noise(n + 1, 61u, 0.1f), r = noise(n + 1, 67u, 0.1f);
+            for (int i = peak + 1; i <= n; ++i)
+                l[static_cast<std::size_t>(i)] += 1.0f;
+            float most = 0.0f;
+            for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i)
+                most = std::max(most, std::fabs(l[i + 1] - l[i]) + std::fabs(r[i + 1] - r[i]));
+            REQUIRE(s::steepest(l.data(), r.data(), n) == most);
+            REQUIRE(v::steepest(l.data(), r.data(), n) == most);
+        }
 }
 
 TEST_CASE("stretch kernels: dotRun is dot at every offset of the run, bit for bit", "[stretch][kernels][simd]")
@@ -567,51 +648,64 @@ TEST_CASE("stretch: in spread mode a start plays the input as it comes and goes 
 
 TEST_CASE("stretch: in spread mode a reset() at any part of a grain leaves nothing of it", "[stretch][wsola]")
 {
-    std::vector<float> l(20000), r(20000);
+    // Tones with drums, which grains go by; and louder ones, with the drums elsewhere, before the reset().
+    std::vector<float> song[2], other[2];
     std::mt19937 rng(5);
-    std::uniform_real_distribution<float> uni(-0.1f, 0.1f);
-    for (std::size_t i = 0; i < l.size(); ++i)
+    std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
+    for (int i = 0; i < 40000; ++i)
     {
-        l[i] = 0.4f * std::sin(0.031f * static_cast<float>(i)) + uni(rng);
-        r[i] = 0.4f * std::sin(0.047f * static_cast<float>(i)) + uni(rng);
+        const auto t = static_cast<float>(i);
+        const auto drum = [&](int at) { return std::exp(-static_cast<float>((i + at) % 1900) / 200.0f) * uni(rng); };
+        for (int c = 0; c < 2; ++c)
+        {
+            const float x = std::sin((c == 0 ? 0.031f : 0.047f) * t) + 0.2f * uni(rng);
+            song[c].push_back(0.2f * x + 0.5f * drum(700));
+            other[c].push_back(0.5f * x + 0.9f * drum(1500));
+        }
     }
-    const float* const in[2] = {l.data(), r.data()};
-    // `calls` of them; what the last ones play is what counts, the input is the same in all.
-    const auto play = [&](dsp::stretch::WsolaStretcher& s, int calls) {
+    const auto play = [](dsp::stretch::WsolaStretcher& s, const std::vector<float>* from, int calls) {
         std::vector<float> out;
+        std::size_t fed = 0;
         for (int call = 0; call < calls; ++call)
         {
             float a[64], b[64];
             float* const to[2] = {a, b};
-            s.process(in, s.framesNeeded(64), to, 64);
+            const auto give = [&](int n, bool ahead) {
+                const float* const in[2] = {from[0].data() + fed, from[1].data() + fed};
+                fed += static_cast<std::size_t>(n);
+                ahead ? s.feed(in, n) : static_cast<void>(s.process(in, n, to, 64));
+            };
+            give(s.framesNeeded(64), false);
             for (int more = s.framesToSpare(); more > 0; more = s.framesToSpare())
-                s.feed(in, more);
+                give(more, true);
             out.insert(out.end(), a, a + 64);
             out.insert(out.end(), b, b + 64);
         }
         return out;
     };
-    for (const int key : {-12, -7, -3, 3, 4, 7, 12}) // each with its parts at other calls
-    {
-        const auto ready = [key](dsp::stretch::WsolaStretcher& s) {
-            s.setSpread(true);
-            s.prepare(44100.0, 64, 2);
-            s.setRatios(std::exp2(key / 12.0), 1.0);
-            s.reset();
-        };
-        dsp::stretch::WsolaStretcher fresh, used;
-        ready(fresh);
-        ready(used);
-        const auto meant = play(fresh, 24);
-        for (int calls = 1; calls < 34; ++calls) // (a grain takes 8)
+    for (const bool reference : {false, true})
+        for (const int key : {-12, -7, -3, 3, 4, 7, 12}) // each with its parts at other calls
         {
-            CAPTURE(key, calls);
-            (void) play(used, calls);
-            used.reset();
-            CHECK(play(used, 24) == meant);
-            used.reset();
+            const auto ready = [&](dsp::stretch::WsolaStretcher& s) {
+                s.setSpread(true);
+                s.useReferencePaths(reference);
+                s.prepare(44100.0, 64, 2);
+                s.setRatios(std::exp2(key / 12.0), 1.0);
+                s.reset();
+            };
+            dsp::stretch::WsolaStretcher fresh, used;
+            ready(fresh);
+            ready(used);
+            const auto meant = play(fresh, song, 60);
+            for (int calls = 1; calls < 34; ++calls) // (a grain takes 8)
+            {
+                CAPTURE(reference, key, calls);
+                (void) play(used, other, calls);
+                used.reset();
+                CHECK(play(used, song, 60) == meant);
+                used.reset();
+            }
         }
-    }
 }
 
 TEST_CASE("stretch: in spread mode a hit in the first hops sounds when the ratio says", "[stretch][wsola]")
@@ -619,16 +713,19 @@ TEST_CASE("stretch: in spread mode a hit in the first hops sounds when the ratio
     std::mt19937 rng(5);
     std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
     for (const int key : {-12, -5, -2, 2, 5, 12})
-        for (int at = 40; at < 2200; at += 97)
+        for (int k = 0; k < 46; ++k)
         {
             const double ratio = std::exp2(key / 12.0);
-            CAPTURE(key, at);
+            const int at = 40 + k / 2 * 97;
+            const bool high = k % 2 != 0; // the song starts at the top of a slow swell, which is no hit
+            CAPTURE(key, at, high);
             std::vector<float> l(16000), r(16000);
             for (int i = 0; i < static_cast<int>(l.size()); ++i)
             {
                 const auto t = static_cast<float>(i);
                 const float hit = i < at ? 0.0f : std::exp(-static_cast<float>(i - at) / 300.0f) * uni(rng);
-                l[static_cast<std::size_t>(i)] = r[static_cast<std::size_t>(i)] = 0.05f * std::sin(0.02f * t) + 0.7f * hit;
+                l[static_cast<std::size_t>(i)] = r[static_cast<std::size_t>(i)] =
+                    (high ? 0.1f * std::cos(0.002f * t) : 0.05f * std::sin(0.02f * t)) + 0.7f * hit;
             }
             const auto out = runSpread(l, r, ratio, 0, 6400);
             // Once, and within 1 ms.
@@ -640,9 +737,14 @@ TEST_CASE("stretch: in spread mode a hit in the first hops sounds when the ratio
             };
             const double first = hit(0);
             CHECK(std::abs(first - at * ratio) < 44.0);
-            const double decayed = first + 900.0 * std::max(1.0, ratio);
-            CHECK(hit(static_cast<std::size_t>(decayed)) == static_cast<double>(out.l.size()));
+            const double decayed = first + (high ? 1200.0 : 900.0) * std::max(1.0, ratio);
+            CHECK(hit(static_cast<std::size_t>(decayed)) >= static_cast<double>(out.l.size()));
         }
+    // On a song that is loud from its first frame on. What it starts from is no hit.
+    std::vector<float> click(4000, 0.3f);
+    click[40] = 0.8f;
+    const auto out = runSpread(click, click, 2.0, 0, 640);
+    CHECK(std::max_element(out.l.begin(), out.l.end()) - out.l.begin() == 80);
 }
 
 TEST_CASE("stretch: in spread mode reading and the parts of grains are shared out evenly over the calls", "[stretch]")
@@ -692,7 +794,7 @@ TEST_CASE("stretch: in spread mode reading and the parts of grains are shared ou
                 s.process(in, read, to, 64);
                 for (int more = s.framesToSpare(); more > 0; more = s.framesToSpare())
                     s.feed(in, more), read += more;
-                const double work = read * (quick ? 0.28 : 0.6) + s.made;
+                const double work = read * (quick ? 0.21 : 0.6) + s.made;
                 (call < 8 ? first : all) += work;
                 (call < 8 ? firstMost : most) = std::max(call < 8 ? firstMost : most, work);
             }

@@ -75,6 +75,15 @@ inline float fractionOf(std::int64_t pos) noexcept
        dot()'s sum in dot()'s order; the vector version runs four of them side by side, so their additions do not    \
        wait on one another, and loads the template once for the four. */                                             \
     void dotRun(const float* a, int stride, const float* b, int n, float* out, int count) noexcept;                  \
+    /* A hop of a 50 % overlap: out = tail + x·w, and tail = the second halves of x·w (never a −0). */               \
+    void overlapAdd(float* out, float* tail, const float* x, const float* w, int hop) noexcept;                      \
+    void sum(float* out, const float* a, const float* b, int n) noexcept; /* out = a + b */                          \
+    /* out[i] = (x[4i] + x[4i + 1]) + (x[4i + 2] + x[4i + 3]) for i in [0, n), n a multiple of 4. */                 \
+    void quarter(float* out, const float* x, int n) noexcept;                                                        \
+    /* out[m] = the power of x[m … m + window) for m in [0, n], n a multiple of 4, each from the one before. */      \
+    void windowPowers(float* out, const float* x, int window, int n) noexcept;                                       \
+    /* The most |l[i + 1] − l[i]| + |r[i + 1] − r[i]| for i in [0, n), n a multiple of 8. */                         \
+    float steepest(const float* l, const float* r, int n) noexcept;                                                  \
     /* dst[c][k] = the cubic Hermite read of x[c] at pos + k·step (Q32.32; the taps x[i − 1] … x[i + 2] around the   \
        whole part i ≥ 1), for k in [0, n) and c in [0, channels): GrainStretcher's pitch resampler. The vector       \
        version reads four frames' taps and runs the same arithmetic in four lanes. */                              \
@@ -104,6 +113,14 @@ inline void dotRun(const float* a, int stride, const float* b, int n, float* out
 {
     vector::dotRun(a, stride, b, n, out, count);
 }
+inline void overlapAdd(float* o, float* t, const float* x, const float* w, int hop) noexcept
+{
+    vector::overlapAdd(o, t, x, w, hop);
+}
+inline void sum(float* o, const float* a, const float* b, int n) noexcept { vector::sum(o, a, b, n); }
+inline void quarter(float* o, const float* x, int n) noexcept { vector::quarter(o, x, n); }
+inline void windowPowers(float* o, const float* x, int window, int n) noexcept { vector::windowPowers(o, x, window, n); }
+inline float steepest(const float* l, const float* r, int n) noexcept { return vector::steepest(l, r, n); }
 inline void butterflies(float* re, float* im, const float* wr, const float* wi, int half, int n) noexcept
 {
     vector::butterflies(re, im, wr, wi, half, n);

@@ -274,7 +274,7 @@ void DeckSource::switchTo(bool on) noexcept
 std::int64_t DeckSource::onBeat(std::int64_t frame) const noexcept
 {
     if (quantize_.load(std::memory_order_relaxed) && grid_.known())
-        frame = std::llround(grid_.frameOf(std::round(grid_.beatsAt(static_cast<double>(frame)))));
+        frame = std::llround(grid_.frameOf(std::round(grid_.beatsAt(base::toDouble(frame)))));
     return std::clamp<std::int64_t>(frame, 0, frames_);
 }
 
@@ -362,11 +362,11 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
     const bool moving = ! hand_.on && gain_ > 0.0f;
     keyLeaves_ = moving && shifted_ > 0.0f;
     if (! hand_.on)
-        hand_.place = static_cast<double>(pos_) / kFixedOne;
+        hand_.place = kernels::fromFixed(pos_);
     hand_.held = true;
     hand_.origin = hand_.place;
     hand_.share = nudge ? kFineShare : 1.0;
-    hand_.speed = moving ? static_cast<double>(run_) / kFixedOne : hand_.on ? hand_.speed : 0.0;
+    hand_.speed = moving ? kernels::fromFixed(run_) : hand_.on ? hand_.speed : 0.0;
     hand_.level = moving ? gain_ : hand_.on ? hand_.level : 0.0f;
     hand_.on = true;
     cueActive_ = false;
@@ -482,7 +482,7 @@ DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexc
     lock.step = perFrame * grid_.beat * beats_;
     const double at0 = (ctx.playing ? ctx.ppqStart : ctx.beats) + at * perFrame;
     lock.unit = std::min(1.0, beats_);
-    const double off = grid_.beatsAt(static_cast<double>(pos_) / kFixedOne) - at0 * beats_ - lean_;
+    const double off = grid_.beatsAt(kernels::fromFixed(pos_)) - at0 * beats_ - lean_;
     lock.off = off - lock.unit * std::round(off / lock.unit);
     return lock;
 }
@@ -640,23 +640,26 @@ void DeckSource::goOver(float* const* to, int n) noexcept
 
 // n frames for the shifter, of which the next output frame is at `pos`. It gets the song at the key's pitch, read once,
 // and makes up for the pace. In its first milliseconds it takes a few times as much in a block: that is read with four
-// taps, not sixteen.
-void DeckSource::readAhead(int n, Fixed pos) noexcept
+// taps, not sixteen. `in` becomes where they are: where the shifter wants them, if it can.
+void DeckSource::readAhead(int n, Fixed pos, const float** in) noexcept
 {
+    float* to[2] = {shifter_->inputPlace(0, n), shifter_->inputPlace(1, n)};
+    for (std::size_t c = 0; c < 2; ++c)
+        in[c] = to[c] = to[c] != nullptr ? to[c] : shiftIn_[c].data();
     if (n <= 0)
         return;
     const bool quick = shifter_->starting();
     // It reads ahead, so a change of speed leaves it a little off the playhead. It makes up for that in a fifth of a second.
-    const Fixed place = pos + kernels::toFixed(static_cast<double>(run_) * shifter_->soundsIn() / kFixedOne);
+    const Fixed place = pos + kernels::toFixed(kernels::fromFixed(run_) * shifter_->soundsIn());
     const Fixed run = run_ + ((place - shiftPos_) >> 13);
-    const Fixed step = kernels::toFixed(static_cast<double>(run) * ratio_ / kFixedOne);
+    const Fixed step = kernels::toFixed(kernels::fromFixed(run) * ratio_);
     int most = kBlockFrames;
     while (most < n && std::abs(step) * (2 * most) < static_cast<Fixed>(kScratch - kTapsBefore - kTapsAfter - 2) * kernels::kOne)
         most *= 2;
     for (int i = 0; i < n; i += most)
     {
         const int m = std::min(most, n - i);
-        resample(shiftPos_, step, shiftIn_[0].data() + i, shiftIn_[1].data() + i, m, quick);
+        resample(shiftPos_, step, to[0] + i, to[1] + i, m, quick);
         shiftPos_ += step * m;
     }
 }
@@ -682,22 +685,24 @@ void DeckSource::copyOut(float* l, float* r, int n) noexcept
     }
     else if (! shifting_)
         leaves_ = 0;
-    if (! shifting_)
+    const bool starts = ! shifting_;
+    if (starts)
     {
         shifter_->reset();
         shiftPos_ = pos_;
         shifting_ = true;
     }
-    const float* const in[2] = {shiftIn_[0].data(), shiftIn_[1].data()};
+    const float* in[2];
     alignas(16) float outL[kBlockFrames], outR[kBlockFrames];
     float* const out[2] = {shifted_ == 1.0f && key_ != 0 ? l : outL, shifted_ == 1.0f && key_ != 0 ? r : outR};
-    shifter_->setAside(key_ != 0 ? static_cast<int>((1.0f - shifted_) * kFadeFrames) : 0);
+    constexpr float kStartWork = 19.0f; // what comes with a reset(): the jump, or the sound that it leaves
+    shifter_->setAside(key_ != 0 ? static_cast<int>((1.0f - shifted_) * kFadeFrames) : 0, starts ? kStartWork : 0.0f);
     const int need = shifter_->framesNeeded(n);
-    readAhead(need, pos_);
+    readAhead(need, pos_, in);
     const int got = shifter_->process(in, need, out, n);
     for (int more = shifter_->framesToSpare(); more > 0; more = shifter_->framesToSpare())
     {
-        readAhead(more, pos_ + run_ * n);
+        readAhead(more, pos_ + run_ * n, in);
         shifter_->feed(in, more);
     }
     std::fill(out[0] + got, out[0] + n, 0.0f);
@@ -772,10 +777,10 @@ bool DeckSource::moveByHand(float* l, float* r, int n) noexcept
         h.level = 0.0f;
         return false;
     }
-    const double own = static_cast<double>(step_) / kFixedOne;
+    const double own = kernels::fromFixed(step_);
     const double target = std::clamp(h.origin + finger_.sum / finger_.span * h.share, 0.0,
-                                     static_cast<double>(frames_));
-    const auto end = static_cast<double>(window_->end() - (window_->finished() ? 0 : kAround[kHalvings]));
+                                     base::toDouble(frames_));
+    const auto end = base::toDouble(window_->end() - (window_->finished() ? 0 : kAround[kHalvings]));
     Motion m;
     m.frames = n;
     m.place[0] = m.low = m.high = h.place;
@@ -870,7 +875,7 @@ bool DeckSource::soundOf(const Motion& m, float* l, float* r) noexcept
         const double bend = (next - speed) * (length == Motion::kPiece ? 1.0 / Motion::kPiece : 1.0 / length);
         float* const dst[2] = {l + at, r + at};
         kernels::sinc16Glide(src, m.fastest * scale,
-                             kernels::toFixed((m.place[k] - static_cast<double>(first)) * scale - before),
+                             kernels::toFixed((m.place[k] - base::toDouble(first)) * scale - before),
                              kernels::toFixed((speed + 0.5 * bend) * scale), kernels::toFixed(bend * scale), dst, length);
         const float change = (level - h.level) * (length == Motion::kPiece ? 1.0f / Motion::kPiece : 1.0f / static_cast<float>(length));
         for (int j = 0; j < length; ++j)
@@ -916,7 +921,7 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
         if (std::exchange(align_, align_ && ! playing_) && playing_ && locked())
         {
             const auto lock = lockAt(ctx, at);
-            double place = static_cast<double>(pos_) / kFixedOne - lock.off * grid_.beat;
+            double place = kernels::fromFixed(pos_) - lock.off * grid_.beat;
             const auto from = [&] { return std::max<std::int64_t>(0, static_cast<std::int64_t>(place) - kTapsBefore); };
             if (cueActive_)
             {
@@ -1052,9 +1057,9 @@ bool DeckSource::playPad(const BlockContext& ctx, std::int64_t from, float* l, f
         if (grid_.known())
         {
             constexpr double kAhead = 4096.0; // whole bars: a song's first downbeat may come late
-            padBlock_.bpm = static_cast<double>(step_) / kFixedOne * base::kEngineRate * 60.0 / grid_.beat;
+            padBlock_.bpm = kernels::fromFixed(step_) * base::kEngineRate * 60.0 / grid_.beat;
             padBlock_.playing = playing_ && ! hand_.on;
-            padBlock_.ppqStart = grid_.beatsAt(static_cast<double>(from)) + kAhead;
+            padBlock_.ppqStart = grid_.beatsAt(base::toDouble(from)) + kAhead;
             padBlock_.ppqEnd = padBlock_.ppqStart;
             if (padBlock_.playing)
                 padBlock_.ppqEnd += padBlock_.bpm * kBlockFrames / (60.0 * base::kEngineRate);
@@ -1083,7 +1088,7 @@ void DeckSource::publish() noexcept
     shownCueing_.store(cueing_, kNow);
     shownWaiting_.store(hand_.on ? ! window_->ready() : waiting_, kNow);
     shownHeld_.store(hand_.on, kNow);
-    const auto speed = [this](Fixed step) { return static_cast<float>(static_cast<double>(step) * perStep_); };
+    const auto speed = [this](Fixed step) { return static_cast<float>(base::toDouble(step) * perStep_); };
     shownSpeed_.store(speed(step_), kNow);
     shownBend_.store(speed(run_ - step_), kNow);
     shownKey_.store(key_, kNow);

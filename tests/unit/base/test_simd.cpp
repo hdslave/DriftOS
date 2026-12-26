@@ -136,6 +136,30 @@ TEST_CASE("F32x4: abs, horizontal max and the 4x4 transpose")
             REQUIRE(rows[i].lane(j) == m[4 * j + i]);
 }
 
+TEST_CASE("F32x4: a product added in two roundings, the size of a difference, and four vectors' lane sums")
+{
+    std::mt19937 rng(71);
+    std::uniform_real_distribution<float> d(-3.0f, 3.0f);
+    for (int k = 0; k < 2000; ++k)
+    {
+        float v[4][4];
+        for (auto& row : v)
+            for (float& x : row)
+                x = d(rng);
+        const auto a = F32x4::load(v[0]), b = F32x4::load(v[1]), c = F32x4::load(v[2]), e = F32x4::load(v[3]);
+        const auto product = addProduct(a, b, c), apart = absDiff(a, b), sums = laneSums(a, b, c, e);
+        for (int i = 0; i < 4; ++i)
+        {
+            const volatile float rounded = v[1][i] * v[2][i]; // on its own first
+            REQUIRE(product.lane(i) == v[0][i] + rounded);
+            REQUIRE(apart.lane(i) == std::fabs(v[0][i] - v[1][i]));
+            const volatile float low = v[i][0] + v[i][1], high = v[i][2] + v[i][3];
+            REQUIRE(sums.lane(i) == low + high);
+        }
+    }
+    REQUIRE_FALSE(std::signbit(absDiff(F32x4::splat(1.5f), F32x4::splat(1.5f)).lane(0)));
+}
+
 TEST_CASE("F32x4: pairs in and out of memory; F32x2: a product with one lane")
 {
     const float p[10] = {1.0f, -2.0f, 3.5f, -0.0f, 5.0f, 6.0f, -7.25f, 8.0f, 99.0f, 98.0f};

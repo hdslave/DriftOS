@@ -34,6 +34,7 @@ struct Scratch
     double* energyD; // delta + overlap / 2 + 1
     double* energy;  // 2·delta + overlap + 1
     float* corr;     // corrSize(delta, step)
+    float* power = nullptr; // delta / 2 + 1: beginParts()' alone
 };
 constexpr int corrSize(int delta, int step) noexcept
 {
@@ -47,8 +48,11 @@ int bestOffsetDirect(const float* tmpl, const float* region, int overlap, int de
 // then bestAround() that. The arguments and the arrays stay the same between them. The coarse pass goes by what lies
 // below 5 kHz (4× decimated): half the work, and the fine pass around its winner is the one above. delta and overlap / 4
 // are multiples of 8.
-constexpr int coarseCandidates(int delta, int step) noexcept { return 2 * delta / step + 1; }
-void beginParts(const float* tmpl, const float* region, int overlap, int delta, const Scratch& s) noexcept;
+constexpr int coarseCandidates(int delta, int step) noexcept // step: 4 or 8, and no division (a call on the SP-16)
+{
+    return (step == 4 ? delta / 2 : delta / 4) + 1;
+}
+void beginParts(const float* tmpl, const float* region, int overlap, int delta, int step, const Scratch& s) noexcept;
 void coarsePart(int first, int count, int overlap, int step, const Scratch& s) noexcept;
 int coarseBest(int overlap, int delta, int step, const Scratch& s) noexcept;
 int bestAround(int coarse, const float* tmpl, const float* region, int overlap, int delta, int step,
@@ -70,6 +74,7 @@ protected:
     int grainWork(std::int64_t anaStart, int anaHop, bool after) const noexcept override;
     int partWork() const noexcept override;
     void startAt(int frame, std::int64_t anaStart) noexcept override;
+    void inputCame() noexcept override;
     std::int64_t goesOnAt() const noexcept override { return prevActual_ + geometry().hop; }
 
 private:
@@ -80,10 +85,13 @@ private:
     static constexpr int stepFor(int tier) noexcept { return tier <= 0 ? 4 : 8; }
     static int searchRadius(int hop, int tier) noexcept { return tier <= 0 ? hop / 2 : hop / 4; }
     int coarseStep() const noexcept { return stepFor(quality()); }
+    int placeWork(bool first) const noexcept;
     int workOf(Part part) const noexcept;
     int workFrom(Part part, int step) const noexcept;
     void scanAttacks(std::int64_t center, int hop, int radius) noexcept;
     void scanTo(std::int64_t end, std::int64_t center, int hop) noexcept;
+    void scanTile(float peak, const float* l, const float* r, std::int64_t at, std::int64_t center, int hop) noexcept;
+    float threshold() const noexcept { return 3.0f * std::max(prevEdge_, olderEdge_) + 1.0e-6f; }
     bool findBass(std::int64_t nominal, bool single, float energy, std::int64_t& found) noexcept;
     bool isBass(std::int64_t found, bool single, float energy) noexcept;
     bool place(std::int64_t anaStart, int anaHop) noexcept; // true: actual_ is yet to be searched for
@@ -91,7 +99,7 @@ private:
     const float* readMid(std::int64_t start, int n, float* mid) noexcept;
 
     std::vector<float> win_, frame_, tmp_;
-    std::vector<float> region_, tmpl_, regionD_, tmplD_, corr_;
+    std::vector<float> region_, tmpl_, regionD_, tmplD_, corr_, power_;
     std::vector<double> energy_, energyD_;
     std::int64_t prevActual_ = 0;
     // The grain in the making: its start, and what the search for it goes by.
@@ -104,6 +112,8 @@ private:
     float energyOfTmpl_ = 0;
     int step_ = 4;
     bool cancelled_ = false;
+    std::vector<float> steep_; // spread mode: how steep each tile of the core ring is at the most, up to frame measured_
+    std::int64_t measured_ = 0;
     std::int64_t scanned_ = 0, attack_ = -1, outputAttack_ = 0;
     std::int64_t previousAttack_ = -1, previousOutput_ = 0;
     float prevEdge_ = 0, olderEdge_ = 0, attackPeak_ = 0;

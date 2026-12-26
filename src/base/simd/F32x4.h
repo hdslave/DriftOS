@@ -248,6 +248,27 @@ APP_ALWAYS_INLINE F32x4 abs(F32x4 a) noexcept
 #endif
 }
 
+// sum + a·b in two roundings. ARMv7's VMLA rounds the product before it adds (ARM ARM A8.8.338), so it gives the same
+// bits with an instruction less; where the processor would fuse the two, they stay apart.
+APP_ALWAYS_INLINE F32x4 addProduct(F32x4 sum, F32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    return {vmlaq_f32(sum.v, a.v, b.v)};
+#else
+    return sum + a * b;
+#endif
+}
+
+// |a − b| per lane.
+APP_ALWAYS_INLINE F32x4 absDiff(F32x4 a, F32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    return {vabdq_f32(a.v, b.v)};
+#else
+    return abs(a - b);
+#endif
+}
+
 // The largest lane (ordinary values; exact).
 APP_ALWAYS_INLINE float horizontalMax(F32x4 a) noexcept
 {
@@ -277,6 +298,21 @@ APP_ALWAYS_INLINE void transpose4(F32x4& a, F32x4& b, F32x4& c, F32x4& d) noexce
             r[i]->v[j] = r[j]->v[i];
             r[j]->v[i] = t;
         }
+#endif
+}
+
+// Each vector's lanes added up, as (x[0] + x[1]) + (x[2] + x[3]).
+APP_ALWAYS_INLINE F32x4 laneSums(F32x4 a, F32x4 b, F32x4 c, F32x4 d) noexcept
+{
+#if APP_SIMD_NEON
+    const auto pairs = [](F32x4 x, F32x4 y) {
+        return vpadd_f32(vpadd_f32(vget_low_f32(x.v), vget_high_f32(x.v)),
+                         vpadd_f32(vget_low_f32(y.v), vget_high_f32(y.v)));
+    };
+    return {vcombine_f32(pairs(a, b), pairs(c, d))};
+#else
+    transpose4(a, b, c, d);
+    return (a + b) + (c + d);
 #endif
 }
 

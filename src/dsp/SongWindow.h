@@ -68,20 +68,47 @@ public:
     {
         constexpr float kScale = 1.0f / 32768.0f;
         const auto mask = capacity_ - 1;
-        int i = 0;
-        for (; i < n && first + i < 0; ++i)
-            l[i] = r[i] = 0.0f;
+        int i = static_cast<int>(std::clamp<std::int64_t>(-first, 0, std::max(n, 0)));
+        std::fill_n(l, i, 0.0f);
+        std::fill_n(r, i, 0.0f);
         while (i < n) // up to the ring's end, and on from its start
         {
             const auto at = (first + i) & mask;
             const auto end = i + static_cast<int>(std::min<std::int64_t>(n - i, capacity_ - at));
             const auto* frame = data_.get() + 2 * at;
-#if APP_SIMD_NEON
-            for (; i + 4 <= end; i += 4, frame += 8)
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+            // As below, with what GCC does not find for ARMv7: a store that steps on by eight frames.
+            if (int eights = (end - i) / 8; eights > 0)
             {
-                const auto both = vld2_s16(frame);
-                vst1q_f32(l + i, vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(both.val[0])), kScale));
-                vst1q_f32(r + i, vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(both.val[1])), kScale));
+                float *toL = l + i, *toR = r + i;
+                i += 8 * eights;
+                asm volatile("1:\n\t"
+                             "vld2.16 {d16-d19}, [%[frame]]!\n\t"
+                             "vmovl.s16 q10, d16\n\t"
+                             "vmovl.s16 q11, d17\n\t"
+                             "vmovl.s16 q12, d18\n\t"
+                             "vmovl.s16 q13, d19\n\t"
+                             "vcvt.f32.s32 q10, q10, #15\n\t"
+                             "vcvt.f32.s32 q11, q11, #15\n\t"
+                             "vcvt.f32.s32 q12, q12, #15\n\t"
+                             "vcvt.f32.s32 q13, q13, #15\n\t"
+                             "subs %[eights], %[eights], #1\n\t"
+                             "vst1.32 {d20-d23}, [%[toL]]!\n\t"
+                             "vst1.32 {d24-d27}, [%[toR]]!\n\t"
+                             "bne 1b"
+                             : [frame] "+r"(frame), [toL] "+r"(toL), [toR] "+r"(toR), [eights] "+r"(eights)
+                             :
+                             : "q8", "q9", "q10", "q11", "q12", "q13", "cc", "memory");
+            }
+#elif APP_SIMD_NEON
+            const auto whole = [](float* to, int16x4_t x) { vst1q_f32(to, vcvtq_n_f32_s32(vmovl_s16(x), 15)); };
+            for (; i + 8 <= end; i += 8, frame += 16)
+            {
+                const auto both = vld2q_s16(frame);
+                whole(l + i, vget_low_s16(both.val[0]));
+                whole(l + i + 4, vget_high_s16(both.val[0]));
+                whole(r + i, vget_low_s16(both.val[1]));
+                whole(r + i + 4, vget_high_s16(both.val[1]));
             }
 #endif
             for (; i < end; ++i, frame += 2)

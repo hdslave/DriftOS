@@ -11,8 +11,11 @@
 #include "dsp/kernels/delay_kernels.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <iterator>
+#include <type_traits>
+#include <utility>
 
 namespace fx
 {
@@ -83,7 +86,7 @@ template <bool Vec> void VintagePitch::Chain<Vec>::reset(const dsp::vpitch::Comp
     expand.reset(k);
     out.reset();
     blep.reset();
-    h0 = h1 = h2 = h3 = held = V2<Vec>::dup(0.0f);
+    held = V2<Vec>::dup(0.0f);
     noise.seed(0xADC0FFEEu, 0xADC1FFEEu);
 }
 
@@ -133,20 +136,19 @@ void VintagePitch::init() noexcept
 void VintagePitch::clearMemory() noexcept
 {
     for (auto& word : ram_)
-        word[0] = word[1] = static_cast<std::int16_t>(kAdcMid);
+        word = wordOf(kAdcMid, kAdcMid);
     for (auto& word : echo_)
-        word[0] = word[1] = static_cast<std::int16_t>(kAdcMid);
+        word = wordOf(kAdcMid, kAdcMid);
     w_ = 0;
     e_ = 0;
     preset_ = presetTarget_;
     readPos_ = w_ - static_cast<std::uint32_t>(preset_ + kWindow / 2); // half a window behind: room both ways
     phRef_ = phIn_ = 0.0f;
-    xfCountdown_ = xfCount_ = -1;
-    refA_ = 0.0f;
+    xfade_ = {};
     scalar_.reset(comp_);
     vector_.reset(comp_);
-    std::fill(std::begin(fbL_), std::end(fbL_), 0.0f);
-    std::fill(std::begin(fbR_), std::end(fbR_), 0.0f);
+    std::fill(std::begin(fb_), std::end(fb_), 0.0f);
+    std::fill_n(x_, 2 * kPast, 0.0f);
 }
 
 void VintagePitch::reset() noexcept // FX-032: activation / type change — an empty unit, the knobs as stored
@@ -250,7 +252,7 @@ void VintagePitch::control() noexcept
     jitter_ = inst_ * 30.0e-9f * fs; // CD4046 period jitter, in host samples
     // DELAY: the read tap jumps by the difference, hidden by a crossfade like any pointer jump — once the previous
     // crossfade is over, so a turning knob never restarts a running one.
-    if (presetTarget_ != preset_ && xfCountdown_ < 0 && xfCount_ < 0)
+    if (presetTarget_ != preset_ && xfade_.idle())
     {
         readPos_ -= static_cast<std::uint32_t>(presetTarget_ - preset_);
         preset_ = presetTarget_;
@@ -262,140 +264,521 @@ void VintagePitch::control() noexcept
 
 void VintagePitch::splice() noexcept
 {
-    xfCountdown_ = xfStart_;
+    xfade_.countdown = xfStart_;
     ++splices_;
 }
 
-// One block of it: the A/D's and the pitch clock's events in time order inside each host sample. What the events move on
-// is held in locals and put back at the end: through the members each event would load and store all of it again.
+namespace
+{
+// A D/A's output for a word of the RAM.
+template <bool Vec> APP_ALWAYS_INLINE V2<Vec> converted(const float* table, std::uint32_t word) noexcept
+{
+    const auto* const bytes = reinterpret_cast<const char*>(table); // (a whole number of floats on: see wordOf())
+    const void *const l = bytes + (word & 0xFFFFu), *const r = bytes + (word >> 16);
+    return V2<Vec>::load(static_cast<const float*>(l), static_cast<const float*>(r));
+}
+
+// The D/As at n ticks: a's word at the crossfade's REFA and b's at REFB, less 1. b then has a's word.
+struct Playback
+{
+    const float *tableA, *tableB;
+    float gainB; // of REFB
+    // count: Crossfade::counts()' at the first.
+    APP_NOINLINE void run(const std::uint32_t* a, std::uint32_t* b, int count, float* out, int n) const noexcept
+    {
+        APP_FX_NOFUSE
+        using V = V2<true>;
+        const V one = V::dup(1.0f);
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && defined(__thumb2__) && ! defined(__ARM_FEATURE_FMA)
+        static_assert(kXfadeSteps == 1 << 7 && Crossfade::atCount(4) == 1);
+        if (int fours = n & ~3; fours > 0)
+        {
+            const std::int32_t ahead[4] {0, 1, 2, 3};
+            int32x4_t counts = vaddq_s32(vdupq_n_s32(count), vld1q_s32(ahead));
+            n -= fours;
+            count += fours;
+            std::uint32_t w0, w1, x0, x1, t;
+            asm volatile("1:\n\t"
+                         "vsub.i32 q12, %q[length], %q[count]\n\t"
+                         "ldrd %[w0], %[w1], [%[a]], #8\n\t"
+                         "vmin.s32 q12, q12, %q[count]\n\t"
+                         "ldrd %[x0], %[x1], [%[b]]\n\t"
+                         "vadd.i32 %q[count], %q[count], %q[four]\n\t"
+                         "strd %[w0], %[w1], [%[b]], #8\n\t"
+                         "vmax.s32 q12, q12, %q[zero]\n\t"
+                         "uxtah %[t], %[tableA], %[w0]\n\t"
+                         "vld1.32 {d16[0]}, [%[t]]\n\t"
+                         "vshr.s32 q12, q12, #2\n\t"
+                         "add %[t], %[tableA], %[w0], lsr #16\n\t"
+                         "vld1.32 {d16[1]}, [%[t]]\n\t"
+                         "vcvt.f32.s32 q12, q12, #7\n\t" // … of kXfadeSteps
+                         "uxtah %[t], %[tableB], %[x0]\n\t"
+                         "vld1.32 {d20[0]}, [%[t]]\n\t"
+                         "vsub.f32 q14, %q[one], q12\n\t"
+                         "add %[t], %[tableB], %[x0], lsr #16\n\t"
+                         "vld1.32 {d20[1]}, [%[t]]\n\t"
+                         "vorr q13, q12, q12\n\t"
+                         "uxtah %[t], %[tableA], %[w1]\n\t"
+                         "vld1.32 {d17[0]}, [%[t]]\n\t"
+                         "vmul.f32 q14, q14, %q[gain]\n\t"
+                         "add %[t], %[tableA], %[w1], lsr #16\n\t"
+                         "vld1.32 {d17[1]}, [%[t]]\n\t"
+                         "vzip.32 q12, q13\n\t"
+                         "uxtah %[t], %[tableB], %[x1]\n\t"
+                         "vld1.32 {d21[0]}, [%[t]]\n\t"
+                         "vorr q15, q14, q14\n\t"
+                         "add %[t], %[tableB], %[x1], lsr #16\n\t"
+                         "vld1.32 {d21[1]}, [%[t]]\n\t"
+                         "vzip.32 q14, q15\n\t"
+                         "ldrd %[w0], %[w1], [%[a]], #8\n\t"
+                         "ldrd %[x0], %[x1], [%[b]]\n\t"
+                         "strd %[w0], %[w1], [%[b]], #8\n\t"
+                         "uxtah %[t], %[tableA], %[w0]\n\t"
+                         "vld1.32 {d18[0]}, [%[t]]\n\t"
+                         "add %[t], %[tableA], %[w0], lsr #16\n\t"
+                         "vld1.32 {d18[1]}, [%[t]]\n\t"
+                         "uxtah %[t], %[tableB], %[x0]\n\t"
+                         "vld1.32 {d22[0]}, [%[t]]\n\t"
+                         "add %[t], %[tableB], %[x0], lsr #16\n\t"
+                         "vld1.32 {d22[1]}, [%[t]]\n\t"
+                         "uxtah %[t], %[tableA], %[w1]\n\t"
+                         "vld1.32 {d19[0]}, [%[t]]\n\t"
+                         "add %[t], %[tableA], %[w1], lsr #16\n\t"
+                         "vld1.32 {d19[1]}, [%[t]]\n\t"
+                         "uxtah %[t], %[tableB], %[x1]\n\t"
+                         "vld1.32 {d23[0]}, [%[t]]\n\t"
+                         "add %[t], %[tableB], %[x1], lsr #16\n\t"
+                         "vld1.32 {d23[1]}, [%[t]]\n\t"
+                         "vmul.f32 q8, q8, q12\n\t"
+                         "vmul.f32 q9, q9, q13\n\t"
+                         "subs %[n], %[n], #4\n\t"
+                         "vmla.f32 q8, q10, q14\n\t"
+                         "vmla.f32 q9, q11, q15\n\t"
+                         "vsub.f32 q8, q8, %q[one]\n\t"
+                         "vsub.f32 q9, q9, %q[one]\n\t"
+                         "vst1.32 {d16-d19}, [%[out]]!\n\t"
+                         "bne 1b"
+                         : [a] "+&r"(a), [b] "+&r"(b), [out] "+&r"(out), [n] "+&r"(fours), [count] "+&w"(counts),
+                           [w0] "=&r"(w0), [w1] "=&r"(w1), [x0] "=&r"(x0), [x1] "=&r"(x1), [t] "=&r"(t)
+                         : [tableA] "r"(tableA), [tableB] "r"(tableB), [gain] "w"(vdupq_n_f32(gainB)),
+                           [one] "w"(vdupq_n_f32(1.0f)), [length] "w"(vdupq_n_s32(kXfadeLength)),
+                           [four] "w"(vdupq_n_s32(4)), [zero] "w"(vdupq_n_s32(0))
+                         : "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15", "cc", "memory");
+        }
+#endif
+        for (; n > 0; --n, ++count, out += 2)
+        {
+            const V refA = V::dup(static_cast<float>(Crossfade::atCount(count)) * (1.0f / kXfadeSteps));
+            const V refB = (one - refA) * gainB;
+            const auto wordA = *a++, wordB = std::exchange(*b++, wordA);
+            (plus(converted<true>(tableA, wordA) * refA, converted<true>(tableB, wordB), refB) - one).storePair(out);
+        }
+    }
+};
+} // namespace
+
+// The A/D's and the D/As' trims, in both lanes, for a block.
+template <bool Vec> struct VintagePitch::Trims
+{
+    using V = V2<Vec>;
+    V acq, bow, adcOffset, adcGain, noiseLsb, jitter, finGrid, invFinGrid, refBGain;
+    std::int32_t codeMask;
+    explicit Trims(const VintagePitch& p) noexcept
+        : acq(V::dup(p.acq_)), bow(V::dup(p.bow_)), adcOffset(V::dup(p.adcOffset_)), adcGain(V::dup(p.adcGain_)),
+          noiseLsb(V::dup(p.noiseLsb_)), jitter(V::dup(p.jitter_)), finGrid(V::dup(p.finGrid_)),
+          invFinGrid(V::dup(p.invFinGrid_)), refBGain(V::dup(p.refBGain_)), codeMask(p.codeMask_)
+    {
+    }
+
+    // An A/D frame at t, between the middle two of four host samples.
+    APP_ALWAYS_INLINE void convert(const float* x, V t, V& held, dsp::vpitch::Rng2<Vec>& noise,
+                                   dsp::vpitch::Tally2<Vec>& limits, std::uint32_t& word) const noexcept
+    {
+        APP_FX_NOFUSE
+        held = plus(held, hermite<Vec>(x, t) - held, acq);
+        const V u = plus(adcOffset, plus(held, held * held - V::dup(0.5f), bow), adcGain);
+        const V mid = V::dup(static_cast<float>(kAdcMid));
+        const V code = plus(plus(mid, u, mid), noise.bipolar(), noiseLsb);
+        // Its whole part is off the scale (the LIMIT LED): below 0, or 1024 and more (from the float before that on).
+        limits.add(lt(code, V::dup(0.0f)) | gt(code, V::dup(1023.99994f)));
+        vmin(vmax(code, V::dup(0.0f)), V::dup(1023.0f)).toWord(codeMask, word);
+    }
+
+    // The D/As step to `out` at t, re-timed to the system clock.
+    APP_ALWAYS_INLINE void update(dsp::vpitch::Blep2<Vec>& blep, V out, V t, Rng& rng) const noexcept
+    {
+        APP_FX_NOFUSE
+        const V at = vmin(vmax(plus(t, V::dup(rng.bipolar()), jitter), V::dup(0.0f)), V::dup(0.9999f));
+        blep.step(out, whole(at * finGrid) * invFinGrid);
+    }
+};
+
+// One block of it: the A/D's and the pitch clock's events in time order inside each host sample.
 template <bool Vec> void VintagePitch::digitalBoard(Chain<Vec>& c) noexcept
 {
     APP_FX_NOFUSE
     using V = V2<Vec>;
-    const float acq = acq_, bow = bow_, adcOffset = adcOffset_, adcGain = adcGain_, noiseLsb = noiseLsb_;
-    const float refBGain = refBGain_, jitter = jitter_, finGrid = finGrid_, invFinGrid = invFinGrid_;
-    const float invIncRef = invIncRef_, invIncIn = invIncIn_, incRef = incRef_, incIn = incIn_, xfInvSteps = xfInvSteps_;
-    const std::int32_t codeMask = codeMask_;
-    const int preset = preset_, xfSteps = xfSteps_, xfStart = xfStart_;
-    V h0 = c.h0, h1 = c.h1, h2 = c.h2, h3 = c.h3, held = c.held;
-    auto noise = c.noise;
-    auto blep = c.blep;
-    auto jitRng = jitRng_;
-    dsp::vpitch::Tally2<Vec> limits;
-    std::uint32_t w = w_, readPos = readPos_, e = e_, splices = splices_;
-    int xfCountdown = xfCountdown_, xfCount = xfCount_;
-    float refA = refA_, phRef = phRef_, phIn = phIn_;
-
-    const auto splice = [&] {
-        xfCountdown = xfStart;
-        ++splices;
-    };
-    const auto onFref = [&](float t) { // A/D frame: convert, write
-        APP_FX_NOFUSE
-        const V v = hermite(h0, h1, h2, h3, t);
-        held = plus(held, v - held, acq);
-        V u = held;
-        u = plus(u, u * u - V::dup(0.5f), bow);
-        u = plus(V::dup(adcOffset), u, adcGain);
-        const V code = plus(plus(V::dup(static_cast<float>(kAdcMid)), u, static_cast<float>(kAdcMid)), noise.bipolar(), noiseLsb);
-        V cf = vfloor(code);
-        limits.add(lt(cf, V::dup(0.0f)) | gt(cf, V::dup(1023.0f))); // the LIMIT LED
-        cf = clamp2(cf, 0.0f, 1023.0f);
-        ++w;
-        auto& word = ram_[w & kRamMask];
-        cf.toCodes(codeMask, word[0], word[1]);
-        if (static_cast<int>(w - readPos) - preset > kWindow) // pitch down: a window behind → jump forward (one sample
-        {                                                     // of hysteresis against the read side)
-            readPos += kWindow;
-            splice();
-        }
-    };
-    const auto xfadeStep = [&] { // one LTCHB clock of the CD4020 window: a 0 → 1 → 0 staircase on REFA
-        if (xfCountdown >= 0)
-        {
-            if (xfCountdown == 0)
-                xfCount = 0;
-            --xfCountdown;
-        }
-        if (xfCount >= 0)
-        {
-            const int tri = xfCount < kXfadeHalf ? xfCount : kXfadeLength - xfCount;
-            refA = static_cast<float>((tri * xfSteps) >> 9) * xfInvSteps;
-            if (++xfCount >= kXfadeLength)
-                xfCount = -1;
-        }
-        else
-            refA = 0.0f;
-    };
-    const auto onFin = [&](float t) { // pitch clock: read, swap, D/A
-        APP_FX_NOFUSE
-        ++readPos;
-        if (static_cast<int>(w - readPos) - preset < 0) // pitch up: caught up with the write tap → jump back a window
-        {
-            readPos -= kWindow;
-            splice();
-        }
-        const auto& a = ram_[readPos & kRamMask];
-        auto& slot = echo_[e];
-        const std::int16_t aL = a[0], aR = a[1], bL = slot[0], bR = slot[1]; // tap B = tap A, 1024 events ago
-        slot[0] = aL;
-        slot[1] = aR;
-        e = (e + 1u) & (kEchoWords - 1);
-        xfadeStep();
-        const float refB = (1.0f - refA) * refBGain;
-        const V va = V::load(lutA_ + (aL & 1023), lutA_ + (aR & 1023), 0) * refA;
-        const V out = plus(va, V::load(lutB_ + (bL & 1023), lutB_ + (bR & 1023), 0), refB) - V::dup(1.0f);
-        float tq = t + jitter * jitRng.bipolar();
-        tq = std::clamp(tq, 0.0f, 0.9999f);
-        tq = static_cast<float>(static_cast<std::int32_t>(tq * finGrid)) * invFinGrid; // re-timed to the system clock
-        blep.step(out, tq);
-    };
-
+    const Trims<Vec> trims(*this);
     for (int i = 0; i < base::kBlockFrames; ++i)
     {
-        h0 = h1;
-        h1 = h2;
-        h2 = h3;
-        h3 = V::load(xL_, xR_, i);
-        blep.begin();
-        float tr = (1.0f - phRef) * invIncRef;
-        float ti = (1.0f - phIn) * invIncIn;
-        while (tr < 1.0f || ti < 1.0f)
+        c.blep.begin();
+        float tr = (1.0f - phRef_) * invIncRef_;
+        float ti = (1.0f - phIn_) * invIncIn_;
+        for (;;)
+            if (tr <= ti) // an A/D frame: convert, write
+            {
+                if (! (tr < 1.0f))
+                    break;
+                ++w_;
+                trims.convert(x_ + 2 * i, V::dup(tr), c.held, c.noise, c.limits, ram_[w_ & kRamMask]);
+                if (pointerDelay() > kWindow) // pitch down: a window behind → jump forward (one sample of
+                {                             // hysteresis against the read side)
+                    readPos_ += static_cast<std::uint32_t>(kWindow);
+                    splice();
+                }
+                tr += invIncRef_;
+            }
+            else // the pitch clock: read, swap, D/A
+            {
+                if (! (ti < 1.0f))
+                    break;
+                ++readPos_;
+                if (pointerDelay() < 0) // pitch up: caught up with the write tap → jump back a window
+                {
+                    readPos_ -= static_cast<std::uint32_t>(kWindow);
+                    splice();
+                }
+                const auto a = ram_[readPos_ & kRamMask], b = std::exchange(echo_[e_], a); // tap B = A, 1024 events ago
+                e_ = (e_ + 1u) & (kEchoWords - 1);
+                const V refA = V::dup(static_cast<float>(xfade_.step()) * (1.0f / kXfadeSteps));
+                const V refB = (V::dup(1.0f) - refA) * trims.refBGain;
+                const V out = plus(converted<Vec>(lutA_, a) * refA, converted<Vec>(lutB_, b), refB) - V::dup(1.0f);
+                trims.update(c.blep, out, V::dup(ti), jitRng_);
+                ti += invIncIn_;
+            }
+        phRef_ = std::clamp(1.0f - (tr - 1.0f) * incRef_, 0.0f, 0.999999f);
+        phIn_ = std::clamp(1.0f - (ti - 1.0f) * incIn_, 0.0f, 0.999999f);
+        c.blep.acc.storePair(d_ + 2 * i);
+    }
+}
+
+// What a block's events are, in the order of time: digitalBoardInPasses() takes them one kind after another.
+struct VintagePitch::Events
+{
+    static_assert(kRatioMax <= 2.0f);
+    static constexpr int kFrames = base::kBlockFrames;    // of the A/D: at most one in a host sample
+    static constexpr int kTicks = 3 * base::kBlockFrames; // of the pitch clock: two, and one for rounding
+    struct Jump
+    {
+        int tick, by; // of the read tap, before this tick
+    };
+    int frames = 0, ticks = 0, jumps = 0;
+    const float* frameAt[kFrames];               // between the middle two of these four host samples
+    alignas(16) float frameTime[2 * kFrames + 2]; // twice each
+    alignas(16) float tickTime[kTicks + 4];
+    int ticksUntil[base::kBlockFrames]; // each host sample's end
+    Jump jump[kFrames + kTicks];
+};
+
+// digitalBoard() for a host sample no longer than an A/D frame, in parts that each have as few numbers as the processor
+// has registers and go through as many events side by side as they can: when everything is; the A/D's frames; what
+// each tick of the pitch clock weighs; what the D/As have then; and the sound of that.
+void VintagePitch::digitalBoardInPasses(Chain<true>& c) noexcept
+{
+    APP_FX_NOFUSE
+    using V = V2<true>;
+    using base::simd::F32x4;
+    constexpr int n = base::kBlockFrames;
+    const Trims<true> trims(*this);
+    Events events;
+    findEvents(events);
+
+    { // the A/D's frames. All of them first: a tick reads what was written before it, and nothing is written over that
+        static_assert(kRamWords > 120 * 34 + kWindow + n); // the longest DELAY, 120 ms of 33.5 words
+        AdcPairs adc {.bow = bow_, .gain = adcGain_, .noiseLsb = noiseLsb_, .acq = {acq_, acq_}, .held = c.held,
+                      .noise = c.noise, .limits = c.limits};
+        std::fill(std::begin(adc.mid), std::end(adc.mid), static_cast<float>(kAdcMid));
+        std::fill(std::begin(adc.offset), std::end(adc.offset), adcOffset_);
+        std::fill(std::begin(adc.mask), std::end(adc.mask), codeMask_ * 4);
+        std::uint32_t w = w_;
+        for (int k = 0; k < events.frames;)
         {
-            if (tr <= ti)
-            {
-                onFref(tr);
-                tr += invIncRef;
-            }
-            else
-            {
-                onFin(ti);
-                ti += invIncIn;
-            }
+            auto* const words = ram_ + ((w + 1u) & kRamMask);
+            const int pairs = std::min(events.frames - k, static_cast<int>(ram_ + kRamWords - words)) / 2;
+            const float *const *const at = events.frameAt + k, *const t = events.frameTime + 2 * k;
+            adc.run(at, t, words, pairs);
+            if (pairs == 0) // the last, or the last before the memory's end
+                trims.convert(at[0], V::dup(t[0]), adc.held, adc.noise, adc.limits, *words);
+            const int done = std::max(2 * pairs, 1);
+            k += done;
+            w += static_cast<std::uint32_t>(done);
         }
-        phRef = std::clamp(1.0f - (tr - 1.0f) * incRef, 0.0f, 0.999999f);
-        phIn = std::clamp(1.0f - (ti - 1.0f) * incIn, 0.0f, 0.999999f);
-        blep.acc.store(dL_, dR_, i);
+        w_ = w;
+        c.held = adc.held;
+        c.noise = adc.noise;
+        c.limits = adc.limits;
     }
 
-    c.h0 = h0;
-    c.h1 = h1;
-    c.h2 = h2;
-    c.h3 = h3;
-    c.held = held;
-    c.noise = noise;
+    const int ticks = events.ticks;
+    alignas(16) float weights[2 * (Events::kTicks + 4)];
+    {
+        alignas(16) int noise[Events::kTicks + 4];
+        auto rng = jitRng_;
+#pragma GCC unroll 4
+        for (int k = 0; k < ticks; ++k)
+            noise[k] = static_cast<int>(rng.next());
+        jitRng_ = rng;
+        const F32x4 jitter = F32x4::splat(jitter_), grid = F32x4::splat(finGrid_), inv = F32x4::splat(invFinGrid_);
+        for (int k = 0; k < ticks; k += 4) // re-timed to the system clock, as in Trims::update()
+        {
+            const F32x4 by = toFloat(base::simd::I32x4::load(noise + k)) * F32x4::splat(kUnit);
+            const F32x4 t = addProduct(F32x4::load(events.tickTime + k), by, jitter);
+            const F32x4 in = min(max(t, F32x4::zero()), F32x4::splat(0.9999f));
+            blepWeights(weights + 2 * k, toFloat(truncToInt(in * grid)) * inv);
+        }
+    }
+
+    alignas(16) float levels[2 + 2 * Events::kTicks]; // the one before the block, then each tick's
+    c.blep.level.storePair(levels);
+    {
+        auto xfade = xfade_;
+        const auto *jump = events.jump, *const lastJump = jump + events.jumps;
+        const auto jumpsBefore = [&](int tick) {
+            for (; jump != lastJump && jump->tick == tick; ++jump)
+            {
+                readPos_ += static_cast<std::uint32_t>(jump->by);
+                xfade.countdown = xfStart_;
+                ++splices_;
+            }
+        };
+        const Playback play {lutA_, lutB_, refBGain_};
+        float* to = levels + 2;
+        for (int k = 0; k < ticks;)
+        {
+            jumpsBefore(k);
+            // Up to a jump, or either memory's end:
+            const auto from = (readPos_ + 1u) & kRamMask;
+            const int run = std::min({(jump != lastJump ? jump->tick : ticks) - k,
+                                      kRamWords - static_cast<int>(from), kEchoWords - static_cast<int>(e_)});
+            const auto* a = ram_ + from;
+            auto* b = echo_ + e_; // tap B = tap A, 1024 ticks ago
+            k += run;
+            readPos_ += static_cast<std::uint32_t>(run);
+            e_ = (e_ + static_cast<std::uint32_t>(run)) & (kEchoWords - 1);
+            for (int left = run; left > 0;)
+            {
+                int count;
+                const int some = xfade.counts(left, count);
+                play.run(a, b, count, to, some);
+                left -= some;
+                a += some;
+                b += some;
+                to += 2 * some;
+            }
+        }
+        jumpsBefore(ticks); // of a frame after the last tick
+        xfade_ = xfade;
+    }
+
+    auto blep = c.blep;
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    // The loop below, with each level read again as the one before the next. (at starts as levels and moves on: without
+    // the & they may share a register.)
+    const float *at = levels, *weight = weights, *end;
+    const int* until = events.ticksUntil;
+    float* to = d_;
+    int left = n;
+    asm volatile("vld1.32 {d1}, [%[levels]]\n\t"
+                 "1:\n\t"
+                 "ldr %[end], [%[until]], #4\n\t"
+                 "vadd.f32 d2, d1, %P[pending]\n\t"
+                 "vmov.i32 %P[pending], #0\n\t"
+                 "add %[end], %[levels], %[end], lsl #3\n\t"
+                 "cmp %[at], %[end]\n\t"
+                 "beq 3f\n\t"
+                 "2:\n\t"
+                 "vld1.32 {d0-d1}, [%[at]], %[pair]\n\t" // the level before, this one
+                 "vld1.32 {d3}, [%[weight]]!\n\t"
+                 "cmp %[at], %[end]\n\t"
+                 "vsub.f32 d0, d1, d0\n\t"
+                 "vmla.f32 d2, d0, d3[0]\n\t"
+                 "vmls.f32 %P[pending], d0, d3[1]\n\t"
+                 "bne 2b\n\t"
+                 "3:\n\t"
+                 "subs %[left], %[left], #1\n\t"
+                 "vst1.32 {d2}, [%[to]]!\n\t"
+                 "bne 1b"
+                 : [pending] "+&w"(blep.pending.v.v), [at] "+&r"(at), [weight] "+&r"(weight), [until] "+&r"(until),
+                   [to] "+&r"(to), [left] "+&r"(left), [end] "=&r"(end)
+                 : [levels] "r"(levels), [pair] "r"(8)
+                 : "d0", "d1", "d2", "d3", "cc", "memory");
+    blep.level = V::loadPair(levels + 2 * ticks);
+#else
+    const float *level = levels + 2, *weight = weights;
+    for (int i = 0; i < n; ++i)
+    {
+        blep.begin();
+        for (const float* const end = levels + 2 + 2 * events.ticksUntil[i]; level != end; level += 2, weight += 2)
+            blep.stepWith(V::loadPair(level), V::loadPair(weight));
+        blep.acc.storePair(d_ + 2 * i);
+    }
+#endif
     c.blep = blep;
-    c.limits = limits;
-    jitRng_ = jitRng;
-    w_ = w;
-    readPos_ = readPos;
-    e_ = e;
-    splices_ = splices;
-    xfCountdown_ = xfCountdown;
-    xfCount_ = xfCount;
-    refA_ = refA;
-    phRef_ = phRef;
-    phIn_ = phIn;
+}
+
+void VintagePitch::findEvents(Events& events) noexcept
+{
+    APP_FX_NOFUSE
+    using V = V2<true>; // the A/D, the pitch clock
+    constexpr std::int32_t kOne = std::bit_cast<std::int32_t>(1.0f);
+    const V one = V::dup(1.0f), zero = V::dup(0.0f), most = V::dup(0.999999f);
+    const V inc = V::make(incRef_, incIn_), inv = V::make(invIncRef_, invIncIn_);
+    const V nextTick = V::make(0.0f, invIncIn_);
+    V phase = V::make(phRef_, phIn_);
+    int ticks = 0, i = 0;
+    const float** frameAt = events.frameAt;
+    float* frameTime = events.frameTime;
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && defined(__thumb2__) && ! defined(__ARM_FEATURE_FMA)
+    if (incIn_ <= 2.0f) // two ticks in a host sample at the most
+    {
+        const float* in = x_;
+        int* until = events.ticksUntil;
+        int left = base::kBlockFrames;
+        std::uint32_t frame, tick;
+        asm volatile("1:\n\t"
+                     "vsub.f32 d16, %P[one], %P[phase]\n\t"
+                     "vmul.f32 d16, d16, %P[inv]\n\t"
+                     "vmov %[frame], %[tick], d16\n\t"
+                     "str %[in], [%[at]]\n\t"
+                     "strd %[frame], %[frame], [%[time]]\n\t"
+                     "str %[tick], [%[tickTime], %[ticks], lsl #2]\n\t"
+                     "cmp %[frame], #0x3f800000\n\t"
+                     "itt lt\n\t"
+                     "addlt %[at], %[at], #4\n\t"
+                     "addlt %[time], %[time], #8\n\t"
+                     "vcgt.f32 d17, %P[one], d16\n\t"
+                     "vand d17, d17, %P[next]\n\t"
+                     "cmp %[tick], #0x3f800000\n\t"
+                     "it lt\n\t"
+                     "addlt %[ticks], %[ticks], #1\n\t"
+                     "vadd.f32 d16, d16, d17\n\t"
+                     "vmov.32 %[tick], d16[1]\n\t"
+                     "cmp %[tick], #0x3f800000\n\t" // the second
+                     "bge 2f\n\t"
+                     "str %[tick], [%[tickTime], %[ticks], lsl #2]\n\t"
+                     "add %[ticks], %[ticks], #1\n\t"
+                     "vadd.f32 d16, d16, %P[nextTick]\n\t"
+                     "2:\n\t"
+                     "vsub.f32 d16, d16, %P[one]\n\t"
+                     "vmov.f32 %P[phase], #1.0\n\t"
+                     "str %[ticks], [%[until]], #4\n\t"
+                     "vmls.f32 %P[phase], d16, %P[inc]\n\t"
+                     "add %[in], %[in], #8\n\t"
+                     "subs %[left], %[left], #1\n\t"
+                     "vmin.f32 %P[phase], %P[phase], %P[most]\n\t"
+                     "vmax.f32 %P[phase], %P[phase], %P[zero]\n\t"
+                     "bne 1b"
+                     : [phase] "+&w"(phase.v.v), [in] "+&r"(in), [at] "+&r"(frameAt), [time] "+&r"(frameTime),
+                       [ticks] "+&r"(ticks), [until] "+&r"(until), [left] "+&r"(left), [frame] "=&r"(frame),
+                       [tick] "=&r"(tick)
+                     : [tickTime] "r"(events.tickTime), [one] "w"(one.v.v), [inv] "w"(inv.v.v), [next] "w"(inv.v.v),
+                       [nextTick] "w"(nextTick.v.v), [inc] "w"(inc.v.v), [most] "w"(most.v.v), [zero] "w"(zero.v.v)
+                     : "d16", "d17", "cc", "memory");
+        i = base::kBlockFrames;
+    }
+#endif
+    const V nextFrame = V::make(invIncRef_, 0.0f);
+    for (; i < base::kBlockFrames; ++i)
+    {
+        V t = (one - phase) * inv;
+        if (t.firstBits() < kOne)
+        {
+            *frameAt++ = x_ + 2 * i;
+            V::dup(t.first()).storePair(frameTime);
+            frameTime += 2;
+            t = t + nextFrame;
+        }
+        for (; t.secondBits() < kOne; t = t + nextTick)
+            events.tickTime[ticks++] = t.second();
+        events.ticksUntil[i] = ticks;
+        phase = vmax(vmin(minus(one, t - one, inc), most), zero);
+    }
+    events.frames = static_cast<int>(frameAt - events.frameAt);
+    events.ticks = ticks;
+    phRef_ = phase.first();
+    phIn_ = phase.second();
+    findJumps(events);
+}
+
+// The read tap comes a word nearer to the write tap with each tick of the pitch clock, and is left a word behind with
+// each of the A/D's frames. In most blocks it comes to neither end of the window.
+void VintagePitch::findJumps(Events& events) const noexcept
+{
+    const int most = events.ticks - events.frames, start = pointerDelay();
+    // Of the slower clock at most one event more than of the faster in any stretch of time; two where rounding tells.
+    const bool up = incIn_ > incRef_, apart = std::abs(incIn_ - incRef_) > incRef_ * (1.0f / 256.0f);
+    const int more = apart ? 1 : 2;
+    auto* jump = events.jump;
+    if (start >= std::max(most, 0) + more && start + std::max(-most, 0) + more <= kWindow)
+        events.jumps = 0;
+    else if (apart && (up ? start < kWindow : start > 0))
+    {
+        // One jump at the most: at the first of the faster clock's events that comes before the slower's it has to
+        // wait for. From there on they all do.
+        const auto tickIsFirst = [&](int tick, int frame) {
+            const auto i = (events.frameAt[frame] - x_) / 2;
+            if (tick >= events.ticksUntil[i])
+                return false;
+            const bool sooner = i > 0 && tick < events.ticksUntil[i - 1];
+            return sooner || events.tickTime[tick] < events.frameTime[2 * frame];
+        };
+        const int ahead = up ? start : kWindow - start; // of the faster clock's events
+        const int count = up ? events.ticks : events.frames, others = up ? events.frames : events.ticks;
+        int from = std::min(ahead, count), to = count;
+        while (from < to)
+        {
+            const int middle = (from + to) / 2, other = middle - ahead;
+            if (other >= others || (up ? tickIsFirst(middle, other) : ! tickIsFirst(other, middle)))
+                to = middle;
+            else
+                from = middle + 1;
+        }
+        // Pitch up: caught up with the write tap → back a window. Pitch down: a window behind → forward.
+        if (from < count)
+            *jump++ = up ? Events::Jump{from, -kWindow} : Events::Jump{from - ahead, kWindow};
+        events.jumps = static_cast<int>(jump - events.jump);
+    }
+    else
+        findJumpsInTurn(events);
+}
+
+// The same, event by event.
+void VintagePitch::findJumpsInTurn(Events& events) const noexcept
+{
+    int behind = pointerDelay(), tick = 0, frame = 0;
+    auto* jump = events.jump;
+    for (int i = 0; i < base::kBlockFrames; ++i)
+    {
+        const auto ticksTo = [&](float time) {
+            for (; tick < events.ticksUntil[i] && events.tickTime[tick] < time; ++tick)
+                if (--behind < 0)
+                {
+                    *jump++ = {tick, -kWindow};
+                    behind += kWindow;
+                }
+        };
+        if (frame < events.frames && events.frameAt[frame] == x_ + 2 * i)
+        {
+            ticksTo(events.frameTime[2 * frame++]);
+            if (++behind > kWindow) // one sample of hysteresis against the read side
+            {
+                *jump++ = {tick, kWindow};
+                behind -= kWindow;
+            }
+        }
+        ticksTo(1.0f);
+    }
+    events.jumps = static_cast<int>(jump - events.jump);
 }
 
 template <> VintagePitch::Chain<false>& VintagePitch::chain<false>() noexcept
@@ -416,46 +799,111 @@ template <bool Vec> void VintagePitch::run(float* left, float* right) noexcept
     applyParams();
     control();
     auto& c = chain<Vec>();
-    // S1+S2: the compressor (pre-emphasis, 2:1), 4-pole anti-alias filter. The input trim and the feedback ramp
-    // (the previous block's output, ramped to the knob) are applied per sample here — the same operations in the
-    // same order the former separate copy/mul passes ran — so no intermediate pass over the buffers is needed.
-    const bool fbOn = fbCur_ != 0.0f || fbTarget_ != 0.0f;
-    alignas(16) float g[n];
-    if (fbOn)
+    // S1: the input trim and the feedback (the previous block's output, ramped to the knob), as (L, R) pairs.
+    using base::simd::F32x4;
+    float* const x = x_ + 2 * kPast;
+    const F32x4 trim = F32x4::splat(kTrim);
+    if (fbCur_ != 0.0f || fbTarget_ != 0.0f)
     {
-        const float step = (fbTarget_ - fbCur_) * (1.0f / n);
-        for (int i = 0; i < n; ++i)
-            g[i] = fbCur_ + step * static_cast<float>(i + 1);
+        const F32x4 from = F32x4::splat(fbCur_), step = F32x4::splat((fbTarget_ - fbCur_) * (1.0f / n));
+        F32x4 count = F32x4::set(1.0f, 2.0f, 3.0f, 4.0f);
+        for (int i = 0; i < n; i += 4, count = count + F32x4::splat(4.0f))
+        {
+            const F32x4 gain = from + step * count;
+            F32x4 l, r;
+            base::simd::loadPairs(fb_ + 2 * i, l, r);
+            base::simd::storePairs(x + 2 * i, base::simd::addProduct(F32x4::load(left + i) * trim, l, gain),
+                                   base::simd::addProduct(F32x4::load(right + i) * trim, r, gain));
+        }
     }
-    for (int i = 0; i < n; ++i)
-    {
-        if (i % kGainQuad == 0)
-            c.comp.quad();
-        V x = V::load(left, right, i) * kTrim;
-        if (fbOn)
-            x = plus(x, V::load(fbL_, fbR_, i), g[i]);
-        V y = c.comp.process(x, comp_);
-        y = c.aa2.process(c.aa1.process(y, aa1_), aa2_);
-        y.store(xL_, xR_, i);
-    }
+    else
+        for (int i = 0; i < n; i += 4)
+            base::simd::storePairs(x + 2 * i, F32x4::load(left + i) * trim, F32x4::load(right + i) * trim);
     fbCur_ = fbTarget_;
 
+    // S2: the compressor (pre-emphasis, 2:1), 4-pole anti-alias filter. Here and in S4 the loop has copies of its state
+    // and coefficients: the members it would load and store again on every sample.
+    const CompanderLanes<Vec> compander(comp_);
+    {
+        auto comp = c.comp;
+        auto aa1 = c.aa1, aa2 = c.aa2;
+        if constexpr (Vec)
+        {
+            compressPairs(comp, compander, x, n / kGainQuad);
+            filterPairs(aa1, aa2, aa1_, aa2_, x, n / 4);
+        }
+        else
+        {
+            const SvfLanes<Vec> first(aa1_), second(aa2_);
+            for (float* p = x; p != x + 2 * n;)
+            {
+                comp.quad();
+                for (float* const end = p + 2 * kGainQuad; p != end; p += 2)
+                    aa2.process(aa1.process(comp.process(V::loadPair(p), compander), first), second).storePair(p);
+            }
+        }
+        c.comp = comp;
+        c.aa1 = aa1;
+        c.aa2 = aa2;
+    }
+
     // S3: the digital board
-    digitalBoard(c);
+    c.limits = {};
+    bool done = false;
+    if constexpr (Vec)
+        if (done = incRef_ <= 1.0f; done)
+            digitalBoardInPasses(c);
+    if (! done)
+        digitalBoard(c); // the reference, and for a host slower than the A/D
+    std::copy_n(x_ + 2 * n, 2 * kPast, x_);
     const auto limits = c.limits.count();
     limitHits_ += limits;
     limitHold_ = limits > 0 ? 1.0f : limitHold_ * limitDecay_;
 
-    // S4: reconstruction filter, expander (1:2, de-emphasis), output buffer → the next block's feedback. The S5
-    // make-up gain rides the same loop in the same per-sample order (the former copy/mul passes are fused here).
-    for (int i = 0; i < n; ++i)
+    // S4: reconstruction filter, expander (1:2, de-emphasis), output buffer → the next block's feedback.
     {
-        if (i % kGainQuad == 0)
-            c.expand.quad(comp_);
-        const V r = c.recon.process(V::load(dL_, dR_, i), recon_);
-        const V o = c.out.process(c.expand.process(r, comp_), outCouplingR_, outMaxStep_);
-        o.store(fbL_, fbR_, i);
-        (o * kMakeup).store(left, right, i);
+        const SvfLanes<Vec> low(recon_);
+        const V couplingR = V::dup(outCouplingR_), maxStep = V::dup(outMaxStep_), least = V::dup(-outMaxStep_);
+        auto recon = c.recon;
+        auto expand = c.expand;
+        auto out = c.out;
+        if constexpr (Vec)
+        {
+            // The expander's detector for the whole block first, for the gains side by side.
+            alignas(16) float gains[2 * n / kGainQuad];
+            listenToPairs(recon, low, expand, compander, d_, gains, n / kGainQuad);
+            expanderGains(gains, n / kGainQuad, compander);
+            playPairs(expand, out, compander, couplingR, maxStep, least, d_, gains, fb_, n / kGainQuad);
+        }
+        else
+        {
+            float* to = fb_;
+            for (const float* p = d_; p != d_ + 2 * n;)
+            {
+                expand.quad(compander);
+                for (const float* const end = p + 2 * kGainQuad; p != end; p += 2, to += 2)
+                {
+                    const V y = expand.process(recon.process(V::loadPair(p), low), compander);
+                    out.process(y, couplingR, maxStep, least).storePair(to);
+                }
+            }
+        }
+        c.recon = recon;
+        c.expand = expand;
+        c.out = out;
+    }
+
+    // Its rails, and S5: the make-up gain.
+    const F32x4 makeup = F32x4::splat(kMakeup);
+    for (int i = 0; i < n; i += 4)
+    {
+        F32x4 l, r;
+        base::simd::loadPairs(fb_ + 2 * i, l, r);
+        l = atRails(l);
+        r = atRails(r);
+        base::simd::storePairs(fb_ + 2 * i, l, r);
+        (l * makeup).store(left + i);
+        (r * makeup).store(right + i);
     }
 }
 

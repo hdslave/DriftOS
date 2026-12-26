@@ -66,8 +66,16 @@ public:
     // frame but not in the middle of a part.
     void setSpread(bool on) noexcept { spread_ = on; }
     int framesToSpare() const noexcept;
-    // Before framesNeeded(): for so many output frames from here on the caller has other work, that the shares make room for.
-    void setAside(int frames) noexcept { aside_ = frames; }
+    // Before framesNeeded(): for so many output frames from here on the caller has other work, that the shares make room
+    // for, and `now` more of it in this call alone (as grainWork()).
+    void setAside(int frames, float now = 0.0f) noexcept
+    {
+        aside_ = frames;
+        asideNow_ = now;
+    }
+    // Where the next n frames of input may be put before they are given to process() or feed(), which then has nothing to
+    // copy. Null when they would not lie in one piece.
+    float* inputPlace(int c, int n) noexcept;
     void feed(const float* const* in, int inFrames) noexcept;
     // Output frames from the next one that process() gives to the one that the next input frame sounds at.
     double soundsIn() const noexcept;
@@ -117,6 +125,8 @@ protected:
     virtual std::int64_t goesOnAt() const noexcept { return 0; } // the core frame after the output made
     void startTail(int c, const float* frame, const float* window) noexcept; // acc() = the hop frame · window
     std::int64_t coreFrames() const noexcept { return coreWritten_; }
+    // In spread mode: there is more input than before.
+    virtual void inputCame() noexcept {}
 
     // A two-hop grain can finish the outgoing hop in place and save only
     // the next overlap. Use this for every channel or use acc() for all.
@@ -166,7 +176,10 @@ private:
         return static_cast<float>(grainWork(floorOf(anaPos_), static_cast<int>(floorOf(anaHop_)), after));
     }
     float shareOf(int outFrames) const noexcept;
-    float asideWork(int outFrames) const noexcept { return static_cast<float>(std::min(aside_, outFrames)) * kAsideWork; }
+    float asideWork(int outFrames) const noexcept
+    {
+        return static_cast<float>(std::min(aside_, outFrames)) * kAsideWork + asideNow_;
+    }
     void work() noexcept;
     void keep(const float* const* in, int inFrames) noexcept;
     void append(const float* const* in, int inFrames) noexcept;
@@ -186,9 +199,10 @@ private:
     int part_ = 0, workLeft_ = 0; // of the next grain: the parts done, and what is left to do
     // Spread mode: the work of this call, as it should be and as it is so far; and what one frame of input takes, read by
     // the caller with sixteen taps or (at a start) with four.
-    static constexpr float kReadWork = 0.6f, kQuickReadWork = 0.3f;
-    static constexpr float kAsideWork = 0.75f; // an output frame's of that: the song read for a cross-fade
+    static constexpr float kReadWork = 0.53f, kQuickReadWork = 0.175f;
+    static constexpr float kAsideWork = 0.55f; // an output frame's of that: the song read for a cross-fade
     int aside_ = 0;
+    float asideNow_ = 0.0f;
     float share_ = 0.0f, done_ = 0.0f;
     bool last_ = false; // the next call needs the grain
     Geometry geo_ {};

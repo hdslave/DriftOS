@@ -76,6 +76,7 @@ void GrainStretcher::reset() noexcept
     tier_ = pendingTier_;
     geo_ = geometryFor(tier_, sampleRate_);
     anaHop_ = toFixed(geo_.hop / ratio_);
+    runIn_ = spread_ && geo_.window == 2 * geo_.hop;
     // Two zero frames before input frame 0 (the Hermite resampler reads x[i − 1]).
     stageBase_ = -2;
     inWritten_ = 0;
@@ -83,7 +84,9 @@ void GrainStretcher::reset() noexcept
     {
         if (! spread_)
             stage_[c][0] = stage_[c][1] = 0.0f;
-        std::fill(acc_[c].begin(), acc_[c].end(), 0.0f);
+        // (After a first hop in spread mode startTail() writes what the next grain meets, and addHalfOverlap() no more.)
+        if (! runIn_ || reference_)
+            std::fill(acc_[c].begin(), acc_[c].end(), 0.0f);
     }
     rpos_ = 0;
     coreWritten_ = 0;
@@ -96,7 +99,6 @@ void GrainStretcher::reset() noexcept
     fifoRead_ = fifoWrite_ = 0;
     firstGrainIndex_ = grains_;
     part_ = workLeft_ = 0;
-    runIn_ = spread_ && geo_.window == 2 * geo_.hop;
     shift_ = shiftTo_ = 0;
     shiftAt_ = shiftFade_ = 0;
     if (runIn_)
@@ -127,7 +129,8 @@ int GrainStretcher::framesNeeded(int outFrames) const noexcept
     {
         // It plays what it has read; and what comes after that tells where a hit has to sound, so its share comes first.
         const auto last = fifoRead_ + std::max<std::int64_t>({shift_, shiftTo_, 0}) + outFrames;
-        const auto share = std::min(lacks(), static_cast<int>((shareOf(outFrames) - asideWork(outFrames)) / kQuickReadWork) & ~3);
+        const auto worth = static_cast<int>((shareOf(outFrames) - asideWork(outFrames)) / kQuickReadWork);
+        const auto share = std::min(lacks(), worth & ~3);
         return static_cast<int>(std::clamp<std::int64_t>(last - inWritten_, std::clamp(share, 0, maxIn_), maxIn_));
     }
     const int need = (outFrames > 0 ? outFrames + ahead() : 0) - fifoLevel();
@@ -148,8 +151,8 @@ int GrainStretcher::framesNeeded(int outFrames) const noexcept
 double GrainStretcher::soundsIn() const noexcept
 {
     // The next grain's middle sounds a hop after what is made.
-    const double middle = static_cast<double>(anaPos_) * (1.0 / 4294967296.0) + geo_.window / 2;
-    return static_cast<double>(fifoLevel() + geo_.hop) + (static_cast<double>(inWritten_) - middle) * ratio_;
+    const double middle = base::toDouble(anaPos_) * (1.0 / 4294967296.0) + geo_.window / 2;
+    return static_cast<double>(fifoLevel() + geo_.hop) + (base::toDouble(inWritten_) - middle) * ratio_;
 }
 
 // The work until the next grain is needed, shared out over the calls up to then; and that with the one after it, whose
@@ -234,8 +237,17 @@ void GrainStretcher::playStart(float* const* out, int n) noexcept
             if (! fades)
                 continue;
             readStart(c, at + shiftTo_, m, to);
-            for (int i = 0; i < m; ++i)
-                x[i] += (to[i] - x[i]) * (static_cast<float>(at - shiftAt_ + i + 1) * slope);
+            using base::simd::F32x4;
+            const auto from = static_cast<float>(at - shiftAt_ + 1);
+            auto count = F32x4::set(from, from + 1.0f, from + 2.0f, from + 3.0f);
+            int i = 0;
+            for (; i + 4 <= m; i += 4, count = count + F32x4::splat(4.0f))
+            {
+                const auto old = F32x4::load(x + i);
+                (old + (F32x4::load(to + i) - old) * (count * F32x4::splat(slope))).store(x + i);
+            }
+            for (; i < m; ++i)
+                x[i] += (to[i] - x[i]) * ((from + static_cast<float>(i)) * slope);
         }
         done += m;
         if (fades && at + m == shiftAt_ + shiftFade_)
@@ -267,6 +279,13 @@ void GrainStretcher::feed(const float* const* in, int inFrames) noexcept
     work();
 }
 
+float* GrainStretcher::inputPlace(int c, int n) noexcept
+{
+    const std::int64_t at = coreWritten_ & coreMask_;
+    const bool fits = spread_ && n <= std::min(oldest() - coreWritten_, -at) + coreMask_ + 1;
+    return fits ? core_[static_cast<std::size_t>(c)].data() + at : nullptr;
+}
+
 void GrainStretcher::keep(const float* const* in, int inFrames) noexcept
 {
     const auto n = std::min<std::int64_t>(inFrames, oldest() + coreMask_ + 1 - coreWritten_);
@@ -277,11 +296,14 @@ void GrainStretcher::keep(const float* const* in, int inFrames) noexcept
     for (int c = 0; c < channels_; ++c)
     {
         float* const ring = core_[c].data();
+        if (in[c] == ring + at) // see inputPlace()
+            continue;
         copyFloats(ring + at, in[c], first);
         copyFloats(ring, in[c] + first, n - first);
     }
     coreWritten_ += n;
     inWritten_ = coreWritten_;
+    inputCame();
 }
 
 int GrainStretcher::process(const float* const* in, int inFrames, float* const* out, int outFrames) noexcept
@@ -455,18 +477,11 @@ void GrainStretcher::addHalfOverlap(int c, const float* frame, const float* wind
     // The second half of a 50% overlap is the only contribution to carry
     // forward. Avoid copying and clearing a full window on every hop.
     using base::simd::F32x4;
-    float* dst = fifo_[c].data() + start;
-    for (int i = 0; i < h; i += 4)
-    {
-        if (warm_ == 0)
-        {
-            const auto first = F32x4::load(frame + i) * F32x4::load(window + i);
-            (F32x4::load(tail + i) + first).store(dst + i);
-        }
-        // Retain the original accumulator's +0 even for negative zero input.
-        const auto second = F32x4::load(frame + h + i) * F32x4::load(window + h + i);
-        (F32x4::zero() + second).store(tail + i);
-    }
+    if (warm_ == 0)
+        kernels::overlapAdd(fifo_[c].data() + start, tail, frame, window, h);
+    else
+        for (int i = 0; i < h; i += 4) // (the same +0 even for negative zero input)
+            (F32x4::zero() + F32x4::load(frame + h + i) * F32x4::load(window + h + i)).store(tail + i);
     wroteHop_ = true;
 }
 
@@ -524,11 +539,14 @@ void GrainStretcher::shiftOverlap() noexcept
 
 void GrainStretcher::readCore(int c, std::int64_t start, int n, float* dst) const noexcept
 {
-    int i = 0;
-    for (; i < n && start + i < 0; ++i) // before the first input frame: silence
-        dst[i] = 0.0f;
+    const auto silence = [dst](std::int64_t from, std::int64_t to) {
+        if (from < to)
+            std::memset(dst + from, 0, static_cast<std::size_t>(to - from) * sizeof(float));
+    };
+    const auto before = std::clamp<std::int64_t>(-start, 0, n); // the first input frame
+    silence(0, before);
     const std::int64_t end = std::min<std::int64_t>(start + n, coreWritten_);
-    std::int64_t p = start + i;
+    std::int64_t p = start + before;
     const float* ring = core_[c].data();
     while (p < end)
     {
@@ -537,7 +555,6 @@ void GrainStretcher::readCore(int c, std::int64_t start, int n, float* dst) cons
         copyFloats(dst + (p - start), ring + at, run);
         p += run;
     }
-    for (std::int64_t q = std::max(p, start + i); q < start + n; ++q) // not written yet (never in normal use)
-        dst[q - start] = 0.0f;
+    silence(p - start, n); // not written yet (never in normal use)
 }
 } // namespace dsp::stretch

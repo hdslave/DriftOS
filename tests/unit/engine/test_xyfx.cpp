@@ -1,12 +1,14 @@
 // XY FX (freesp16, engine/fx/XyFx.h): a live master effect between the send return + monitor and the master fader.
 // It sounds while played (a touch, the touch strip in XY mode, a moment after a knob turn), fades back to the dry
 // master when released unless HOLD keeps it, and meters the master before / after it.
+#include "base/os/Fpu.h"
 #include "base/rt/RealtimeContract.h"
 #include "dsp/SampleBuffer.h"
 #include "dsp/kernels/xy_limiter_kernels.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/fx/FxModel.h"
+#include "engine/fx/SweepKernels.h"
 #include "engine/fx/XyFx.h"
 #include "fx/EffectRegistry.h"
 
@@ -16,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -903,10 +906,10 @@ TEST_CASE("xyfx own: SYNTH SWEEP's PITCH (X) sets the note; STEP SEMITONE snaps 
 TEST_CASE("xyfx own: a saw's block is the plain loop's, bit for bit, at every pitch and glide", "[xyfx][own]")
 {
     constexpr int n = engine::kBlockFrames;
-    const auto plain = [](double& t, const float* hz, double invRate, float* out) {
+    const auto plain = [](double& t, const float* hz, float ratio, double invRate, float* out) {
         for (int i = 0; i < n; ++i)
         {
-            const double dt = static_cast<double>(hz[i]) * invRate;
+            const double dt = static_cast<double>(hz[i] * ratio) * invRate;
             float jump = 0.0f; // polyBLEP: the last step before the jump and the first behind it
             if (t < dt)
             {
@@ -930,19 +933,45 @@ TEST_CASE("xyfx own: a saw's block is the plain loop's, bit for bit, at every pi
             {
                 double a = 0.0, b = 0.0;
                 float hz[n], x[n], y[n];
+                const float ratio = slide == 0.0f ? 1.0f : 1.0214f - 0.3f * slide * slide; // a detuned one
                 bool same = true;
                 for (int block = 0; block < 60; ++block)
                 {
                     const float way = block % 2 ? -slide : slide, start = block % 2 ? from * (1.0f + slide) : from;
                     for (int i = 0; i < n; ++i)
                         hz[i] = start + from * way * static_cast<float>(i + 1) / static_cast<float>(n);
-                    engine::fxbank::sawBlock(a, hz, static_cast<double>(std::max(hz[0], hz[n - 1])), 1.0 / rate, x);
-                    plain(b, hz, 1.0 / rate, y);
+                    engine::fxbank::sawBlock(a, hz, ratio, 1.0 / rate, x);
+                    plain(b, hz, ratio, 1.0 / rate, y);
                     same = same && std::equal(x, x + n, y) && a == b;
                 }
                 INFO(from << " Hz, slide " << slide << ", " << rate);
                 CHECK(same);
             }
+}
+
+TEST_CASE("xyfx own: SYNTH SWEEP's one saw is the same on both sides until the room answers", "[xyfx][own]")
+{
+    namespace fb = engine::fxbank;
+    for (const int wave : {1, 2}) // SAW, SQUARE
+    {
+        fb::XyOwnFx fx;
+        fx.prepare(44100.0);
+        fx.start(fb::XyOwn::Synth);
+        fb::XyOwnBlock b;
+        b.sampleRate = 44100.0;
+        b.option[0] = wave;
+        b.knob[0] = 0.5f;
+        b.knob[1] = 0.6f;
+        b.knob[2] = 1.0f;
+        for (int k = 0; k < 3; ++k) // the room's shortest line is longer
+        {
+            float l[engine::kBlockFrames] {}, r[engine::kBlockFrames] {};
+            fx.process(fb::XyOwn::Synth, l, r, b);
+            INFO("wave " << wave << ", block " << k);
+            CHECK(std::any_of(l, l + engine::kBlockFrames, [](float v) { return std::fabs(v) > 1e-3f; }));
+            CHECK(std::equal(l, l + engine::kBlockFrames, r));
+        }
+    }
 }
 
 TEST_CASE("xyfx own: NOISE SWEEP and SYNTH SWEEP ring on in a little room", "[xyfx][own]")
@@ -2097,4 +2126,101 @@ TEST_CASE("xyfx: XFADER taking the strip lets go of the finger playing XY FX on 
     REQUIRE(r.b->control(ControlId::RibbonHold, 0, false));
     r.run(1024);
     CHECK_FALSE(xy.running());
+}
+
+TEST_CASE("xyfx: the sweeps' saws, mix, low-pass and room match their references bit for bit", "[xyfx][own][simd]")
+{
+    namespace w = engine::fxbank::sweep;
+    const base::os::ScopedDenormalsOff ftz;
+    std::uint32_t seed = 1;
+    const auto random = [&seed] { // −1 … 1
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(static_cast<std::int32_t>(seed) >> 8) / 8388608.0f;
+    };
+    const auto noise = [&random](std::size_t n) {
+        std::vector<float> x(n);
+        std::generate(x.begin(), x.end(), random);
+        return x;
+    };
+    const auto same = [](const auto& a, const auto& b) {
+        return std::memcmp(&a[0], &b[0], sizeof(a[0]) * std::size(a)) == 0;
+    };
+    static constexpr float kUntouched = 7.0f;
+    using Block = std::array<float, 80>;
+    const auto untouched = [] {
+        Block x;
+        x.fill(kUntouched);
+        return x;
+    };
+    for (int n = 0; n <= 64; ++n)
+        for (int turn = 0; turn < 8; ++turn)
+        {
+            INFO("saw, " << n << " frames, turn " << turn);
+            auto hz = noise(80);
+            for (auto& v : hz)
+                v = 200.0f * (v + 1.5f);
+            const float ratio = 1.0f + 0.03f * random();
+            const double rate = 1.0 / (turn % 2 == 0 ? 44100.0 : 96000.0), t = 0.5 + 0.4 * static_cast<double>(random());
+            auto a = untouched(), b = a;
+            const double left = w::plain::saw(t, hz.data() + 1, ratio, rate, a.data() + 1, n);
+            REQUIRE(w::saw(t, hz.data() + 1, ratio, rate, b.data() + 1, n) == left);
+            REQUIRE(same(a, b));
+        }
+    for (int n = 4; n <= 64; n += 4)
+        for (int turn = 0; turn < 16; ++turn)
+        {
+            INFO(n << " frames, turn " << turn);
+            auto saws = noise(w::kSaws * 64 + 4), pairs = noise(128);
+            if (turn <= 1) // silence, of either sign
+                std::fill(saws.begin(), saws.end(), turn == 0 ? 0.0f : -0.0f);
+            std::array<float, 136> m1, m2;
+            m1.fill(kUntouched);
+            m2.fill(kUntouched);
+            w::plain::mix(saws.data() + turn % 3, 64, 0.42f, m1.data(), n);
+            w::mix(saws.data() + turn % 3, 64, 0.42f, m2.data(), n);
+            REQUIRE(same(m1, m2));
+
+            w::LowPass p {{0.5f + 0.4f * random(), 0.3f * random(), 0.1f * random(), 0.0f},
+                          {0.001f * random(), 0.001f * random(), 0.001f * random(), 0.0f},
+                          {random(), random()}, {random(), random()}, {0.3f, 0.3f}, {0.001f, 0.001f}};
+            if (turn == 2 || turn == 3) // where a state becomes 0
+                for (auto& v : pairs)
+                    v *= turn == 2 ? 1e-22f : 1e-20f;
+            if (turn == 2)
+                p.ic1[0] = p.ic1[1] = p.ic2[0] = p.ic2[1] = 1e-21f;
+            auto q = p;
+            auto l1 = untouched(), r1 = l1, l2 = l1, r2 = l1;
+            w::plain::lowPass(p, pairs.data(), l1.data(), r1.data(), n);
+            w::lowPass(q, pairs.data(), l2.data(), r2.data(), n);
+            REQUIRE(same(l1, l2));
+            REQUIRE(same(r1, r2));
+            REQUIRE(std::memcmp(&p, &q, sizeof(p)) == 0);
+
+            // The room: in place, and on a first lap of some of its lines.
+            w::Room s1;
+            for (auto& v : s1.damped)
+                v = random();
+            auto s2 = s1;
+            std::array<std::vector<float>, w::kRoomLines> lines1, lines2;
+            static constexpr float silence[64] {};
+            const float *from1[w::kRoomLines], *from2[w::kRoomLines];
+            float *to1[w::kRoomLines], *to2[w::kRoomLines];
+            for (std::size_t j = 0; j < lines1.size(); ++j)
+            {
+                lines1[j] = lines2[j] = noise(80);
+                to1[j] = lines1[j].data() + j;
+                to2[j] = lines2[j].data() + j;
+                const bool first = turn >= 10 && static_cast<int>(j) == turn - 10;
+                from1[j] = first ? silence : to1[j];
+                from2[j] = first ? silence : to2[j];
+            }
+            const auto in = noise(80);
+            auto o1 = untouched(), o2 = o1;
+            w::plain::room(s1, in.data() + 1, from1, to1, o1.data(), n);
+            w::room(s2, in.data() + 1, from2, to2, o2.data(), n);
+            REQUIRE(same(o1, o2));
+            REQUIRE(same(s1.damped, s2.damped));
+            for (std::size_t j = 0; j < lines1.size(); ++j)
+                REQUIRE(lines1[j] == lines2[j]);
+        }
 }

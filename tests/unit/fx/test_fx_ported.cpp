@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -358,6 +359,42 @@ TEST_CASE("fx.resonator: an impulse rings at the chord's pitches, in tune with t
     const auto out = run(*minor, in);
     const std::size_t from = static_cast<std::size_t>(0.1 * kFs), len = static_cast<std::size_t>(0.8 * kFs);
     CHECK(db(level(out.l, 311.13, from, len) / level(out.l, 329.63, from, len)) > 20.0);
+}
+
+TEST_CASE("fx.resonator: four samples of a string at a time are its samples one by one, bit for bit", "[fx][resonator]")
+{
+    const base::os::ScopedDenormalsOff ftz; // as on the audio thread
+    Noise n;
+    const auto random = [&n] { return 0.5f + n.next(0.5f); };
+    for (int c = 0; c < 24; ++c)
+    {
+        INFO("case " << c);
+        auto one = make<fx::Resonator>({0.5f, 0.0f, 0.5f, 0.5f, 0.5f, 1.0f});
+        auto four = make<fx::Resonator>({0.5f, 0.0f, 0.5f, 0.5f, 0.5f, 1.0f});
+        const auto turn = [&](int knob, float v) {
+            one->setParam(knob, v);
+            four->setParam(knob, v);
+        };
+        // The highest notes have strings shorter than four samples; the lowest go round the ring's end less often.
+        turn(0, c % 3 == 0 ? 1.0f : random());
+        for (int k = 1; k < 5; ++k)
+            turn(k, random());
+        for (int b = 0; b < 200; ++b)
+        {
+            if (c % 2 != 0 && b % 5 == 0)
+                turn(b / 5 % 5, random());
+            alignas(16) float l1[N], r1[N], l4[N], r4[N];
+            for (int i = 0; i < N; ++i)
+            {
+                l1[i] = l4[i] = b % 40 < 25 ? n.next(0.8f) : 0.0f;
+                r1[i] = r4[i] = b % 60 < 25 ? n.next(0.8f) : 0.0f;
+            }
+            one->processScalar(l1, r1);
+            four->process(l4, r4, fx::ProcessContext{kFs, 120.0, true, 0u, {}, 0});
+            REQUIRE(std::memcmp(l1, l4, sizeof l1) == 0);
+            REQUIRE(std::memcmp(r1, r4, sizeof r1) == 0);
+        }
+    }
 }
 
 TEST_CASE("fx.resonator: decays to about −60 dB in DECAY; noise at the longest decay stays bounded", "[fx][resonator]")

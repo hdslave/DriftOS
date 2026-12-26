@@ -235,7 +235,7 @@ private:
     struct Motion; // … of a block, in pieces
     bool soundOf(const Motion&, float* l, float* r) noexcept;
     void letGo() noexcept;
-    void readAhead(int n, Fixed pos) noexcept;
+    void readAhead(int n, Fixed pos, const float** in) noexcept;
     void copyOut(float* l, float* r, int n) noexcept; // from pos_, in its key
     void leave() noexcept;
     void goOver(float* const* to, int n) noexcept;
