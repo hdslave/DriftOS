@@ -15,6 +15,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace gui
 {
@@ -520,6 +521,24 @@ float ListPopup::detailWidth(const UiContext& ctx) const
     return fittedDetail_;
 }
 
+// The notes start behind the longest label that has one, and leave them more than half of the list.
+float ListPopup::noteColumn(const UiContext& ctx) const
+{
+    if (noteX_ == 0)
+    {
+        noteX_ = -1;
+        for (std::size_t i = 0; i < req_.items.size(); ++i)
+            if (const auto& it = req_.items[i]; ! it.note.empty())
+            {
+                const float labelX = it.icon.empty() && ! hasChip(static_cast<int>(i)) ? 24.0f : 72.0f;
+                const float label = ctx.measure ? std::ceil(ctx.measure(ListRow::labelStyle(ctx, false), it.label)) : 0;
+                noteX_ = std::max(noteX_, labelX + (req_.grouped ? 16.0f : 0.0f) + label + 24);
+            }
+        noteX_ = std::min(noteX_, std::round(bounds().w * 0.4f));
+    }
+    return noteX_;
+}
+
 void ListPopup::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
@@ -539,6 +558,23 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
     }
     const int n = std::min(rowCount(), visibleRows());
     const float detailW = detailWidth(ctx);
+    const float noteX = noteColumn(ctx);
+    // The focused row's note scrolls on the popup's own clock, from the step the row got the focus at. A list that is
+    // closing keeps it where it was.
+    if (const int item = focusedItem(); item != noteItem_ || ctx.popupText.step < noteSince_)
+    {
+        noteItem_ = item;
+        noteSince_ = ctx.popupText.step;
+        noteStep_ = 0;
+    }
+    if (ctx.popupTextWake != nullptr)
+        noteStep_ = ctx.popupText.step - noteSince_;
+    auto noteWake = std::numeric_limits<std::uint64_t>::max();
+    auto focusedCtx = ctx;
+    focusedCtx.trackTextStep = noteStep_;
+    focusedCtx.trackTextHoldSteps = ctx.popupText.holdSteps;
+    focusedCtx.trackTextWakeStep = ctx.popupTextWake != nullptr ? &noteWake : nullptr;
+    focusedCtx.sharedTextScroll = false;
     for (int i = 0; i < n; ++i)
     {
         const int r = first_ + i;
@@ -560,12 +596,17 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
                 m.valueX = b.w - detailW;
             m.indent = req_.grouped ? 16.0f : 0.0f;
             m.labelX = it.icon.empty() && ! hasChip(entry.item) ? 24.0f : 72.0f;
+            m.note = it.note;
+            m.noteX = noteX;
+            m.scrollNote = m.focused && (ctx.popupTextWake != nullptr || noteStep_ > 0);
         }
-        ListRow::draw(dl, ctx, rr, m);
+        ListRow::draw(dl, m.focused ? focusedCtx : ctx, rr, m);
         if (entry.item >= 0 && hasChip(entry.item)) // UID-842: the track's chip before the name
             drawChip(dl, ctx, rr.x + 24 + m.indent, rr.y + (L::rowH - 24) / 2,
                      req_.chips[static_cast<std::size_t>(entry.item)]);
     }
+    if (noteWake != std::numeric_limits<std::uint64_t>::max())
+        *ctx.popupTextWake = std::min(*ctx.popupTextWake, noteSince_ + noteWake);
     if (rowCount() > visibleRows())
         Scrollbar::draw(
             dl, ctx, {b.x + b.w - 8, b.y + rowsTop() + 4, 4, b.h - rowsTop() - 8},
