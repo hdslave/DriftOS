@@ -60,7 +60,8 @@ class OpenDirectory
 public:
     struct Identity
     {
-        std::uint64_t device = 0, inode = 0, mount = 0;
+        std::uint64_t device = 0, inode = 0;
+        std::uint64_t mount = 0; // what tells two mounts with the same numbers apart, as far as the kernel says
         friend bool operator== (const Identity&, const Identity&) = default;
     };
 

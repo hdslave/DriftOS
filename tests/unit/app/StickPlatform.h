@@ -16,8 +16,10 @@ namespace
 class StickPlatform final : public hal::Platform
 {
 public:
-    StickPlatform(std::unique_ptr<hal::Platform> base, std::vector<std::filesystem::path> sticks, bool readOnly, std::filesystem::path internal = {})
-        : base_(std::move(base)), storage_(base_->storage(), std::move(sticks), readOnly, std::move(internal))
+    StickPlatform(std::unique_ptr<hal::Platform> base, std::vector<std::filesystem::path> sticks, bool readOnly, std::filesystem::path internal = {},
+                  bool internalReadOnly = true)
+        : base_(std::move(base)),
+          storage_(base_->storage(), std::move(sticks), readOnly, std::move(internal), internalReadOnly)
     {
     }
     std::string_view id() const noexcept override { return base_->id(); }
@@ -34,14 +36,19 @@ public:
     hal::SystemTuning& tuning() noexcept override { return base_->tuning(); }
     base::threads::ThreadMap& threadMap() noexcept override { return base_->threadMap(); }
 
+    void insert(std::vector<std::filesystem::path> sticks) { storage_.insert(std::move(sticks)); } // {}: all out
+    void mountInternal(std::filesystem::path internal) { storage_.mountInternal(std::move(internal)); } // {}: unmounted
+
     hal::Panel* attached = nullptr; // the test's own keys and lamps
 
 private:
     class Storage final : public hal::Storage
     {
     public:
-        Storage(hal::Storage& base, std::vector<std::filesystem::path> sticks, bool readOnly, std::filesystem::path internal)
-            : base_(base), sticks_(std::move(sticks)), readOnly_(readOnly), internal_(std::move(internal))
+        Storage(hal::Storage& base, std::vector<std::filesystem::path> sticks, bool readOnly, std::filesystem::path internal,
+                bool internalReadOnly)
+            : base_(base), sticks_(std::move(sticks)), readOnly_(readOnly), internal_(std::move(internal)),
+              internalReadOnly_(internalReadOnly)
         {
         }
         hal::StoragePaths paths() const override { return base_.paths(); }
@@ -49,7 +56,7 @@ private:
         {
             std::vector<hal::Volume> out;
             if (! internal_.empty())
-                out.push_back({"internal", "INTERNAL", internal_.string(), "ext4", false, true});
+                out.push_back({"internal", "INTERNAL", internal_.string(), "ext4", false, internalReadOnly_});
             for (std::size_t i = 0; i < sticks_.size(); ++i)
             {
                 hal::Volume v;
@@ -64,11 +71,15 @@ private:
             return out;
         }
 
+        void insert(std::vector<std::filesystem::path> sticks) { sticks_ = std::move(sticks); }
+        void mountInternal(std::filesystem::path internal) { internal_ = std::move(internal); }
+
     private:
         hal::Storage& base_;
         std::vector<std::filesystem::path> sticks_;
         bool readOnly_;
         std::filesystem::path internal_;
+        bool internalReadOnly_;
     };
     std::unique_ptr<hal::Platform> base_;
     Storage storage_;

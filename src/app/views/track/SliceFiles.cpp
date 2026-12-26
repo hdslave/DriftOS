@@ -214,6 +214,8 @@ struct SliceFilesPart : std::enable_shared_from_this<SliceFilesPart>
     {
         if (active != nullptr)
             return refuse("The last slices are still being saved");
+        if (const auto why = sh.ctx.samples != nullptr ? sh.ctx.samples->cannotSave() : std::string(); ! why.empty())
+            return refuse(why);
         const auto* buffer = sh.buffer(t);
         const auto dir = sh.ctx.samples != nullptr ? sh.ctx.samples->samplesDirectory() : fs::path {};
         if (buffer == nullptr || buffer->frames <= 0 || dir.empty())
@@ -264,10 +266,12 @@ struct SliceFilesPart : std::enable_shared_from_this<SliceFilesPart>
             job->popup = sh.ctx.host->showProgress(std::move(request));
         }
         sh.ctx.samples->edits().run(
-            [job, dir, stem, folder = slice < 0] {
+            [job, place = sh.ctx.samples->folder(dir), stem, folder = slice < 0] {
                 try
                 {
-                    job->result = job->render.write(dir, stem, folder, job->progress);
+                    job->result = place.write([&](const fs::path& to) {
+                        return job->render.write(to, stem, folder, job->progress);
+                    });
                 }
                 catch (...)
                 {
