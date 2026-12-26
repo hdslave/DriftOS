@@ -324,18 +324,20 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
               m.animateNumbers);
     splitItem(dl, ctx, slots.scene, scene, type, m.sceneSelected, m.sceneDimmed,
               m.pressed == Scene || m.pressed == Pattern, scene_, m.animateNumbers);
-    // BAR:BEAT:STEP: no key, its two lines on the keys' rows and one axis, the readout no larger than theirs.
+    // BAR:BEAT:STEP: no key, its two lines on the keys' rows and one axis, the readout no larger than theirs. NOIR shows
+    // the readout without its caption.
     const float readoutCx = slots.position.x + slots.position.w / 2, readoutW = slots.position.w;
-    const auto positionCaption = p.noir ? TextStyleId::Label
-                                        : fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label,
-                                                                 TextStyleId::Caption}, "BAR:BEAT:STEP", readoutW);
-    dl.text(readoutCx, CapMid{slots.position.y + rows.captionMid}, Align::Centre, positionCaption,
-            p.text2, p.noir ? "POSITION" : "BAR:BEAT:STEP", p.noir ? 1.6f : 0);
+    if (! p.noir)
+        dl.text(readoutCx, CapMid{slots.position.y + rows.captionMid}, Align::Centre,
+                fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, "BAR:BEAT:STEP",
+                         readoutW),
+                p.text2, "BAR:BEAT:STEP");
     const auto positionStyle =
         smaller(type.value, fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS},
                                      m.position, readoutW));
     position_.centred(dl, ctx, readoutCx, CapMid{slots.position.y + rows.valueMid}, positionStyle,
                       m.playing ? p.play : p.text1, m.position, m.animateNumbers && m.playing, noir::Glide::Position);
+    BarCounter::build(dl, p, slots.position, m.bars); // its bars, below the readout
 
     if (m.showSources)
     {
