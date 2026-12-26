@@ -2,7 +2,7 @@
 // Locks sharing a parameter with a recorded curve appear as dots on the same lane. Template full, trackContext.
 //   - Header: MOTION RECORD (track.motionRec, red when enabled), the scene / pattern / length.
 //   - Lanes (4 visible, the list scrolls with the selection): a touch on a lane's graph selects it and draws — every
-//     step the finger crosses gets the value at the finger's height (ParamSource::setLock); a touch on the name
+//     step the finger crosses gets the value at the finger's height (ParamSource::setLocks); a touch on the name
 //     selects the lane only. A rotary push zooms the lane or opens MOTION for a recorded-only parameter.
 //   - Zoom (only from the rotary push; a touch never zooms): the lane fills the body under the header, with its value
 //     scale and step numbers. The rotary moves the cursor step, a push adds the cursor step's point (the value the
@@ -751,7 +751,10 @@ private:
     void write(int i, int step, float value) const
     {
         if (lane(i).slot >= 0)
-            host_->values().setLock(lane(i).key, host_->state().trackScope(), step + 1, value);
+        {
+            const ParamSource::LockEdit point {lane(i).key, step + 1, value, true};
+            host_->values().setLocks(host_->state().trackScope(), {&point, 1});
+        }
     }
 
     // ---- geometry ----
@@ -809,7 +812,7 @@ private:
             const float v = valueAt(spec, stroke_.lastY + (y01 - stroke_.lastY) * (stroke_.lastStep >= 0 ? t : 1.0f));
             float old = 0;
             if ((! lockAt(i, s, old) || old != v) && count < edits.size()) // the same value: nothing to write there
-                edits[count++] = {lane(i).key, s + 1, v};
+                edits[count++] = {lane(i).key, s + 1, v, true};
             if (s == step)
                 break;
         }

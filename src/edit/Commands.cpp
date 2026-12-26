@@ -1,4 +1,5 @@
 #include "edit/Commands.h"
+#include "model/LockEnds.h"
 
 #include <algorithm>
 
@@ -150,12 +151,35 @@ std::string_view SetStepLock::label() const
     return spec != nullptr ? spec->label : std::string_view("LOCK");
 }
 
+void SetStepLock::playOnRest(const model::Project& project) noexcept
+{
+    if (! lock_ || ! at_.valid() || ! model::lockend::modes(slot_))
+        return;
+    const auto& pattern = patternAt(project, at_);
+    const auto track = index(at_.track.value());
+    if (! pattern.cells[track][index(at_.step)].empty())
+        return;
+    // GENERATE interprets PARAM steps as rhythm input. Leave its pattern alone.
+    if (project.scenes[index(at_.scene.value())].tracks[track].seq.gen.enabled && ! pattern.generatorFrozen(track))
+        return;
+    // A PARAM step would also activate any unrelated locks stored on the rest.
+    const model::StepLock key {static_cast<std::uint8_t>(at_.step), static_cast<std::uint8_t>(track)};
+    const auto& locks = pattern.locks;
+    auto it = std::lower_bound(locks.begin(), locks.end(), key, model::StepLock::before);
+    for (; it != locks.end() && it->step == key.step && it->track == key.track; ++it)
+        if (it->slot != slot_)
+            return;
+    trigger_ = model::Trig::Param;
+}
+
 void SetStepLock::apply(model::Project& project)
 {
     if (! at_.valid() || slot_ >= model::LockSlot::Count_)
         return;
     auto& pattern = patternAt(project, at_);
     const auto step = static_cast<std::uint8_t>(at_.step), track = static_cast<std::uint8_t>(at_.track.value());
+    if (trigger_)
+        pattern.cells[track][step].trig = *trigger_;
     if (! lock_)
     {
         pattern.clearLock(step, track, slot_);
@@ -173,6 +197,8 @@ std::unique_ptr<Command> SetStepLock::inverse(const model::Project& before) cons
     if (const auto* l = patternAt(before, at_).lock(at_.step, at_.track.value(), slot_))
         old = Lock {l->value, l->change, l->rollShape, l->takeAt, l->takeStep};
     auto cmd = std::make_unique<SetStepLock>(at_, slot_, old, coalesce_);
+    if (trigger_)
+        cmd->trigger_ = patternAt(before, at_).cells[index(at_.track.value())][index(at_.step)].trig;
     cmd->raw_ = true; // restores the stored value as it was
     return cmd;
 }
@@ -182,20 +208,28 @@ bool SetStepLock::absorbs(const Command& newer) const
     if (newer.kind() != CommandKind::SetStepLock || coalesce_ == Coalesce::No)
         return false;
     const auto& o = static_cast<const SetStepLock&>(newer);
-    return o.coalesce_ == Coalesce::Yes && o.at_ == at_ && o.slot_ == slot_;
+    return o.coalesce_ == Coalesce::Yes && o.at_ == at_ && o.slot_ == slot_ && (! o.trigger_ || trigger_);
 }
 
 bool SetStepLock::isNoOp(const model::Project& p) const
 {
     if (! at_.valid() || slot_ >= model::LockSlot::Count_)
         return false;
-    const auto* cur = patternAt(p, at_).lock(at_.step, at_.track.value(), slot_);
+    const auto& pattern = patternAt(p, at_);
+    if (trigger_ && pattern.cells[index(at_.track.value())][index(at_.step)].trig != *trigger_)
+        return false;
+    const auto* cur = pattern.lock(at_.step, at_.track.value(), slot_);
     if (! cur)
         return ! lock_;
     return lock_ && *lock_ == Lock {cur->value, cur->change, cur->rollShape, cur->takeAt, cur->takeStep};
 }
 
-void SetStepLock::collectChanges(ChangeSet& changes) const { changes.add(stepChange(Structure::Locks, at_)); }
+void SetStepLock::collectChanges(ChangeSet& changes) const
+{
+    changes.add(stepChange(Structure::Locks, at_));
+    if (trigger_)
+        changes.add(stepChange(Structure::Cells, at_));
+}
 
 // ---- exchange slots
 ExchangeSlot<model::Scene> sceneSlot(base::SceneIndex scene) noexcept

@@ -80,6 +80,7 @@ public:
         std::string_view key;
         int step = 0; // 1–128
         float value = 0.0f;
+        bool automation = false; // AUTOMATION can add PARAM steps for track-wide controls
     };
     // Writes one or more step locks at `scope` as a single coalescing edit; a nonzero `gesture` merges subsequent
     // ticks of the same continuous touch gesture into one undo step even across axes.

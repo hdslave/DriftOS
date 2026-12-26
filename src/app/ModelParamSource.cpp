@@ -586,7 +586,10 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
             if (old->value == lock.value)
                 continue;
         }
-        cmds.push_back(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock, edit::Coalesce::Yes));
+        auto point = std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock, edit::Coalesce::Yes);
+        if (e.automation)
+            point->playOnRest(bus_.project());
+        cmds.push_back(std::move(point));
         if (*p->lockSlot == model::LockSlot::MidiLength)
             domain::moveNoteLengths(bus_.project(), at, lock.value, cmds);
     }

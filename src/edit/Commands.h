@@ -130,6 +130,8 @@ public:
         : Command(CommandKind::SetStepLock), at_(at), slot_(slot), lock_(lock), coalesce_(coalesce)
     {
     }
+    // AUTOMATION only. Keep a new PARAM trigger with its point through stroke coalescing, undo and redo.
+    void playOnRest(const model::Project&) noexcept;
     std::string_view label() const override;
     void apply(model::Project&) override;
     std::unique_ptr<Command> inverse(const model::Project& before) const override;
@@ -143,6 +145,7 @@ private:
     model::LockSlot slot_;
     std::optional<Lock> lock_;
     Coalesce coalesce_;
+    std::optional<model::Trig> trigger_;
     bool raw_ = false; // an inverse: the stored value as it was, not clamped
 };
 

@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -396,6 +397,144 @@ TEST_CASE("MIXER: knob 3 records the selected track's SEND into the current patt
     CHECK(recorded.pattern == 0);
     REQUIRE(recorded.points.size() >= 2);
     CHECK(recorded.points.front().value < recorded.points.back().value);
+
+    const auto first = recorded.points.front();
+    const auto last = recorded.points.back();
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Stop));
+    blocks.run(12);
+    feed = engine.feed();
+    gui.surface().frame(1400, &feed);
+    REQUIRE_FALSE(gui.surface().performer().recArmed());
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    const auto blockAt = [](double position) {
+        return static_cast<int>(std::lround(position * 5512.5 / engine::kBlockFrames)); // 120 BPM at 44.1 kHz
+    };
+    blocks.run(blockAt(first.position) + 1);
+    CHECK(engine.engine().mixer().applied(2).send == first.value);
+    blocks.run(blockAt(last.position) - blockAt(first.position));
+    CHECK(engine.engine().mixer().applied(2).send == last.value);
+}
+
+TEST_CASE("AUTOMATION: drawn SEND points play across rests", "[app][motion-lanes][motion-playback]")
+{
+    using Slot = model::LockSlot;
+    using Touch = hal::TouchEvent::Kind;
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    auto& initial = project->scenes[0].patterns[0];
+    initial.length = base::kStepsPerBar;
+    const bool prepared = GENERATE(false, true);
+    CAPTURE(prepared);
+    if (prepared)
+        for (auto& cell : initial.cells[0])
+            cell.trig = model::Trig::Param;
+    bus.replaceProject(std::move(project));
+    app::GuiHost host {bus, &engine, ""};
+    auto& shell = host.shell();
+    REQUIRE(shell.open("track.motion"));
+    double now = 1000;
+    gui::DrawList draw;
+    shell.frame(draw, ++now);
+    REQUIRE(host.router().command({"motion.addLane", 0, static_cast<int>(Slot::SendAmount)}));
+    draw.clear();
+    shell.frame(draw, now += 20);
+    host.touch({Touch::Down, 175, 145}, ++now);
+    host.touch({Touch::Move, 265, 170}, ++now);
+    host.touch({Touch::Up, 265, 170}, ++now);
+
+    const auto& pattern = bus.project().scenes[0].patterns[0];
+    Blocks blocks {engine};
+    blocks.run(12);
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    blocks.run(4);
+    for (int step = 0; step < 3; ++step)
+    {
+        CAPTURE(step);
+        const auto* point = pattern.lock(step, 0, Slot::SendAmount);
+        REQUIRE(point != nullptr);
+        REQUIRE(point->value > 0);
+        CHECK(pattern.cells[0][static_cast<std::size_t>(step)].trig == model::Trig::Param);
+        CHECK(engine.engine().mixer().applied(0).send == point->value);
+        blocks.run(86); // 5512.5 frames per step at 120 BPM, 64 frames per block
+    }
+}
+
+TEST_CASE("AUTOMATION: drawing a mixer or insert lane preserves programmed hits and dormant locks",
+          "[app][motion-lanes][motion-playback]")
+{
+    using Slot = model::LockSlot;
+    using Touch = hal::TouchEvent::Kind;
+    using Trig = model::Trig;
+    const auto slot = GENERATE(Slot::Volume, Slot::Fx1P1);
+    CAPTURE(slot);
+    edit::CommandBus bus;
+    auto& scene = doc(bus).scenes[0];
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(base::FxSlot::Fx1), 0, 0, model::EffectType::InsertDelay));
+    auto& pattern = scene.patterns[0];
+    pattern.length = base::kStepsPerBar;
+    pattern.cells[0][1] = {Trig::Full, 90, -4, 2};
+    pattern.cells[0][2].trig = Trig::Half;
+    pattern.cells[0][3].trig = Trig::Param;
+    pattern.setLock({4, 0, Slot::Fx1P2, 0.0}); // a sleeping lock must stay asleep
+    const auto original = pattern.cells[0];
+    const auto locks = pattern.locks;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    REQUIRE(shell.open("track.motion"));
+    double now = 1000;
+    gui::DrawList draw;
+    shell.frame(draw, ++now);
+    REQUIRE(host.router().command({"motion.addLane", 0, static_cast<int>(slot)}));
+    draw.clear();
+    shell.frame(draw, now += 20);
+    host.touch({Touch::Down, 175, 145}, ++now);
+    host.touch({Touch::Move, 340, 170}, ++now);
+    host.touch({Touch::Move, 175, 160}, ++now);
+    host.touch({Touch::Up, 175, 160}, ++now);
+    REQUIRE(pattern.lock(0, 0, slot));
+    REQUIRE(pattern.lock(4, 0, slot));
+    CHECK(pattern.cells[0][0].trig == Trig::Param);
+    for (std::size_t step = 1; step < original.size(); ++step)
+        CHECK(pattern.cells[0][step] == original[step]);
+    REQUIRE(pattern.lock(4, 0, Slot::Fx1P2));
+    CHECK(pattern.lock(4, 0, Slot::Fx1P2)->value == 0);
+    const auto drawn = pattern.locks;
+    REQUIRE(bus.undo());
+    CHECK(pattern.cells[0] == original);
+    CHECK(pattern.locks == locks);
+    REQUIRE(bus.redo());
+    CHECK(pattern.cells[0][0].trig == Trig::Param);
+    CHECK(pattern.locks == drawn);
+}
+
+TEST_CASE("AUTOMATION: note parameters, ordinary locks and active generators leave rests intact",
+          "[app][motion-lanes][motion-playback]")
+{
+    using Slot = model::LockSlot;
+    edit::CommandBus bus;
+    auto& scene = doc(bus).scenes[0];
+    auto& pattern = scene.patterns[0];
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    const auto scope = shell.state().trackScope(1);
+    auto& values = shell.values();
+    values.setLock("track.volume", scope, 1, 50);
+    REQUIRE(pattern.lock(0, 0, Slot::Volume));
+    CHECK(pattern.cells[0][0].empty());
+    const auto add = [&](std::string_view key, int step) {
+        const gui::ParamSource::LockEdit point {key, step, 20, true};
+        values.setLocks(scope, {&point, 1});
+    };
+    add("env.attack", 2);
+    REQUIRE(pattern.lock(1, 0, Slot::Attack));
+    CHECK(pattern.cells[0][1].empty());
+    scene.tracks[0].seq.gen.enabled = true;
+    add("send.amount", 3);
+    REQUIRE(pattern.lock(2, 0, Slot::SendAmount));
+    CHECK(pattern.cells[0][2].empty());
 }
 
 TEST_CASE("MOTION RECORD in the app: a move just before the next pass is heard goes on at the pass's end",

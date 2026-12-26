@@ -397,6 +397,8 @@ A lock is a point. Recorded motion follows a gesture through time. AUTOMATION le
 2. Tap the **M** on a knob, track or mixer strip. Red means recording, the accent colour means active and grey means off. Use **MOTION** to switch the lane off and on for comparison.
 3. Open **AUTOMATION**. Four lanes are visible. Turn the selector to scroll, tap a name to select and draw on a lockable graph. **ADD PARAMETER** exposes another lane. Push to zoom or open a recorded-only curve.
 
+Draw **VOLUME**, **PAN**, **SEND AMOUNT**, **MUTE** or a built-in insert knob across blank steps to change the sound between notes. AUTOMATION adds **PARAM** steps there. These steps play the control changes without striking the pad. A swipe keeps existing triggers. Steps with other dormant locks and tracks running GENERATE keep their rhythm. Undo the swipe to restore the original steps.
+
 ### Know what you are erasing
 
 CLEAR STEP removes one point. CLEAR PARAMETER removes that parameter's locks and associated recording in the pattern. CLEAR ALL reaches the track's lanes in this pattern. SHIFT + tap an M badge asks to clear its scope. The HOME badge covers the whole track in that pattern.

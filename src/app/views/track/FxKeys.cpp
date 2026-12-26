@@ -365,8 +365,10 @@ void FxKeys::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std:
             if (old->value == lock.value)
                 continue;
         }
-        cmds.push_back(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock,
-                                                           edit::Coalesce::Yes));
+        auto point = std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock);
+        if (item.automation)
+            point->playOnRest(shared_.bus().project());
+        cmds.push_back(std::move(point));
     }
     shared_.bus().execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
 }
