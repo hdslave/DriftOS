@@ -213,6 +213,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         }
     };
     std::array<float, kSettings> values = kDefaults;
+    bool gainPending = false;
+    bool monitorPending = false;
     std::string query, title; // FILTER TYPE = TEXT: the last search ("" = FOLDER)
 
     struct TreeState
@@ -667,6 +669,21 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         pv.focus(nodes[static_cast<std::size_t>(i)].file);
     }
 
+    // A project install can fill the control queue at startup. Keep only the latest
+    // requested values and retry rejected controls on the UI thread.
+    void postPreviewControls()
+    {
+        if ((! gainPending && ! monitorPending) || ! sh.ctx.engine)
+            return;
+        auto& bridge = sh.ctx.engine->bridge();
+        if (gainPending && bridge.roomForControl())
+            gainPending = ! bridge.control(engine::bridge::ControlId::PreviewGain,
+                                           std::clamp(values[kPreviewVolume], 0.0f, 127.0f) / 127.0f);
+        if (monitorPending && bridge.roomForControl())
+            monitorPending = ! bridge.control(engine::bridge::ControlId::PreviewPhones, 0.0f,
+                                              values[kPreviewMonitor] != 0.0f);
+    }
+
     void setting(int k, int v)
     {
         if (k >= 0 && k < kSettings)
@@ -693,15 +710,14 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 sh.ctx.settings->set("browse.preview", 0, static_cast<float>(v != 0));
             break;
         case kPreviewVolume:
-            if (sh.ctx.engine != nullptr)
-                sh.ctx.engine->bridge().control(engine::bridge::ControlId::PreviewGain,
-                                                static_cast<float>(std::clamp(v, 0, 127)) / 127.0f);
+            gainPending = true;
+            postPreviewControls();
             if (sh.ctx.settings != nullptr)
                 sh.ctx.settings->set("browse.previewVolume", 0, static_cast<float>(v));
             break;
         case kPreviewMonitor: // FILES' preview too: the engine's one preview voice
-            if (sh.ctx.engine != nullptr)
-                sh.ctx.engine->bridge().control(engine::bridge::ControlId::PreviewPhones, 0.0f, v != 0);
+            monitorPending = true;
+            postPreviewControls();
             if (sh.ctx.settings != nullptr)
                 sh.ctx.settings->set("browse.previewMonitor", 0, static_cast<float>(v != 0));
             break;
@@ -1083,7 +1099,10 @@ void registerBrowse(UiRouter& r, Shared& sh)
         if (auto browse = weak.lock(); browse && browse->host())
             browse->moved(from, to);
     };
-    r.addFrame([holder](double) { holder->part->followPick(); });
+    r.addFrame([holder](double) {
+        holder->part->postPreviewControls();
+        holder->part->followPick();
+    });
     r.addView("browse", [part] { return static_cast<const void*>(part->fill()); });
     auto on = [&r, part](std::string_view id, auto fn) {
         r.addCommand(id, [part, fn](const gui::UiCommand& c) {

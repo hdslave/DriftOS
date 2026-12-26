@@ -2106,6 +2106,55 @@ TEST_CASE("track area: BROWSE's PREVIEW MONITOR and VOLUME are saved and applied
     CHECK(engine.engine().preview().gain() == Catch::Approx(90.0f / 127.0f));
 }
 
+TEST_CASE("track area: the first preview uses the saved gain even when startup fills the bridge",
+          "[app][preview-retry]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-preview-retry";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    app::SettingsValues settings(lib / "settings.cfg");
+    settings.set("browse.previewVolume", 0, 5);
+    settings.set("browse.previewMonitor", 0, 1);
+    app::EngineHost engine {2, 2, 44100.0};
+    edit::CommandBus bus;
+    app::AppContext ctx;
+    ctx.bus = &bus;
+    ctx.samples = &samples;
+    ctx.settings = &settings;
+    ctx.engine = &engine;
+    int posted = 0;
+    while (posted < 10000 && engine.bridge().transport(engine::TransportCmd::SetTempo, 120.0))
+        ++posted;
+    REQUIRE(posted < 10000);
+    const auto dropped = engine.bridge().dropped();
+    app::UiRouter router;
+    app::registerTrackArea(router, ctx);
+    SECTION("Restore the saved controls without a knob turn")
+    {
+        CHECK(router.values().get("browse.previewVolume", 0) == 5.0f);
+    }
+    SECTION("A turn before the queue drains supersedes the saved level")
+    {
+        router.values().set("browse.previewVolume", 0, 27.0f);
+    }
+    const auto volume = router.values().get("browse.previewVolume", 0);
+    for (int i = 0; i < 32; ++i)
+    {
+        float l[64] {}, r[64] {};
+        float* outs[] = {l, r};
+        engine::AudioIO io;
+        io.out = outs;
+        io.numOut = 2;
+        io.frames = 64;
+        engine.engine().process(io);
+        router.frame(16.0 * i);
+    }
+    CHECK(engine.bridge().dropped() == dropped);
+    CHECK(engine.engine().preview().gain() == Catch::Approx(volume / 127.0f));
+    CHECK(engine.engine().previewPhonesOnly());
+}
+
 TEST_CASE("track area: BROWSE preferences are a parameter layer; TEXT search lists the hits", "[app][track]")
 {
     const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-search";
