@@ -60,6 +60,13 @@ void StreamScheduler::observeAudioStats(float load, std::uint64_t xruns) noexcep
 
 bool StreamScheduler::cycle(std::int64_t nowMs)
 {
+    bool immediate = false;
+    return step(nowMs, immediate);
+}
+
+bool StreamScheduler::step(std::int64_t nowMs, bool& immediate)
+{
+    immediate = false;
     std::lock_guard pass(passMutex_);
     std::vector<Client*> clients;
     {
@@ -179,6 +186,8 @@ bool StreamScheduler::cycle(std::int64_t nowMs)
         }
     }
 
+    const bool rested = aheadPace.rests() > 0 || bgPace.rests() > 0;
+    immediate = urgentNow || rested;
     bool pending = urgentNow || didWork;
     for (std::size_t k = 0; k < n; ++k)
     {
@@ -196,9 +205,12 @@ void StreamScheduler::run()
     while (! quit_.load(std::memory_order_acquire))
     {
         const auto mark = wake_->mark();
-        const bool more = cycle(base::os::monotonicNs() / 1'000'000);
+        bool immediate = false;
+        const bool more = step(base::os::monotonicNs() / 1'000'000, immediate);
         if (quit_.load(std::memory_order_acquire))
             break;
+        if (immediate)
+            continue;
         if (more)
             wake_->sleep(mark, kPollNs);
         else

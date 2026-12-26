@@ -75,6 +75,7 @@ public:
     bool cycle(std::int64_t nowMs);
 
 private:
+    bool step(std::int64_t nowMs, bool& immediate);
     void run();
 
     Config config_;
