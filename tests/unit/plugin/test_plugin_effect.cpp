@@ -1,11 +1,14 @@
 // A CLAP effect in an FX slot (plugin/adapters/PluginEffect): the plug-in's latency padded to the slot's target,
 // the dry path (bypass, a plug-in that did not run) delayed by the same target so switching keeps the audio in
-// place, the one-block bypass crossfade; one the slot stopped running starts clean when it runs again.
+// place, the one-block bypass crossfade; one the slot stopped running starts clean when it runs again; one the second
+// STOP silences plays nothing from before, whatever it held, and runs on.
 #include "PluginTestUtil.h"
 #include "plugin/adapters/PluginEffect.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 using plugin::adapters::PluginEffect;
@@ -154,6 +157,133 @@ TEST_CASE("plugin effect: one the FX slot stopped running starts clean when it r
         }
         CHECK(same);
     }
+}
+
+TEST_CASE("plugin effect: silence() ends what a plug-in with a note input holds, and it runs on",
+          "[plugin][effect][stop]")
+{
+    for (const char* id : {"test.hold.clap", "test.hold.midi"})
+    {
+        INFO(id);
+        Rig rig(plugintest::fixture("clap_hold_fixture.clap"), id);
+        const auto silence = [&] { rig.audio.run([&] { rig.fx->silence(); }); };
+        silence(); // it has not run yet: nothing to end, and nothing wakes it
+        CHECK(rig.quiet().peak() == 0.0f);
+        CHECK_FALSE(rig.fx->instance().processingNow());
+
+        for (int times = 1; times < 3; ++times) // STOP again before its next block: the same
+        {
+            INFO("times " << times);
+            rig.block(); // awake, the dry path crossfaded into the wet one
+            const std::uint64_t from = rig.n;
+            CHECK(rig.block().l[5] == 2.0f * Rig::x(from + 5));
+            REQUIRE(rig.quiet().peak() > 0.0f); // it holds the last input
+            rig.audio.run([&] { rig.fx->instance().resetNow(); });
+            REQUIRE(rig.quiet().peak() > 0.0f); // and a reset alone does not end that
+            for (int k = 0; k < times; ++k)
+                silence();
+            // Its own 20 ms fade is not heard: the slot has faded out before.
+            for (int k = 0; k < 40; ++k)
+                CHECK(rig.quiet().peak() == 0.0f);
+            CHECK(rig.fx->instance().droppedEvents() == 0);
+        }
+    }
+}
+
+TEST_CASE("plugin effect: silence() resets a plug-in without a note input", "[plugin][effect][stop]")
+{
+    Rig rig(plugintest::fixture("clap_hold_fixture.clap"), "test.hold.reset");
+    rig.block();
+    rig.block();
+    REQUIRE(rig.quiet().peak() > 0.0f); // it holds the last input
+    rig.audio.run([&] { rig.fx->silence(); });
+    for (int k = 0; k < 40; ++k)
+        CHECK(rig.quiet().peak() == 0.0f);
+    CHECK(rig.fx->instance().droppedEvents() == 0); // no choke for a plug-in that takes no notes
+    rig.block(); // awake again
+    const std::uint64_t from = rig.n;
+    CHECK(rig.block().l[5] == 2.0f * Rig::x(from + 5)); // nothing to wait for: neither latency nor a choke's fade
+}
+
+TEST_CASE("plugin effect: after silence() a plug-in with a note input sets in without a step", "[plugin][effect][stop]")
+{
+    Rig rig(plugintest::fixture("clap_hold_fixture.clap"), "test.hold.clap");
+    const auto level = [&] // one block of a steady input
+    {
+        plugintest::Block b;
+        b.l.fill(0.25f);
+        b.r.fill(0.25f);
+        rig.audio.run([&] { rig.fx->process(rig.ctx, b.l.data(), b.r.data()); });
+        return b;
+    };
+    for (const bool bypassed : {false, true})
+    {
+        INFO("bypassed " << bypassed);
+        rig.fx->setBypass(bypassed);
+        const float full = bypassed ? 0.25f : 0.5f;
+        level();
+        REQUIRE(level().l[63] == full);
+        rig.audio.run([&] { rig.fx->silence(); });
+        float last = bypassed ? full : 0.0f; // bypassed, nothing of the plug-in is heard and nothing has to wait
+        int blocks = 0;
+        for (; blocks < 100; ++blocks)
+        {
+            const auto b = level();
+            for (const float x : b.l)
+            {
+                CHECK(std::fabs(x - last) <= 0.01f);
+                last = x;
+            }
+            if (last == full)
+                break;
+        }
+        CHECK(blocks == (bypassed ? 0 : 16)); // 960 frames closed, one block of fade
+    }
+}
+
+TEST_CASE("plugin effect: nothing in the delay lines is heard after silence()", "[plugin][effect][latency][stop]")
+{
+    Rig rig(plugintest::fixture("clap_delay_fixture.clap"), "test.delay");
+    rig.fx->setTarget(300);
+    for (const bool bypassed : {false, true})
+    {
+        INFO("bypassed " << bypassed);
+        rig.fx->setBypass(bypassed);
+        for (int k = 0; k < 20; ++k) // the slot's delay lines and the plug-in's own are full of the input
+            rig.block();
+        REQUIRE(rig.quiet().peak() > 0.0f);
+        rig.audio.run([&] { rig.fx->silence(); });
+        for (int k = 0; k < 6; ++k)
+            CHECK(rig.quiet().peak() == 0.0f);
+        rig.block();
+        rig.audio.run([&] { rig.fx->silence(); });
+
+        // Then the input from here on, delayed by the slot's 300 frames, faded in over 64.
+        const std::uint64_t from = rig.n;
+        for (int k = 0; k < 8; ++k)
+        {
+            const auto b = rig.block();
+            const std::uint64_t start = rig.n - b.l.size();
+            bool same = true;
+            for (std::size_t i = 0; i < b.l.size(); ++i)
+            {
+                const std::uint64_t at = start + i;
+                const float gain = at < from + 300 ? 0.0f : std::min(1.0f, static_cast<float>(at - from - 300) / 64.0f);
+                const float want = gain > 0.0f ? gain * Rig::x(at - 300) : 0.0f;
+                same = same && b.l[i] == want && b.r[i] == -want;
+            }
+            CHECK(same);
+        }
+    }
+
+    // Detached (a restart): the plug-in is left alone, and what the dry line holds is not heard either.
+    while (! rig.fx->instance().detach())
+        rig.block();
+    rig.block();
+    rig.audio.run([&] { rig.fx->silence(); });
+    CHECK(rig.quiet().peak() == 0.0f);
+    CHECK(rig.fx->instance().droppedEvents() == 0);
+    rig.fx->instance().attach();
 }
 
 TEST_CASE("plugin effect: a plug-in without latency, mono and stereo", "[plugin][effect]")

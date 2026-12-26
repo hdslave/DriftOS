@@ -7,6 +7,7 @@
 //   kBypass  the slot's BYPASS (engine/fx/FxModel puts it here instead of the processor's own bypass, whose dry copy
 //            would not be delayed by the plug-in's latency)
 //   kSend    the slot is the Send FX (FxModel)
+// The second STOP (kClearState) silences the hosted effect as it clears a built-in one.
 // Without a hosted effect (none chosen, not installed, the scan still running) an insert or MASTER slot passes its
 // input, a SEND slot returns silence. Registered as "plugin", every slot kind; the model's EffectType::Plugin.
 #pragma once
@@ -34,6 +35,9 @@ public:
     // The slot runs it no more (another scene's took its place, it was uninstalled): a plug-in that is processing
     // stops processing in this call, on the audio thread. Run again later, it starts again.
     virtual void drop(const ProcessContext& ctx) noexcept = 0;
+    // The second STOP (FX-036), once the slot has faded out: what still sounds in it ends here. It runs on, and what
+    // the slot hears from here on sounds as before. Audio thread.
+    virtual void silence() noexcept {}
     // The code it runs in, as engine::sources::InstrumentSource::library(): one key per loaded plug-in binary; null =
     // not known (every null key counts as one binary). Any thread.
     virtual void syncClips(const base::ClipBlock&, int) noexcept {}

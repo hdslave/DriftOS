@@ -1806,6 +1806,8 @@ Choose **PLUGIN** as the track type, use **TRACK MENU › SELECT PLUGIN**, then 
 to edit the instrument. **SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
 **Chord Lock** on to play the selected chord set while editing the instrument.
 For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
+A second STOP silences it as it does DriftOS's own effects, its tail and a frozen sound included, and so does letting go
+of PLAY in GATE PLAY. LV2 has no command to end a tail, so an LV2 effect can still ring out.
 
 Both pickers show each plug-in's version on the right, exactly as the plug-in reports it. An LV2 bundle's is its
 `lv2:minorVersion` and `lv2:microVersion`. No number there means the plug-in reports none. Include the version when you
