@@ -30,6 +30,7 @@ struct ListItem
     bool enabled = true;
     std::string_view detail {}; // optional trailing value
     bool stays = false;         // choosing it leaves the list open (a switch, a value with a dialog of its own)
+    std::string_view note {};   // a quiet line after the label, in a column of its own (what a plug-in is)
 };
 
 // Fills `out` (cleared by the caller) for the spec's argument. Message thread.

@@ -406,7 +406,7 @@ The updated **0.0.7 stick** includes all fourteen below. Early 0.0.7 downloads h
 - **Play an instrument with live audio.** Instruments that support it receive LINE IN on a PLUGIN track. Choose the input channel in the instrument. Other instruments ignore it.
 - **Strip PITCH on plug-ins.** The touch strip's PITCH bends PLUGIN tracks too, over ±2 semitones. PITCH MODE in UTILITY › PADS & STRIP chooses BIPOLAR or UP.
 - **Add your own.** Put an SP-16-compatible CLAP plug-in (32-bit ARM Linux, armel), or a whole `.lv2` bundle built for the unit, in `Plugins/` at the root of the stick.
-- **Which version you have.** On main, SELECT PLUGIN and SELECT EFFECT PLUGIN show the version each plug-in reports. 0.0.7 lists only the name, the maker and, for effects, the format.
+- **What each one is, and its version.** On main, SELECT PLUGIN and SELECT EFFECT PLUGIN say in a few words what each plug-in is and show the version it reports. A long description scrolls while its row is selected. 0.0.7 lists only the name, the maker and, for effects, the format.
 - **A DSP budget.** On the SP-16, new assignments are checked against the DSP budget and the active plug-in limit. The defaults are 80% audio load and eight active plug-ins.
 
 ### Freeze an instrument

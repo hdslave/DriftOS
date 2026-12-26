@@ -9,6 +9,7 @@
 // - TRACK TYPE lists v1's four types and PLUGIN (a CLAP instrument, freesp16 PR #16) last; the rows are also checked
 //   by name.
 #include "gui/core/Layout.h"
+#include "gui/core/PluginLabel.h"
 #include "gui/core/Touch.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/popups/PluginSelectView.h"
@@ -36,21 +37,26 @@ snapshot::Diff popupDiff(std::string_view id, const Prepare& prepare = {})
     return fx.against("popup-" + std::string(id));
 }
 
-// What the plug-in pickers list: CLAP and LV2, a build in the version, a name too long for its room, no version.
+// What the plug-in pickers list: CLAP and LV2, a build in the version, a name and a description too long for their
+// room, no version, no description.
+constexpr std::string_view kLongNote =
+    "A generative instrument whose eight voices read one shared wavetable at eight speeds, through a filter each, "
+    "two delays and a reverb";
 constexpr gui::popups::PluginChoice kInstruments[] = {
-    {"com.hdslave.foundry", "Foundry", "hdslave", "0.7.2-sp16.4"},
+    {"com.hdslave.foundry", "Foundry", "hdslave", "0.7.2-sp16.4", "16-voice analog-style drum machine"},
     {"lv2:urn:test:tone", "LV2 Tone", "LV2", "2.4"},
-    {"com.hdslave.riptide", "Mist", "hdslave", "0.6.5"},
-    {"org.test.long", "Polyphonic Granular Wavetable Workstation", "Long Name Instruments", "1.12.0-beta.3"},
-    {"com.hdslave.reverie", "Reverie", "hdslave", "0.4.4-sp16.29"},
-    {"org.test.bare", "Unversioned", "test"},
-    {"com.hdslave.syllable", "Zilla", "hdslave", "0.4.5"}};
+    {"com.hdslave.riptide", "Mist", "hdslave", "0.6.5", "Eight-voice Super Saw synth"},
+    {"org.test.long", "Polyphonic Granular Wavetable Workstation", "Long Name Instruments", "1.12.0-beta.3", kLongNote},
+    {"com.hdslave.reverie", "Reverie", "hdslave", "0.4.4-sp16.29", "Pad and chord synth"},
+    {"org.test.bare", "Unversioned", "test", "", "Says what it is"},
+    {"com.hdslave.syllable", "Zilla", "hdslave", "0.4.5", "Vocal harmony and vocoder"}};
 constexpr gui::popups::FxPluginChoice kEffects[] = {
-    {"com.hdslave.cortex", "Cortex Filter", "hdslave", "CLAP", "0.4.2"},
+    {"com.hdslave.cortex-filter", "Cortex Filter", "hdslave", "CLAP", "0.4.2", "Morphing stereo filter"},
     {"lv2:urn:test:gain", "LV2 Gain", "LV2", "LV2", "2.4"},
-    {"org.test.long", "Multiband Spectral Transient Processor", "Long Name Effects", "CLAP", "0.4.4-sp16.29"},
-    {"org.test.bare", "Unversioned", "test", "CLAP"},
-    {"com.hdslave.syllable", "Zilla", "hdslave", "CLAP", "0.4.5"}};
+    {"org.test.long", "Multiband Spectral Transient Processor", "Long Name Effects", "CLAP", "0.4.4-sp16.29",
+     kLongNote},
+    {"org.test.bare", "Unversioned", "test", "CLAP", "", "Says what it is"},
+    {"com.hdslave.syllable", "Zilla", "hdslave", "CLAP", "0.4.5", "Vocal harmony and vocoder"}};
 
 struct PluginLists
 {
@@ -70,6 +76,20 @@ struct PluginLists
         fx.views["fx.pluginSelect"] = &effects;
     }
 };
+
+// The plug-ins the stick brings, by the names they show, each with DriftOS's words for it.
+std::vector<gui::popups::PluginChoice> bundledPlugins(std::string_view version)
+{
+    constexpr std::array<std::string_view, 14> names {"Anvil", "Cortex Filter", "Echelon", "Fonic",    "Foundry",
+                                                      "Kerf",  "Machine",       "Mist",    "MoonBass", "Mystik",
+                                                      "Nexus", "Reverie",       "Slink",   "Zilla"};
+    static_assert(names.size() == gui::kPluginSummaries.size());
+    std::vector<gui::popups::PluginChoice> plugins;
+    for (std::size_t i = 0; i < names.size(); ++i)
+        plugins.push_back(
+            {gui::kPluginSummaries[i].first, names[i], "hdslave", version, gui::kPluginSummaries[i].second});
+    return plugins;
+}
 
 void check(const snapshot::Diff& d)
 {
@@ -339,13 +359,224 @@ TEST_CASE("snapshot.popup plugin.select: a version too long for half the list ke
     CHECK(shows([](std::string_view t) { return t.starts_with("10.20.30-") && t.ends_with("01234567"); }));
 }
 
-// For a person to judge (hidden: `tests_snapshot '[plugin-gallery]'`): both plug-in pickers in each skin, written as
-// <artifacts>/plugins-<picker>-<skin>.ppm.
+namespace
+{
+constexpr auto kSkins = {gui::theme::Skin::DriftOS, gui::theme::Skin::Noir, gui::theme::Skin::Classic,
+                         gui::theme::Skin::Dark, gui::theme::Skin::Light};
+
+// The last text of the frame that is `text` (HOME behind the popup comes first).
+const gui::DrawCmd* lastText(const gui::DrawList& dl, std::string_view text)
+{
+    const gui::DrawCmd* found = nullptr;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
+            found = &c;
+    return found;
+}
+
+// A picker on the unit's panel, drawn at the 60 Hz display's own steps from `start` on.
+struct ScrollingPicker
+{
+    PluginLists lists;
+    snapshot::ShellFixture fx;
+    gui::TextScrollCadence cadence {60.0};
+    std::uint64_t display = 0;
+
+    explicit ScrollingPicker(gui::theme::Skin skin = gui::theme::Skin::Classic)
+    {
+        lists.instruments.current = 2; // Mist: the row before the long one
+        lists.show(fx);
+        fx.shell->state().skin = skin;
+        REQUIRE(fx.shell->open("plugin.select"));
+        display = 60 * 20;
+        after(0);
+        after(60); // open
+    }
+    double nowMs() const { return fx.now + static_cast<double>(display) * 1000.0 / 60.0; }
+    const gui::DrawCmd* after(std::uint64_t refreshes)
+    {
+        display += refreshes;
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, nowMs(), 0.625f, cadence.atFrame(display));
+        return lastText(fx.dl, kLongNote);
+    }
+    bool dirtyAfter(std::uint64_t refreshes) const
+    {
+        return fx.shell->dirty(fx.now + static_cast<double>(display + refreshes) * 1000.0 / 60.0,
+                               cadence.atFrame(display + refreshes));
+    }
+    void turn(int steps)
+    {
+        fx.shell->dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(steps)},
+                           nowMs());
+    }
+};
+} // namespace
+
+TEST_CASE("snapshot.popup plugin.select and fx.pluginSelect: what a plug-in is stands after its name, in one quiet "
+          "column, in every skin",
+          "[snapshot][popup][plugin]")
+{
+    const auto skin = GENERATE(values(kSkins));
+    CAPTURE(static_cast<int>(skin));
+    const auto& palette = gui::theme::palette(skin);
+    PluginLists lists;
+    lists.effects.current.fill(0); // Cortex Filter
+    struct Row
+    {
+        std::string_view label, note, detail;
+        bool focused = false;
+    };
+    const auto run = [&](std::string_view id, std::initializer_list<Row> rows)
+    {
+        CAPTURE(id);
+        snapshot::ShellFixture fx;
+        lists.show(fx);
+        fx.shell->state().skin = skin;
+        REQUIRE(fx.shell->open(id));
+        const auto& dl = fx.settle();
+        float column = 0;
+        for (const auto& row : rows)
+        {
+            CAPTURE(row.label, row.note);
+            const auto* label = lastText(dl, row.label);
+            const auto* note = lastText(dl, row.note);
+            REQUIRE(label != nullptr);
+            REQUIRE(note != nullptr); // the whole text
+            CHECK(note->rect.x >= label->rect.x + snapshot::measure(label->style, row.label) + 16);
+            CHECK((column == 0 || note->rect.x == column));
+            column = note->rect.x;
+            CHECK(note->argb == (row.focused ? palette.text2 : palette.text3)); // darker than the name
+            if (const auto* detail = row.detail.empty() ? nullptr : lastText(dl, row.detail); detail != nullptr)
+                CHECK(column + snapshot::measure(note->style, row.note) <= detail->rect.x - 16);
+        }
+        // One that is too long for its room ends in "…" there, and never runs into the version.
+        CHECK(lastText(dl, kLongNote) == nullptr);
+        CHECK(std::ranges::any_of(dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && c.rect.x == column &&
+                   dl.textOf(c).starts_with("A generative instrument") && dl.textOf(c).ends_with("\xE2\x80\xA6") &&
+                   column + snapshot::measure(c.style, dl.textOf(c)) <= c.textClip.right;
+        }));
+        CHECK_FALSE(fx.shell->textScrollPending());
+    };
+    run("plugin.select",
+        {{"Foundry \xC2\xB7 hdslave", "16-voice analog-style drum machine", "0.7.2-sp16.4"},
+         {"Mist \xC2\xB7 hdslave", "Eight-voice Super Saw synth", "0.6.5"},
+         {"Reverie \xC2\xB7 hdslave", "Pad and chord synth", "0.4.4-sp16.29", true},
+         {"Unversioned \xC2\xB7 test", "Says what it is", {}},
+         {"Zilla \xC2\xB7 hdslave", "Vocal harmony and vocoder", "0.4.5"}});
+    run("fx.pluginSelect",
+        {{"Cortex Filter \xC2\xB7 hdslave", "Morphing stereo filter", "0.4.2 \xC2\xB7 CLAP", true},
+         {"Unversioned \xC2\xB7 test", "Says what it is", "CLAP"},
+         {"Zilla \xC2\xB7 hdslave", "Vocal harmony and vocoder", "0.4.5 \xC2\xB7 CLAP"}});
+}
+
+TEST_CASE("snapshot.popup plugin.select: the words for every bundled plug-in fit their row",
+          "[snapshot][popup][plugin]")
+{
+    const auto plugins = bundledPlugins("0.4.4-sp16.29");
+    gui::popups::PluginSelectView view;
+    view.plugins = plugins;
+    for (std::size_t i = 0; i < plugins.size(); ++i)
+    {
+        CAPTURE(plugins[i].id);
+        view.current = static_cast<int>(i);
+        snapshot::ShellFixture fx;
+        fx.views["plugin.select"] = &view;
+        REQUIRE(fx.shell->open("plugin.select"));
+        CHECK(lastText(fx.settle(), plugins[i].description) != nullptr);
+        CHECK_FALSE(fx.shell->textScrollPending()); // the focused row's words stand still
+    }
+}
+
+TEST_CASE("snapshot.popup plugin.select: a long description scrolls while selected, from its start each time",
+          "[snapshot][popup][plugin]")
+{
+    ScrollingPicker p(GENERATE(values(kSkins)));
+    CHECK(p.after(200) == nullptr); // Mist is selected: the row after it is cut with "…"
+    CHECK_FALSE(p.fx.shell->textScrollPending());
+    CHECK_FALSE(p.dirtyAfter(600)); // and the list stands still
+
+    p.turn(1);
+    const auto* note = p.after(1);
+    REQUIRE(note != nullptr);
+    CHECK(note->marquee);
+    CHECK(note->scrollPixels == 0);
+    CHECK(note->argb == gui::theme::palette(p.fx.shell->state().skin).text2);
+    CHECK(p.fx.shell->textScrollPending());
+    note = p.after(60); // it rests 1.2 s first
+    CHECK(note->scrollPixels == 0);
+    CHECK_FALSE(p.dirtyAfter(1));
+    CHECK(p.dirtyAfter(60));
+    note = p.after(60);
+    REQUIRE(note != nullptr);
+    const int early = note->scrollPixels;
+    CHECK(early > 0);
+    CHECK(p.dirtyAfter(2)); // the next pixel
+    note = p.after(20);
+    CHECK(note->scrollPixels == early + 10); // 30 pixels a second
+    // The version it scrolls beside stays whole and still, and the panel can redraw the moving words alone.
+    const auto* version = lastText(p.fx.dl, "1.12.0-beta.3");
+    REQUIRE(version != nullptr);
+    CHECK_FALSE(version->marquee);
+    CHECK(note->textClip.right <= version->rect.x - 16);
+    const auto names = snapshot::namesOnTop(p.fx.dl);
+    CHECK(names.names == 1);
+    CHECK(names.onTop == 1);
+    // It goes to its end, and no further.
+    const int travel = static_cast<int>(
+        std::ceil((snapshot::measure(note->style, kLongNote) - (note->textClip.right - note->textClip.left)) * 0.625f));
+    note = p.after(static_cast<std::uint64_t>(2 * (travel - note->scrollPixels) + 20));
+    CHECK(note->scrollPixels == travel);
+
+    p.turn(1); // Reverie, whose words fit
+    CHECK(p.after(1) == nullptr);
+    CHECK_FALSE(p.fx.shell->textScrollPending());
+    p.turn(-1);
+    note = p.after(1);
+    REQUIRE(note != nullptr);
+    CHECK(note->scrollPixels == 0);
+}
+
+TEST_CASE("snapshot.popup plugin.select: a description never scrolls with SCROLL NAMES off or REDUCE MOTION on, nor "
+          "the names behind the list",
+          "[snapshot][popup][plugin]")
+{
+    ScrollingPicker p;
+    p.fx.shell->state().tracks[0].name = "Analog percussion overdub from the second rehearsal.wav";
+    p.turn(1);
+    p.after(1);
+    p.after(200);
+    const auto moving = [&]
+    {
+        return std::ranges::count_if(p.fx.dl.commands(), [](const auto& c) { return c.marquee; });
+    };
+    CHECK(moving() == 1);
+    const bool setting = GENERATE(true, false);
+    CAPTURE(setting);
+    if (setting)
+        p.fx.values.set("ui.scrollNames", 0, 0);
+    else
+        p.fx.shell->state().reduceMotion = true;
+    p.after(1);
+    p.turn(-1);
+    p.after(1);
+    p.turn(1);
+    CHECK(p.after(200) == nullptr); // cut with "…"
+    CHECK(moving() == 0);
+    CHECK_FALSE(p.fx.shell->textScrollPending());
+}
+
+// For a person to judge (hidden: `tests_snapshot '[plugin-gallery]'`): both plug-in pickers in each skin, and the
+// bundled plug-ins, written as <artifacts>/plugins-<picker>-<skin>.ppm.
 TEST_CASE("snapshot.popup: the plug-in pickers in every skin", "[.][plugin-gallery]")
 {
     using gui::theme::Skin;
-    const std::pair<Skin, std::string_view> skins[] = {
-        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Noir, "noir"}, {Skin::Classic, "classic"}};
+    const std::pair<Skin, std::string_view> skins[] = {{Skin::Dark, "dark"},
+                                                       {Skin::Light, "light"},
+                                                       {Skin::DriftOS, "driftos"},
+                                                       {Skin::Noir, "noir"},
+                                                       {Skin::Classic, "classic"}};
     const PluginLists lists;
     for (const auto& [skin, name] : skins)
         for (const auto& [id, picker] : {std::pair{"plugin.select", "instrument"}, {"fx.pluginSelect", "effect"}})
@@ -358,4 +589,18 @@ TEST_CASE("snapshot.popup: the plug-in pickers in every skin", "[.][plugin-galle
             const auto file = std::string(APP_ARTIFACT_DIR) + "/plugins-" + picker + "-" + std::string(name) + ".ppm";
             snapshot::writePpm(snapshot::render(fx.settle(), 1280, 768), file);
         }
+    const auto bundled = bundledPlugins("1.0.0");
+    gui::popups::PluginSelectView view;
+    view.plugins = bundled;
+    view.current = 0;
+    for (const auto& [skin, name] : skins)
+    {
+        snapshot::ShellFixture fx;
+        fx.views["plugin.select"] = &view;
+        fx.shell->state().skin = skin;
+        REQUIRE(fx.shell->open("plugin.select"));
+        // The panel's own 800 x 480, where the quiet text has to be readable.
+        snapshot::writePpm(snapshot::render(fx.settle(), 800, 480),
+                           std::string(APP_ARTIFACT_DIR) + "/plugins-bundled-" + std::string(name) + ".ppm");
+    }
 }

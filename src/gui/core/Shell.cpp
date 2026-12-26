@@ -1042,7 +1042,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     trackTextLastTick_ = tick.step;
     trackTextHoldSteps_ = tick.holdSteps;
     animateTrackText_ = animate;
-    trackTextWakeStep_ = kNoTextWake;
+    trackTextWakeStep_ = popupTextWakeStep_ = kNoTextWake;
     auto ctx = context(base, nowMs);
     dl.setTextFace(face);
     dl.fill(L::canvas, base.bg);
@@ -1131,6 +1131,9 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
         p->dy = L::popupRise * (1 - e) + p->dx;
         const auto pal = e < 1 ? theme::faded(base, e) : base;
         auto pctx = context(pal, nowMs);
+        pctx.popupText = {trackTextLastTick_, trackTextHoldSteps_};
+        if (p == stack_.back() && scrollNames_ && ! state_.reduceMotion)
+            pctx.popupTextWake = &popupTextWakeStep_;
         p->build(dl, pctx);
         ++level;
     }
@@ -1144,6 +1147,7 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
         p->dy = L::popupRise * (1 - e) + p->dx;
         const auto pal = theme::faded(base, e);
         auto pctx = context(pal, nowMs);
+        pctx.popupText = {trackTextLastTick_, trackTextHoldSteps_};
         p->build(dl, pctx);
     }
     closing_.erase(
@@ -1180,6 +1184,12 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
         const auto tick = scrollTick ? *scrollTick : TextScrollCadence::atTime(nowMs);
         if (tick.step < trackTextLastTick_ || tick.holdSteps != trackTextHoldSteps_ ||
             tick.step - trackTextLastTick_ >= trackTextWakeStep_ - trackTextStep_)
+            return true;
+    }
+    if (popupTextWakeStep_ != kNoTextWake)
+    {
+        const auto tick = scrollTick ? *scrollTick : TextScrollCadence::atTime(nowMs);
+        if (tick.step < trackTextLastTick_ || tick.step >= popupTextWakeStep_)
             return true;
     }
     if (changedSinceFrame_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 || strip_.dirty(nowMs) ||

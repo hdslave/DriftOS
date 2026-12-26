@@ -143,7 +143,7 @@ private:
     // SELECT EFFECT PLUGIN
     struct Owned
     {
-        std::string id, name, vendor, path, version;
+        std::string id, name, vendor, path, version, description;
     };
     std::uint64_t generation_ = ~std::uint64_t{0};
     std::vector<Owned> owned_;

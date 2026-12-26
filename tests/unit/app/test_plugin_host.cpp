@@ -690,6 +690,8 @@ TEST_CASE("PluginHost: SELECT PLUGIN lists the scanned instruments; a choice mou
         if (view->plugins[i].id == "test.synth.clap")
             synth = static_cast<int>(i);
     REQUIRE(synth >= 0);
+    // What the plug-in says it is: the first line of it.
+    CHECK(view->plugins[static_cast<std::size_t>(synth)].description == "A test synth with CLAP notes");
 
     // SELECT PLUGIN on the empty track is one undo step, and the host mounts it.
     REQUIRE(router.command({"plugin.select", 0, 0, synth}));
@@ -1255,6 +1257,8 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
     REQUIRE(stereo >= 0);
     REQUIRE(lv2 >= 0);
     CHECK(view->current[0] == -1);
+    CHECK(view->plugins[static_cast<std::size_t>(stereo)].description == "Turns both sides up or down");
+    CHECK(view->plugins[static_cast<std::size_t>(lv2)].description.empty()); // an LV2 bundle says nothing here
 
     // SELECT FX lists PLUGIN as a picker (it opens this list instead of choosing).
     const auto* grid = static_cast<const gui::popups::FxSelectView*>(router.view("fx.select"));
