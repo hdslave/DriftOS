@@ -923,6 +923,35 @@ TEST_CASE("preset browser: the list scrolls by lpx, a row of context flush with 
     CHECK(b.rows()[static_cast<std::size_t>(rowOf(b, 2) - 1)].item < 0);
 }
 
+TEST_CASE("preset browser: SHIFT + turn keeps a factory preset with the same name as a user preset",
+          "[snapshot][presets][fast-scroll]")
+{
+    DemoPresets source;
+    source.items = {{"Echo", gui::PresetKind::User, true, "user/Echo"},
+                    {"Echo", gui::PresetKind::Factory, false},
+                    {"Wide", gui::PresetKind::Factory, false}};
+    gui::PresetBrowser b(&source);
+    gui::FocusState focus;
+    gui::TextMeasure measure;
+    gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
+    gui::UiState state;
+    b.state = &state;
+    state.shift = true;
+    REQUIRE(b.selectedItem() == 0);
+    b.handle({Kind::Turn, hal::Control::Selector, 1}, ctx);
+    REQUIRE(source.calls.size() == 1);
+    CHECK(source.calls.back().starts_with("load 1 "));
+    CHECK(b.selectedItem() == 1);
+    CHECK_FALSE(b.enabled(gui::PresetBrowser::Action::Delete));
+    b.handle({Kind::Turn, hal::Control::Selector, 1}, ctx);
+    REQUIRE(source.calls.size() == 2);
+    CHECK(source.calls.back().starts_with("load 2 "));
+    CHECK(b.selectedItem() == 2);
+    b.handle({Kind::Turn, hal::Control::Selector, -2}, ctx);
+    CHECK(b.selectedItem() == 0);
+    CHECK(b.enabled(gui::PresetBrowser::Action::Delete));
+}
+
 TEST_CASE("preset browser: SHIFT + turn jumps by group, and by the screenful in the last one",
           "[snapshot][presets][fast-scroll]")
 {

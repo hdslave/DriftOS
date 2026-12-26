@@ -368,8 +368,8 @@ private:
         {
             const int from = at;
             at = fastScroll(from, dir, 0, n, ListTable::kVisible, folder, besideFiles);
-            if (at == from)
-                at = fastScroll(from, dir, 0, n, ListTable::kVisible, [](int) { return true; },
+            if (at == from) // No folder ahead. Page through files, skipping messages such as "Empty".
+                at = fastScroll(from, dir, 0, n, ListTable::kVisible, [&](int i) { return is(i, RowKind::File); },
                                 [](int) { return false; });
             if (at == from)
                 break;

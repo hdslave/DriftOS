@@ -203,6 +203,17 @@ TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files betwee
         rig.turn(500);
         CHECK(fast(1) == 1004);
     }
+    SECTION("the last folder stays selected when its only child is the Empty message")
+    {
+        add(RowKind::ClosedFolder);
+        add(RowKind::OpenFolder);
+        add(RowKind::Message);
+        open();
+        REQUIRE(fast(1) == 1);
+        CHECK(fast(1) == 1); // a push still toggles the folder
+        CHECK(fast(-1) == 0);
+        CHECK(fast(3) == 1);
+    }
     SECTION("the last folder's files go by the screenful")
     {
         add(RowKind::ClosedFolder); // 0

@@ -716,7 +716,20 @@ public:
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            move(e.value * (shell_->state().shift ? kVisible : 1)); // SHIFT: a screenful for each detent
+            if (shell_->state().shift && deleting_)
+            {
+                // The open project is disabled. Skip it at each page landing even if several clicks arrived together.
+                const int page = e.value > 0 ? kVisible : -kVisible;
+                for (int left = std::abs(e.value); left > 0; --left)
+                {
+                    const int before = focus_;
+                    move(page);
+                    if (focus_ == before)
+                        break;
+                }
+            }
+            else
+                move(e.value * (shell_->state().shift ? kVisible : 1));
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)

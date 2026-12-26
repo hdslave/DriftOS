@@ -22,6 +22,8 @@ class FakeSource final : public scr::ProjectSource
 {
 public:
     std::vector<scr::ProjectEntry> entries;
+    std::string current;
+    std::string currentPath() const override { return current; }
     int scans = 0;
     std::vector<scr::ProjectEntry> list(scr::ProjectSort order) override
     {
@@ -649,4 +651,49 @@ TEST_CASE("Loading waveform on project scans lets touch cancel and retry", "[loa
     fx.settle();
     CHECK(fx.shell->current().id == "project.open");
     CHECK_FALSE(fx.shell->topPopup());
+}
+
+TEST_CASE("DELETE PROJECT: two SHIFT clicks select the same project together or separately",
+          "[file-workflows][fast-scroll]")
+{
+    FakeSource source;
+    for (int i = 1; i <= 30; ++i)
+    {
+        const auto name = (i < 10 ? "Set 0" : "Set ") + std::to_string(i);
+        source.entries.push_back({name, {}, 31 - i, 1, false, {}, "/" + name});
+    }
+    const auto target = [&](int direction, bool grouped)
+    {
+        snapshot::ShellFixture fx;
+        scr::ProjectView view {&source};
+        fx.views["project"] = &view;
+        REQUIRE(fx.shell->open("project.delete"));
+        fx.settle();
+        if (direction < 0)
+            turn(fx, 29); // start at the last project
+        fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Shift, 1}, ++fx.now);
+        if (grouped)
+            turn(fx, 2 * direction);
+        else
+        {
+            turn(fx, direction);
+            fx.settle();
+            turn(fx, direction);
+        }
+        fx.shell->dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++fx.now);
+        fx.settle();
+        push(fx);
+        fx.settle();
+        REQUIRE(fx.shell->topPopup() != nullptr);
+        for (const auto& cmd : fx.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd).starts_with("Move Set "))
+                return std::string(fx.dl.textOf(cmd));
+        return std::string();
+    };
+    source.current = "/Set 09"; // the first page skips the open project and lands on Set 10
+    CHECK(target(1, false) == "Move Set 18 to the Trash?");
+    CHECK(target(1, true) == "Move Set 18 to the Trash?");
+    source.current = "/Set 22"; // backwards from Set 30, the first page lands on Set 21
+    CHECK(target(-1, false) == "Move Set 13 to the Trash?");
+    CHECK(target(-1, true) == "Move Set 13 to the Trash?");
 }

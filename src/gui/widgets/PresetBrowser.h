@@ -60,7 +60,7 @@ public:
     bool handle(const hal::ControlEvent&, UiContext&) override;
     bool textKey(TextKey) override;
 
-    // Re-lists the slot's presets (keeps the selection on the same name when it is still there).
+    // Re-lists the slot's presets (keeps the selected preset by group, file and name while it is still there).
     void refresh();
     // Runs an action on the selected row (what the buttons do).
     void act(Action);
