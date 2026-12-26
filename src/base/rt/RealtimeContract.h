@@ -16,6 +16,11 @@ bool isRealtimeThread() noexcept;
 std::size_t violationCount() noexcept; // allocations seen on real-time threads (when not aborting)
 void setAbortOnViolation(bool) noexcept;
 
+// Whether the sound stops when this thread waits: set for the audio device's threads and their helpers (threads/Spawn.h).
+// A song being rendered marks its thread as real-time as well, but it can wait for the storage.
+bool hasDeadline() noexcept;
+void setDeadline(bool) noexcept;
+
 inline const void* threadToken() noexcept
 {
     thread_local char token;

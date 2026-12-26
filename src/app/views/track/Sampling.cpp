@@ -1651,7 +1651,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             sh.toast("Stretch exceeds the WAV size limit");
         else
         {
-            const auto bytes = dsp::sampleBufferBytesFor(render.frames(), render.sample->channels, render.sample->format);
+            const auto bytes = render.memoryBytes();
             char reason[120];
             std::snprintf(reason, sizeof reason, "Stretch needs %.1f MiB, %.1f MiB available. Reduce STRETCH.",
                           static_cast<double>(bytes) / 1048576.0, static_cast<double>(available) / 1048576.0);
@@ -1665,12 +1665,15 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto& r = job->render;
         if (editing || ! current(*job) || ! hasRoom(r))
             return;
-        const auto bytes = dsp::sampleBufferBytesFor(r.frames(), r.sample->channels, r.sample->format);
+        const auto bytes = r.memoryBytes();
         char duration[100], size[100];
         std::snprintf(duration, sizeof duration, "%.2f s to %.2f s  (%.2f x)", static_cast<double>(r.length) / base::kEngineRate,
                       static_cast<double>(r.frames()) / base::kEngineRate, r.paul.ratio);
-        std::snprintf(size, sizeof size, "%.2f MiB sample memory, %.2f MiB on disk",
-                      static_cast<double>(bytes) / 1048576.0, static_cast<double>(r.wavBytes()) / 1048576.0);
+        if (r.playsFromDrive())
+            std::snprintf(size, sizeof size, "Plays from the drive, %.2f MiB on disk", static_cast<double>(r.wavBytes()) / 1048576.0);
+        else
+            std::snprintf(size, sizeof size, "%.2f MiB sample memory, %.2f MiB on disk",
+                          static_cast<double>(bytes) / 1048576.0, static_cast<double>(r.wavBytes()) / 1048576.0);
         gui::MessageRequest request;
         request.title = "PAUL STRETCH";
         request.lines = {duration, size, "Save a new copy and load it on this track?"};

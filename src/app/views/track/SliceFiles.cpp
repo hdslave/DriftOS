@@ -95,9 +95,10 @@ Format SliceRender::format(const Cut& c) const
     const auto p = plan(c);
     const bool plain = ! stock && track.stretch != model::StretchMode::Grain && p.rate == 1.0 && p.timeRatio == 1.0 && p.pitchScale == 1.0 &&
                        c.sound.levelTenths == 0;
-    if (! plain || sample->format == dsp::SampleFormat::Float32)
+    const auto values = dsp::valueFormat(sample->format);
+    if (! plain || values == dsp::SampleFormat::Float32)
         return Format::Float32;
-    return sample->format == dsp::SampleFormat::Int24 ? Format::Pcm24 : Format::Pcm16;
+    return values == dsp::SampleFormat::Int24 ? Format::Pcm24 : Format::Pcm16;
 }
 
 base::Result<fs::path> SliceRender::write(const fs::path& dir, const std::string& stem, bool folder, chop::Progress& progress) const
