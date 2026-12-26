@@ -492,7 +492,10 @@ class Session(unittest.TestCase):
 
     def test_the_stick_is_pulled_before_a_program_gets_its_folder(self):
         """The unit's own software is started then, and nothing may come over its data."""
-        self.edit_runner("  bind_data || return\n", f"  touch {TEST}/late; sleep 4\n  bind_data || return\n")
+        # The session goes on only once that software runs, and leaves what it did there for a moment.
+        self.edit_runner("  bind_data || return\n",
+                         f"  touch {TEST}/late; while [ ! -f {TEST}/started ]; do nap; done; touch {TEST}/reached\n"
+                         "  bind_data || return\n  sleep 1\n")
         self.program("tuner")
         write(STICK / "bootmenu.next", "tuner\n")  # without the menu
         self.start()
@@ -501,8 +504,9 @@ class Session(unittest.TestCase):
         self.write_stock(f"while :; do echo \"[$(ls /root/data)]\" >> {TEST}/stock-saw; sleep 0.05; done\n")
         (TEST / "stock-saw").unlink(missing_ok=True)
         self.pull()
-        self.until(lambda: self.stocks() and self.ended())
-        time.sleep(1)
+        self.until(lambda: text(TEST / "stock-saw"))
+        write(TEST / "started", "")
+        self.until(lambda: (TEST / "reached").exists() and self.ended())
         self.assertEqual(set(text(TEST / "stock-saw").splitlines()), {"[units-own]"})
         self.assertEqual(len(self.stocks()), 1)
 
