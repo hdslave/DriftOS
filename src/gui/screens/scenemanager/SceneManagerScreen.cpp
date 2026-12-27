@@ -403,7 +403,11 @@ public:
         {
             if (state_->shift) // SHIFT + rotary changes the tab (our choice)
             {
-                setTab(std::clamp(mem.tab + (e.value > 0 ? 1 : -1), 0, 2));
+                const int target = std::clamp(mem.tab + e.value, 0, 2);
+                // Visiting SEQ initializes its selection, even when the same turn continues to TRACK.
+                const int step = target > mem.tab ? 1 : -1;
+                while (mem.tab != target)
+                    setTab(mem.tab + step);
                 return true;
             }
             if (mem.tab == 0)
@@ -1073,7 +1077,7 @@ private:
             draw::focusRing(dl, p, r, tk::radiusM);
         return true;
     }
-    bool railFocusEnter(int) override { return true; } // past the last tab: the keys get the rotary again
+    bool railFocusEnter() override { return true; } // past the last tab: the keys get the rotary again
 
     void file()
     {

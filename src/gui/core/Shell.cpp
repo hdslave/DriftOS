@@ -1258,43 +1258,54 @@ RectF Shell::railRect(int i) const noexcept
     return r;
 }
 
-void Shell::moveRailFocus(int d)
+void Shell::turnSelector(hal::ControlEvent turn, UiContext& ctx)
+{
+    if (turn.value < -1 && focus_.focused < 0 && railOwner_ != nullptr)
+    {
+        const auto steps = railOwner_->detentsBeforeRail();
+        if (steps && *steps < -turn.value)
+        {
+            // Let the body reach its first item, then give the rest of the turn to the rail.
+            auto toStart = turn;
+            toStart.value = static_cast<decltype(turn.value)>(-*steps);
+            if (*steps == 0 || body_->handle(toStart, ctx))
+            {
+                moveRailFocus(turn.value + *steps);
+                return;
+            }
+        }
+    }
+
+    while (turn.value != 0)
+    {
+        if (focus_.focused < 0 && body_ && body_->handle(turn, ctx))
+            return;
+        turn.value = static_cast<decltype(turn.value)>(moveRailFocus(turn.value));
+    }
+}
+
+int Shell::moveRailFocus(int detents)
 {
     const int n = static_cast<int>(rail_.size());
-    int first = -1, last = -1;
-    for (int i = 0; i < n; ++i)
-        if (railFocusable(i))
-        {
-            first = first < 0 ? i : first;
-            last = i;
-        }
-    if (first < 0 || d == 0)
-        return;
-    if (focus_.focused < 0)
-    {
-        focus_.focused = d > 0 ? first : last;
-        return;
-    }
-    // Holes are skipped; past the last item a RailOwner body may take the focus (its first element).
-    const int step = d > 0 ? 1 : -1;
-    int i = focus_.focused;
-    for (int k = 0; k < std::abs(d); ++k)
+    const int step = detents > 0 ? 1 : -1;
+    int i = focus_.focused >= 0 ? focus_.focused : step > 0 ? -1 : n;
+    for (int left = std::abs(detents); left > 0; --left)
     {
         int next = i + step;
         while (next >= 0 && next < n && ! railFocusable(next))
             next += step;
         if (next < 0 || next >= n)
         {
-            if (step > 0 && railOwner_ != nullptr && railOwner_->railFocusEnter(std::abs(d) - k))
+            if (step > 0 && focus_.focused >= 0 && railOwner_ != nullptr && railOwner_->railFocusEnter())
             {
                 focus_.focused = -1;
-                return;
+                return left - 1; // the crossing itself uses one click
             }
             break;
         }
-        i = next;
+        i = focus_.focused = next;
     }
-    focus_.focused = i;
+    return 0;
 }
 
 void Shell::activateRail(int i, float x, float y)
@@ -1898,10 +1909,7 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         }
         if (e.control == Control::Selector)
         {
-            // The rotary moves the screen's one focus (UID-150): within the rail while it holds the focus, else the
-            // body; a body that does not use the rotary hands it to the rail.
-            if (focus_.focused >= 0 || ! (body_ && body_->handle(e, ctx)))
-                moveRailFocus(e.value);
+            turnSelector(e, ctx);
             return;
         }
         if (body_)

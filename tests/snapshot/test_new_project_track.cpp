@@ -653,7 +653,7 @@ TEST_CASE("Loading waveform on project scans lets touch cancel and retry", "[loa
     CHECK_FALSE(fx.shell->topPopup());
 }
 
-TEST_CASE("DELETE PROJECT: two SHIFT clicks select the same project together or separately",
+TEST_CASE("DELETE PROJECT: selector batches skip the open project with and without SHIFT",
           "[file-workflows][fast-scroll]")
 {
     FakeSource source;
@@ -662,16 +662,17 @@ TEST_CASE("DELETE PROJECT: two SHIFT clicks select the same project together or 
         const auto name = (i < 10 ? "Set 0" : "Set ") + std::to_string(i);
         source.entries.push_back({name, {}, 31 - i, 1, false, {}, "/" + name});
     }
-    const auto target = [&](int direction, bool grouped)
+    const auto target = [&](int direction, bool grouped, bool shift)
     {
-        snapshot::ShellFixture fx;
         scr::ProjectView view {&source};
+        snapshot::ShellFixture fx;
         fx.views["project"] = &view;
         REQUIRE(fx.shell->open("project.delete"));
         fx.settle();
         if (direction < 0)
             turn(fx, 29); // start at the last project
-        fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Shift, 1}, ++fx.now);
+        if (shift)
+            fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Shift, 1}, ++fx.now);
         if (grouped)
             turn(fx, 2 * direction);
         else
@@ -680,7 +681,8 @@ TEST_CASE("DELETE PROJECT: two SHIFT clicks select the same project together or 
             fx.settle();
             turn(fx, direction);
         }
-        fx.shell->dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++fx.now);
+        if (shift)
+            fx.shell->dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++fx.now);
         fx.settle();
         push(fx);
         fx.settle();
@@ -691,9 +693,15 @@ TEST_CASE("DELETE PROJECT: two SHIFT clicks select the same project together or 
         return std::string();
     };
     source.current = "/Set 09"; // the first page skips the open project and lands on Set 10
-    CHECK(target(1, false) == "Move Set 18 to the Trash?");
-    CHECK(target(1, true) == "Move Set 18 to the Trash?");
+    CHECK(target(1, false, true) == "Move Set 18 to the Trash?");
+    CHECK(target(1, true, true) == "Move Set 18 to the Trash?");
     source.current = "/Set 22"; // backwards from Set 30, the first page lands on Set 21
-    CHECK(target(-1, false) == "Move Set 13 to the Trash?");
-    CHECK(target(-1, true) == "Move Set 13 to the Trash?");
+    CHECK(target(-1, false, true) == "Move Set 13 to the Trash?");
+    CHECK(target(-1, true, true) == "Move Set 13 to the Trash?");
+    source.current = "/Set 02";
+    CHECK(target(1, false, false) == "Move Set 04 to the Trash?");
+    CHECK(target(1, true, false) == "Move Set 04 to the Trash?");
+    source.current = "/Set 29";
+    CHECK(target(-1, false, false) == "Move Set 27 to the Trash?");
+    CHECK(target(-1, true, false) == "Move Set 27 to the Trash?");
 }

@@ -169,7 +169,8 @@ private:
     bool railAvailable(int index) const noexcept;
     bool railFocusable(int index) const noexcept;
     RectF railRect(int index) const noexcept;
-    void moveRailFocus(int detents);
+    void turnSelector(hal::ControlEvent, UiContext&);
+    int moveRailFocus(int detents);
     bool toggleRailFocus();
     bool jumpKey(hal::Control);
     void openTake();

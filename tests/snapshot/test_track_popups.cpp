@@ -262,6 +262,38 @@ TEST_CASE("track popups: SCALE writes its parameter, the leave question sends DI
     CHECK(fx.sent[0] == "sampling.discard 0 0 0");
 }
 
+TEST_CASE("The unsaved recording prompt counts both clicks with and without SHIFT", "[popups][selector-batch]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    using hal::Control;
+    const bool shift = GENERATE(false, true);
+    PopupFixture fx;
+    const auto turn = [&](int detents)
+    {
+        if (shift)
+            fx.shell->dispatch({Kind::Press, Control::Shift, 1}, ++fx.now);
+        fx.selector(Kind::Turn, detents);
+        if (shift)
+            fx.shell->dispatch({Kind::Release, Control::Shift}, ++fx.now);
+    };
+
+    REQUIRE(fx.shell->open("sampling.discard"));
+    fx.settle();
+    turn(2);
+    fx.selector(Kind::Press);
+    REQUIRE(fx.sent.size() == 1);
+    CHECK(fx.sent.front().starts_with("sampling.keep "));
+    fx.sent.clear();
+
+    REQUIRE(fx.shell->open("sampling.discard"));
+    fx.settle();
+    fx.selector(Kind::Turn, 2); // start on SAVE
+    turn(-2);
+    fx.selector(Kind::Press);
+    CHECK(fx.sent.empty()); // CANCEL, with neither the save nor discard command sent
+    CHECK(fx.shell->popupDepth() == 0);
+}
+
 TEST_CASE("track popups: SAVE… delegates naming to the app and SAVE RECORDING proposes the take's name",
           "[popups][sampling]")
 {
@@ -273,7 +305,7 @@ TEST_CASE("track popups: SAVE… delegates naming to the app and SAVE RECORDING 
 
     REQUIRE(fx.shell->open("sampling.discard"));
     fx.settle();
-    fx.selector(hal::ControlEvent::Kind::Turn, 1); // CANCEL → DISCARD (a turn moves one button)
+    fx.selector(hal::ControlEvent::Kind::Turn, 1); // CANCEL → DISCARD
     fx.selector(hal::ControlEvent::Kind::Turn, 1); // → SAVE…
     fx.selector(hal::ControlEvent::Kind::Press);
     // The app handles sampling.keep and opens the naming prompt. This fixture only records commands.

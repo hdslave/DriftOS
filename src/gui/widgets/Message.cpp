@@ -98,7 +98,7 @@ bool Message::handle(const hal::ControlEvent& e, UiContext& ctx)
     const int n = static_cast<int>(req_.buttons.size());
     if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
     {
-        focus_ = std::clamp(focus_ + (e.value > 0 ? 1 : -1), 0, n - 1);
+        focus_ = std::clamp(focus_ + e.value, 0, n - 1);
         return true;
     }
     if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)

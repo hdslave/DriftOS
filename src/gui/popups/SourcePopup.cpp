@@ -348,7 +348,9 @@ private:
     void moveFocus(int detents) { focusStop(focus_ + detents); } // no wrap
     void jumpDevice(int detents)
     {
-        const int d = std::clamp(shown() + (detents > 0 ? 1 : -1), 0, devices() - 1);
+        if (detents == 0)
+            return;
+        const int d = std::clamp(shown() + detents, 0, devices() - 1);
         focusStop(stopOf(d, -1));
     }
     void push()

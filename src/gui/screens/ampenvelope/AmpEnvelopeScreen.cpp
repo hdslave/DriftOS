@@ -186,7 +186,7 @@ public:
 
     // The rotary moves the active handle. SHIFT + push gives the rail the focus and turning past SYNC
     // returns it here (Shell).
-    bool railFocusEnter(int) override { return true; }
+    bool railFocusEnter() override { return true; }
     bool railActivate(int index, const RailItemSpec&, float, float) override
     {
         if (host_ == nullptr)
@@ -215,7 +215,7 @@ public:
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            active_ = std::clamp(active_ + (e.value > 0 ? 1 : -1), 0, 2);
+            active_ = std::clamp(active_ + e.value, 0, 2);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)

@@ -355,10 +355,8 @@ public:
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            if (walkNotes(e.value))
-                return true;
-            const int last = (canRandomizeSlices() ? 5 : 4) - (host_->state().shift ? 1 : 0);
-            focus_ = std::clamp(focus_ + e.value, 0, last);
+            if (! walkNotes(e.value))
+                focus_ = std::clamp(focus_ + e.value, 0, lastSelectorButton());
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -597,23 +595,60 @@ private:
         return sc::midiFirstPadDegree(areaPage(), static_cast<int>(std::lround(offset)));
     }
 
-    // The SELECTOR goes through the notes in time once one is selected, or from QUANTIZE on to the right; past either
-    // end it is back on the buttons.
+    int lastSelectorButton() const
+    {
+        return (canRandomizeSlices() ? 5 : 4) - (host_->state().shift ? 1 : 0);
+    }
+
+    // Notes are extra focus stops after QUANTIZE. Walk directly to the final stop, including turns
+    // that cross between notes and buttons.
     bool walkNotes(int by)
     {
-        if (! rollArmed() || (! selValid_ && (focus_ != kFocusQuantize || by <= 0)))
+        if (! rollArmed() || by == 0)
             return false;
-        const auto& v = view();
-        const int next = selectedIndex(v) + by - (chordSelected() && by > 0 ? 1 : 0); // from a chord into its notes
-        if (next >= 0 && next < static_cast<int>(v.notes.size()))
+        if (! selValid_)
         {
-            const auto n = v.notes[static_cast<std::size_t>(next)];
-            showNote(n.step, n.slot);
-            return true;
+            if (by < 0)
+                return false;
+            int toQuantize = kFocusQuantize - focus_;
+            if (toQuantize < 0)
+            {
+                if (by == 1 || lastSelectorButton() > kFocusQuantize)
+                    return false;
+                toQuantize = 1; // SHIFT can hide the button that held focus before the turn
+            }
+            if (by <= toQuantize)
+                return false;
+            by -= toQuantize;
         }
-        clearRollSelection();
-        focus_ = kFocusQuantize;
-        return next < 0;
+
+        const auto& v = view();
+        const int count = static_cast<int>(v.notes.size());
+        // A forward turn selects the first note of a whole-chord selection before advancing.
+        const int from = selValid_ ? selectedIndex(v) : -1;
+        const int start = from - (chordSelected() && by > 0 ? 1 : 0);
+        int next = (by < 0 ? std::max(0, start) : start) + by;
+        if (next < 0 || next >= count)
+        {
+            // If this turn passed through an end note, leave the roll on its bar.
+            const bool forward = by > 0;
+            if (oneBar_ && count > 0 && (forward ? start < count - 1 || by > 1 : start > 0))
+                selectBar((forward ? v.notes.back() : v.notes.front()).step / kStepsPerBar);
+            clearRollSelection();
+            const int lastButton = lastSelectorButton();
+            if (next >= count && count > 0 && lastButton == kFocusQuantize)
+                next = (next - count) % (count + 1) - 1; // the next stop after the last note is QUANTIZE
+            if (next < 0 || next >= count)
+            {
+                const int stepsPastNotes = next < 0 ? next + 1 : next - count + 1;
+                focus_ = std::clamp(kFocusQuantize + stepsPastNotes, 0, lastButton);
+                return true;
+            }
+        }
+
+        const auto note = v.notes[static_cast<std::size_t>(next)];
+        showNote(note.step, note.slot);
+        return true;
     }
 
     static float lowestTop(const PianoRollModel& m) noexcept // C0 as the bottom row

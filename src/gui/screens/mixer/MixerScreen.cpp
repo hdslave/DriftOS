@@ -392,11 +392,15 @@ public:
             draw::focusRing(dl, ctx.palette, index == kRailMode ? kFxMode : kFxType, tk::radiusM);
         return true;
     }
-    bool railFocusEnter(int detents) override
+    std::optional<int> detentsBeforeRail() const override
+    {
+        return host_ == nullptr ? 0 : host_->state().selectedTrack - 1;
+    }
+    bool railFocusEnter() override
     {
         if (host_ == nullptr)
             return false;
-        host_->selectTrack(std::clamp(detents, 1, kTracks)); // past the rail's end: strip 1, then on
+        host_->selectTrack(1); // past the rail's end: strip 1
         return true;
     }
 

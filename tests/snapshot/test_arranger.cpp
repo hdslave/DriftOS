@@ -9,6 +9,8 @@
 
 #include <array>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -64,4 +66,31 @@ TEST_CASE("arranger: the playing row's REPEAT counts its passes up", "[snapshot]
     CHECK(shown(0, 5, 5) == "1 / 5"); // a frame in which REPEAT was turned before the engine heard of it
     rows[0].repeats = 0;              // damaged: plays once, as the engine takes it
     CHECK(shown(0, 1, 1) == "1 / 1");
+}
+
+TEST_CASE("ARRANGER moves one row when a SHIFT batch starts at END OF ARRANGEMENT", "[snapshot][arranger]")
+{
+    using hal::Control;
+    using Kind = hal::ControlEvent::Kind;
+    std::array<gui::screens::ArrangerRow, 6> rows {};
+    gui::screens::ArrangerView view {.rows = rows};
+    std::vector<std::pair<int, int>> moves;
+    snapshot::ShellFixture fx;
+    fx.views["arranger"] = &view;
+    fx.onCommand = [&](const gui::UiCommand& cmd)
+    {
+        if (cmd.id != "arranger.move")
+            return false;
+        moves.emplace_back(cmd.a, cmd.b);
+        return true;
+    };
+    REQUIRE(fx.shell->open("arranger"));
+    fx.settle();
+    fx.shell->dispatch({Kind::Turn, Control::Selector, 6}, ++fx.now); // END OF ARRANGEMENT
+    fx.shell->dispatch({Kind::Press, Control::Shift, 1}, ++fx.now);
+    fx.shell->dispatch({Kind::Turn, Control::Selector, -3}, ++fx.now);
+    fx.shell->dispatch({Kind::Release, Control::Shift}, ++fx.now);
+    REQUIRE(moves.size() == 1);
+    CHECK(moves.front().first == 5);
+    CHECK(moves.front().second == 3);
 }

@@ -192,9 +192,16 @@ public:
         const int n = rowCount();
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
+            focus_ = std::clamp(focus_, 0, n);
+            int detents = e.value;
+            if (state.shift && n > 0 && focus_ == n && detents < 0)
+            {
+                --focus_; // the first backward click leaves END OF ARRANGEMENT
+                ++detents;
+            }
             if (state.shift && focus_ < n) // SHIFT + turn: move the focused row (ARR-003)
             {
-                const int to = std::clamp(focus_ + e.value, 0, n - 1);
+                const int to = std::clamp(focus_ + detents, 0, n - 1);
                 if (to != focus_ && host_->command({"arranger.move", focus_, to}))
                     focus_ = to;
                 moved(ctx.nowMs);
@@ -287,9 +294,16 @@ public:
         }
     }
     bool ownsShiftPush() const override { return playArrangement(); }
-    bool railFocusEnter(int detents) override
+    std::optional<int> detentsBeforeRail() const override
     {
-        focus_ = std::max(0, detents - 1); // past DELETE: row 1, then on
+        const int n = rowCount();
+        if (host_ != nullptr && host_->state().shift && n > 0)
+            return std::nullopt; // SHIFT reorders rows; it does not back out into the rail.
+        return std::clamp(focus_, 0, n);
+    }
+    bool railFocusEnter() override
+    {
+        focus_ = 0; // past DELETE: row 1
         focusMovedMs_ = lastNowMs_;
         return true;
     }

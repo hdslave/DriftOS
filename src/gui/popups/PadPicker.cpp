@@ -8,7 +8,9 @@
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <cstdlib>
 
 namespace gui::popups
 {
@@ -70,16 +72,27 @@ public:
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
+            if (e.value == 0)
+                return true;
             const int step = e.value > 0 ? 1 : -1;
-            for (int n = 0, t = focus_ > 0 ? focus_ : step > 0 ? base::kTracks : 1; n < base::kTracks; ++n)
+            const int destination = std::abs(e.value) - 1;
+            std::array<int, base::kTracks> targets {};
+            int count = 0;
+            int track = focus_ > 0 ? focus_ : step > 0 ? base::kTracks : 1;
+            for (int n = 0; n < base::kTracks; ++n)
             {
-                t = (t - 1 + step + base::kTracks) % base::kTracks + 1;
-                if (available(t))
+                track = (track - 1 + step + base::kTracks) % base::kTracks + 1;
+                if (! available(track))
+                    continue;
+                if (count == destination)
                 {
-                    focus_ = t;
-                    break;
+                    focus_ = track;
+                    return true;
                 }
+                targets[count++] = track;
             }
+            if (count > 0)
+                focus_ = targets[destination % count];
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)

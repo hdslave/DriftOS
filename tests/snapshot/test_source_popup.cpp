@@ -355,10 +355,7 @@ TEST_CASE("source popup: the sampler records one track: RESAMPLE's ONE TRACK lis
     REQUIRE(fx.shell->popupDepth() == 1);
     CHECK(fx.drewText("ONE TRACK"));
     fx.shell->state().shift = true;
-    fx.turn(1); // INTERNAL → EXTERNAL
-    CHECK_FALSE(fx.drewText("TRACK 1 OUT"));
-    CHECK(fx.drewText("NO USB AUDIO INTERFACE CHOSEN"));
-    fx.turn(1); // → ONE TRACK
+    fx.turn(2); // INTERNAL → EXTERNAL → ONE TRACK
     fx.shell->state().shift = false;
     fx.settle();
     CHECK(fx.drewText("TRACK 1 OUT"));

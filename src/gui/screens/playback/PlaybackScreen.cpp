@@ -140,7 +140,7 @@ public:
     }
 
     // Turning past GRID SNAP gives the rotary back to waveform zoom only when there is a sample.
-    bool railFocusEnter(int) override
+    bool railFocusEnter() override
     {
         return host_ != nullptr && ! sampleOf(*host_, host_->state().selectedTrack).empty();
     }

@@ -11,6 +11,7 @@
 #include "gui/widgets/ParamColumn.h"
 #include "gui/widgets/RailItem.h"
 
+#include <optional>
 #include <string_view>
 
 namespace gui
@@ -48,11 +49,9 @@ public:
         return false;
     }
     // The rotary went past the last rail item: true = the body takes the focus.
-    virtual bool railFocusEnter(int detents)
-    {
-        (void)detents;
-        return false;
-    }
+    virtual bool railFocusEnter() { return false; }
+    // Backward detents the body can use before the next detent enters the rail.
+    virtual std::optional<int> detentsBeforeRail() const { return std::nullopt; }
     // Tab rails can give the rotary back to the content as soon as a tab is activated.
     virtual bool railActivationKeepsFocus() const { return true; }
     virtual bool ownsShiftPush() const { return false; }

@@ -291,7 +291,7 @@ public:
         else if (index == kRailEdit || index == kRailSave)
             st.disabled = recording() || ! hasSample();
     }
-    bool railFocusEnter(int) override { return hasSample(); } // past the last item the rotary zooms again
+    bool railFocusEnter() override { return hasSample(); } // past the last item the rotary zooms again
     bool railDraw(int index, const RailItemSpec&, const RailItemState& st, DrawList& dl,
                   const UiContext& ctx) const override
     {

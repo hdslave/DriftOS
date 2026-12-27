@@ -716,20 +716,20 @@ public:
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            if (shell_->state().shift && deleting_)
+            const int step = shell_->state().shift ? kVisible : 1;
+            if (deleting_)
             {
-                // The open project is disabled. Skip it at each page landing even if several clicks arrived together.
-                const int page = e.value > 0 ? kVisible : -kVisible;
+                // Skip the open project at each row or page landing.
                 for (int left = std::abs(e.value); left > 0; --left)
                 {
                     const int before = focus_;
-                    move(page);
+                    move(e.value > 0 ? step : -step);
                     if (focus_ == before)
                         break;
                 }
             }
             else
-                move(e.value * (shell_->state().shift ? kVisible : 1));
+                move(e.value * step);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -822,8 +822,8 @@ private:
     void skipDisabled(int dir)
     {
         const int n = static_cast<int>(rows_.size());
-        for (int k = 0; k < n && disabled(focus_); ++k)
-            focus_ = std::clamp(focus_ + dir, 0, n - 1);
+        while (disabled(focus_) && focus_ + dir >= 0 && focus_ + dir < n)
+            focus_ += dir;
     }
     void move(int d)
     {

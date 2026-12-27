@@ -1080,6 +1080,26 @@ TEST_CASE("snapshot.track_sequence.roll: the SELECTOR walks the notes and remove
     CHECK(f.ringStrokes() == 0);
 }
 
+TEST_CASE("snapshot.track_sequence.roll: a batch crosses from the buttons into the notes", "[snapshot][roll]")
+{
+    using hal::Control;
+    using Kind = hal::ControlEvent::Kind;
+    const bool shift = GENERATE(false, true);
+    RollFixture f;
+    f.toRoll();
+    RollEdits edits(f);
+    if (shift)
+        f.fx.shell->dispatch({Kind::Press, Control::Shift, 1}, ++f.fx.now);
+    f.fx.shell->dispatch({Kind::Turn, Control::Selector, 6}, ++f.fx.now);
+    if (shift)
+        f.fx.shell->dispatch({Kind::Release, Control::Shift}, ++f.fx.now);
+    f.fx.shell->dispatch({Kind::Press, Control::SelectorPush}, ++f.fx.now);
+    REQUIRE(edits.sent.size() == 1);
+    CHECK(edits.sent.front().id == "seq.rollDelete");
+    CHECK(edits.sent.front().b == 1);
+    CHECK(edits.sent.front().c == 1);
+}
+
 TEST_CASE("snapshot.track_sequence.roll: a chord's notes that start apart have stems, and velocity drags, of their own",
           "[snapshot][roll][chord-notes]")
 {

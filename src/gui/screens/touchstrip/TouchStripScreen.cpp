@@ -224,7 +224,8 @@ public:
     }
 
     // --- rail: DELETE ---
-    bool railFocusEnter(int) override
+    std::optional<int> detentsBeforeRail() const override { return place_; }
+    bool railFocusEnter() override
     {
         return true; // past DELETE: the places
     }
