@@ -1773,7 +1773,7 @@ Save a project copy before using the new controls, since older versions cannot r
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
 | Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
 | Slink | [0.9.31](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.31) | Acid bass synth and step sequencer |
-| Zilla | [0.4.5-cf8a547](https://github.com/hdslave/Zilla/releases/tag/sp16-v0.4.5-vocalist-preview) | Vocal harmony instrument and vocoder effect |
+| Zilla | [0.4.6](https://github.com/hdslave/Zilla/releases/tag/v0.4.6) | Vocal harmony instrument and vocoder effect |
 
 The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`, which lists the versions. Nothing of
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
