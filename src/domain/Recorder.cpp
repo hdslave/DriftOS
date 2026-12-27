@@ -244,7 +244,20 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         writeStarts(at, hit, offset);
     }
     else
+    {
         bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
+        // A previous OFF SET lock takes precedence over the new cell, even when the
+        // corrected hit landed exactly on a step. Keep the other locks on that step.
+        const auto& project = bus_.project();
+        if (track.type == model::TrackType::Sample && e.origin == engine::EngineEvent::kOriginLive &&
+            ! project.settings.liveQuantize && project.settings.padQuantize != model::QuantizeUnit::Off)
+        {
+            const auto& pat = project.scenes[static_cast<std::size_t>(s.value())]
+                                  .patterns[static_cast<std::size_t>(p.value())];
+            if (pat.lock(step, t.value(), model::LockSlot::Offset) != nullptr)
+                bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Offset, std::nullopt));
+        }
+    }
     if ((noteOut(track.type) || plugin) && e.origin == engine::EngineEvent::kOriginLive)
         holds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f); // its release sets LENGTH
     if (e.pitched && track.type == model::TrackType::Sample)

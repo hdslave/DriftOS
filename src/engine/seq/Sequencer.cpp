@@ -736,11 +736,10 @@ void Sequencer::clampOff(std::int32_t noteId, std::int64_t at) noexcept
 
 void Sequencer::setRecordArmed(bool armed) noexcept
 {
+    // REC ends the take, but playback can continue. An early strike still owns its upcoming
+    // grid point until the playhead passes it or the transport ends the run.
     if (armed_ != armed)
-    {
-        clearSuppress();
-        heldKeys_ = {}; // REC off ends the take: a key released later records nothing
-    }
+        heldKeys_ = {}; // a key released after REC off records nothing
     armed_ = armed;
 }
 

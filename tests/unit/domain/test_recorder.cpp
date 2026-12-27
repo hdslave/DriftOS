@@ -9,6 +9,7 @@
 #include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
 #include "domain/SystemSettings.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
@@ -255,6 +256,55 @@ TEST_CASE("end to end: REC armed + PLAY, a pad hit is recorded into the current 
     run(1);
     CHECK_FALSE(rec.passOpen());
     CHECK(bus.undoLabel() == "RECORD");
+}
+
+TEST_CASE("Timing Correct plays a tap immediately and writes only the nearest grid time",
+          "[record][timing-correct]")
+{
+    // At 120 BPM, block 60 is about 0.69 sixteenths from PLAY. On sub-step grids the cell
+    // holds only the fraction needed to put the note exactly on its line.
+    using Q = model::QuantizeUnit;
+    const auto [unit, step, offset] = GENERATE(table<Q, int, int>({
+        {Q::ThirtySecond, 0, 24}, {Q::SixteenthTriplet, 0, 32}, {Q::Step, 1, 0},
+        {Q::EighthTriplet, 1, 16}, {Q::Eighth, 0, 0}}));
+    CAPTURE(static_cast<int>(unit), step, offset);
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> tap(
+        dsp::allocateSampleBuffer(engine::kBlockFrames, 1, 44100.0));
+    REQUIRE(tap);
+    std::fill_n(dsp::writableChannel(tap.get(), 0), engine::kBlockFrames, 0.25f);
+    LiveRig r;
+    REQUIRE(r.bridge.installSample(0, 0, tap.get()));
+    auto project = model::newProject();
+    project->settings.padQuantize = unit;
+    auto& pattern = project->scenes[0].patterns[0];
+    pattern.setLock({.step = static_cast<std::uint8_t>(step), .track = 0, .slot = model::LockSlot::Offset,
+                     .value = -12.0});
+    r.bus.replaceProject(std::move(project));
+    r.eng->transport().setTempo(120.0);
+    r.eng->sequencer().setRecordQuantize(unit);
+    r.perf.toggleRecArm();
+    r.perf.play();
+    r.run(60);
+    REQUIRE(r.eng->transport().playing());
+    for (int strike = 1; strike <= 2; ++strike)
+    {
+        r.perf.padPress(0, 100);
+        r.run(1);
+        CHECK(r.eng->router().hits(0) == strike);
+        CHECK(std::ranges::any_of(r.bufs[0], [](float sample) { return std::abs(sample) > 0.001f; }));
+        CHECK(r.eng->liveQuant().waiting() == 0);
+        r.perf.padRelease(0);
+        r.run(1);
+    }
+    CHECK(r.rec.recorded() == 2);
+    CHECK(cell(r.bus, 0, 0, 0, step).trig == model::Trig::Full);
+    CHECK(cell(r.bus, 0, 0, 0, step).offset == offset);
+    CHECK(pattern.lock(step, 0, model::LockSlot::Offset) == nullptr);
+    r.perf.stop();
+    r.run(2);
+    REQUIRE(r.bus.undo());
+    REQUIRE(pattern.lock(step, 0, model::LockSlot::Offset) != nullptr);
+    CHECK(pattern.lock(step, 0, model::LockSlot::Offset)->value == -12.0);
 }
 
 TEST_CASE("end to end: REC keeps soft and hard PLUGIN pad hits with either VELOCITY setting", "[velocity]")
