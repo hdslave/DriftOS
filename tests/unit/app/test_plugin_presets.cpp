@@ -4,7 +4,8 @@
 // and another project, REPLACE for an existing name (case ignored), a bundled preset, a user preset and INIT each
 // loaded on a fresh instance as one undo step (undo and redo bring the states back, the preset reference with them),
 // a list that refuses to act on another plug-in, a project without a bundle (the states held until its first SAVE),
-// and SAVE AS, after which undo finds the states it brings back in the new bundle.
+// SAVE AS, after which undo finds the states it brings back in the new bundle, a saved preset that the next autosave
+// leaves alone, and a tone picked in the plug-in's own screen, which edits the preset and never names the card.
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/PluginHost.h"
@@ -27,6 +28,10 @@
 #include "SynthCore.h"
 
 #include <catch_amalgamated.hpp>
+#include <clap/ext/params.h>
+#include <clap/ext/preset-load.h>
+#include <clap/ext/state.h>
+#include <clap/factory/preset-discovery.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -718,6 +723,91 @@ TEST_CASE("plugin presets: CREATE NEW takes none of the project before's states 
     REQUIRE(doc.save().ok()); // nor later: what it held went with it
     CHECK(states() == 0);
     host->detach(doc);
+    fs::remove_all(rig.dir);
+}
+
+TEST_CASE("plugin presets: a saved preset stays the slot's sound through the next autosave and a scene change",
+          "[app][plugin][presets][user]")
+{
+    Rig rig;
+    auto host = rig.host();
+    Page page(*rig.bus, *host);
+    makePlugin(*rig.bus, rig.engine, 0, kSynth);
+    std::uint32_t now = 0;
+    host->frame(now, 0, -1);
+    REQUIRE(live(*host).setValue(sp16example::Release, 1000.0));
+    rig.blocks();
+    REQUIRE(host->save() == 1); // an autosave of an earlier turn
+    REQUIRE(live(*host).setValue(sp16example::Release, 2000.0));
+    rig.blocks();
+    std::uint64_t token = 0;
+    listOf(page.source(), token);
+    std::string why;
+    REQUIRE(page.source().save(token, "Mine", false, why) == Saved::Done);
+    const std::string mine = rig.slot().state;
+    CHECK(rig.slot().mark.snapshot == mine);
+    host->save();
+    CHECK(rig.slot().state == mine);
+    gui::PresetInfo card;
+    REQUIRE(page.source().info(card));
+    CHECK(card.name == "Mine");
+    CHECK_FALSE(card.modified);
+    for (int k = 0; k < 3; ++k)
+    {
+        rig.blocks();
+        host->frame(now += 16, 1, -1);
+    }
+    settle(rig, *host, now);
+    CHECK(live(*host).value(sp16example::Release) == 2000.0);
+    CHECK(rig.slot().state == mine);
+    REQUIRE(page.source().info(card));
+    CHECK_FALSE(card.modified);
+    fs::remove_all(rig.dir);
+}
+
+// The card's preset is the whole setup. A plug-in's own list may swap its tone alone, and may report that as a load.
+TEST_CASE("plugin presets: a tone picked in the plug-in's own screen edits the preset and never names the card",
+          "[app][plugin][presets]")
+{
+    Rig rig;
+    auto host = rig.host();
+    Page page(*rig.bus, *host);
+    makePlugin(*rig.bus, rig.engine, 0, kSynth);
+    std::uint32_t now = 0;
+    host->frame(now, 0, -1);
+    std::uint64_t token = 0;
+    auto items = listOf(page.source(), token);
+    std::string why;
+    REQUIRE(page.source().load(token, static_cast<std::size_t>(indexOf(items, "Soft Pad")), why));
+    settle(rig, *host, now);
+    auto& synth = live(*host);
+    const auto* plug = synth.plugin();
+    const auto* preset =
+        static_cast<const clap_plugin_preset_load_t*>(plug->get_extension(plug, CLAP_EXT_PRESET_LOAD));
+    REQUIRE(preset != nullptr);
+    REQUIRE(preset->from_location(plug, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, "lead"));
+    // The SDK synth expects the host to load it. Simulate the notifications a panel sends after changing its tone.
+    const auto* params =
+        static_cast<const clap_host_params_t*>(synth.host()->get_extension(synth.host(), CLAP_EXT_PARAMS));
+    REQUIRE(params != nullptr);
+    params->rescan(synth.host(), CLAP_PARAM_RESCAN_VALUES);
+    const auto* state =
+        static_cast<const clap_host_state_t*>(synth.host()->get_extension(synth.host(), CLAP_EXT_STATE));
+    REQUIRE(state != nullptr);
+    state->mark_dirty(synth.host());
+    const auto named = [&]
+    {
+        gui::PresetInfo card;
+        REQUIRE(page.source().info(card));
+        CHECK(card.name == "Soft Pad");
+        CHECK(card.modified);
+        CHECK(rig.slot().preset == "plugin:pad");
+    };
+    settle(rig, *host, now);
+    named();
+    CHECK(host->save() == 1);
+    named();
+    CHECK(live(*host).value(sp16example::Cutoff) == 9000.0);
     fs::remove_all(rig.dir);
 }
 #endif

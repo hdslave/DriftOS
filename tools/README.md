@@ -23,7 +23,7 @@ checksum file in `deliverables/package/`. The [README](../README.md#development-
 
 `driftos-<version>.zip` holds `package.txt`, `autoexec.bin` (the launcher), `app/` and `plugins/`.
 [The release ZIP](../docs/release-zip.md) says what each is and what the launcher does with it. `app/` has the program,
-`app.ini`, `LICENSES.txt`, `splash.png`, `film/driftos-boot.film`, `MIDI/presets.tsv` and `Chords/MIDI.tsv`, and `plugins/`
+`app.ini`, `LICENSES.txt`, `splash.png`, `MIDI/presets.tsv` and `Chords/MIDI.tsv`, and `plugins/`
 only `.clap` files. The packager refuses any other path, and `scripts/stick-package.sh --check-zip <zip>` checks a finished ZIP; CI runs it again on the release.
 
 `driftos-<version>-docs.zip` holds the manual, `INSTALL.txt`, `PLUGINS.txt`, `LICENSES.txt`, the audio check and a folder

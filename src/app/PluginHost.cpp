@@ -911,13 +911,9 @@ public:
     base::Result<std::vector<std::byte>> captureState() override
     {
         auto& t = host_.tracks_;
-        if (! t.live(scene_, track_))
-        {
-            if (! t.hasInstance(scene_, track_))
-                return base::Result<std::vector<std::byte>>::failure("No plug-in is loaded");
-            return t.state(scene_, track_); // the instance coming down is a preset's: its state is the slot's
-        }
-        return PresetSlot::captureState();
+        if (! t.hasInstance(scene_, track_))
+            return base::Result<std::vector<std::byte>>::failure("No plug-in is loaded");
+        return t.state(scene_, track_); // the slot keeps what it took, so the next save does not record the state before
     }
     std::string presetRef() const override
     {

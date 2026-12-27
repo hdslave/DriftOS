@@ -43,5 +43,8 @@ struct CodecBuffer
 inline constexpr CodecBuffer kCodecBuffers[] = {{64, 2}, {64, 3}, {128, 2}, {128, 3}};
 CodecBuffer codecBuffer(float setting) noexcept; // an unknown value: the default
 
+// Check before looking for the film or starting its decoder.
+bool previewBootFilm(const hal::PlatformSettings& settings, bool unit);
+
 const char* usage() noexcept;
 } // namespace app

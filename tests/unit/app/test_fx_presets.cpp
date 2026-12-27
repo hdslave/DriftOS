@@ -247,6 +247,31 @@ TEST_CASE("fx presets: the list can be made again right after a load and loads a
     CHECK(items[static_cast<std::size_t>(indexOf(items, "INIT (parameter defaults)"))].current);
 }
 
+TEST_CASE("fx presets: a saved preset stays the slot's sound through the next autosave", "[app][plugin][presets][fx]")
+{
+    const int slot = GENERATE(kFx1, kMaster);
+    const int engineSlot = domain::fxEngineSlot(slot, 0);
+    Rig rig;
+    REQUIRE(domain::selectFxPlugin(rig.bus, slot, 0, 0, "test.stereo", "Stereo gain", ""));
+    rig.settle();
+    REQUIRE(rig.live(engineSlot).setValue(kGain, 40.0));
+    rig.settle();
+    rig.host->save(); // an autosave of an earlier turn
+    CHECK(rig.gainIn(rig.fx(slot).plugin.state) == 40);
+    REQUIRE(rig.live(engineSlot).setValue(kGain, 30.0));
+    rig.settle();
+    std::uint64_t token = 0;
+    std::string why;
+    listOf(rig.source(slot), token);
+    REQUIRE(rig.source(slot).save(token, "Mine", false, why) == Saved::Done);
+    rig.host->save();
+    CHECK(rig.gainIn(rig.fx(slot).plugin.state) == 30);
+    gui::PresetInfo card;
+    REQUIRE(rig.source(slot).info(card));
+    CHECK(card.name == "Mine");
+    CHECK_FALSE(card.modified);
+}
+
 TEST_CASE("rack preset lists stay bound to their effect and instance", "[device-rack][presets]")
 {
     Rig rig;
