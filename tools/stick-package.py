@@ -627,7 +627,8 @@ PIONEER DJ SAMPLER/   projects, samples, scenes, renders and MIDI files, saved b
 PROGRAMS, PLUG-INS AND SAMPLES
 
 Put any of these in updates, and the start menu adds it at the next start:
-   another program's ZIP, like EMBER16's
+   another program's ZIP, like EMBER16's. Keep a copy on your computer for the optional MIDI guides.
+   The menu installs the program and leaves your MIDI library alone.
    a plug-in's ZIP. You can also copy a .clap file into Plugins yourself
    a folder or a ZIP of your samples. The menu asks first, adds it to Samples and never replaces a sound
 A plug-in that you delete stays deleted after an update. {BUNDLED_LIST} lists the ones that come with {display}.

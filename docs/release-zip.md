@@ -66,7 +66,7 @@ The four files are one set: a ZIP brings all of them or none, and each `.sha256`
 
 Texts (`.txt`, `.md`, `.pdf`, `.html`) may be at the top of any ZIP. They are not installed. Manuals are not for the
 stick: offer them as a download of their own, as `driftos-<version>-docs.zip` is. Put the licences that have to go with a
-program in one file, `app/LICENSES.txt`. No ZIP may hold `data/`, `updates/` or `PIONEER DJ SAMPLER/`.
+program in one file, `app/LICENSES.txt`. A ZIP with `package.txt` must leave out `data/`, `updates/` and `PIONEER DJ SAMPLER/`.
 
 ## package.txt
 
@@ -76,7 +76,7 @@ type=app
 id=driftos
 name=DriftOS
 version=0.0.8
-launcher=driftos 3
+launcher=driftos 4
 file 9c3c2e39c1255cc98c0a7d1d68e28e1f256db572fb943c5845081cb4cd0d1894 276626 app/LICENSES.txt
 file 3b2652a4b1da62c08d5fe34d5ee43896a2cab378e51b4bf9de8abbadc0259f85 9126040 app/driftos
 file 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef 610304 autoexec.bin
@@ -144,3 +144,5 @@ EMBER16 can take it as it is. Any menu that follows these rules works with the s
 
 ZIPs from before this page work as well, without the checks that a list allows: programs in `apps/<id>/`, as EMBER16's stick
 ZIP has them, plug-ins at the top, in `Plugins/` or in `Plugins/<Folder>/`, or `kernel/`. Their manuals are left out.
+For an app without a list, the launcher also skips documents in `LICENSES/` and EMBER16's optional CSV files,
+`README-GUIDES.txt` and `LICENSE-midi.guide.txt` under `PIONEER DJ SAMPLER/MIDI/Guides/`. Existing guides stay as they are.

@@ -103,7 +103,7 @@ int program_in(const char* folder, const char* id, Program* p); /* a program's f
 
 /* ---- install/: the stick's `updates` folder ---- */
 #define LAUNCHER "driftos"
-#define LAUNCHER_VERSION 3 /* one more with every change to the launcher: an update never puts an older one in its place */
+#define LAUNCHER_VERSION 4 /* one more with every change to the launcher: an update never puts an older one in its place */
 #define LAUNCHER_FOLDER "data/bootmenu"
 typedef void (*Progress)(const char* what, int permille);
 typedef struct

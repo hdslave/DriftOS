@@ -1210,8 +1210,9 @@ that came with a DriftOS release, never one of yours.
 
 Everything new goes the same way: put it in `updates` and start the SP-16.
 
-- **EMBER16 and other programs:** the program's ZIP, unopened. It gets its own folder in `apps/`. The menu and the look stay
-  the ones you have, because a program never replaces another program's `autoexec.bin`.
+- **EMBER16 and other programs:** put the unopened ZIP in `updates/`. The program gets its own folder in `apps/`.
+  The launcher keeps your menu and settings. It skips EMBER16's optional MIDI guides to leave your library alone.
+  Keep a copy of the ZIP on your computer if you want those guides.
 - **A plug-in:** its ZIP, unopened. You can also copy a `.clap` file into `Plugins` yourself.
 - **Your samples:** a folder or a ZIP of sounds. The launcher asks on the screen, then adds them to the SP-16's samples. It
   never replaces a sound.

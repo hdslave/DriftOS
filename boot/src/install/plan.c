@@ -404,13 +404,21 @@ static void plan_plugin_data(Plan* plan, const Checked* c, const Plugins* plugin
 
 static void plan_plugins(Plan* plan, const Checked* c)
 {
-    Plugins plugins;
-    memset(&plugins, 0, sizeof plugins);
-    add_installed(plan, &plugins.installed, "", 4);
-    read_record(plan, &plugins.had);
+    Plugins plugins = {0};
+    int scanned = 0;
     for (int i = 0; i < c->package->count; i++)
-        if (is_plugin(&c->package->files[i]))
-            plan_plugin(plan, c, i, &plugins);
+    {
+        if (! is_plugin(&c->package->files[i]))
+            continue;
+        /* An app like EMBER16 brings no plug-ins. Only walk the stick's library at the first one. */
+        if (! scanned)
+        {
+            add_installed(plan, &plugins.installed, "", 4);
+            read_record(plan, &plugins.had);
+            scanned = 1;
+        }
+        plan_plugin(plan, c, i, &plugins);
+    }
     if (plugins.stems.count && c->package->type == PLUGIN)
         plan_plugin_data(plan, c, &plugins);
     if (plugins.stems.count && c->package->type == APP)

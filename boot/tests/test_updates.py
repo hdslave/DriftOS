@@ -208,6 +208,45 @@ class Updates(unittest.TestCase):
         self.assertTrue(self.exists("apps/driftos/driftos"))
         self.mine()
 
+    def test_ember16_with_licenses_and_midi_guides(self):
+        guides = "PIONEER DJ SAMPLER/MIDI/Guides/"
+        extras = {"LICENSES/THIRD_PARTY.md": b"credits", "LICENSES/LICENSE-AGPL-3.0.txt": b"license",
+                  guides + "README-GUIDES.txt": b"read me", guides + "LICENSE-midi.guide.txt": b"license",
+                  guides + "Maker/Synth.csv": b"factory", guides + "Maker/Other.triggers.csv": b"notes",
+                  "bootmenu.conf": b"default=sp16app\n", "autoexec.bin": b"other launcher"}
+        own = {"bootmenu.conf": b"default=none\n", "apps/driftos/driftos": program(),
+               "data/bootmenu/plugins.txt": b"Plugins/Mine.clap\n", guides + "Maker/Synth.csv": b"mine"}
+        put(self.stick, own)
+        for send in (self.drop, self.unpack):
+            with self.subTest(send=send.__name__):
+                app = {"apps/sp16app/sp16app": program("EMBER16", "1.1.3", "x.ember", body=send.__name__.encode()),
+                       "apps/sp16app/app.ini": b"name=EMBER16\nrun_from=ram\n"}
+                send(app | extras)
+                self.assertIn("is installed", self.good())
+                for path, content in (app | own).items():
+                    self.assertEqual(self.content(path), content, path)
+                self.assertEqual(self.content("autoexec.bin"), b"this menu")
+                self.assertFalse(self.exists("LICENSES"))
+                self.assertEqual(tree(self.stick / guides), {"Maker/Synth.csv": b"mine"})
+                self.assertEqual(list((self.stick / "updates").iterdir()), [])
+                self.assertEqual(self.good(), "")
+                self.mine()
+
+    def test_only_legacy_app_extras_are_skipped(self):
+        app = {"apps/sp16app/sp16app": program("EMBER16", "1.1.3", "x.ember")}
+        guides = "PIONEER DJ SAMPLER/MIDI/Guides/"
+        for path in ("PIONEER DJ SAMPLER/Projects/track.csv", "PIONEER DJ SAMPLER/MIDI/Guides2/other.csv",
+                     guides + "Maker/app.bin", guides + "notes.txt", "LICENSES/Other.clap"):
+            with self.subTest(path=path):
+                self.drop(app | {path: b"extra"})
+                self.assertIn("belongs nowhere", self.bad())
+        for path in (guides + "Maker/Synth.csv", "LICENSES/THIRD_PARTY.md"):
+            with self.subTest(listed=path):
+                self.drop(package(app | {path: b"extra"}))
+                self.assertIn("belongs nowhere", self.bad())
+        self.drop(app | {guides + "Synth.csv": b"one", guides + "SYNTH.CSV": b"two"})
+        self.assertIn("two files that are one on a stick", self.bad())
+
     def test_a_zip_with_several_programs(self):
         ember = {"autoexec.bin": b"its menu", "README-STICK.txt": b"read me"}
         for id_, name in (("sp16app", "EMBER16"), ("sp16app612", "EMBER16 on 6.12"), ("sp16gputest", "GPU test")):

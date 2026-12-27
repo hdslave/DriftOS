@@ -39,7 +39,7 @@ Before the menu, the launcher installs what is in `updates/` ([`src/install/`](s
 | In `updates/` | |
 | --- | --- |
 | A ZIP with a `package.txt`, or the folder that Safari made of it | Programs go to `apps/<id>/`, their plug-ins to `Plugins/`, Linux 6.12 to `kernel/`. [The release ZIP](../docs/release-zip.md) says what such a ZIP is and what is checked |
-| An older ZIP without the list | Programs in `apps/<id>/`, like EMBER16's stick ZIP, plug-ins, or `kernel/`. Manuals are left out |
+| An older ZIP without the list | Programs in `apps/<id>/`, plug-ins, or `kernel/`. The launcher skips manuals, EMBER16's license texts and optional MIDI guides, and the other menu's files |
 | A folder or ZIP of sounds | Goes to `PIONEER DJ SAMPLER/Samples/<name>/` after a yes on the screen. A name that is taken gets a number |
 
 What is installed leaves `updates/`. What cannot be installed stays there, and the menu says why. A `package.txt` at the

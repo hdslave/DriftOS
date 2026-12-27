@@ -404,9 +404,18 @@ int package_parse(Package* package, char* text)
 }
 
 /* ---- ZIPs without a list ---- */
-/* Manuals, and another start menu with its settings */
+/* Manuals, optional MIDI guides and another start menu with its settings */
 static int is_left_out(PackageType type, const char* path)
 {
+    /* Most of EMBER16 1.1.3's files are optional MIDI guides. Leave the player's library alone. */
+    if (type == APP)
+    {
+        const char* guide = below(path, "PIONEER DJ SAMPLER/MIDI/Guides");
+        if (guide && (ends_with(guide, ".csv") || same_name(guide, "README-GUIDES.txt") || same_name(guide, "LICENSE-midi.guide.txt")))
+            return 1;
+        if (below(path, "LICENSES") && is_text(path))
+            return 1;
+    }
     const char *in_plugins = below(path, "Plugins"), *inner = in_plugins ? in_plugins : path;
     const size_t n = strcspn(inner, "/");
     if (inner[n] && n > 5 && ! strncasecmp(inner + n - 5, "-docs", 5))
