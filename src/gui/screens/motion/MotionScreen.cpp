@@ -276,10 +276,8 @@ public:
         {
             if (zoom >= 0)
                 cursor_ = std::clamp(cursor_ + e.value, 0, length_ - 1);
-            else if (host_->state().shift)
-                moveFast(e.value);
             else
-                moveFocus(e.value);
+                moveFocus(e.value, host_->state().shift ? kVisibleLanes : 1);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -615,29 +613,23 @@ private:
         }
         return b == 0 || b == kRecorded || (b > 1 && b < kButtons && laneCount_ > 0);
     }
-    void moveFocus(int d)
-    {
-        int f = focus_;
-        for (int n = 0; n < std::abs(d); ++n)
-        {
-            int next = f;
-            do
-                next += d > 0 ? 1 : -1;
-            while (next >= kRecItem && next < laneCount_ + kButtons && ! focusable(next));
-            if (next < kRecItem || next >= laneCount_ + kButtons)
-                break;
-            f = next;
-        }
-        focus_ = f;
-        refresh();
-    }
 
-    // SHIFT + turn: a screenful of lanes on, stopping at the first lane and at the first button.
-    void moveFast(int d)
+    // One row per click, or a page with SHIFT. A single turn can end on a button after several clicks.
+    // Remember each landing so CLEAR and the availability of CLEAR STEP follow the selected lane.
+    void moveFocus(int d, int page)
     {
-        focus_ = fastScroll(focus_, d, kRecItem, laneCount_ + kButtons, kVisibleLanes,
-                            [this](int item) { return focusable(item); },
-                            [this](int item) { return item == 0 || item == laneCount_; });
+        const int dir = d > 0 ? 1 : -1;
+        for (int left = std::abs(d); left > 0; --left)
+        {
+            const int next = fastScroll(focus_, dir, kRecItem, laneCount_ + kButtons, page,
+                                        [this](int item) { return focusable(item); },
+                                        [this](int item) { return item == 0 || item == laneCount_; });
+            if (next == focus_)
+                break;
+            focus_ = next;
+            if (focus_ >= 0 && focus_ < laneCount_)
+                lastLane_ = focus_;
+        }
         refresh();
     }
 
