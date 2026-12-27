@@ -153,11 +153,18 @@ void draw(DrawList& dl, Kind kind, float x, float y, float size, std::uint32_t c
         p.l(0, 20, 8, 28);
         break;
     case Kind::Tracks:
-        for (int i = 0; i < 3; ++i)
-            for (int j = 0; j < 3; ++j)
-                p.box(2.0f + 6.0f * static_cast<float>(i), 2.0f + 6.0f * static_cast<float>(j), 4, 4);
-        p.l(16, 22, 23, 15);
+    case Kind::TrackSetting:
+    {
+        const bool editing = kind == Kind::TrackSetting;
+        const int side = editing ? 3 : 4;
+        const float inset = editing ? 2.0f : 1.0f;
+        for (int i = 0; i < side; ++i)
+            for (int j = 0; j < side; ++j)
+                p.box(inset + 6.0f * static_cast<float>(i), inset + 6.0f * static_cast<float>(j), 4, 4);
+        if (editing)
+            p.l(16, 22, 23, 15);
         break;
+    }
     case Kind::Mixer:
     {
         static constexpr float caps[] = {14, 6, 11};

@@ -228,7 +228,7 @@ In SILENT, hold **TRACK first**, then hit a pad from any mode. You keep your pre
 
 ## Velocity, choke and colour {setting}
 
-Open TRACK SETTING using the grid-and-pencil icon on HOME. A short closed hat and a long open hat make a good test pair.
+On HOME, tap the 4×4 grid to open TRACK SETTING. The pencil appears while you can swap tracks. A short closed hat and a long open hat make a good test pair.
 
 1. Turn the selector to your closed hat. Set **CHOKE** to group 1. Give the open hat the same number. Leave the kick outside the group.
 2. Start the open hat and immediately hit the closed one. Listen for the open hat to stop. The eight numbered groups let instruments cut one another off. Use the unassigned setting to let them overlap.

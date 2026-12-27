@@ -8,6 +8,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
+#include <set>
 #include <string>
 
 namespace
@@ -48,6 +49,49 @@ Edges edges(const gui::DrawList& dl, float keyTop)
     return out;
 }
 } // namespace
+
+TEST_CASE("snapshot.header: TRACKS shows a 4x4 grid except for the pencil on TRACK SETTING", "[snapshot][theme]")
+{
+    using gui::theme::Skin;
+    const auto key = gui::layout::menuButton(0);
+    for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir})
+    {
+        CAPTURE(static_cast<int>(skin));
+        snapshot::ShellFixture fx;
+        fx.shell->state().skin = skin;
+        const auto checkIcon = [&](bool editing) {
+            std::set<float> rows, columns;
+            int squares = 0;
+            bool pencil = false;
+            for (const auto& c : fx.settle().commands())
+            {
+                const auto r = c.rect;
+                if (c.op != gui::DrawCmd::Op::Fill || r.w != r.h || r.x < key.x || r.right() > key.right() ||
+                    r.y < key.y || r.bottom() > key.bottom())
+                    continue;
+                if (r.w < 4) // the diagonal is a series of dots half the width of a grid square
+                    pencil = true;
+                else
+                {
+                    rows.insert(r.y);
+                    columns.insert(r.x);
+                    ++squares;
+                }
+            }
+            CHECK(pencil == editing);
+            CHECK(squares == (editing ? 9 : 16));
+            CHECK(rows.size() == (editing ? 3u : 4u));
+            CHECK(columns.size() == rows.size());
+        };
+        checkIcon(false);
+        tap(fx, key.x + key.w / 2, key.y + key.h / 2);
+        REQUIRE(fx.shell->current().id == "trackSetting");
+        checkIcon(true);
+        tap(fx, key.x + key.w / 2, key.y + key.h / 2);
+        REQUIRE(fx.shell->current().id == "home");
+        checkIcon(false);
+    }
+}
 
 TEST_CASE("snapshot.header: the original four themes keep the same readout size at two- and three-digit tempos",
           "[snapshot][theme][header-size]")

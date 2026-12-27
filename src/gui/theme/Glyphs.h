@@ -31,6 +31,7 @@ enum class Kind : std::uint8_t
     Project, // context bar slot A icons (frame.md ContextItem)
     Back,
     Tracks, // menu button icons
+    TrackSetting, // grid with a pencil while tracks can be swapped
     Mixer,
     Arranger,
     Utility,

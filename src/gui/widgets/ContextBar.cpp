@@ -71,11 +71,6 @@ void noirSymbol(DrawList& dl, const tk::Palette& p, RectF r, glyph::Kind icon, b
         dl.fill({x - 13, y - 13, 26, 26}, ink, 13);
         dl.fill({x - 4, y - 4, 8, 8}, paper, 4);
         break;
-    case glyph::Kind::Tracks:
-        for (int row : {-1, 0, 1})
-            for (int col : {-1, 0, 1})
-                dl.fill({x + col * 12 - 3, y + row * 12 - 3, 6, 6}, ink);
-        break;
     case glyph::Kind::Mixer:
         for (int n : {-1, 0, 1})
         {
@@ -372,15 +367,16 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         {
             const auto r = L::menuButton(i);
             const bool sel = m.menuSelected == i;
+            const auto icon = sel && icons[i] == glyph::Kind::Tracks ? glyph::Kind::TrackSetting : icons[i];
             if (p.noir)
             {
-                noirSymbol(dl, p, r, icons[i], sel, m.pressed == Menu0 + i);
+                noirSymbol(dl, p, r, icon, sel, m.pressed == Menu0 + i);
                 continue;
             }
             draw::controlFace(dl, p, r, itemFill(p, sel, m.pressed == Menu0 + i), tk::radiusM, sel);
             if (sel)
                 draw::focusRing(dl, p, r, tk::radiusM);
-            glyph::draw(dl, icons[i], r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
+            glyph::draw(dl, icon, r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
         }
         break;
     }
