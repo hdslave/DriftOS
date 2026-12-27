@@ -1767,7 +1767,7 @@ Save a project copy before using the new controls, since older versions cannot r
 | Foundry | [0.7.2-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.4) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
-| Mist | [0.6.5](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.6.5) | Eight-voice Super Saw synth |
+| Mist | [0.6.6](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.6.6) | Eight-voice Super Saw synth |
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |

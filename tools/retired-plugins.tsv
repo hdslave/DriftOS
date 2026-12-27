@@ -8,6 +8,15 @@ Plugins/minitonic.clap	Plugins/Fonic.clap	Fonic 0.1.15	dff3bc96566d0c1bf2046ceff
 PluginDocs/Minitonic-docs/LICENSES.txt	PluginDocs/Fonic-docs/LICENSES.txt	Fonic 0.1.15	78b2013e816370d5eee38430e7c99cbfc32643f8c93c4a540f242ecaf6fd0650
 PluginDocs/Minitonic-docs/README.txt	PluginDocs/Fonic-docs/README.txt	Fonic 0.1.15	73393dec5ef9990910b867c7ee06186a211c14c1eb3f34356b02edc066c832cc
 Plugins/Riptide.clap	Plugins/Mist.clap	Mist 0.6.5	4e49088b91166889e016909f9472983d9fe06fed2799ae6891510aad929875a4
+PluginDocs/hdslave Mist-docs/LICENSE.txt	PluginDocs/Mist-docs/LICENSE.txt	Mist 0.6.5	4a2799f5489039ea76ebe9c577b43f2d417c70ff5f7312cba9874cb3557216ee
+PluginDocs/hdslave Mist-docs/README.md	PluginDocs/Mist-docs/README.md	Mist 0.6.5	6d8fae50a6821579ecdb87a524cc7c2171dbcf83aa603aa6a800d77c29a30ad1
+PluginDocs/hdslave Mist-docs/docs/gate.png	PluginDocs/Mist-docs/docs/gate.png	Mist 0.6.5	b6b9842b68d36178dcbe2036615db27accfbe503483e6a87b465f8e89ed2f334
+PluginDocs/hdslave Mist-docs/docs/xy.png	PluginDocs/Mist-docs/docs/xy.png	Mist 0.6.5	1e020a0bba655e6aea9467e49048494a5bfaeb071da9a05b84cd37bdf096a4a8
+PluginDocs/hdslave Mist-docs/licenses/GCC-runtime-exception.txt	PluginDocs/Mist-docs/licenses/GCC-runtime-exception.txt	Mist 0.6.5	28e85c5aa4af9b4f1dfe6b4817aa3eefb3eaaee7fd735045016f29ccf50276a1
+PluginDocs/hdslave Mist-docs/licenses/GPL-3.0.txt	PluginDocs/Mist-docs/licenses/GPL-3.0.txt	Mist 0.6.5	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903
+PluginDocs/hdslave Mist-docs/licenses/MIT-CLAP.txt	PluginDocs/Mist-docs/licenses/MIT-CLAP.txt	Mist 0.6.5	ced49f9ef950277afdb56199369ea6e8165ebfdbfbb37ebfe1827e0de892088d
+PluginDocs/hdslave Mist-docs/licenses/MIT-freesp16-sdk.txt	PluginDocs/Mist-docs/licenses/MIT-freesp16-sdk.txt	Mist 0.6.5	a0b0b07ae4e23c79dc2e67625af88e068b6d1307a3697a49e402a1598eabf84a
+PluginDocs/hdslave Mist-docs/licenses/OFL-barlow.txt	PluginDocs/Mist-docs/licenses/OFL-barlow.txt	Mist 0.6.5	10b0e6bb43166a50fbe7cde2895bd7f703738a5da843acb5c97c95dc9ea26817
 Plugins/Syllable.clap	Plugins/Zilla.clap	Zilla 0.4.5	b7bca622eb46bc139e4f06451635affd00d2b6be8c043d45521b5fdb9a4b1f27
 Plugins/Syllable.clap	Plugins/Zilla.clap	Zilla 0.4.5-cf8a547	3825b6e899234b392680ac353b611f0516ad9f367a376b5f85e213f28f309944
 Plugins/TB-MPC-3-P-0.clap	Plugins/Slink.clap	Slink 0.9.11	ce12a714d1c0d56ea809006be9c3590c7667508d04ddae046d0390f6b555a6ed
