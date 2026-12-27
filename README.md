@@ -1742,8 +1742,9 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs fifteen plug-ins.
+All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs sixteen plug-ins.
 Cirrus works as a granular effect and as an instrument you can play from the pads.
+re:encode is a programmable 12-bit memory effect for effect slots or PLUGIN tracks.
 An update replaces a plug-in only if it matches an unchanged copy from an earlier DriftOS ZIP or release.
 The launcher keeps that copy in `data/bootmenu/replaced/` until the next update. Other plug-ins stay as they are.
 A bundled plug-in that you delete stays deleted. To get it back, put its own ZIP in `updates/`.
@@ -1771,6 +1772,7 @@ Save a project copy before using the new controls, since older versions cannot r
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
+| re-encode | [0.1.0](https://github.com/hdslave/hdslave-re-encode/releases/tag/v0.1.0) | 12-bit programmable memory effect |
 | Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
 | Slink | [0.9.31](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.31) | Acid bass synth and step sequencer |
 | Zilla | [0.4.6](https://github.com/hdslave/Zilla/releases/tag/v0.4.6) | Vocal harmony instrument and vocoder effect |
@@ -1778,7 +1780,7 @@ Save a project copy before using the new controls, since older versions cannot r
 The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`, which lists the versions. Nothing of
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
-Cirrus, Fonic and Zilla include their own notices. The remaining eleven use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+Cirrus, Fonic and Zilla include their own notices. The remaining twelve use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
 To add a plug-in made for the SP-16, put its ZIP, unopened, in `updates/`. The launcher puts it in `Plugins/` at the next
 start and leaves its manual out. Or copy its `.clap` file into `Plugins/` yourself, with the folder beside it if there is

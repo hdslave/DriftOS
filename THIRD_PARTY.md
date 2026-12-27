@@ -46,11 +46,11 @@ generated signals run through those models; nothing firmware-derived is loaded (
 
 ## Bundled SP-16 plug-ins
 
-Anvil, Cortex Filter, Echelon, Foundry, Machine, Mist, MoonBass, Mystik, Nexus, Reverie and Slink use the
+Anvil, Cortex Filter, Echelon, Foundry, Machine, Mist, MoonBass, Mystik, Nexus, re:encode, Reverie and Slink use the
 [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 [Cirrus](https://github.com/hdslave/Cirrus/blob/v0.1.0/release-docs/LICENSES.txt) uses the MIT license.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code and the SIL Open Font License 1.1 for Inter.
-Fonic and Zilla supply their own notices. The ZIP collects all fifteen plug-ins’ notices in `app/LICENSES.txt`.
+Fonic and Zilla supply their own notices. The ZIP collects all sixteen plug-ins’ notices in `app/LICENSES.txt`.
 On the stick, see `apps/driftos/LICENSES.txt`.
 
 Each plug-in runs as a separate CLAP module. The ZIP brings the original binaries in
