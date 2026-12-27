@@ -1632,7 +1632,7 @@ Choose a screen theme, adjust the touch response and set the pads to suit your p
 
 **Touch.** TOUCH BUTTON RESPONSE at ON RELEASE lets you drag off a button to cancel.
 
-**Start.** DriftOS starts with a short film that ends in HOME. Any press, turn or touch skips it. BOOT FILM off starts in HOME.
+**Start.** The launcher's VHS static fades directly into HOME. Your first press, turn or touch works as usual.
 
 ### Pads and clock
 

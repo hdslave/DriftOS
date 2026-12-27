@@ -1,16 +1,18 @@
-# The boot film
+# Archived boot film
 
-`driftos-boot.film` plays when DriftOS starts on the SP-16: six and a half seconds from VHS static to HOME, silent. Artwork by
-hdslave, under the project's licence. **UTILITY › DISPLAY › BOOT FILM** switches it off, and any press or touch ends it.
+`driftos-boot.film` holds the silent car sequence from VHS static to the user's own HOME. Artwork by hdslave, under
+the project's licence. The SP-16 skips the film even if an earlier installation left the file and BOOT FILM enabled.
+The stick ZIP and Linux AppDir omit the film. The launcher's VHS transition is separate.
 
-- The release ZIP has it as `app/film/driftos-boot.film`, so it is beside the program in `apps/driftos/`, on the stick or
-  in the SP-16. DriftOS looks for it there, whichever start menu started it.
-- Under DriftOS's launcher, whose own static fades over to the first picture, the film's static lasts until that is gone.
-  Any other start menu goes straight to the film.
-- `src/gui/film/` plays it. `Player.h` says how, `Film.h` describes the file and `Mixer.h` how the splash bends the
-  user's own HOME.
-- `tools/gen/gen_film.py` packs it from finished pictures with `ffmpeg`. A build only copies the file.
-- On a computer, start DriftOS with `boot_film=1` in an 800 × 480 window to see it.
+## Preview and restore
+
+- On a desktop, run a build in an 800 × 480 window with `resources=/path/to/DriftOS/resources boot_film=1`.
+  If a previous preference disabled playback, switch **UTILITY › DISPLAY › BOOT FILM** on and restart the preview.
+- The player, decoder, mixer and encoder remain in `src/gui/film/` and `tools/gen/gen_film.py`. The
+  `[film]` and `[boot-film]` tests exercise playback using the source resources.
+- To revisit SP-16 playback, see the integration at `4778e8461`. Restore the unit setting in `src/app/Settings.cpp`, the
+  boot stick lookup in `src/app/Bootstrap.cpp` and `app/film/driftos-boot.film` in `tools/stick-package.py` together.
+  Check the handoff from the launcher, the first control input and playback during project loading on the unit.
 
 | Pictures | Rate | Size | Encoding |
 | --- | --- | --- | --- |

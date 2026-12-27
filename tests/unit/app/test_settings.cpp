@@ -25,6 +25,18 @@ TEST_CASE("command line keys")
     REQUIRE(app::parseCommandLine(help).value().contains("help"));
 }
 
+TEST_CASE("the SP-16 skips the boot film even with an old launch setting", "[app][boot-film]")
+{
+    hal::PlatformSettings settings;
+    CHECK_FALSE(app::previewBootFilm(settings, true));
+    CHECK_FALSE(app::previewBootFilm(settings, false));
+    app::mergeConfigText("boot_film=1", settings);
+    CHECK_FALSE(app::previewBootFilm(settings, true));
+    CHECK(app::previewBootFilm(settings, false));
+    settings["gui"] = "0";
+    CHECK_FALSE(app::previewBootFilm(settings, false));
+}
+
 TEST_CASE("config text merges under the command line")
 {
     hal::PlatformSettings s {{"audio_rate", "48000"}};

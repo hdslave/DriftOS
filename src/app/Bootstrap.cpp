@@ -284,11 +284,10 @@ int run(hal::PlatformSettings settings)
     APP_LOG_DEBUG("tuning", "thread map: %s", map.describe().c_str());
     startLog.step("tuning");
 
-    // The boot film (gui/film/Player.h), read from now on so that it is ready with the first frame. By default only on the
-    // unit. A launcher that fades over to the first frame does so from static: the film's lasts until that is gone.
+    // Keep the film available for desktop previews. On the unit even an older stick goes straight to HOME.
     std::filesystem::path filmFile;
-    if (get(settings, "boot_film", unit ? "1" : "0") != "0" && get(settings, "gui", "1") != "0")
-        filmFile = packagedResource(unit ? bootStick : "", std::filesystem::path(atlasDirectory(settings)).parent_path(),
+    if (previewBootFilm(settings, unit))
+        filmFile = packagedResource({}, std::filesystem::path(atlasDirectory(settings)).parent_path(),
                                     "film/driftos-boot.film");
     std::unique_ptr<gui::film::Player> film;
     if (! filmFile.empty() && utility.get("ui.bootFilm", 0) >= 0.5f)
