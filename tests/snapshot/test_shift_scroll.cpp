@@ -7,6 +7,7 @@
 #include "gui/screens/motion/ClipEditor.h"
 #include "gui/screens/motion/MatrixView.h"
 #include "gui/screens/motion/MotionLanesView.h"
+#include "gui/screens/motion/MotionView.h"
 #include "gui/screens/touchstrip/TouchStripView.h"
 
 #include <catch_amalgamated.hpp>
@@ -27,7 +28,7 @@ struct Rig
 {
     snapshot::ShellFixture fx;
     std::string id; // the last command
-    int a = 0, b = 0;
+    int a = 0, b = 0, c = 0;
 
     Rig()
     {
@@ -36,6 +37,7 @@ struct Rig
             id = command.id;
             a = command.a;
             b = command.b;
+            c = command.c;
             return true;
         };
     }
@@ -230,6 +232,33 @@ TEST_CASE("snapshot.fastscroll: MOTION and MOTION LANES go four lanes at a time"
         rig.fast(-2);
         CHECK(lane() == 0);
     }
+    SECTION("AUTOMATION keeps the last lane reached before ADD PARAMETER")
+    {
+        rig.open("track.motion");
+        SECTION("three single pages")
+        {
+            for (int i = 0; i < 3; ++i)
+                rig.fast(1);
+        }
+        SECTION("three pages together")
+        {
+            rig.fast(3);
+        }
+        rig.turn(1); // Skip CLEAR STEP on a recorded-only lane.
+        rig.push();
+        REQUIRE(rig.id == "motion.clear");
+        CHECK(rig.b == -1);
+        CHECK(rig.c == 28); // The second page landed on lane nine.
+    }
+    SECTION("AUTOMATION keeps the first lane when scrolling back to MOTION RECORD")
+    {
+        rig.open("track.motion");
+        rig.turn(8);
+        rig.fast(-3);
+        rig.tap(395, 365); // CLEAR PARAMETER
+        REQUIRE(rig.id == "motion.clear");
+        CHECK(rig.c == 20);
+    }
     SECTION("MOTION LANES")
     {
         rig.open("track.motionLanes");
@@ -251,6 +280,35 @@ TEST_CASE("snapshot.fastscroll: MOTION and MOTION LANES go four lanes at a time"
         rig.fast(1);
         CHECK(lane() == 0);
     }
+}
+
+TEST_CASE("snapshot.fastscroll: AUTOMATION skips CLEAR STEP after leaving a lockable lane", "[snapshot][fast-scroll]")
+{
+    const gui::screens::MotionSlot slots[] = {{0, "track.volume"}};
+    gui::screens::MotionView motion;
+    motion.slots = slots;
+    std::array<gui::screens::MotionLaneRow, 5> rows;
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        rows[i].lane = static_cast<int>(i), rows[i].name = "CC";
+    rows[0].lockSlot = 0;
+    gui::screens::MotionLanesView lanes;
+    lanes.rows = rows;
+    Rig rig;
+    rig.fx.views["motion"] = &motion;
+    rig.fx.views["motion.lanes"] = &lanes;
+    rig.open("track.motion");
+
+    SECTION("two pages to ADD PARAMETER, then two clicks to CLEAR ALL")
+    {
+        rig.fast(2);
+        rig.turn(2);
+    }
+    SECTION("seven ordinary clicks in one turn")
+    {
+        rig.turn(7);
+    }
+    rig.push();
+    CHECK(rig.id == "motion.confirmClearAll");
 }
 
 TEST_CASE("snapshot.fastscroll: MATRIX goes a page of what it shows", "[snapshot][fast-scroll]")
