@@ -1028,10 +1028,13 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **The pads on SAMPLING/EDIT** work as on the stock unit. They play, mute, or play the track's slices or scale as the
   pad mode says, and never record or select: a take starts with REC. Opening the screen turns TRACK mode off, and the
   TRACK key does nothing there.
-- **LIVE QNT** (BPM/QUANTIZE, bottom left) plays live pad hits on the QUANTIZE row's grid while the transport runs,
-  as the stock firmware quantises pad playing. A hit between lines waits for the next one; a hit just after a line
-  (25 ms) takes that line and plays at once; a tap lifted before its line still plays on it, as long as the tap
-  lasted. OFF or a stopped transport leaves pads immediate. The setting is saved with the project (project.liveQuantize).
+- **TIMING CORRECT** on BPM/QUANTIZE plays pads immediately. Pick a grid such as **1/16** and arm REC.
+  Only the recorded note snaps to the nearest line. Play just before a beat and you hear one hit now,
+  then the corrected hit on the next loop. In 0.0.7, choose the grid and leave **LIVE QNT** off.
+- **LIVE QNT** also puts pad playback on the grid while the transport runs. A hit between lines waits for
+  the next one. A hit just after a line plays immediately, within 25 ms or a quarter of the grid interval,
+  whichever is shorter. A brief tap keeps its length. The project saves your choice. **QUANTIZE OFF**
+  keeps your timing in either mode.
 - **TRACK MODE** (UTILITY › PADS & STRIP): STANDARD, the default, keeps TRACK as it always was. At **SHIFT+PAD**,
   SHIFT + pad in TRACK mode selects that pad's track without a sound and the screen stays as it is; in other pad modes
   SHIFT + pad still pauses the track. At **SILENT**:

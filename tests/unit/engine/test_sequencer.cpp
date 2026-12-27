@@ -609,6 +609,22 @@ TEST_CASE("seq.record: the grid of every PAD QUANTIZE unit", "[seq][record]")
     CHECK((q.step == 5 && q.offset48 == -47));
 }
 
+TEST_CASE("seq.record: a partial last interval snaps to the nearer line or the loop start", "[seq][record][timing-correct]")
+{
+    // Five sixteenths end halfway through an eighth. The next pass starts a fresh grid.
+    const auto before = engine::seq::quantizeHit(4.49, 5, 96, 0);
+    CHECK_FALSE(before.wrapped);
+    CHECK(before.step == 4);
+    CHECK(before.offset48 == 0);
+    for (const int grid : {96, 64, 32}) // 1/8, 1/8T, 1/16T
+    {
+        const auto end = engine::seq::quantizeHit(4.9, 5, grid, 0);
+        CHECK(end.wrapped);
+        CHECK(end.step == 0);
+        CHECK(end.offset48 == 0);
+    }
+}
+
 TEST_CASE("seq.record: ERASE held removes the track's triggers as the playhead passes", "[seq][record]")
 {
     Rig r;
@@ -649,6 +665,45 @@ TEST_CASE("seq.record: PAD STARTS SEQ — the first hit while stopped and armed 
     r.run(4);
     for (const auto& h : r.of(NoteKind::On, 2))
         CHECK(h.e.source == NoteSource::Pad); // the two live hits; no sequencer step
+}
+
+TEST_CASE("seq.record: disarming before a corrected hit keeps just the live strike until the next loop",
+          "[seq][record][timing-correct]")
+{
+    const bool own = GENERATE(false, true);
+    const bool wrap = GENERATE(false, true);
+    INFO("own grid " << own << " wrap " << wrap);
+    Rig r;
+    auto p = pattern(16, 0, {}); // lint-ok: steps
+    if (own)
+        p.loops.length[0] = 12;
+    const double loop = own ? 3.0 : 4.0;
+    const double target = wrap ? loop : 1.0;
+    const int step = wrap ? 0 : 4;
+    r.setPattern(0, 0, p);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.seq.setRecordArmed(true);
+    r.clock.play();
+    r.runUntilPpq(target - 0.1); // 50 ms early at 120 BPM
+    r.step({{.pad = 0, .track = 0, .velocity = 90}});
+    REQUIRE(r.hits.size() == 1);
+    CHECK(r.hits.front().frame == r.lastBlockStart);
+    CHECK(r.hits.front().e.source == NoteSource::Pad);
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    REQUIRE(rec.front().step == step);
+    CHECK(rec.front().offset48 == 0);
+    r.step({{.pad = 0, .track = 0, .velocity = 0}});
+    p.cells[0][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+    r.setPattern(0, 0, p);
+    r.seq.setRecordArmed(false); // playback continues
+    r.runUntilPpq(target + 0.1);
+    CHECK(r.of(NoteKind::On).size() == 1);
+    r.runUntilPpq(target + loop + 0.1);
+    const auto ons = r.of(NoteKind::On);
+    REQUIRE(ons.size() == 2);
+    CHECK(ons.back().e.source == NoteSource::Sequencer);
+    CHECK(ons.back().frame == frameOf(target + loop));
 }
 
 TEST_CASE("seq.record: a stop forgets the hits recorded ahead of their steps, take after take", "[seq][record][idle]")

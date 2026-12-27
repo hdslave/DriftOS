@@ -10,6 +10,7 @@
 #include "model/Enums.h"
 #include "model/MusicTime.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -68,15 +69,15 @@ inline RecordedPosition quantizeHit(double pos, int length, int grid48, double s
         r.offset48 = off;
         return r;
     }
-    const long point = std::lround(pos * kOffsetsPerStep / grid48) * grid48; // in 1/48 steps
-    long step = point / kOffsetsPerStep;
-    r.offset48 = static_cast<int>(point - step * kOffsetsPerStep);
-    if (step >= length)
-    {
-        step -= length;
-        r.wrapped = true;
-    }
-    r.step = static_cast<int>(step);
-    return r;
+    // A loop can cut the last interval short. Its downbeat is the next grid line even
+    // when the subdivision does not divide the pattern length. Ties go forward.
+    const double at = pos * kOffsetsPerStep;
+    const int end = length * kOffsetsPerStep;
+    const int left = static_cast<int>(at / grid48) * grid48;
+    const int right = std::min(left + grid48, end);
+    const int point = at - left < right - at ? left : right;
+    if (point == end)
+        return {0, 0, true};
+    return {point / kOffsetsPerStep, point % kOffsetsPerStep, false};
 }
 } // namespace engine::seq

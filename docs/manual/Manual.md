@@ -151,7 +151,7 @@ On track 3 add step **16**. Press PLAY. Listen for the pair of hats leading into
 
 The step keys write a score. Dynamic recording listens to the pads while the score runs. Use either method on the same pattern.
 
-1. Load a short clap on track 4, or use a copy of the snare. Open **BPM/QUANTIZE** by tapping the tempo. Set **QUANTIZE** to **1/16**, **COUNT IN** to **1 BAR** and turn on the metronome. Leave **LIVE QNT** off so you hear your hands immediately.
+1. Load a short clap on track 4, or use a copy of the snare. Open **BPM/QUANTIZE** by tapping the tempo. Set **QUANTIZE** to **1/16**, **COUNT IN** to **1 BAR** and turn on the metronome. Choose **TIMING CORRECT** (in 0.0.7, leave **LIVE QNT** off).
 2. Return HOME. From stopped, arm **REC**, then press **PLAY**. Count the lead-in. Play pad 4 just before beat four, once per bar. Listen for the recorded sound coming back.
 3. Press **REC** again to leave recording while playback continues. Select track 4 on screen to see where the hits landed. STOP when you want to inspect them in silence.
 4. To undo the dynamic pass, use **SHIFT + REC** outside the sampling screens. Try again with QUANTIZE off. Compare the spacing in SEQUENCE. Save the take you like.
@@ -281,7 +281,8 @@ Tap the BPM readout. Set the pulse first, then decide how tightly the instrument
 1. Turn the selector for whole beats per minute or hold SHIFT for tenths. Tap **TAP** on successive beats to estimate the tempo. Use NUDGE for a temporary correction and RESET to return. A sync badge can give an external clock control instead.
 2. Use **SHIFT + selector push** for the metronome. Set its VOLUME in UTILITY > PLAYBACK. MONITOR at HEADPHONES keeps the click out of MAIN and resamples. At MASTER the headphones hear it only while they follow the master. In 8CH mode, MASTER also plays in the headphones because no output carries the master. COUNT IN gives you no lead-in, one bar or two.
 3. Choose a recording grid. **1/8** gives two positions per beat, **1/16** four and **1/32** eight. A **T** means triplets, three evenly spaced notes in the time normally occupied by two. OFF keeps your timing.
-4. **LIVE QNT** also moves what you hear while playing pads during a run. Between lines a hit waits for the next line. Within 25 ms after a line it sounds immediately. A brief tap released early still plays for its original duration. Stopped pads remain immediate.
+4. Choose **TIMING CORRECT** to hear each pad immediately. REC snaps the note to the nearest grid line. Play just before a beat and you hear one hit now, then the corrected hit on the next loop. In 0.0.7, leave **LIVE QNT** off.
+5. Choose **LIVE QNT** to put pad playback on the grid too. A brief tap waits for the next line and keeps its length. A hit just after a line plays immediately. Stopped pads always play immediately.
 
 ### Swing the spaces
 
@@ -1876,6 +1877,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Swing | [[tempo]], [[rolltime]], [[midifx]] |
 | Sync | [[sync]], [[lan]] |
 | Tempo | [[tempo]], [[stretch]] |
+| Timing Correct | [[record]], [[tempo]] |
 | Touch strip | [[strip]], [[repeat]], [[arp]] |
 | Track types | [[types]] |
 | Trance Gate | [[trance]] |

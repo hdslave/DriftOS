@@ -47,6 +47,8 @@ struct BpmFixture
         cfg.commands = [this](const gui::UiCommand& c)
         {
             sent.push_back(std::string(c.id));
+            if (c.id == "seq.liveQuantize")
+                bpm.liveQuantize = c.a != 0;
             return true;
         };
         cfg.views = [this](std::string_view n) -> const void*
@@ -160,6 +162,33 @@ TEST_CASE("BPM/QUANTIZE: the selector changes BPM in coarse and fine steps", "[g
     CHECK(fx.values.get("project.tempo", 0) == Catch::Approx(120.0f));
 }
 
+TEST_CASE("BPM/QUANTIZE: choose immediate or grid playback without changing the recording grid",
+          "[gui][popup][timing-correct]")
+{
+    BpmFixture fx;
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    fx.settle();
+    snapshot::writePpm(snapshot::render(fx.dl, 800, 480), std::string(APP_ARTIFACT_DIR) + "/timing-correct.ppm");
+    CHECK(fx.drewText("TIMING CORRECT"));
+    CHECK(fx.drewText("LIVE QNT"));
+    CHECK(fx.drewText("Pads play immediately. REC snaps to the nearest grid line."));
+    fx.tap(410, 664);
+    CHECK(fx.bpm.liveQuantize);
+    CHECK(fx.drewText("Pads and REC follow the grid."));
+    fx.tap(210, 664);
+    CHECK_FALSE(fx.bpm.liveQuantize);
+    fx.tap(210, 664); // selecting the same mode again keeps it
+    CHECK_FALSE(fx.bpm.liveQuantize);
+    fx.send({Kind::Turn, Control::Selector, 1});
+    CHECK(fx.bpm.liveQuantize);
+    fx.bpm.recordQuantize = 0;
+    fx.settle();
+    CHECK(fx.drewText("Pads play immediately. REC keeps your timing."));
+    fx.send({Kind::Turn, Control::Selector, -1});
+    CHECK_FALSE(fx.bpm.liveQuantize);
+    CHECK(fx.count("seq.recordQuantize") == 0);
+}
+
 TEST_CASE("BPM/QUANTIZE: count-in uses the saved setting and responds to touch and the selector", "[gui][popup]")
 {
     BpmFixture fx;
@@ -169,13 +198,13 @@ TEST_CASE("BPM/QUANTIZE: count-in uses the saved setting and responds to touch a
     CHECK(fx.drewText("COUNT IN"));
     CHECK(fx.values.get("transport.preCount", 0) == 1);
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
         fx.send({Kind::Press, Control::SelectorPush});
     fx.send({Kind::Turn, Control::Selector, 1});
     CHECK(fx.values.get("transport.preCount", 0) == 2);
     fx.send({Kind::Turn, Control::Selector, 1});
     CHECK(fx.values.get("transport.preCount", 0) == 2);
-    fx.tap(515, 664);
+    fx.tap(678, 664);
     CHECK(fx.values.get("transport.preCount", 0) == 0);
 }
 
