@@ -54,7 +54,10 @@ struct Rack
     }
     const auto& model() const { return domain::fxSlotOf(bus.project(), address, 0, 0); }
     const auto& view() const { return shell.viewAs<gui::screens::FxSlotsView>("fx.slots")->slots[address]; }
-    double column(int i) { return host.router().values().get(view().columns[i], shell.state().trackScope()); }
+    double column(int i)
+    {
+        return static_cast<double>(host.router().values().get(view().columns[i], shell.state().trackScope()));
+    }
     void touch(Phase phase, float x, float y)
     {
         const auto px = [](float c) { return static_cast<int>(std::lround(c / gui::touch::kToCanvas)); };
