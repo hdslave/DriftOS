@@ -112,6 +112,47 @@ TEST_CASE("engine.thru: LINE IN through a THRU track reaches MAIN exactly one bl
     }
 }
 
+TEST_CASE("engine.thru: a channel returning mid-block leaves its missing frames silent", "[engine][skeleton]")
+{
+    auto e = makeEngine();
+    thru(*e, 0);
+    std::array<float, kBlockFrames> input {}, left {}, right {};
+    input.fill(0.375f);
+    std::array<const float*, 2> in {input.data(), input.data()};
+    std::array<float*, 2> out {left.data(), right.data()};
+    AudioIO io;
+    io.in = in.data();
+    io.numIn = 2;
+    io.out = out.data();
+    io.numOut = 2;
+    auto render = [&](int frames, bool hasLeft) {
+        io.frames = frames;
+        in[0] = hasLeft ? input.data() : nullptr;
+        base::rt::ScopedRealtimeThread rt;
+        e->process(io);
+    };
+
+    // Fill both input buffers and let THRU finish fading in.
+    for (int i = 0; i < 8; ++i)
+        render(kBlockFrames, true);
+    REQUIRE(left.front() == input.front());
+    REQUIRE(right.front() == input.front());
+
+    for (int gap : {1, kBlockFrames / 2, kBlockFrames - 1})
+    {
+        CAPTURE(gap);
+        render(gap, false);
+        render(kBlockFrames - gap, true);
+        render(kBlockFrames, true); // MAIN plays the preceding block
+        for (int i = 0; i < kBlockFrames; ++i)
+        {
+            CHECK(left[static_cast<std::size_t>(i)] == (i < gap ? 0.0f : input.front()));
+            CHECK(right[static_cast<std::size_t>(i)] == input.front());
+        }
+        render(kBlockFrames, true); // refill the split block's buffer
+    }
+}
+
 TEST_CASE("engine.transport: PLAY advances the block PPQ at the tempo", "[engine][skeleton]")
 {
     auto e = makeEngine();

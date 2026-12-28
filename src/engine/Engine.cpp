@@ -707,7 +707,12 @@ void Engine::process(const AudioIO& io) noexcept
                 if (n == kBlockFrames) // inFill_ is 0
                     moveBlock(blk.data(), src + done);
                 else
+                {
+                    // A channel first seen mid-block still has old samples in its missing prefix.
+                    if (inFill_ != 0 && ! inPresentCollect_[static_cast<std::size_t>(c)])
+                        std::fill_n(blk.data(), inFill_, 0.0f);
                     std::memcpy(blk.data() + inFill_, src + done, sizeof(float) * static_cast<std::size_t>(n));
+                }
                 inPresentCollect_[static_cast<std::size_t>(c)] = true;
             }
             else if (inPresentCollect_[static_cast<std::size_t>(c)])

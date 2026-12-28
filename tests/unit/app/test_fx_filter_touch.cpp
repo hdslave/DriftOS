@@ -45,7 +45,10 @@ struct Bench
     }
     static constexpr float kRackDrop = 40.0f;
     float drop = 0.0f;
-    gui::RectF zone() const { return {fxvis::kZone.x, fxvis::kZone.y + drop, fxvis::kZone.w, fxvis::kZone.h}; }
+    gui::RectF zone() const
+    {
+        return {fxvis::kZone.x, 304 + drop, fxvis::kZone.w, drop ? 264.0f : 304.0f};
+    }
     static int panelCoord(float canvas) { return static_cast<int>(std::lround(canvas / gui::touch::kToCanvas)); }
     void down(float cx, float cy) { host.touch({hal::TouchEvent::Kind::Down, panelCoord(cx), panelCoord(cy)}, ++now); }
     void move(float cx, float cy) { host.touch({hal::TouchEvent::Kind::Move, panelCoord(cx), panelCoord(cy)}, ++now); }
@@ -153,17 +156,21 @@ TEST_CASE("fx filter touch: the cut-off line drags CUT OFF horizontally and RESO
         CHECK(fx.params[2] < baseQ + 0.45);
         CHECK(fx.params[0] == Catch::Approx(movedC).margin(1e-4));
 
-        // The live readout pill names both values, opposite the handle, and clears on release.
+        const auto hot = [&] {
+            for (const auto& c : b.dl.commands())
+                if (c.rect.y >= b.zone().y && c.rect.y <= b.zone().bottom() && c.radius == fxvis::kFilterHotRadius &&
+                    c.rect.w == 2 * fxvis::kFilterHotRadius)
+                    return true;
+            return false;
+        };
+        // The strip shows both live values throughout the drag.
         b.render();
         float pillX = 0;
-        const std::string pill = b.findReadoutPill(pillX);
-        CHECK(pill.rfind("CUT ", 0) == 0);
-        CHECK(pill.find("RES ") != std::string::npos);
-        CHECK(pill.find("Hz") != std::string::npos);
-        CHECK(pillX < 640.0f); // handle on the right half -> pill on the left
+        CHECK(hot());
+        CHECK(b.findReadoutPill(pillX).empty());
         b.up(x + 180.0f, y - 40.0f);
         b.render();
-        CHECK(b.findReadoutPill(pillX).empty());
+        CHECK_FALSE(hot());
     }
 }
 

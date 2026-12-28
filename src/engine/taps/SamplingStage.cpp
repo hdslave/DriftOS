@@ -82,8 +82,10 @@ void SamplingStage::selectRingSource() noexcept
     takeSentSource();
     if (hub_ == nullptr)
         return;
-    if (sourceTaken_ || ! ringLocked())
-        switchRing(ringFor(source_));
+    // Only a change needs permission from the lanes holding the current input.
+    const auto want = ringFor(source_);
+    if (want != ringSource_ && (sourceTaken_ || ! ringLocked()))
+        switchRing(want);
     sourceTaken_ = false;
 }
 
@@ -353,12 +355,16 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
     const bool atQueued = ! timing.boundary.has && boundary >= timing.nextSwitchPpq - 1e-9;
     const auto validFrom = std::max(hub_->ring.oldest(), hub_->status.sourceStart.load(rx));
     // The grid, REC LENGTH and ring history are shared by all lanes.
+    constexpr RetroBoundary noRetro {};
     const auto rolling = lanes_.front().rollingRetro(ctx, head, validFrom);
     const bool playing = ctx.playing && ! timing.preCount && ctx.ppqEnd > ctx.ppqStart;
     const double ppf = cycleTracks != 0 && playing
                            ? (ctx.ppqEnd - ctx.ppqStart) / (ctx.frames > 0 ? ctx.frames : kBlockFrames) : 0.0;
     for (auto& l : lanes_)
     {
+        // TRACK CYCLE shows each track's next take even when no pad is armed.
+        if (! previewCycle && ! l.needsSchedule())
+            continue;
         const unsigned trackBit = 1u << l.track();
         const auto state = l.state();
         const bool armed = state == LiveState::Armed;
@@ -378,7 +384,7 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
             if (previewCycle && ! armed)
             {
                 const auto nextEdge = previewStart == LiveStart::Follow ? cycle : preview;
-                l.publishNext(ctx, nextEdge.ppq, head, latency, &hub_->status, nextEdge.frame, here, {}, cycleBeats);
+                l.publishNext(ctx, nextEdge.ppq, head, latency, &hub_->status, nextEdge.frame, here, noRetro, cycleBeats);
             }
         }
         if (start != LiveStart::Follow)
@@ -388,7 +394,7 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
             edge = {0, -1.0};
             startedNow = true;
         }
-        const auto retro = onCycle ? RetroBoundary{} : rolling;
+        const auto& retro = onCycle ? noRetro : rolling;
         l.schedule(ctx, edge.frame, head, latency, router, &hub_->status, edge.ppq, here, retro, cycleBeats);
         if (armed)
         {

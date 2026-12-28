@@ -2,12 +2,17 @@
 // between lines waits for the next one, a press just after a line (≤ kLateMs) takes that line and plays at once, a
 // press lifted before its line still plays there with its lift after it, and stopped / OFF presses sound at once.
 #include "base/rt/RealtimeContract.h"
+#include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
+#include "engine/seq/PatternData.h"
 #include "model/Enums.h"
+#include "model/Pattern.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -26,7 +31,7 @@ std::unique_ptr<Engine> makeEngine()
     return e;
 }
 
-void block(Engine& e)
+float block(Engine& e)
 {
     std::array<std::array<float, kBlockFrames>, Engine::kOutputs> bufs {};
     std::array<float*, Engine::kOutputs> out {};
@@ -38,6 +43,10 @@ void block(Engine& e)
     io.frames = kBlockFrames;
     base::rt::ScopedRealtimeThread rt;
     e.process(io);
+    float peak = 0.0f;
+    for (const float x : bufs[0])
+        peak = std::max(peak, std::abs(x));
+    return peak;
 }
 
 void play(Engine& e)
@@ -269,4 +278,145 @@ TEST_CASE("live quant: STOP plays the waiting presses at once, their lifts after
     REQUIRE(notes.size() == 2);
     CHECK(notes[0].first == 1);
     CHECK(notes[1].first == -1);
+}
+
+TEST_CASE("live quant: a full block cannot lose a tap or its release", "[engine][live-quant]")
+{
+    using namespace engine::notes;
+    const int room = GENERATE(2, 1, 0);
+    CAPTURE(room);
+    // The 48 incoming keyboard notes and 14–16 sequencer steps leave room for both events, one or neither.
+    model::Pattern pattern;
+    for (int t = room; t < base::kTracks; ++t)
+        pattern.cells[t][1].trig = model::Trig::Full;
+    std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    auto e = makeEngine();
+    e->sequencer().install(0, 0, data.get());
+    e->liveQuant().set(true, 3);
+    auto& router = e->router();
+    play(*e);
+    for (int i = 0; i < 34; ++i)
+        block(*e);
+    press(*e, 0, 100);
+    const auto id = router.lastNoteId();
+    press(*e, 0, 0);
+    for (int i = 34; i < 85; ++i)
+        block(*e);
+    REQUIRE(e->liveQuant().waiting() == 1);
+    for (int i = 0; i < NoteRouter::kMaxLiveEvents; ++i)
+    {
+        LiveNote n;
+        n.velocity = 99;
+        n.key = static_cast<std::uint8_t>(36 + i);
+        n.track = 1;
+        REQUIRE(router.pushLive(n));
+    }
+    int ons = 0, offs = 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        block(*e); // line at frame 8, then the first available frame, then no duplicates
+        for (const auto& event : router.blockEvents())
+            if (event.source == NoteSource::Pad && event.noteId == id)
+            {
+                CHECK(event.frame == (i == 0 ? 8 : 0));
+                if (event.kind == NoteKind::On)
+                    ++ons;
+                if (event.kind == NoteKind::Off)
+                {
+                    CHECK(ons == 1);
+                    ++offs;
+                }
+            }
+        CHECK(ons == (i == 0 && room == 0 ? 0 : 1));
+        CHECK(offs == (i == 0 && room < 2 ? 0 : 1));
+    }
+    CHECK(e->liveQuant().waiting() == 0);
+}
+
+TEST_CASE("live quant: a full block can delay a gated release across STOP without replaying the hit",
+          "[engine][live-quant]")
+{
+    using namespace engine::notes;
+    constexpr int frames = 22050;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(
+        dsp::allocateSampleBuffer(frames, 1, base::kEngineRate));
+    REQUIRE(sample != nullptr);
+    std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.25f);
+    auto e = makeEngine();
+    dsp::retain(sample.get());
+    e->setSample(0, 0, sample.get());
+    auto& router = e->router();
+    router.setTrackParam(0, 0, TrackField::TriggerMode, static_cast<float>(model::TriggerMode::Gate));
+    e->liveQuant().set(true, 3);
+    play(*e);
+    for (int i = 0; i < 34; ++i)
+        block(*e);
+    press(*e, 0, 100);
+    block(*e);
+    press(*e, 0, 0);
+    block(*e);
+    REQUIRE(e->liveQuant().waiting() == 1);
+    e->transport().command({engine::TransportCmd::Stop, 0.0});
+    // Only the attack fits on STOP. Keep the next block full as well.
+    NoteEvent other;
+    other.kind = NoteKind::Off;
+    other.source = NoteSource::Sequencer;
+    other.track = 1;
+    float peak = 0.0f;
+    for (int room : {1, 0})
+    {
+        for (int i = 0; i < NoteRouter::kMaxEvents - room; ++i)
+        {
+            other.noteId = router.newNoteId();
+            REQUIRE(router.push(other));
+        }
+        peak = std::max(peak, block(*e));
+        CHECK(e->liveQuant().waiting() == 1);
+    }
+    long frame = 0;
+    const auto notes = padNotes(*e, 2, frame);
+    for (int i = 0; i < 120; ++i)
+        block(*e);
+    CHECK(block(*e) == 0.0f);
+    CHECK(peak > 0.0f);
+    CHECK(router.hits(0) == 1);
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].first == -1);
+    CHECK(notes[0].second == 0);
+    CHECK(e->liveQuant().waiting() == 0);
+}
+
+TEST_CASE("live quant: keyboard events keep their order around a pad tap", "[engine][live-quant]")
+{
+    using namespace engine::notes;
+    auto e = makeEngine();
+    auto& router = e->router();
+    e->liveQuant().set(true, 3);
+    play(*e);
+    for (int i = 0; i < 34; ++i)
+        block(*e);
+
+    // No pad, then an attack between two keys, then just its lift between two more keys.
+    for (int i = 0; i < 3; ++i)
+    {
+        REQUIRE(router.pushMidi(1, 0, 48, 0, 0, 100, 0));
+        const auto first = router.lastNoteId();
+        if (i != 0)
+            press(*e, 0, i == 1 ? 100 : 0);
+        REQUIRE(router.pushMidi(2, 0, 52, 0, 0, 100, 0));
+        const auto second = router.lastNoteId();
+        block(*e);
+        const auto events = router.blockEvents();
+        REQUIRE(events.size() == 2);
+        CHECK(events[0].noteId == first);
+        CHECK(events[1].noteId == second);
+        CHECK(e->liveQuant().waiting() == (i == 0 ? 0 : 1));
+    }
+    long frame = 0;
+    const auto notes = padNotes(*e, 60, frame);
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[0].first == 1);
+    CHECK(notes[1].first == -1);
+    CHECK(notes[0].second < notes[1].second);
 }

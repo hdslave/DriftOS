@@ -116,8 +116,8 @@ public:
     std::array<std::uint8_t, kTracks> padPressure() const noexcept;
     // MIDI in (engine/midi_rt, plan §9.4): a note On of the MIDI stage at its frame with the semitones it plays
     // (A.3: notes 0–15 → 0, notes 24–72 → note − 48), paired by (port, channel, key) like pushLive's MIDI notes;
-    // midiOff releases every track the note plays (several tracks can share a channel, 1.60). False = the block's
-    // live share is full (the note is not played).
+    // midiOff releases every track the note plays (several tracks can share a channel, 1.60). False if the block's
+    // live share is full or a gated note has no slot for its key-up (the note is not played).
     bool pushMidi(int track, int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port, std::uint8_t velocity,
                   int semitones) noexcept;
     // Where a recording places this block's MIDI IN keys and key-ups, in frames back from their frame (≤ 0): the MIDI
@@ -193,9 +193,12 @@ public:
         int kept = 0;
         for (int i = 0; i < numEvents_; ++i)
         {
-            const NoteEvent e = events_[static_cast<std::size_t>(i)];
-            if (! take(e))
-                events_[static_cast<std::size_t>(kept++)] = e;
+            const auto& e = events_[static_cast<std::size_t>(i)];
+            if (take(e))
+                continue;
+            if (kept != i) // nothing moves until the first event is taken
+                events_[static_cast<std::size_t>(kept)] = e;
+            ++kept;
         }
         const int taken = numEvents_ - kept;
         numEvents_ = kept;

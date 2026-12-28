@@ -4,6 +4,7 @@
 //
 //   deck_block*                a DECK track's song: at its own speed (a straight copy), with TEMPO, from 48 kHz, and at
 //                              the dearest speed (192 kHz, +50 %)
+//   engine_split_input         a split block with a returning line input channel
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   engine_stopped_project     16 loaded samples, played, stopped and rung out: what a waiting unit runs
 //   plugin_scale_roll          16 held plug-in SCALE pads at 1/64 and 300 BPM through the touch strip and router
@@ -11,6 +12,7 @@
 //   sampling_input_meter      stereo line input metering before the capture ring is allocated
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   live_target_bar_capture    forward live sampling with a numbered REC START and a fixed REC LENGTH
+//   live_layered_capture       all 16 tracks taking the same live input on the beat
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_cue       all 16 dry taps with stereo line input in PHONES
 //   engine_16_voices_cue_switch  the same voices while changing the cue input every block
@@ -42,8 +44,13 @@
 //   sequencer_frozen_passes    conditions counting the original one-bar passes after FREEZE TO PATTERN
 //   sequencer_printed_generator  eight tracks with printed notes alongside eight live generators
 //   engine_mod_envelopes       16 retriggering attack, hold and decay envelopes routed to cutoff
+//   sequencer_live_quant_midi  LIVE QNT with a full keyboard block and no pads
+//   sequencer_live_quant_full  a quantized pad tap with just one slot left in the router
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
+//   midi_sample_gate_full     gated sample keys arriving with every held MIDI slot occupied
+//   midi_plugin_key_off       release the oldest of 64 overlapping strikes of one plug-in key
 //   sequencer_gate_retime      256 held plug-in notes while the tempo moves in every block
+//   sequencer_gate_restart     first playing block after a full STOP with 192 releases still pending
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks and a preview, with new pad hits in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
@@ -602,6 +609,22 @@ BENCH(engine_empty, 15000)
     });
 }
 
+// One engine block split across two callbacks, with LINE IN L joining halfway through.
+BENCH(engine_split_input, 30000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    Io io;
+    io.io.frames = N / 2;
+    state.run([&] {
+        io.in[0] = nullptr;
+        e->process(io.io);
+        io.in[0] = io.inL.data();
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
 // What the unit runs most of the time: 16 samples loaded, played and stopped, everything rung out. The screens' data
 // goes out every fourth block, as EngineHost asks on the unit.
 BENCH(engine_stopped_project, 30000)
@@ -668,6 +691,7 @@ BENCH(sampling_input_meter, 1500)
     });
 }
 
+template <int Tracks = 1>
 static void liveCapture(bench::State& state, bool retro)
 {
     base::capture::CaptureHub hub;
@@ -679,10 +703,11 @@ static void liveCapture(bench::State& state, bool retro)
     stage.setSource(engine::taps::kSourceResample);
     stage.setLiveMode(true);
     stage.setLiveRetro(retro);
-    if (! retro)
+    if (! retro && Tracks == 1)
         stage.setLiveStart(static_cast<int>(base::capture::LiveStart::Bar1) + 4); // BAR 5
     stage.setLiveLength(2);
-    stage.setLiveInput(0, engine::taps::kSourceResample);
+    for (int t = 0; t < Tracks; ++t)
+        stage.setLiveInput(t, engine::taps::kSourceResample);
     engine::seq::ScenePatternSwitcher sw;
     sw.setUnit(engine::seq::SwitchUnit::Beat);
     const int patternSteps = retro ? base::kStepsPerBar : base::kStepsPerPattern;
@@ -696,8 +721,12 @@ static void liveCapture(bench::State& state, bool retro)
     std::array<float, engine::kBlockFrames> tap {};
     base::rt::ScopedRealtimeThread rt;
     state.run([&] {
-        if (stage.lane(0).state() != base::capture::LiveState::Armed)
-            stage.liveArm(0, 0, 0, false);
+        for (int t = 0; t < Tracks; ++t)
+        {
+            const auto& lane = stage.lane(t);
+            if (Tracks == 1 ? lane.state() != base::capture::LiveState::Armed : ! lane.inFlight())
+                stage.liveArm(0, t, 0, false);
+        }
         ctx.ppqStart = ctx.ppqEnd;
         ctx.ppqEnd += step;
         if (ctx.ppqStart >= b->timing.patternStartPpq + pass)
@@ -716,6 +745,11 @@ BENCH(live_retro_capture, 2500)
 BENCH(live_target_bar_capture, 2500)
 {
     liveCapture(state, false);
+}
+
+BENCH(live_layered_capture, 10000)
+{
+    liveCapture<base::kTracks>(state, false);
 }
 
 BENCH(sequencer_sparse, 12000)
@@ -858,6 +892,76 @@ BENCH(engine_mod_envelopes, 18000)
     });
 }
 
+BENCH(sequencer_live_quant_midi, 2500)
+{
+    using namespace engine::notes;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    engine::seq::LiveQuant quant;
+    quant.set(true, 3);
+    engine::BlockContext ctx {};
+    ctx.playing = true;
+    ctx.ppqStart = 0.1;
+    ctx.ppqEnd = 0.103;
+    NoteEvent key;
+    key.source = NoteSource::Midi;
+    key.velocity = 100;
+    for (int i = 0; i < NoteRouter::kMaxLiveEvents; ++i)
+    {
+        key.key = static_cast<std::uint8_t>(36 + i);
+        router->push(key);
+    }
+    state.run([&] {
+        bench::clobberMemory();
+        quant.takePresses(ctx, *router);
+        bench::doNotOptimize(router->pending());
+    });
+}
+
+// Defer a short tap, then leave one router slot at its line. Time the handoff when only the attack fits.
+BENCH(sequencer_live_quant_full, 10000)
+{
+    auto router = std::make_unique<engine::notes::NoteRouter>();
+    router->prepare();
+    engine::seq::LiveQuant quant;
+    quant.set(true, 3);
+    engine::BlockContext ctx {};
+    ctx.playing = true;
+    ctx.frames = N;
+    ctx.ppqStart = 0.1;
+    ctx.ppqEnd = 0.103;
+    auto line = ctx;
+    line.ppqStart = 0.249;
+    line.ppqEnd = 0.252;
+    engine::notes::NoteEvent other;
+    other.kind = engine::notes::NoteKind::Off;
+    other.source = engine::notes::NoteSource::Sequencer;
+    other.track = 1;
+    state.runAfter(
+        [&] {
+            router->process();
+            quant.collect(ctx, *router); // clear any release deferred by the preceding iteration
+            router->process();
+            engine::notes::LiveNote pad;
+            pad.pad = 0;
+            pad.velocity = 100;
+            router->pushLive(pad);
+            pad.velocity = 0;
+            router->pushLive(pad);
+            quant.takePresses(ctx, *router);
+            quant.collect(ctx, *router);
+            for (int i = 1; i < engine::notes::NoteRouter::kMaxEvents; ++i)
+            {
+                other.noteId = router->newNoteId();
+                router->push(other);
+            }
+        },
+        [&] {
+            quant.collect(line, *router);
+            bench::doNotOptimize(quant.waiting());
+        });
+}
+
 BENCH(sequencer_gate_offs, 10000)
 {
     auto router = std::make_unique<engine::notes::NoteRouter>();
@@ -876,6 +980,45 @@ BENCH(sequencer_gate_offs, 10000)
         }
         router->process();
         bench::doNotOptimize(router->blockEvents().size());
+    });
+}
+
+BENCH(midi_sample_gate_full, 10000)
+{
+    using namespace engine::notes;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    router->setTrackParam(0, 0, TrackField::TriggerMode, static_cast<float>(model::TriggerMode::Gate));
+    for (int key = 0; key < NoteRouter::kMaxHeldMidi; ++key)
+    {
+        if (key == NoteRouter::kMaxLiveEvents)
+            router->process();
+        router->pushMidi(1, 0, static_cast<std::uint8_t>(key), 1, 0, 100, 0);
+    }
+    state.runAfter([&] { router->process(); }, [&] {
+        for (int i = 0; i < base::kTracks; ++i)
+            bench::doNotOptimize(router->pushMidi(0, i, static_cast<std::uint8_t>(48 + i), 0, 0, 100, i));
+    });
+}
+
+BENCH(midi_plugin_key_off, 10000)
+{
+    using namespace engine::notes;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    router->setTrackParam(0, 0, TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    for (int i = 0; i < NoteRouter::kMaxHeldMidi - 1; ++i)
+    {
+        if (i == NoteRouter::kMaxLiveEvents)
+            router->process();
+        router->pushMidi(0, 0, 60, 0, 0, 100, 0);
+    }
+    state.runAfter([&] {
+        router->process();
+        router->pushMidi(0, 0, 60, 0, 0, 100, 0);
+    }, [&] {
+        router->midiOff(0, 60, 0, 0);
+        bench::doNotOptimize(router->pending());
     });
 }
 
@@ -920,6 +1063,33 @@ BENCH(sequencer_gate_retime, 60000)
         bench::doNotOptimize(router->blockEvents().size());
     });
     engine::seq::destroyPattern(data);
+}
+
+BENCH(sequencer_gate_restart, 60000)
+{
+    auto seq = std::make_unique<engine::seq::Sequencer>();
+    auto router = std::make_unique<engine::notes::NoteRouter>();
+    router->prepare();
+    engine::BlockBuffers::Timing timing {};
+    engine::BlockContext play {};
+    play.frames = N;
+    play.bpm = 120.0;
+    play.ppqEnd = play.bpm * N / (60.0 * base::kEngineRate);
+    play.startedThisBlock = play.playing = true;
+    state.runAfter(
+        [&] {
+            router->process();
+            seq->prepare(base::kEngineRate);
+            constexpr auto end = static_cast<std::int64_t>(base::kEngineRate);
+            for (int i = 0; i < engine::seq::Sequencer::kMaxPendingOffs; ++i)
+                seq->scheduleOff(i % base::kTracks, router->newNoteId(), end, *router);
+            seq->collect({}, timing, *router); // STOP can release 64 of the 256 notes
+            router->process();
+        },
+        [&] {
+            seq->collect(play, timing, *router);
+            bench::doNotOptimize(router->pending());
+        });
 }
 
 BENCH(engine_lfo_sparse_routes, 12000)

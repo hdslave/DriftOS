@@ -654,7 +654,7 @@ void Sequencer::prepare(double sampleRate) noexcept
     hasPrev_ = false;
     performance_.reset();
     startRequest_ = false;
-    numOffs_ = 0;
+    numOffs_ = stoppedOffs_ = 0;
     blockStart_ = clock_ = 0;
     heldKeys_ = {};
     starts_ = 0;
@@ -819,23 +819,38 @@ void Sequencer::schedule(PendingOff o, notes::NoteRouter& router) noexcept
         return; // inside this block
     if (o.at < clock_)
         o.at = clock_; // refused: retried at the next block start
-    if (numOffs_ >= kMaxPendingOffs)
+    if (pendingOffs() >= kMaxPendingOffs)
         forceOff(router); // refused by a router that is full too: this one waits in the spare room
-    if (numOffs_ == static_cast<int>(offs_.size()))
+    if (pendingOffs() == static_cast<int>(offs_.size()))
         pushOff(o.track, o.noteId, kBlockFrames - 1, router, o.dry); // (a block's notes cannot fill the spare room)
     else
         heapPush(o);
 }
 
-// The earliest pending Off goes now, before its time.
+// Release a note left from STOP before forcing a live gate to end early.
 bool Sequencer::forceOff(notes::NoteRouter& router) noexcept
 {
+    if (stoppedOffs_ != 0)
+    {
+        const auto& off = offs_[offs_.size() - static_cast<std::size_t>(stoppedOffs_)];
+        if (! pushOff(off.track, off.noteId, 0, router, off.dry))
+            return false;
+        --stoppedOffs_;
+        return true;
+    }
     const PendingOff& first = offs_[0];
     if (! pushOff(first.track, first.noteId, 0, router, first.dry))
         return false;
     ++offsForced_;
     heapPop();
     return true;
+}
+
+void Sequencer::drainStopped(notes::NoteRouter& router) noexcept
+{
+    while (stoppedOffs_ != 0 && router.pending() < notes::NoteRouter::kMaxEvents && forceOff(router))
+    {
+    }
 }
 
 // The steps' frames follow the tempo from block to block. So does the end of a note that still sounds, or the next
@@ -872,7 +887,7 @@ void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool al
             return; // the router is full: the rest go at the next block start
         heapPop();
     }
-    while (numOffs_ > kMaxPendingOffs && forceOff(router))
+    while (pendingOffs() > kMaxPendingOffs && forceOff(router))
     {
     }
 }
@@ -971,6 +986,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     hasPrev_ = true;
 
     const double p0 = ctx.ppqStart, p1 = ctx.ppqEnd;
+    const bool wasPlaying = playing_;
     playing_ = ctx.playing && p1 > p0;
     preCount_ = timing.preCount;
     starting_ = ctx.startedThisBlock;
@@ -1001,9 +1017,19 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
         clearSources(); // FOLLOW ACTIONS: stopped, every track is back on its own steps
         fenced_ = false;
         flushOffs(router, 0, true); // stop / pause: every note the sequencer started ends now
+        drainStopped(router);
         if (! ctx.playing && ! preCount_)
             clearSuppress(); // stop ends the pass (the count-in keeps a hit recorded onto step 1)
         return;
+    }
+    if (hadPrev && ! wasPlaying && numOffs_ != 0)
+    {
+        // STOP filled the router. These gates no longer follow the song clock. Keep their IDs in the
+        // unused end of the same array so a restart can schedule new notes before filling spare slots.
+        if (pendingOffs() < static_cast<int>(offs_.size()))
+            std::move_backward(offs_.begin(), offs_.begin() + numOffs_, offs_.end() - stoppedOffs_);
+        stoppedOffs_ += numOffs_;
+        numOffs_ = 0;
     }
     retimeOffs(p0, ctx.startedThisBlock || ctx.locatedThisBlock);
     flushOffs(router, clock_, false);
@@ -1018,7 +1044,10 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
         playStep_ = 0;
 
     if (preCount_)
+    {
+        drainStopped(router);
         return; // the transport plays the count-in, no pattern (SEQ-044)
+    }
 
     // FOLLOW ACTIONS: a STOP's pass end ends this block's events.
     const double end = fenced_ && fence_ < p1 ? std::max(fence_, from) : p1;
@@ -1054,6 +1083,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     }
     if (srcMask_ != 0 && (cur_.scene != srcScene_ || cur_.pattern != srcPattern_))
         clearSources(); // another pattern plays: every track is back on its own steps
+    drainStopped(router);
 }
 
 void Sequencer::setTrackSources(int scene, int pattern, const std::array<std::int8_t, kTracks>& sources,
@@ -1832,6 +1862,8 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
         auto& o = offs_[static_cast<std::size_t>(k)];
         o.track = static_cast<std::uint8_t>(exchangedTrack(o.track, a, b));
     }
+    for (auto it = offs_.end() - stoppedOffs_; it != offs_.end(); ++it)
+        it->track = static_cast<std::uint8_t>(exchangedTrack(it->track, a, b));
     for (auto& k : heldKeys_)
         if (k.noteId != notes::kNoNote && k.scene == scene)
             k.track = static_cast<std::uint8_t>(exchangedTrack(k.track, a, b));
