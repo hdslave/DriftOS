@@ -697,6 +697,29 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
     }
 }
 
+TEST_CASE("snapshot.theme: Classic HOME aligns plug-in and sample names at the same size", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = Skin::Classic;
+    state.tracks[1].typeBadge = "PLUG";
+    state.tracks[1].pluginName = "Slink";
+    fx.values.set("track.type", state.trackScope(2), 4);
+    for (int selected : {1, 2})
+    {
+        CAPTURE(selected);
+        fx.shell->selectTrack(selected);
+        const auto& dl = fx.settle();
+        const auto* sample = textCmd(dl, "Kick_01");
+        const auto* plugin = textCmd(dl, "Slink");
+        REQUIRE(sample != nullptr);
+        REQUIRE(plugin != nullptr);
+        CHECK(sample->style == gui::TextStyleId::ClassicValue);
+        CHECK(plugin->style == sample->style);
+        CHECK(plugin->rect.y == sample->rect.y);
+    }
+}
+
 TEST_CASE("snapshot.theme: Classic HOME scrolls a full sample title beside its take badge", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;

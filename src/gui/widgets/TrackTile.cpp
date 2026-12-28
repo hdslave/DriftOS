@@ -394,11 +394,12 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
                   coming ? p.rec : p.warn, w);
             nameW -= w + 8;
         }
-        const auto style = p.driftos || sample ? TextStyleId::Value : TextStyleId::Title;
+        const bool largeName = p.driftos || sample || (stockHome && s.typeBadge == "PLUG");
+        const auto style = largeName ? TextStyleId::Value : TextStyleId::Title;
         // Put the two cap heights on the same upper guide in the name row.
         const float nameMid = p.noir ? 83 : (b.h + 40) / 2;
         const float nameY = setting && ! p.noir ? 72 : nameMid + capMidAboveCentre(style)
-                                                             - (stockHome && ! sample ? 2 * kPanelPixel : 0);
+                                                             - (stockHome && ! largeName ? 2 * kPanelPixel : 0);
         const auto ink = s.missing || ! s.hasContent || (p.noir && s.muted) ? p.text3 : p.text1;
         if (setting || m.selected || ! ctx.scrollNames)
             drawName(dl, ctx, nameX, b.y + nameY, nameW, style, ink, name);
