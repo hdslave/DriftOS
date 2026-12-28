@@ -532,6 +532,65 @@ TEST_CASE("poly: four independent track directions keep clock time across passes
     CHECK(order(3) == std::vector<int>{1, 2, 3, 4, 4, 3, 2, 1, 1});
 }
 
+TEST_CASE("poly: a live direction change keeps phase and restart releases the old gates", "[seq][poly][direction][gate]")
+{
+    Rig r;
+    auto p = pattern(4, 0, {0, 1, 2, 3});
+    for (int s = 0; s < 4; ++s)
+        p.cells[0][s].velocity = static_cast<std::uint8_t>(s + 1);
+    r.setPattern(0, 0, p);
+    r.seq.setGateSteps(0, 0, 8.0f);
+    r.clock.play();
+    r.runUntilPpq(0.1);
+    p.loops.direction[0] = model::TrackDirection::Reverse;
+    r.setPattern(0, 0, p);
+    r.runUntilPpq(0.3);
+    const auto first = r.of(NoteKind::On, 0);
+    REQUIRE(first.size() == 2);
+    CHECK(first[0].e.velocity == 1);
+    CHECK(first[1].e.velocity == 3); // second clock point, now read in reverse
+    CHECK(first[1].frame == frameOf(0.25));
+
+    r.clock.stop();
+    while (r.router.pending() < engine::notes::NoteRouter::kMaxEvents)
+    {
+        NoteEvent e;
+        e.kind = NoteKind::Expr;
+        REQUIRE(r.router.push(e));
+    }
+    r.step();
+    CHECK(r.seq.pendingOffs() == 2);
+    r.clock.play();
+    r.step();
+    const auto played = r.of(NoteKind::On, 0);
+    REQUIRE(played.size() == 3);
+    CHECK(played.back().e.velocity == 4);
+    CHECK(played.back().frame == r.lastBlockStart);
+    const auto released = r.of(NoteKind::Off, 0);
+    REQUIRE(released.size() == 2);
+    for (const auto& hit : first)
+        CHECK(std::count_if(released.begin(), released.end(), [&](const Hit& off) {
+            return off.e.noteId == hit.e.noteId && off.frame == r.lastBlockStart;
+        }) == 1);
+    CHECK(r.seq.pendingOffs() == 1);
+}
+
+TEST_CASE("poly: the kit folds each clock point once, including both ping-pong endpoints", "[poly][direction][kit]")
+{
+    const auto grid = model::trackloop::gridOf(16, 3, 4, model::TrackRate::Sixteenth, model::PhaseReset::Free,
+                                                model::TrackDirection::PingPong);
+    engine::seq::KitSteps kit;
+    int visits = 0;
+    kit.fold(0, grid.cycleSteps(), true, [&](int point) {
+        ++visits;
+        return grid.stepAtPoint(point) == 6;
+    });
+    CHECK(visits == 8);
+    CHECK(kit.any[0] == 0x1818); // points 3 and 4, repeated in the second half of the bar
+    CHECK(kit.every[0] == kit.any[0]);
+    CHECK(kit.loose == 0);
+}
+
 TEST_CASE("poly: direction stays inside the loop at fast rates, through resets and recording",
           "[seq][poly][direction]")
 {

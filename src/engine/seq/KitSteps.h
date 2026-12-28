@@ -22,15 +22,19 @@ struct KitSteps
     {
         return length % base::kStepsPerBar == 0 || (length > 0 && base::kStepsPerBar % length == 0);
     }
-    // `sounds(i)`: step i of the track's loop of `length` steps has a note. `straight`: it steps in sixteenths.
+    // Call sounds(i) once per point in [0, length). The caller can map it straight to a stored cell.
+    // A straight track steps in sixteenths.
     template <class Sounds> void fold(int track, int length, bool straight, Sounds sounds) noexcept
     {
         constexpr int kBar = base::kStepsPerBar;
         const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
-        const bool part = length > 0 && kBar % length == 0;
         unsigned some = 0, missing = 0;
-        for (int i = 0; i < (part ? kBar : length); ++i)
-            (sounds(part ? i % length : i) ? some : missing) |= 1u << (i % kBar);
+        for (int i = 0; i < length; ++i)
+            (sounds(i) ? some : missing) |= 1u << (i % kBar);
+        // A short cycle that divides the bar has the same hits on every repeat.
+        if (length > 0 && length < kBar && kBar % length == 0)
+            for (int width = length; width < kBar; width *= 2)
+                some |= some << width;
         any[t] = static_cast<std::uint16_t>(some);
         every[t] = static_cast<std::uint16_t>(some & ~missing);
         const auto bit = 1u << t;

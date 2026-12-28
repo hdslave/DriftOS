@@ -213,7 +213,7 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
         d.steps.fold(t, g.cycleSteps(), g.step == model::musictime::kQuartersPerStep,
                      [&](int step)
                      {
-                         const auto& c = d.cells[static_cast<std::size_t>(g.stepOf(step))][i];
+                         const auto& c = d.cells[static_cast<std::size_t>(g.stepAtPoint(step))][i];
                          return c.velocity != 0 && c.kind != notes::NoteKind::LockOnly && ! c.zeroVelocity();
                      });
     }

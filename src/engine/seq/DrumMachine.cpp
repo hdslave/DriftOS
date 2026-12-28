@@ -334,7 +334,7 @@ bool DrumMachine::write(Slot& slot, const StepKeySource& keys) noexcept
     for (std::size_t i = 0; own != 0 && i < strokes.size(); ++i)
         if (strokes[i].any())
             bar.fold(static_cast<int>(i), grid.cycleSteps(), straight,
-                     [&](int k) { return strokes[i].test(static_cast<std::size_t>(grid.stepOf(k))); });
+                     [&](int k) { return strokes[i].test(static_cast<std::size_t>(grid.stepAtPoint(k))); });
         else if (! straight || ! KitSteps::inBars(grid.cycleSteps()))
             bar.loose = static_cast<std::uint16_t>(bar.loose | 1u << i);
     for (unsigned left = others; left != 0; left &= left - 1)

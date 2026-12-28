@@ -222,7 +222,7 @@ engine::seq::KitSteps writtenSteps(const model::Project& project, const model::S
         const auto grid = pat.loops.grid(length, i);
         const int lane = static_cast<int>(i);
         steps.fold(lane, grid.cycleSteps(), grid.step == model::musictime::kQuartersPerStep,
-                   [&](int phase) { return strikes(pat, lane, grid.stepOf(phase)); });
+                   [&](int phase) { return strikes(pat, lane, grid.stepAtPoint(phase)); });
         if (pat.generatorFrozen(i))
             steps.printed = static_cast<std::uint16_t>(steps.printed | 1u << i);
         if (steps.any[i] && ! tracks[i].role)
@@ -398,7 +398,6 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     const auto& spec = context.kit.on ? context.machine : context.selected();
     const auto& now = patternOf(bus.project(), at);
     const int length = model::playedSteps(now.length, maxSteps);
-    const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[track], now.loops.length[track]);
     bool oddStart = false;
     const auto grid = now.loops.grid(length, track);
     const auto cycle = pos.cycle(grid, now.loops.reset, &oddStart);
@@ -411,9 +410,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     engine::seq::RandomHalf half;
     if (context.kit.on)
         changed = writeKit(next, context, pos, cycle, oddStart, stepScale, maxSteps);
-    for (int phase = 0; ! context.kit.on && phase < loop.length; ++phase)
+    for (int phase = 0; ! context.kit.on && phase < grid.length; ++phase)
     {
-        const int s = loop.start + phase;
+        const int s = grid.start + phase;
         if (s < 0 || s >= length)
             continue;
         auto& c = next.cells[track][static_cast<std::size_t>(s)];
@@ -421,7 +420,7 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
         const auto clock = cycle.advance(grid.firstPoint(phase));
         const auto parts = (spec.roll || spec.reacts()) ? context.rolls(pos, clock, length, phase, oddStart)
                                                        : engine::seq::RollContext{};
-        const auto d = engine::seq::decide(spec, stored, phase, loop.length, clock, pos.seed, pos.starts, &half, parts);
+        const auto d = engine::seq::decide(spec, stored, phase, grid.length, clock, pos.seed, pos.starts, &half, parts);
         // Print GROOVE, WOGGLE's groove and DRIFT together, to the nearest 1/48 the step can hold.
         const double moved = static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset * stepScale;
         if (! d.play)

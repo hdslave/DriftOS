@@ -61,7 +61,7 @@ void GenerateContext::drums(int maxSteps)
         }
         for (int i = 0; i < base::kTracks; ++i)
             steps.fold(i, grid.cycleSteps(), grid.step == model::musictime::kQuartersPerStep, [&](int k)
-                       { return strokes[static_cast<std::size_t>(i)].test(static_cast<std::size_t>(grid.stepOf(k))); });
+                       { return strokes[static_cast<std::size_t>(i)].test(static_cast<std::size_t>(grid.stepAtPoint(k))); });
     }
     auto specs = others;
     const auto written = writtenSteps(project, scene, pat, maxSteps, specs);
@@ -75,7 +75,9 @@ void GenerateContext::drums(int maxSteps)
         const auto to = static_cast<std::size_t>(drums::kDrums + role - model::kit::Kick);
         steps.any[to] = static_cast<std::uint16_t>(steps.any[to] | written.any[i]);
         steps.every[to] = static_cast<std::uint16_t>(steps.every[to] | written.every[i]);
-        for (int s = 0; s < length && ! grid.independent && ! pat.loops.grid(length, i).independent; ++s)
+        if (grid.independent || pat.loops.grid(length, i).independent)
+            continue;
+        for (int s = 0; s < length; ++s)
             if (strikes(pat, static_cast<int>(i), s))
                 strokes[to].set(static_cast<std::size_t>(s));
     }
@@ -244,7 +246,6 @@ int writeKit(model::Pattern& next, const GenerateContext& context, const engine:
     const auto& tr = context.project.scenes[static_cast<std::size_t>(context.at.scene)].tracks[t];
     const model::Pattern now = next;
     const int length = model::playedSteps(now.length, maxSteps);
-    const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[t], now.loops.length[t]);
     const auto grid = now.loops.grid(length, t);
     const double swing = std::clamp(settings.swing, 0, model::musictime::kMaxSwing) /
                          static_cast<double>(model::musictime::kSwingPerStep);
@@ -252,15 +253,15 @@ int writeKit(model::Pattern& next, const GenerateContext& context, const engine:
     const auto moved = [stepScale](const engine::seq::GenDecision& d)
     { return static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset * stepScale / kPerStep; };
 
-    std::vector<Step> steps(static_cast<std::size_t>(std::max(0, loop.length)));
+    std::vector<Step> steps(static_cast<std::size_t>(std::max(0, grid.length)));
     std::vector<Repeat> repeats;
     std::array<std::vector<double>, drums::kDrums> starts; // of each drum, in order
-    for (int point = 0; point < loop.length; ++point)
+    for (int point = 0; point < grid.length; ++point)
     {
         const auto i = static_cast<std::size_t>(point);
         auto& step = steps[i];
         const int s = grid.stepAtPoint(point);
-        const int phase = s - loop.start;
+        const int phase = s - grid.start;
         step.grid = (point + (grid.swings && ((point & 1) != 0) != oddStart ? swing : 0.0)) * stepScale;
         if (s < 0 || s >= length)
             continue;
@@ -272,7 +273,7 @@ int writeKit(model::Pattern& next, const GenerateContext& context, const engine:
         chord = around ? written : StepChord{};
         if (chord.count > 0)
         {
-            const auto d = engine::seq::decide(context.machine, true, phase, loop.length, clock, pos.seed, pos.starts);
+            const auto d = engine::seq::decide(context.machine, true, phase, grid.length, clock, pos.seed, pos.starts);
             for (auto& n : chord.notes)
                 n.at += moved(d);
         }
@@ -357,7 +358,7 @@ int writeKit(model::Pattern& next, const GenerateContext& context, const engine:
         {
             const auto& r = repeats[i];
             const auto& hits = starts[static_cast<std::size_t>(r.drum)];
-            const double end = r.hit + 1 < hits.size() ? hits[r.hit + 1] : loop.length * stepScale;
+            const double end = r.hit + 1 < hits.size() ? hits[r.hit + 1] : grid.length * stepScale;
             if (r.at >= end - 1.0 / kPerStep)
                 continue;
             const int note = context.kit.written(r.drum);
