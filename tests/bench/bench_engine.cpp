@@ -4,6 +4,7 @@
 //
 //   deck_block*                a DECK track's song: at its own speed (a straight copy), with TEMPO, from 48 kHz, and at
 //                              the dearest speed (192 kHz, +50 %)
+//   engine_split_input         a split block with a returning line input channel
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   engine_stopped_project     16 loaded samples, played, stopped and rung out: what a waiting unit runs
 //   plugin_scale_roll          16 held plug-in SCALE pads at 1/64 and 300 BPM through the touch strip and router
@@ -594,6 +595,22 @@ BENCH(engine_empty, 15000)
     e->prepare(engine::EngineConfig {});
     Io io;
     state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+// One engine block split across two callbacks, with LINE IN L joining halfway through.
+BENCH(engine_split_input, 30000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    Io io;
+    io.io.frames = N / 2;
+    state.run([&] {
+        io.in[0] = nullptr;
+        e->process(io.io);
+        io.in[0] = io.inL.data();
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
     });
