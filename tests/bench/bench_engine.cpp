@@ -42,6 +42,7 @@
 //   sequencer_frozen_passes    conditions counting the original one-bar passes after FREEZE TO PATTERN
 //   sequencer_printed_generator  eight tracks with printed notes alongside eight live generators
 //   engine_mod_envelopes       16 retriggering attack, hold and decay envelopes routed to cutoff
+//   sequencer_live_quant_midi  LIVE QNT with a full keyboard block and no pads
 //   sequencer_live_quant_full  a quantized pad tap with just one slot left in the router
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
 //   sequencer_gate_retime      256 held plug-in notes while the tempo moves in every block
@@ -865,6 +866,32 @@ BENCH(engine_mod_envelopes, 18000)
         const bool trigger = (context.blockIndex++ % 32) == 0;
         stage->process(context, 0, {hits.data(), trigger ? hits.size() : 0}, matrix);
         bench::doNotOptimize(matrix.value(0, ParamId::Fx1P1).offset01);
+    });
+}
+
+BENCH(sequencer_live_quant_midi, 2500)
+{
+    using namespace engine::notes;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    engine::seq::LiveQuant quant;
+    quant.set(true, 3);
+    engine::BlockContext ctx {};
+    ctx.playing = true;
+    ctx.ppqStart = 0.1;
+    ctx.ppqEnd = 0.103;
+    NoteEvent key;
+    key.source = NoteSource::Midi;
+    key.velocity = 100;
+    for (int i = 0; i < NoteRouter::kMaxLiveEvents; ++i)
+    {
+        key.key = static_cast<std::uint8_t>(36 + i);
+        router->push(key);
+    }
+    state.run([&] {
+        bench::clobberMemory();
+        quant.takePresses(ctx, *router);
+        bench::doNotOptimize(router->pending());
     });
 }
 

@@ -386,3 +386,37 @@ TEST_CASE("live quant: a full block can delay a gated release across STOP withou
     CHECK(notes[0].second == 0);
     CHECK(e->liveQuant().waiting() == 0);
 }
+
+TEST_CASE("live quant: keyboard events keep their order around a pad tap", "[engine][live-quant]")
+{
+    using namespace engine::notes;
+    auto e = makeEngine();
+    auto& router = e->router();
+    e->liveQuant().set(true, 3);
+    play(*e);
+    for (int i = 0; i < 34; ++i)
+        block(*e);
+
+    // No pad, then an attack between two keys, then just its lift between two more keys.
+    for (int i = 0; i < 3; ++i)
+    {
+        REQUIRE(router.pushMidi(1, 0, 48, 0, 0, 100, 0));
+        const auto first = router.lastNoteId();
+        if (i != 0)
+            press(*e, 0, i == 1 ? 100 : 0);
+        REQUIRE(router.pushMidi(2, 0, 52, 0, 0, 100, 0));
+        const auto second = router.lastNoteId();
+        block(*e);
+        const auto events = router.blockEvents();
+        REQUIRE(events.size() == 2);
+        CHECK(events[0].noteId == first);
+        CHECK(events[1].noteId == second);
+        CHECK(e->liveQuant().waiting() == (i == 0 ? 0 : 1));
+    }
+    long frame = 0;
+    const auto notes = padNotes(*e, 60, frame);
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[0].first == 1);
+    CHECK(notes[1].first == -1);
+    CHECK(notes[0].second < notes[1].second);
+}

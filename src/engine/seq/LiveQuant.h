@@ -71,6 +71,16 @@ public:
     {
         if (! enabled() || ! ctx.playing || ctx.ppqEnd <= ctx.ppqStart || grid_.preCount())
             return;
+        // Only a pad On can start a catch-up. collect() still pairs lifts of earlier presses.
+        bool anyPress = false;
+        for (const auto& e : router.pendingEvents())
+            if (e.source == notes::NoteSource::Pad && e.kind == notes::NoteKind::On)
+            {
+                anyPress = true;
+                break;
+            }
+        if (! anyPress)
+            return;
         const double p0 = ctx.ppqStart, p1 = ctx.ppqEnd;
         const double ppf = (p1 - p0) / static_cast<double>(ctx.frames > 0 ? ctx.frames : kBlockFrames);
         const double q = quarters();

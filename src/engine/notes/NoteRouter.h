@@ -193,9 +193,12 @@ public:
         int kept = 0;
         for (int i = 0; i < numEvents_; ++i)
         {
-            const NoteEvent e = events_[static_cast<std::size_t>(i)];
-            if (! take(e))
-                events_[static_cast<std::size_t>(kept++)] = e;
+            const auto& e = events_[static_cast<std::size_t>(i)];
+            if (take(e))
+                continue;
+            if (kept != i) // nothing moves until the first event is taken
+                events_[static_cast<std::size_t>(kept)] = e;
+            ++kept;
         }
         const int taken = numEvents_ - kept;
         numEvents_ = kept;
