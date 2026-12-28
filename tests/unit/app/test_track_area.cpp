@@ -1114,7 +1114,10 @@ TEST_CASE("track area: every effect option list opens and selects by touch and r
             {
                 draw.clear();
                 shell.frame(draw, now += 250);
-                const auto [x, y] = rackOption(draw, spec->label);
+                // Each EQ band has its own compact type selector beside the Q slider.
+                const auto caption = effect.effect == "eq2" ? (option.key.ends_with(".type1") ? "B1" : "B2")
+                                                            : spec->label;
+                const auto [x, y] = rackOption(draw, caption);
                 REQUIRE(x >= 0);
                 tap(x, y);
             }
