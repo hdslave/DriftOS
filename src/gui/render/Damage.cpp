@@ -189,8 +189,8 @@ std::uint64_t FrameDiff::contentHash(const DrawList& list, const DrawCmd& c) noe
     if (c.op == DrawCmd::Op::Image && c.image != nullptr) // its pixels are followed by serial (diffImages)
     {
         h = mix(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(c.image)));
-        h = mix(h, static_cast<std::uint64_t>(c.image->width) << 32 | static_cast<std::uint64_t>(c.image->turn) << 16 |
-                       c.image->height);
+        h = mix(h, static_cast<std::uint64_t>(c.imageFilter) << 48 | static_cast<std::uint64_t>(c.image->width) << 32 |
+                       static_cast<std::uint64_t>(c.image->turn) << 16 | c.image->height);
     }
     if (c.op == DrawCmd::Op::Fills)
         h = mix(h, barsHash(list.barsOf(c)));
@@ -230,7 +230,7 @@ RectF FrameDiff::bounds(const DrawList& list, const DrawCmd& c) const noexcept
         return {c.rect.x - g, c.rect.y - g, c.rect.w + 2 * g, c.rect.h + 2 * g};
     }
     case DrawCmd::Op::Image:
-        return c.rect; // nearest sampling touches no pixel outside it
+        return c.rect;
     case DrawCmd::Op::Text:
         break;
     }
@@ -284,9 +284,11 @@ void FrameDiff::diffImages(DamageTracker& out) const
                 break;
             }
             const float sx = n.rect.w / static_cast<float>(img.width), sy = n.rect.h / static_cast<float>(img.height);
+            // A linear sample can see half a source pixel beyond the changed rectangle on each side.
+            const float pad = n.filter == ImageFilter::Linear ? 0.5f : 0.0f;
             for (const auto& d : img.dirty)
-                out.invalidate({n.rect.x + static_cast<float>(d.x) * sx, n.rect.y + static_cast<float>(d.y) * sy,
-                                static_cast<float>(d.w) * sx, static_cast<float>(d.h) * sy});
+                out.invalidate({n.rect.x + (d.x - pad) * sx, n.rect.y + (d.y - pad) * sy,
+                                (d.w + 2 * pad) * sx, (d.h + 2 * pad) * sy});
             break;
         }
 }
@@ -309,7 +311,7 @@ bool FrameDiff::diff(const DrawList& now, DamageTracker& out, bool hasBackdrop)
             marqueeMoved |= c.scrollPixels != prevHash_[i].marqueeOffset;
         nowBounds_[i] = sameCommand ? prevBounds_[i] : bounds(now, c);
         if (c.op == DrawCmd::Op::Image && c.image != nullptr)
-            nowImages_.push_back({c.image, c.rect, c.image->serial});
+            nowImages_.push_back({c.image, c.rect, c.image->serial, c.imageFilter});
     }
     sceneUnchanged_ =
         sameContent && std::equal(nowImages_.begin(), nowImages_.end(), prevImages_.begin(), prevImages_.end(),

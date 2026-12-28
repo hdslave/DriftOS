@@ -1,7 +1,7 @@
 // Custom software rasteriser: the DrawList -> 0x00RRGGBB pixels. Scanline spans with analytic edge coverage
 // (fractional edges are common: the canvas scale on the 800 x 480 panel is 0.625), opaque spans as plain stores,
-// alpha blending two channels per multiply, text as alpha blits from the GlyphAtlas, images by nearest sampling (a
-// surface pixel takes the image pixel under its centre; 1:1 copies at the unit's scale). No allocation per frame.
+// alpha blending two channels per multiply, text as alpha blits from the GlyphAtlas, images by nearest sampling
+// (1:1 copies at the unit's scale) or bilinear filtering. No allocation per frame.
 // drawClipped() limits every span and blit to a clip rect (damage tracking): a pixel inside the clip gets exactly the
 // value a full draw gives it, so partial redraws are bit-identical (tests/unit/gui/test_damage.cpp). The blend loops
 // are the integer kernels of base/simd/Pixels.h. Ported from v1 ui/render/SoftRasterizer.cpp; the pixels are identical
@@ -253,7 +253,28 @@ private:
         });
     }
 
-    // The pixels whose centres lie in the rect, each from the image pixel under its centre (16.16 fixed-point steps).
+    static void putImagePixel(std::uint32_t& dst, std::uint32_t s, std::uint32_t opacity) noexcept
+    {
+        std::uint32_t a = ((s >> 24) * opacity + 127) / 255;
+        a += a >> 7; // 255 → 256
+        if (a >= 256)
+            dst = s & 0x00FFFFFFu;
+        else if (a > 0)
+            dst = blendPixel(dst, s & 0x00FFFFFFu, a);
+    }
+
+    // Like a linear RGBA texture: interpolate straight alpha as well as colour, two channels per multiply.
+    static std::uint32_t lerpArgb(std::uint32_t a, std::uint32_t b, std::uint32_t weight) noexcept
+    {
+        const auto pair = [weight](std::uint32_t x, std::uint32_t y)
+        {
+            constexpr std::uint32_t mask = 0x00FF00FFu;
+            return ((((x & mask) * (256 - weight) + (y & mask) * weight) + 0x00800080u) >> 8) & mask;
+        };
+        return pair(a, b) | (pair(a >> 8, b >> 8) << 8);
+    }
+
+    // The pixels whose centres lie in the rect (16.16 fixed-point steps).
     void image(const DrawCmd& c) noexcept
     {
         if (c.image == nullptr)
@@ -268,10 +289,37 @@ private:
         if (ix1 <= ix0 || iy1 <= iy0)
             return;
         const float du = static_cast<float>(img.width) / w, dv = static_cast<float>(img.height) / h;
-        const auto step = static_cast<std::int64_t>(std::lround(static_cast<double>(du) * 65536.0));
+        const auto step = std::llround(static_cast<double>(du) * 65536.0);
+        const std::uint32_t opacity = c.argb >> 24;
+        if (c.imageFilter == ImageFilter::Linear)
+        {
+            // Texel centres are half a pixel in. Anchor the step at the image edge so clipped repaints sample
+            // exactly the same neighbours and weights as a full frame, even far from the left edge.
+            const int left = static_cast<int>(std::ceil(x0 - 0.5f));
+            const float first = (static_cast<float>(left) + 0.5f - x0) * du - 0.5f;
+            const auto start = std::llround(static_cast<double>(first) * 65536.0) + (ix0 - left) * step;
+            for (int y = iy0; y < iy1; ++y)
+            {
+                const float v = std::clamp((static_cast<float>(y) + 0.5f - y0) * dv - 0.5f, 0.0f,
+                                           static_cast<float>(img.height - 1));
+                const int top = static_cast<int>(v);
+                const auto fy = static_cast<std::uint32_t>((v - static_cast<float>(top)) * 256.0f + 0.5f);
+                const auto* a = img.pixels + static_cast<std::ptrdiff_t>(top) * img.stride;
+                const auto* b = top + 1 < img.height ? a + img.stride : a;
+                auto* row = px_ + static_cast<std::ptrdiff_t>(y) * stride_;
+                auto u = start;
+                for (int x = ix0; x < ix1; ++x, u += step)
+                {
+                    const auto pos = std::clamp(u, 0LL, (img.width - 1) * 65536LL);
+                    const int i = static_cast<int>(pos >> 16), j = std::min(i + 1, img.width - 1);
+                    const auto fx = static_cast<std::uint32_t>(((pos & 65535) + 128) >> 8);
+                    putImagePixel(row[x], lerpArgb(lerpArgb(a[i], a[j], fx), lerpArgb(b[i], b[j], fx), fy), opacity);
+                }
+            }
+            return;
+        }
         const auto u0 = static_cast<std::int64_t>(
             std::floor(static_cast<double>((static_cast<float>(ix0) + 0.5f - x0) * du) * 65536.0));
-        const std::uint32_t opacity = c.argb >> 24;
         for (int y = iy0; y < iy1; ++y)
         {
             const int v = std::clamp(static_cast<int>((static_cast<float>(y) + 0.5f - y0) * dv), 0, img.height - 1);
@@ -281,13 +329,7 @@ private:
             for (int x = ix0; x < ix1; ++x, u += step)
             {
                 const int at = std::clamp(static_cast<int>(u >> 16), 0, img.width - 1) + img.turn;
-                const std::uint32_t s = src[at < img.width ? at : at - img.width];
-                std::uint32_t a = ((s >> 24) * opacity + 127) / 255;
-                a += a >> 7; // 255 → 256
-                if (a >= 256)
-                    row[x] = s & 0x00FFFFFFu;
-                else if (a > 0)
-                    row[x] = blendPixel(row[x], s & 0x00FFFFFFu, a);
+                putImagePixel(row[x], src[at < img.width ? at : at - img.width], opacity);
             }
         }
     }

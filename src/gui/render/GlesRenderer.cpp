@@ -783,8 +783,8 @@ private:
             const auto& b = batches_[i];
             if (b.count <= 0)
                 continue;
-            if (b.image != nullptr)
-                bindImage(*b.image);
+            if (b.imageCmd != nullptr)
+                bindImage(*b.imageCmd->image, b.imageCmd->imageFilter);
             if (! indexed_)
             {
                 g.drawArrays(gl::kTriangles, b.first, b.count);
@@ -819,10 +819,11 @@ private:
         const std::uint32_t* pixels = nullptr;
         std::uint16_t width = 0, height = 0, stride = 0;
         std::uint64_t serial = 0, drawn = 0;
+        ImageFilter filter = ImageFilter::Nearest;
     };
     static constexpr std::size_t kPersistentTextures = 8; // the theme art: DRIFTOS's flare, knob wash, print crops
 
-    // A texture for images, sampled nearest (as the soft path), clamped; bound on the active unit.
+    // A texture for images, initially sampled nearest, clamped; bound on the active unit.
     unsigned newImageTexture()
     {
         const auto& g = *api_;
@@ -839,13 +840,21 @@ private:
     // Binds the texture `img` is drawn from on unit 1, brought to its serial. A persistent image (static theme art)
     // keeps a texture of its own, so the images a frame shows are not uploaded again each frame; every other image
     // shares one texture, which a plug-in's screen then keeps to itself between its dirty-rectangle uploads.
-    void bindImage(const Image& img)
+    void bindImage(const Image& img, ImageFilter filter)
     {
         auto& held = img.persistent ? persistentTexture(img) : shared_;
         held.drawn = frames_;
         const auto& g = *api_;
         g.activeTexture(gl::kTexture0 + 1);
         g.bindTexture(gl::kTexture2D, held.tex);
+        // Sampling belongs to the draw, even when the compact and expanded views share the same upload.
+        if (held.filter != filter)
+        {
+            const int mode = static_cast<int>(filter == ImageFilter::Linear ? gl::kLinear : gl::kNearest);
+            g.texParameteri(gl::kTexture2D, gl::kTextureMinFilter, mode);
+            g.texParameteri(gl::kTexture2D, gl::kTextureMagFilter, mode);
+            held.filter = filter;
+        }
         upload(img, held);
         g.activeTexture(gl::kTexture0);
     }
@@ -1098,17 +1107,17 @@ private:
     struct Batch
     {
         int first = 0, count = 0;
-        const Image* image = nullptr; // the texture this batch's image quad samples
+        const DrawCmd* imageCmd = nullptr; // the image and sampling mode for this batch
     };
 
     // A batch ends where an image starts (its texture is brought up to date before its draw).
-    void cut(const Image* next)
+    void cut(const DrawCmd* next)
     {
         const int at = static_cast<int>(verts_.size());
         if (batches_.empty() || at > batches_.back().first)
             batches_.push_back({at, 0, next});
         else
-            batches_.back().image = next;
+            batches_.back().imageCmd = next;
     }
 
     void build(const DrawList& list, const IRect* region = nullptr, Pass pass = Pass::All)
@@ -1155,7 +1164,7 @@ private:
                 const float x1 = x0 + c.rect.w * s, y1 = y0 + c.rect.h * s;
                 if (! visible(x0, y0, x1, y1))
                     continue;
-                cut(c.image);
+                cut(&c);
                 if (c.image->turn == 0)
                     quad(x0, y0, x1, y1, 0, 0, 1, 1, 0, 0, 0, 0, 0, -1, c.argb);
                 else // the ring from its turn to its end, then from its start

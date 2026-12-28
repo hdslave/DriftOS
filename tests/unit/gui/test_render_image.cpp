@@ -1,5 +1,5 @@
 // DrawList images (DrawCmd::Op::Image, a CLAP plug-in's canvas): the soft rasteriser copies a 780 × 285 image 1:1 into
-// the body at the unit's scale and samples the nearest pixel when scaled, with straight alpha and the command's
+// the body at the unit's scale and samples nearest or linear when scaled, with straight alpha and the command's
 // opacity; damage follows the image's serial — the next serial damages only its dirty rectangles, any other change
 // the whole image — and a partial redraw stays pixel-identical to a full one.
 #include "gui/render/Damage.h"
@@ -123,6 +123,61 @@ TEST_CASE("render image: 1:1 at the unit's scale, the nearest pixel when scaled,
         CHECK(p != want);
         CHECK(std::abs(static_cast<int>(p & 0xFF) - static_cast<int>(((want & 0xFF) + (kBg & 0xFF)) / 2)) <= 2);
     }
+}
+
+TEST_CASE("render image: linear sampling keeps thin strokes and changing filters repaints the same image",
+          "[render][image]")
+{
+    // One output pixel covers four source pixels. The third column is padding, outside the image.
+    const std::uint32_t px[] = {0xFFFF0000u, 0xFF00FF00u, 0u, 0xFF0000FFu, 0xFFFFFFFFu, 0u};
+    const gui::Image img {px, 2, 2, 3, 1, {}};
+    auto r = gui::makeCpuRenderer(gui::makeSoftRasterizer(rendertest::atlas(0.625f)),
+                                  gui::makeMemoryPresenter(800, 480));
+    const auto draw = [&](gui::ImageFilter filter)
+    {
+        gui::DrawList dl;
+        dl.fill({0, 0, 1280, 768}, 0xFF000000u);
+        dl.image({16, 16, 1.6f, 1.6f}, img, 0xFFFFFFFFu, filter);
+        gui::FrameTiming t;
+        REQUIRE(r->render(dl, t));
+        std::vector<std::uint32_t> out;
+        REQUIRE(r->readPixels(out));
+        return pixel(out, 800, 10, 10);
+    };
+    CHECK(draw(gui::ImageFilter::Nearest) == 0xFFFFFFu);
+    CHECK(draw(gui::ImageFilter::Linear) == 0x808080u);
+    CHECK(draw(gui::ImageFilter::Nearest) == 0xFFFFFFu);
+}
+
+TEST_CASE("render image: a filtered panel's partial repaints match a full redraw", "[render][image][damage]")
+{
+    const auto& atlas = rendertest::atlas(0.625f);
+    auto partial = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(800, 480), &atlas);
+    auto full = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(800, 480), &atlas);
+    full->setDamageTracking(false);
+    Canvas c;
+    gui::DrawList dl;
+    dl.fill({0, 0, 1280, 768}, kBg);
+    dl.image({44, 301.25f, 864, 864.0f * kH / kW}, c.image, 0xFFFFFFFFu, gui::ImageFilter::Linear);
+    const auto draw = [&]
+    {
+        gui::FrameTiming a, b;
+        REQUIRE(partial->render(dl, a));
+        REQUIRE(full->render(dl, b));
+        std::vector<std::uint32_t> pa, pb;
+        REQUIRE(partial->readPixels(pa));
+        REQUIRE(full->readPixels(pb));
+        CHECK(pa == pb);
+        return a.damagedPixels;
+    };
+    draw();
+    CHECK(draw() == 0);
+    c.paint({631, 23, 17, 188}, 128);
+    const auto area = draw();
+    CHECK(area > 0);
+    CHECK(area < 20 * 140);
+    c.paint({779, 284, 1, 1}, 128);
+    CHECK(draw() < 36);
 }
 
 TEST_CASE("render image: the next serial damages its dirty rectangles only; partial redraws match full ones",

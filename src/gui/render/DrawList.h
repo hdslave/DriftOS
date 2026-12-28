@@ -182,6 +182,12 @@ struct Image
     std::uint16_t turn = 0; // below width
 };
 
+enum class ImageFilter : std::uint8_t
+{
+    Nearest,
+    Linear // blend the four neighbouring pixels at the sample centre
+};
+
 // One of the rectangles of an Op::Fills.
 struct Bar
 {
@@ -196,7 +202,7 @@ struct DrawCmd
         Fill,   // rounded rectangle, radius may be 0
         Stroke, // rounded rectangle outline of strokeWidth, centred on the rect edge
         Text,
-        Image, // `image` scaled into rect (each surface pixel takes the nearest image pixel), its alpha × argb's alpha
+        Image, // `image` scaled into rect using imageFilter, its alpha × argb's alpha
         Fills  // many rectangles without a radius, in turn (DrawList::Together); rect is what they cover, argb is 0
     };
     Op op = Op::Fill;
@@ -212,6 +218,7 @@ struct DrawCmd
     TextClip textClip{};               // Op::Text: optional horizontal viewport
     int scrollPixels = 0;              // Op::Text: shift left after snapping glyphs to surface pixels
     int scrollTravelPixels = 0;        // Op::Text: maximum shift when using the screen's shared scroll cycle
+    ImageFilter imageFilter = ImageFilter::Nearest; // Op::Image
 };
 
 class DrawList
@@ -292,11 +299,16 @@ public:
                              argb, 0, 0, nullptr});
     }
     // `img` scaled into r; only argb's alpha is used (the opacity). An image without pixels draws nothing.
-    void image(RectF r, const Image& img, std::uint32_t argb = 0xFFFFFFFFu)
+    void image(RectF r, const Image& img, std::uint32_t argb = 0xFFFFFFFFu, ImageFilter filter = ImageFilter::Nearest)
     {
         if (img.pixels != nullptr && img.width > 0 && img.height > 0 && img.stride >= img.width && r.w > 0 && r.h > 0 &&
             (argb >> 24) != 0)
+        {
             cmds_.push_back({DrawCmd::Op::Image, Align::Left, TextStyleId::Body, false, r, 0, 0, argb, 0, 0, &img});
+            // Turned images are split into two quads with a seam and keep their exact columns.
+            if (img.turn == 0)
+                cmds_.back().imageFilter = filter;
+        }
     }
     void text(float x, float yCentre, Align align, TextStyleId style, std::uint32_t argb, std::string_view utf8,
               float tracking = 0, TextClip clip = {}, int scrollPixels = 0, bool marquee = false,

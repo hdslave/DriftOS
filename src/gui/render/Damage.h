@@ -89,6 +89,7 @@ private:
         const Image* image = nullptr;
         RectF rect {};
         std::uint64_t serial = 0;
+        ImageFilter filter = ImageFilter::Nearest;
     };
     static std::uint64_t contentHash(const DrawList& list, const DrawCmd& c) noexcept;
     void diffImages(DamageTracker& out) const;

@@ -120,6 +120,31 @@ TEST_CASE("GlesRenderer: a frame uploads a new image whole, once", "[render][gle
     CHECK(again.vertexBytes > 0);
 }
 
+TEST_CASE("GlesRenderer: compact and expanded panels share pixels but change filtering", "[render][gles-uploads]")
+{
+    Rig rig;
+    Canvas c;
+    gui::DrawList dl;
+    const auto draw = [&](gui::ImageFilter filter)
+    {
+        dl.clear();
+        dl.image({44, 300, 864, 316}, c.image, 0xFFFFFFFFu, filter);
+        return rig.render(dl);
+    };
+    const auto filters = [](int mode)
+    {
+        return std::vector<std::pair<unsigned, int>> {{hal::gl::kTextureMinFilter, mode},
+                                                      {hal::gl::kTextureMagFilter, mode}};
+    };
+    CHECK(draw(gui::ImageFilter::Linear).textureBytes == c.px.size() * 4);
+    CHECK(fakegles::record().imageFilters == filters(hal::gl::kLinear));
+    c.touch({300, 140, 4, 5});
+    CHECK(draw(gui::ImageFilter::Linear).textureBytes == 4 * 5 * 4);
+    CHECK(fakegles::record().imageFilters.empty());
+    CHECK(draw(gui::ImageFilter::Nearest).textureBytes == 0);
+    CHECK(fakegles::record().imageFilters == filters(hal::gl::kNearest));
+}
+
 TEST_CASE("GlesRenderer: a frame uploads only the image's dirty rectangles", "[render][gles-uploads]")
 {
     Rig rig;

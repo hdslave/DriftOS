@@ -1965,7 +1965,11 @@ private:
             dl.stroke(frame, p.borderStrong, 1, tk::radiusS);
         }
         if (pv != nullptr && pv->pixels != nullptr && pv->width > 0 && pv->height > 0)
-            dl.image(image, pv->image);
+        {
+            // A reduced rack panel can lose whole strokes of a label to nearest sampling. Keep native editors 1:1.
+            const bool reduced = rack_ && image.w < static_cast<float>(pv->width) * touch::kToCanvas;
+            dl.image(image, pv->image, 0xFFFFFFFFu, reduced ? ImageFilter::Linear : ImageFilter::Nearest);
+        }
         else
             dl.text(area.x + area.w / 2, area.y + area.h / 2,
                     Align::Centre, TextStyleId::Body, p.text3, "Opening the plug-in's screen\xE2\x80\xA6");

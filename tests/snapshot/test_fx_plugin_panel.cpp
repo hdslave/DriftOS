@@ -257,6 +257,7 @@ TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK ret
     p.changed();
     REQUIRE(p.image() != nullptr);
     const auto compact = p.image()->rect;
+    CHECK(p.image()->imageFilter == gui::ImageFilter::Linear);
     CHECK(compact.w == Catch::Approx(540 * gui::touch::kToCanvas));
     CHECK(compact.y >= 280); // below the device row and its margin
     CHECK(compact.bottom() <= gui::layout::contentBottom);
@@ -300,6 +301,7 @@ TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK ret
     p.settle();
     REQUIRE(p.image() != nullptr);
     CHECK(p.image()->rect.w == 780 * gui::touch::kToCanvas);
+    CHECK(p.image()->imageFilter == gui::ImageFilter::Nearest);
     CHECK(p.count("fx.plugin.editor") == 1);
     p.shell->back();
     p.settle();
@@ -307,6 +309,7 @@ TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK ret
     CHECK(p.shell->state().rackSlot == slot);
     REQUIRE(p.image() != nullptr);
     CHECK(p.image()->rect.w == compact.w);
+    CHECK(p.image()->imageFilter == gui::ImageFilter::Linear);
     // Smaller native panels stay centred, and the arrows follow their actual corner.
     p.plugin.width = p.plugin.stride = 64;
     p.plugin.height = 32;
@@ -314,6 +317,7 @@ TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK ret
     p.changed();
     REQUIRE(p.image() != nullptr);
     const auto small = p.image()->rect;
+    CHECK(p.image()->imageFilter == gui::ImageFilter::Nearest);
     CHECK(small.w == Catch::Approx(64 * gui::touch::kToCanvas));
     p.tap(compact.right() - 4, compact.y + 4);
     REQUIRE(p.shell->current().id == "track.rack");
