@@ -426,12 +426,11 @@ RetroBoundary LiveSampler::rollingRetro(const BlockContext& ctx, std::int64_t he
 
 void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency,
                            notes::NoteRouter* router, CaptureStatus* status, double gridPpq, double forwardBpm,
-                           RetroBoundary rolling, double cycleBeats) noexcept
+                           const RetroBoundary& rolling, double cycleBeats) noexcept
 {
     if (sharedTempo_ == nullptr)
         ownTempo_.remember(ctx, head, sampleRate_, maxFrames_);
-    // Nothing to do on a track with no take in flight, no loop and nothing new to publish (most lanes, most blocks).
-    if ((state_ == LiveState::Idle || state_ == LiveState::Done) && ! capturingOverdub() && ! statusDirty_)
+    if (! needsSchedule())
         return;
     if (! ctx.playing && ctx.locatedThisBlock && ctx.ppqStart == 0.0)
         pausedLoop_ = false; // a STOP returned the song to its beginning
@@ -643,7 +642,7 @@ double LiveSampler::takeBeats(double bpm, double cycleBeats) const noexcept
 }
 
 void LiveSampler::publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
-                              CaptureStatus* status, int frame, double nextBpm, RetroBoundary rolling,
+                              CaptureStatus* status, int frame, double nextBpm, const RetroBoundary& rolling,
                               double cycleBeats, bool perLane) const noexcept
 {
     if (status == nullptr)
@@ -801,21 +800,20 @@ void LiveSampler::rejoin(const BlockContext& ctx, std::int64_t head, notes::Note
     statusDirty_ = true;
 }
 
-void LiveSampler::afterWrite(std::int64_t head, CaptureStatus* status) noexcept
+void LiveSampler::finishOverdub(CaptureStatus* status) noexcept
 {
-    if (overdub_ == OverdubState::Recording && head >= overdubStart_ + take_.length)
+    overdub_ = OverdubState::Done;
+    if (status != nullptr)
     {
-        overdub_ = OverdubState::Done;
-        if (status != nullptr)
-        {
-            auto& lane = status->lane(take_.track);
-            lane.overdubChannels.store(channelsOf(overdubInput_), std::memory_order_relaxed);
-            lane.overdubSide.store(model::input::sideOf(overdubInput_), std::memory_order_relaxed);
-        }
-        publish(status);
+        auto& lane = status->lane(take_.track);
+        lane.overdubChannels.store(channelsOf(overdubInput_), std::memory_order_relaxed);
+        lane.overdubSide.store(model::input::sideOf(overdubInput_), std::memory_order_relaxed);
     }
-    if (state_ != LiveState::Recording)
-        return;
+    publish(status);
+}
+
+void LiveSampler::finishRecording(std::int64_t head, CaptureStatus* status) noexcept
+{
     if (take_.length < 0) // disarmed with the transport stopped: the take ends at the head (≥ 1 frame)
     {
         take_.length = head > take_.start ? head - take_.start : 1;

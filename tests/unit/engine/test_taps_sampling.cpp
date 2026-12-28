@@ -1294,6 +1294,44 @@ TEST_CASE("taps.live: LINE IN L on one track and LINE IN R on another record at 
     CHECK(b.state() == LiveState::Recording);
 }
 
+TEST_CASE("taps.live: all tracks finish before a deferred input change takes effect", "[engine][taps]")
+{
+    Rig rig;
+    auto& status = rig.hub->status;
+    rig.st->setLiveMode(true);
+    rig.st->setLiveLength(2); // one beat
+    rig.run(2);
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        rig.st->setLiveInput(t, kSourceLineIn);
+        rig.st->liveArm(0, t, static_cast<std::uint32_t>(t + 1), true);
+    }
+    const auto start = rig.head() + rig.st->latency();
+    rig.step();
+    rig.st->setSource(kSourceResample);
+    rig.run((start + kBeat - 1 - rig.head()) / kBlockFrames);
+    REQUIRE(status.finishedCount.load() == 0);
+    CHECK(rig.st->ringSource() == kSourceLineIn);
+    rig.step();
+    REQUIRE(status.finishedCount.load() == base::kTracks);
+    CHECK(rig.st->ringSource() == kSourceLineIn);
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto& lane = rig.st->lane(t);
+        REQUIRE(lane.state() == LiveState::Done);
+        base::capture::FinishedTake take;
+        REQUIRE(finishedTake(status, lane.seq(), take));
+        CHECK(take.track == t);
+        CHECK(take.start == start);
+        CHECK(take.length == kBeat);
+    }
+    const auto change = rig.head();
+    rig.run(2);
+    CHECK(rig.st->ringSource() == kSourceResample);
+    CHECK(status.sourceStart.load() == change);
+    CHECK(status.finishedCount.load() == base::kTracks);
+}
+
 TEST_CASE("taps.live: an arm from another input pair than a take on its way is refused and echoed; the same pair, or "
           "another once the take is done, is taken",
           "[engine][taps]")

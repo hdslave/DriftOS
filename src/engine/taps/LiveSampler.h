@@ -207,6 +207,11 @@ public:
     void unload(int track) noexcept; // the take's track was unloaded / replaced: no more loop triggers
 
     // ---- before the PerfStage and the router ----
+    // A bound lane shares the stage's tempo history. Only takes, loops and status changes need a visit.
+    bool needsSchedule() const noexcept
+    {
+        return (state_ != LiveState::Idle && state_ != LiveState::Done) || capturingOverdub() || statusDirty_;
+    }
     // The latest completed beat/bar, or the next one if current input history has none.
     RetroBoundary rollingRetro(const BlockContext& ctx, std::int64_t head, std::int64_t validFrom) noexcept;
     // frame = boundaryFrame() of this block (−1 none); head = ring head at the block start; latency = frames the source
@@ -215,15 +220,21 @@ public:
     // BlockBuffers::Timing::Boundary::barBpm); 0 = ctx.barTempo(). RETRO's window is history: ctx's.
     void schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency, notes::NoteRouter* router,
                   CaptureStatus* status, double gridPpq = -1.0, double forwardBpm = 0.0,
-                  RetroBoundary rolling = {}, double cycleBeats = 0.0) noexcept;
+                  const RetroBoundary& rolling = {}, double cycleBeats = 0.0) noexcept;
     // Every block, after schedule(): the next take's window for the view (CaptureStatus liveNextAt / liveNextLength /
     // liveNextBars). frame = scheduled frame this block, or -1 to predict from boundaryPpq.
     // nextBpm: the bars' tempo from that boundary on (> 0 when a switch there sets one); 0 = ctx.barTempo().
     void publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency, CaptureStatus* status,
-                     int frame = -1, double nextBpm = 0.0, RetroBoundary rolling = {},
+                     int frame = -1, double nextBpm = 0.0, const RetroBoundary& rolling = {},
                      double cycleBeats = 0.0, bool perLane = false) const noexcept;
     // ---- after the ring write ----
-    void afterWrite(std::int64_t head, CaptureStatus* status) noexcept;
+    void afterWrite(std::int64_t head, CaptureStatus* status) noexcept
+    {
+        if (overdub_ == base::capture::OverdubState::Recording && head >= overdubStart_ + take_.length)
+            finishOverdub(status);
+        if (state_ == LiveState::Recording && (take_.length < 0 || head >= take_.start + take_.length))
+            finishRecording(head, status);
+    }
 
     LiveState state() const noexcept { return state_; }
     const LiveTake& take() const noexcept { return take_; }
@@ -234,6 +245,8 @@ public:
     int track() const noexcept { return take_.track; }
 
 private:
+    void finishOverdub(CaptureStatus* status) noexcept;
+    void finishRecording(std::int64_t head, CaptureStatus* status) noexcept;
     void publish(CaptureStatus* s) const noexcept;
     // disarm()'s end of the recording take: on `frame`, this block's boundary (-1: none yet), at PPQ gridPpq (< 0:
     // none known); at once with the transport stopped.

@@ -12,6 +12,7 @@
 //   sampling_input_meter      stereo line input metering before the capture ring is allocated
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   live_target_bar_capture    forward live sampling with a numbered REC START and a fixed REC LENGTH
+//   live_layered_capture       all 16 tracks taking the same live input on the beat
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_cue       all 16 dry taps with stereo line input in PHONES
 //   engine_16_voices_cue_switch  the same voices while changing the cue input every block
@@ -684,6 +685,7 @@ BENCH(sampling_input_meter, 1500)
     });
 }
 
+template <int Tracks = 1>
 static void liveCapture(bench::State& state, bool retro)
 {
     base::capture::CaptureHub hub;
@@ -695,10 +697,11 @@ static void liveCapture(bench::State& state, bool retro)
     stage.setSource(engine::taps::kSourceResample);
     stage.setLiveMode(true);
     stage.setLiveRetro(retro);
-    if (! retro)
+    if (! retro && Tracks == 1)
         stage.setLiveStart(static_cast<int>(base::capture::LiveStart::Bar1) + 4); // BAR 5
     stage.setLiveLength(2);
-    stage.setLiveInput(0, engine::taps::kSourceResample);
+    for (int t = 0; t < Tracks; ++t)
+        stage.setLiveInput(t, engine::taps::kSourceResample);
     engine::seq::ScenePatternSwitcher sw;
     sw.setUnit(engine::seq::SwitchUnit::Beat);
     const int patternSteps = retro ? base::kStepsPerBar : base::kStepsPerPattern;
@@ -712,8 +715,12 @@ static void liveCapture(bench::State& state, bool retro)
     std::array<float, engine::kBlockFrames> tap {};
     base::rt::ScopedRealtimeThread rt;
     state.run([&] {
-        if (stage.lane(0).state() != base::capture::LiveState::Armed)
-            stage.liveArm(0, 0, 0, false);
+        for (int t = 0; t < Tracks; ++t)
+        {
+            const auto& lane = stage.lane(t);
+            if (Tracks == 1 ? lane.state() != base::capture::LiveState::Armed : ! lane.inFlight())
+                stage.liveArm(0, t, 0, false);
+        }
         ctx.ppqStart = ctx.ppqEnd;
         ctx.ppqEnd += step;
         if (ctx.ppqStart >= b->timing.patternStartPpq + pass)
@@ -732,6 +739,11 @@ BENCH(live_retro_capture, 2500)
 BENCH(live_target_bar_capture, 2500)
 {
     liveCapture(state, false);
+}
+
+BENCH(live_layered_capture, 10000)
+{
+    liveCapture<base::kTracks>(state, false);
 }
 
 BENCH(sequencer_sparse, 12000)
