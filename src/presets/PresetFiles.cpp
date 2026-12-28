@@ -470,24 +470,39 @@ std::string PresetFiles::noFolder(const Places& at)
     return at.missing.empty() ? "There is no preset folder" : at.missing;
 }
 
-std::string PresetFiles::folderWith(const Places& at, const std::string& family, const std::string& name) const
+std::string PresetFiles::folderWith(const Places& at, const std::string& family, const std::string& name,
+                                    std::string* previousId) const
 {
-    auto folder = at.path.empty() ? std::string {} : folderIn(at.path, family);
-    if (folder.empty() || existingFile(folder, name).empty())
-        for (const auto& other : at.others)
-            if (auto there = folderIn(other, family); ! existingFile(there, name).empty())
-                return there;
-    return folder;
+    const auto find = [&](const std::string& id) -> std::string
+    {
+        if (! at.path.empty())
+            if (auto dir = folderIn(at.path, id); ! existingFile(dir, name).empty())
+                return dir;
+        for (const auto& root : at.others)
+            if (auto dir = folderIn(root, id); ! existingFile(dir, name).empty())
+                return dir;
+        return {};
+    };
+    if (auto dir = find(family); ! dir.empty())
+        return dir;
+    if (auto old = previous(family); ! old.empty())
+        if (auto dir = find(old); ! dir.empty())
+        {
+            if (previousId)
+                *previousId = old;
+            return dir;
+        }
+    return at.path.empty() ? std::string {} : folderIn(at.path, family);
 }
 
 std::vector<PresetFiles::Listed> PresetFiles::listed(const std::string& family) const
 {
     std::vector<Listed> out;
-    const auto add = [&](const std::string& root)
+    const auto add = [&](const std::string& root, const std::string& id)
     {
         const auto before = static_cast<std::ptrdiff_t>(out.size());
         std::error_code ec;
-        for (fs::directory_iterator it(folderIn(root, family), ec), end; ! ec && it != end; it.increment(ec))
+        for (fs::directory_iterator it(folderIn(root, id), ec), end; ! ec && it != end; it.increment(ec))
         {
             const std::string file = it->path().filename().string();
             const auto name = nameOfFile(file);
@@ -498,10 +513,16 @@ std::vector<PresetFiles::Listed> PresetFiles::listed(const std::string& family) 
         }
     };
     const auto at = root_.now();
-    if (! at.path.empty())
-        add(at.path);
-    for (const auto& other : at.others)
-        add(other);
+    const auto listFamily = [&](const std::string& id)
+    {
+        if (! at.path.empty())
+            add(at.path, id);
+        for (const auto& other : at.others)
+            add(other, id);
+    };
+    listFamily(family);
+    if (auto old = previous(family); ! old.empty())
+        listFamily(old);
     auto lower = [](std::string s)
     {
         for (auto& c : s)
@@ -549,7 +570,8 @@ base::Result<std::string> PresetFiles::read(const std::string& family, const std
     if (auto why = nameError(name); ! why.empty())
         return R::failure(why, name);
     const auto at = root_.now();
-    const std::string dir = folderWith(at, family, name);
+    std::string old;
+    const std::string dir = folderWith(at, family, name, &old);
     if (dir.empty())
         return R::failure(noFolder(at));
     const std::string path = existingFile(dir, name);
@@ -559,7 +581,7 @@ base::Result<std::string> PresetFiles::read(const std::string& family, const std
     if (! bytes)
         return R::failure("The preset could not be read", bytes.error().detail);
     const std::string_view text(reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size());
-    auto payload = decode(text, family);
+    auto payload = decode(text, old.empty() ? family : old);
     if (! payload)
         return R::failure(payload.error().message, path);
     return payload;
@@ -576,7 +598,18 @@ base::Result<bool> PresetFiles::save(const std::string& family, const std::strin
     const auto at = root_.now();
     if (at.path.empty())
         return R::failure(noFolder(at));
-    const std::string dir = folderWith(at, family, name);
+    std::string old;
+    std::string dir = folderWith(at, family, name, &old);
+    if (! old.empty())
+    {
+        // Save an edited legacy preset under the current ID. The original
+        // remains usable in the old host. Never replace a concurrent save.
+        const auto prior = existingFile(dir, name);
+        if (! replace || prior.empty() || (! file.empty() && whichFile(prior) != file))
+            return false;
+        dir = folderIn(at.path, family);
+        replace = false;
+    }
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (ec)
@@ -610,7 +643,7 @@ bool SaveCheck::same(const PresetFiles& files, const std::string& family, const 
                      const std::function<bool()>& holds)
 {
     file_ = files.whichOf(family, name);
-    return ! file_.empty() && (files.onePlace() || holds());
+    return ! file_.empty() && (files.onePlace(family) || holds());
 }
 
 void SaveCheck::ask(const PresetFiles& files, const std::string& family, const std::string& name)

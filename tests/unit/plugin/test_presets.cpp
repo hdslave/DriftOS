@@ -342,6 +342,41 @@ TEST_CASE("user presets: a file PR #16 wrote loads; a save writes the same bytes
     CHECK(decodedNative.value().bytes == native);
 }
 
+TEST_CASE("renamed plug-ins read old user presets and save under the new ID", "[plugin][presets]")
+{
+    TempDir t("renamed-plugin-presets");
+    const UserPresets presets(t.path + "/Presets/Plugins");
+    const auto original = synthState(0.25), edited = synthState(0.75);
+    for (const auto& entry : base::kPluginRenames)
+    {
+        const std::string old(entry.previous), current(entry.current);
+        INFO(current);
+        REQUIRE(presets.save(old, "Deep", original, false).value());
+        const auto prior = presets.pathOf(old, "Deep");
+        const auto text = readAll(prior);
+        const auto found = presets.listed(current);
+        REQUIRE(found.size() == 1);
+        CHECK(found[0].name == "Deep");
+        CHECK(found[0].file == presets.files().whichOf(current, "deep"));
+        REQUIRE(presets.read(current, "DEEP").value().bytes == original);
+        CHECK_FALSE(fs::exists(presets.folderOf(current)));
+        CHECK_FALSE(presets.save(current, "Deep", edited, false).value());
+        CHECK_FALSE(presets.save(current, "Deep", edited, true, false, "stale").value());
+        REQUIRE(presets.save(current, "Deep", edited, true, false, found[0].file).value());
+        CHECK(readAll(prior) == text);
+        CHECK(presets.read(old, "Deep").value().bytes == original);
+        CHECK(presets.read(current, "deep").value().bytes == edited);
+        CHECK(presets.names(current) == std::vector<std::string> {"Deep"});
+        CHECK(readAll(presets.pathOf(current, "Deep")) == UserPresets::encode(current, edited));
+        CHECK_FALSE(presets.save(current, "Deep", original, true, false, found[0].file).value());
+        CHECK_FALSE(presets.remove(current, "Deep", found[0].file));
+        // A file in the new folder must carry the new ID, even when the old ID is known.
+        writeAll(presets.pathOf(current, "Deep"), text);
+        CHECK_FALSE(presets.read(current, "Deep"));
+        CHECK_FALSE(presets.read("unrelated", "Deep"));
+    }
+}
+
 TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign files are refused", "[plugin][presets]")
 {
     TempDir t("clap-user-presets");

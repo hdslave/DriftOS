@@ -26,6 +26,7 @@
 
 #include "presets/PresetFiles.h"
 
+#include "base/PluginIds.h"
 #include "base/Result.h"
 
 #include <cstddef>
@@ -52,7 +53,10 @@ public:
         std::vector<std::byte> bytes;
     };
 
-    explicit UserPresets(presets::Root root) : files_(std::move(root), std::string(kIdMember)) {}
+    explicit UserPresets(presets::Root root)
+        : files_(std::move(root), std::string(kIdMember), presets::PresetFiles::Folder::Sha256, base::previousPluginId)
+    {
+    }
     std::string root() const { return files_.root(); }
     const presets::PresetFiles& files() const noexcept { return files_; }
 

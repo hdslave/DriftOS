@@ -72,8 +72,9 @@ public:
         Plain   // the family itself (a plain identifier: letters, digits, '-', '_', '.')
     };
 
-    PresetFiles(Root root, std::string idMember, Folder folder = Folder::Sha256)
-        : root_(std::move(root)), idMember_(std::move(idMember)), folder_(folder)
+    using PreviousFamily = std::string_view (*)(std::string_view);
+    PresetFiles(Root root, std::string idMember, Folder folder = Folder::Sha256, PreviousFamily lookup = nullptr)
+        : root_(std::move(root)), idMember_(std::move(idMember)), folder_(folder), previous_(lookup)
     {
     }
     std::string root() const { return root_.now().path; }
@@ -108,7 +109,10 @@ public:
                             bool replace, const std::string& file = {}) const;
     // Which file has preset `name` now (Listed::file; empty: none).
     std::string whichOf(const std::string& family, const std::string& name) const;
-    bool onePlace() const { return root_.now().others.empty(); }
+    bool onePlace(const std::string& family) const
+    {
+        return root_.now().others.empty() && previous(family).empty();
+    }
     // Deletes preset `name` (a missing one is a failure). An older place's preset of that name then counts; the browser
     // says so. The same goes for rename(). With `file` (Listed::file) only that file: when its stick went out, another
     // place's preset of the same name is a different one.
@@ -125,12 +129,20 @@ private:
     std::string folderIn(const std::string& root, const std::string& family) const;
     // The folder that holds preset `name`: the one of at.path, or the first other place's that has it when that one has
     // not. Empty: no place has it, and none can be written.
-    std::string folderWith(const Places& at, const std::string& family, const std::string& name) const;
+    // Prefer the current family across all roots. A previous family is
+    // validated against its own ID and never used to write a new state.
+    std::string previous(const std::string& family) const
+    {
+        return previous_ ? std::string(previous_(family)) : std::string {};
+    }
+    std::string folderWith(const Places& at, const std::string& family, const std::string& name,
+                           std::string* previousId = nullptr) const;
     static std::string noFolder(const Places& at); // the message
 
     Root root_;
     std::string idMember_;
     Folder folder_;
+    PreviousFamily previous_;
 };
 
 // SAVE writes over a preset without a question when the file still holds what the sound started from, and REPLACE over the

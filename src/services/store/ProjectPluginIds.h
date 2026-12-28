@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/PluginIds.h"
 #include "model/PluginMotion.h"
 #include "model/Project.h"
 
@@ -9,25 +10,11 @@
 
 namespace services::store::codec
 {
-// Project input only. Scanning, creating a plug-in and saving a project all use the actual descriptor ID.
-struct ProjectPluginRename
+inline const base::PluginRename* projectPluginRename(std::string_view id)
 {
-    std::string_view previous, current, name, oldFile, file;
-};
-
-inline const ProjectPluginRename* projectPluginRename(std::string_view id)
-{
-    static constexpr ProjectPluginRename renames[] {
-        {"com.hdslave.tb-mpc-3-p-0", "com.hdslave.slink", "Slink", "TB-MPC-3-P-0.clap", "Slink.clap"},
-        {"com.hdslave.riptide", "com.hdslave.mist", "Mist", "Riptide.clap", "Mist.clap"},
-        {"io.github.minitonic.minitonic", "com.hdslave.fonic", "Fonic", "minitonic.clap", "Fonic.clap"},
-        {"com.hdslave.syllable", "com.hdslave.zilla", "Zilla", "Syllable.clap", "Zilla.clap"},
-        {"com.hdslave.pro8-sp16", "com.hdslave.pro1", "PRO1", "PRO8.clap", "PRO1.clap"},
-    };
-    if (! id.empty())
-        for (const auto& entry : renames)
-            if (id == entry.previous)
-                return &entry;
+    for (const auto& entry : base::kPluginRenames)
+        if (id == entry.previous)
+            return &entry;
     return nullptr;
 }
 
