@@ -24,6 +24,7 @@ public:
     bool handle(const hal::ControlEvent&, UiContext&) override;
     bool dirty(double) const override { return true; } // caret
     bool coversStrip() const override { return true; }
+    bool hasTextField() const override { return true; }
     bool text(std::string_view utf8) override;
     bool textKey(TextKey) override;
     void cancel() override { finish(req_.cancel); }

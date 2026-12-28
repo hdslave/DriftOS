@@ -436,6 +436,11 @@ bool ListPopup::textKey(TextKey k)
             search_->field.backspace();
             updateSearch();
             return true;
+        case TextKey::Delete:
+            search_->field.deleteForward();
+            updateSearch();
+            return true;
+        case TextKey::SelectAll: search_->field.selectAll(); return true;
         case TextKey::Left: search_->field.moveCaret(-1); return true;
         case TextKey::Right: search_->field.moveCaret(1); return true;
         case TextKey::WordLeft: search_->field.moveWord(-1); return true;

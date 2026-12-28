@@ -4,18 +4,22 @@
 #include "app/WebDisplayFrame.h"
 #include "app/WebDisplayPage.h"
 #include "base/Log.h"
+#include "base/Names.h"
 #include "base/os/Event.h"
 #include "base/os/HttpServer.h"
 #include "base/os/Time.h"
 #include "base/rt/SpscQueue.h"
 #include "base/threads/Spawn.h"
 #include "gui/core/Touch.h"
+#include "gui/widgets/TextField.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <zlib.h>
 
 namespace app
@@ -68,7 +72,7 @@ std::string reply(std::string_view status, std::string_view body = {}, std::stri
     return out;
 }
 
-bool number(std::string_view text, std::int16_t& value)
+bool number(std::string_view text, auto& value)
 {
     if (text.empty())
         return false;
@@ -77,7 +81,7 @@ bool number(std::string_view text, std::int16_t& value)
     return parsed.ptr == end && parsed.ec == std::errc{};
 }
 
-std::optional<Event> parseInput(std::string_view input, std::int64_t now)
+std::optional<Event> parseControl(std::string_view input, std::int64_t now)
 {
     Event event{Kind::Touch, hal::Control::Screen, 0, hal::kSourceVirtual, now};
     if (input == "click")
@@ -106,6 +110,69 @@ std::optional<Event> parseInput(std::string_view input, std::int64_t now)
         event.y >= kHeight)
         return {};
     return event;
+}
+
+// One ordered queue for pointer and keyboard input. A paste or composed word is a single edit.
+struct Input
+{
+    Event event{};
+    std::uint32_t focus = 0;
+    gui::TextKey key{};
+    std::array<char, gui::TextField::kMaxBytes> text{};
+};
+
+std::optional<Input> parseInput(std::string_view input, std::int64_t now)
+{
+    Input result;
+    const bool text = input.starts_with("text ");
+    if (! text && ! input.starts_with("key "))
+    {
+        const auto event = parseControl(input, now);
+        if (! event)
+            return {};
+        result.event = *event;
+        return result;
+    }
+
+    result.event.timeNs = now;
+    input.remove_prefix(text ? 5 : 4);
+    const auto split = input.find(' ');
+    if (split == input.npos || ! number(input.substr(0, split), result.focus) || ! result.focus)
+        return {};
+    input.remove_prefix(split + 1);
+    if (! text)
+    {
+        using Key = gui::TextKey;
+        static constexpr std::pair<std::string_view, Key> keys[] = {
+            {"Backspace", Key::Backspace}, {"Delete", Key::Delete}, {"SelectAll", Key::SelectAll},
+            {"ArrowLeft", Key::Left}, {"ArrowRight", Key::Right}, {"WordLeft", Key::WordLeft},
+            {"WordRight", Key::WordRight}, {"Home", Key::Home}, {"End", Key::End},
+            {"ArrowUp", Key::Up}, {"ArrowDown", Key::Down}, {"PageUp", Key::PageUp},
+            {"PageDown", Key::PageDown}, {"Enter", Key::Return}, {"Escape", Key::Escape}};
+        for (const auto& [name, key] : keys)
+            if (input == name)
+            {
+                result.key = key;
+                return result;
+            }
+        return {};
+    }
+
+    // Hex keeps spaces and UTF-8 intact in the HTTP header. Only single-line text fits the field.
+    if (input.empty() || input.size() % 2 || input.size() / 2 >= result.text.size())
+        return {};
+    for (std::size_t i = 0; i < input.size(); i += 2)
+    {
+        unsigned char byte = 0;
+        const auto* p = input.data() + i;
+        const auto parsed = std::from_chars(p, p + 2, byte, 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != p + 2 || byte < 0x20 || byte == 0x7f)
+            return {};
+        result.text[i / 2] = static_cast<char>(byte);
+    }
+    if (! base::isValidUtf8(result.text.data()))
+        return {};
+    return result;
 }
 } // namespace
 
@@ -193,7 +260,7 @@ struct WebDisplay::Session
     std::string url = "WAITING FOR ETHERNET";
     std::int64_t holdNs = kSecond;
     std::atomic<std::int64_t> watchedUntil{0}; // the active viewer's lease, for the UI thread (WebDisplay::watching)
-    base::rt::SpscQueue<Event, 64> incoming;
+    base::rt::SpscQueue<Input, 64> incoming;
 
     // The worker requests one frame. The UI hands the capture over only when complete, in the renderer's own layout,
     // and the worker converts it. One frame is captured per frame sent: if the browser stalls, neither a queue of
@@ -208,12 +275,14 @@ struct WebDisplay::Session
     std::atomic<State> state{State::Idle};
     gui::FrameCapture capture;
     std::uint64_t captured = 0;
+    std::uint32_t capturedFocus = 0;
     web::CaptureCadence cadence;
 
     // Only the worker touches the encoder. It holds either the last sent image or the one reply pending
     // against it. While pending no capture is requested, so a stale viewer can always get the newest image.
     web::FrameEncoder frames;
     std::uint64_t revision = 0, tilesBase = 0;
+    std::uint32_t textFocus = 0;
     bool pending = false;
     std::string compressed, owner;
     std::size_t compressedSize = 0;
@@ -259,13 +328,15 @@ struct WebDisplay::Session
         const auto start = monotonicNs();
         const auto previous = frames.wire();
         const int count = frames.update(capture, revision != 0);
-        if (count == 0)
+        // A replacement dialog can look identical. Send the new focus even with an empty tile mask.
+        if (count == 0 && capturedFocus == textFocus)
         {
             ++stats.unchanged;
             state.store(State::Requested);
             return;
         }
-        pending = count > 0 && compress(start);
+        pending = count >= 0 && compress(start);
+        textFocus = capturedFocus;
         tilesBase = previous == frames.wire() ? revision : 0;
         // On failure the encoder might have advanced. The next capture must be sent whole.
         revision = pending ? captured : 0;
@@ -289,6 +360,7 @@ struct WebDisplay::Session
         return reply("200 OK", std::string_view(compressed.data(), compressedSize),
                      "Content-Type: application/octet-stream\r\nContent-Encoding: deflate\r\nX-Drift-Frame: " +
                          std::to_string(revision) + "\r\nX-Drift-Base: " + std::to_string(tilesBase) +
+                         (textFocus ? "\r\nX-Drift-Text: " + std::to_string(textFocus) : "") +
                          "\r\nX-Drift-Format: " + (format == web::Wire::Rgb565 ? "rgb565" : "rgba") + "\r\n");
     }
 
@@ -487,12 +559,18 @@ void WebDisplay::pump(GuiHost& gui)
     const auto now = monotonicNs();
     if (touching_ && now >= liftAt_)
         lift(gui);
-    Event e;
-    for (unsigned i = 0; enabled_ && ! stopPending_ && i < 32 && session_->incoming.pop(e); ++i)
+    Input input;
+    for (unsigned i = 0; enabled_ && ! stopPending_ && i < 32 && session_->incoming.pop(input); ++i)
     {
+        auto& e = input.event;
         if (local_ || e.timeNs <= localRelease_ || now - e.timeNs > kSecond)
             continue;
         const double ms = static_cast<double>(e.timeNs) / 1e6;
+        if (input.focus)
+        {
+            gui.textInput(input.focus, input.text.data(), input.key, ms);
+            continue;
+        }
         if (e.kind == Kind::Touch)
         {
             if (e.value == kDown)
@@ -538,9 +616,10 @@ void WebDisplay::observeAudio(float load, std::uint64_t xruns, std::uint32_t dro
         session_->cadence.observe(monotonicNs(), load, xruns, dropped);
 }
 
-void WebDisplay::finishCapture(std::uint64_t frame)
+void WebDisplay::finishCapture(std::uint64_t frame, std::uint32_t textFocus)
 {
     session_->captured = frame;
+    session_->capturedFocus = textFocus;
     session_->state.store(Session::State::Ready);
     session_->wake.signal();
 }
@@ -548,6 +627,6 @@ void WebDisplay::finishCapture(std::uint64_t frame)
 void WebDisplay::capture(const GuiHost& gui)
 {
     if (auto* frame = beginCapture(gui.framesDrawn()); frame && gui.captureFrame(*frame))
-        finishCapture(gui.framesDrawn());
+        finishCapture(gui.framesDrawn(), gui.drawnTextFocus());
 }
 } // namespace app

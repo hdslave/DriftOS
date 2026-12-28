@@ -327,6 +327,23 @@ bool GuiHost::admit(const hal::ControlEvent& e, double nowMs)
     return true;
 }
 
+std::uint32_t GuiHost::textFocus() const noexcept
+{
+    const auto* popup = shell_->topPopup();
+    return ! blanked_ && ! filmShowing_ && popup && popup->hasTextField() ? popup->serial : 0;
+}
+
+void GuiHost::textInput(std::uint32_t focus, std::string_view text, gui::TextKey key, double nowMs)
+{
+    if (! focus || focus != drawnTextFocus_ || focus != textFocus() || ! operation(nowMs))
+        return;
+    shell_->setNow(nowMs);
+    if (text.empty())
+        shell_->textKey(key);
+    else
+        shell_->typeText(text);
+}
+
 void GuiHost::control(const hal::ControlEvent& e, double nowMs)
 {
     if (! admit(e, nowMs))
@@ -502,10 +519,11 @@ void GuiHost::render(double nowMs, std::int64_t startNs, bool tickBeforeDrew)
     const std::int64_t renderNs = frameStats_ ? base::os::monotonicNs() : 0;
     gui::FrameTiming timing;
     auto* web = context_.webDisplay;
+    drawnTextFocus_ = textFocus();
     if (auto* capture = web ? web->beginCapture(drawn_ + 1) : nullptr)
     {
         if (renderer_->renderAndCapture(dl_, timing, *capture))
-            web->finishCapture(drawn_ + 1);
+            web->finishCapture(drawn_ + 1, drawnTextFocus_);
     }
     else
         renderer_->render(dl_, timing);

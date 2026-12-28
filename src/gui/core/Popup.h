@@ -28,6 +28,8 @@ class ScreenHost;
 enum class TextKey : std::uint8_t
 {
     Backspace,
+    Delete,
+    SelectAll,
     Left,
     Right,
     WordLeft,
@@ -64,6 +66,7 @@ public:
     }
     virtual void cancel() { closed = true; } // BACK / HOME / click outside (when allowed)
     virtual void back() { cancel(); }
+    virtual bool hasTextField() const { return false; } // Plain lists also take keys, but have no editable text.
     virtual bool text(std::string_view utf8) // a physical keyboard typed text
     {
         (void) utf8;
@@ -72,6 +75,7 @@ public:
     virtual bool textKey(TextKey) { return false; }
 
     bool closed = false;
+    std::uint32_t serial = 0; // identity of this modal, even if another opens and closes above it
     double openedMs = 0; // for the open transition (fade + 8 lpx rise, UID-065: input jumps it to the end)
     float dy = 0;        // set by the shell each frame: the rise offset and the nesting offset
     float dx = 0;

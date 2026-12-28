@@ -67,7 +67,7 @@ public:
     // UI thread only. Borrow the session's capture for a due frame, then return it
     // to the worker after the renderer has finished filling it.
     gui::FrameCapture* beginCapture(std::uint64_t frame);
-    void finishCapture(std::uint64_t frame);
+    void finishCapture(std::uint64_t frame, std::uint32_t textFocus = 0);
     void capture(const GuiHost& gui);
     // UI thread. A connected browser is asking for frames (its lease has not run out).
     bool watching() const;

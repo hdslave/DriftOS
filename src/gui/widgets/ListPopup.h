@@ -29,6 +29,7 @@ public:
     bool handle(const hal::ControlEvent&, UiContext&) override;
     bool textKey(TextKey) override;
     bool text(std::string_view utf8) override;
+    bool hasTextField() const override { return search_ != nullptr; }
     bool coversStrip() const override;
     bool dirty(double) const override;
     bool capturesPads() const override { return static_cast<bool>(req_.onPad); }
