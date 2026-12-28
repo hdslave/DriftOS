@@ -1756,19 +1756,20 @@ The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its A
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
 Use the individual release links below to add or update a plug-in on an existing stick.
 
-**Upgrading Mist** — Back up your projects and presets. Mist 0.7.0 uses `Mist.clap` and the ID
-`com.hdslave.mist`. This build of DriftOS reads older project references and looks for your earlier
-presets. Saving an edited preset writes a new copy under the current ID. Keep the original project
-and Mist 0.6.6 together if you also use DriftOS 0.0.7.
+**Opening projects from earlier versions**
 
-**Upgrading from PRO8** — Back up your projects and move `PRO8.clap` off the stick before adding PRO1.
-They use the same CLAP ID for project recall. PRO1 starts in mono. Turn **Voice → Voices** up to four
-for chords. PRO8 cannot open projects saved with PRO1.
+Fonic, Mist, PRO1, Slink and Zilla now use plug-in IDs that match their names.
+This build opens earlier projects and finds presets saved under the previous IDs.
+Back up your projects, plug-ins and presets before updating. Keep the earlier plug-ins
+with DriftOS 0.0.7 if you still use that release.
 
-**Upgrading Fonic on DriftOS 0.0.7** — That release includes Fonic 0.1.15 as `Plugins/minitonic.clap`.
-The standalone Fonic ZIP leaves the old file in place. Back up the stick, install `Fonic.clap` and move
-`minitonic.clap` off the stick before starting DriftOS. Both files use the same plug-in ID. Keep your user presets.
-Save a project copy before using the new controls, since older versions cannot recall those settings.
+When installing by hand, move any old `minitonic.clap`, `Riptide.clap`, `PRO8.clap`,
+`TB-MPC-3-P-0.clap` and `Syllable.clap` files off the stick. Leave preset folders in place.
+Open a copy of the project and check it before saving. Saving changes to an earlier
+user preset creates a copy under the current ID and leaves the original intact.
+
+New PRO1 instances start in mono. Turn **Voice → Voices** up to four for chords.
+Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 
 | Plug-in | SP-16 release | Type |
 |---|---|---|
@@ -1776,7 +1777,7 @@ Save a project copy before using the new controls, since older versions cannot r
 | Cirrus | [0.1.0](https://github.com/hdslave/Cirrus/releases/tag/v0.1.0) | Granular effect and playable instrument |
 | Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
 | Echelon | [0.4.13](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.13) | Synth and sequencer |
-| Fonic | [0.2.0](https://github.com/hdslave/Fonic/releases/tag/v0.2.0) | Monophonic drum synth with Morph and 462 presets |
+| Fonic | [0.2.2](https://github.com/hdslave/Fonic/releases/tag/v0.2.2) | Monophonic drum synth with Morph and 462 presets |
 | Foundry | [0.8.0-sp16.3](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.3) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
@@ -1784,17 +1785,17 @@ Save a project copy before using the new controls, since older versions cannot r
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
-| PRO1 | [1.2.0](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.2.0) | Mono synth with up to four voices |
+| PRO1 | [1.2.1](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.2.1) | Mono synth with up to four voices |
 | Reverie | [0.4.4-sp16.35](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.35) | Pad and chord synth |
-| Slink | [0.9.33](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.33) | Acid bass synth and step sequencer |
+| Slink | [0.9.34](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.34) | Acid bass synth and step sequencer |
 | Smooth Drive | [0.1.2](https://github.com/hdslave/SmoothDrive/releases/tag/v0.1.2) | Stereo Tube and Tape saturation |
-| Zilla | [0.4.6](https://github.com/hdslave/Zilla/releases/tag/v0.4.6) | Vocal harmony instrument and vocoder effect |
+| Zilla | [0.4.7](https://github.com/hdslave/Zilla/releases/tag/v0.4.7) | Vocal harmony instrument and vocoder effect |
 
 The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`, which lists the versions. Nothing of
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
 Cirrus, Fonic and Zilla include their own notices.
-[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.2.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining twelve use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.2.1/sp16/README.md#license) uses GPL-3.0-or-later. The remaining twelve use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
 To add a plug-in made for the SP-16, put its ZIP, unopened, in `updates/`. The launcher puts it in `Plugins/` at the next
 start and leaves its manual out. Or copy its `.clap` file into `Plugins/` yourself, with the folder beside it if there is
