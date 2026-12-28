@@ -1070,6 +1070,95 @@ TEST_CASE("seq.gate: STOP and pause send every pending Off at once; a lone PARAM
     CHECK(r.seq.pendingOffs() == 0);
 }
 
+TEST_CASE("seq.gate: pending STOP releases survive an immediate restart without displacing new steps", "[seq][gate]")
+{
+    const int steps = GENERATE(5, 16);
+    const int queued = GENERATE(0, 32);
+    const int bpm = GENERATE(120, 300);
+    Rig r;
+    model::Pattern p;
+    p.length = 16; // lint-ok: steps
+    for (int t = 0; t < engine::kTracks; ++t)
+    {
+        for (int s = 0; s < steps; ++s)
+            p.cells[t][s].trig = model::Trig::Full;
+        p.cells[t][1].offset = -47; // the second hit falls in block two at 120 BPM, block one at 300
+        r.seq.setGateSteps(0, t, 64.0f); // lint-ok: steps
+    }
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq((steps - 1) * 0.25 + 0.1);
+    const auto firstRun = r.of(NoteKind::On);
+    REQUIRE(firstRun.size() == static_cast<std::size_t>(steps * engine::kTracks));
+    r.clock.stop();
+    r.step();
+    REQUIRE(r.of(NoteKind::Off).size() == engine::notes::NoteRouter::kMaxEvents);
+    r.clock.bpm = bpm;
+    r.clock.play();
+    for (int i = 0; i < queued; ++i)
+    {
+        NoteEvent e;
+        e.kind = NoteKind::Expr;
+        REQUIRE(r.router.push(e));
+    }
+    r.run(2);
+    CHECK(r.of(NoteKind::On).size() == firstRun.size() + 2 * engine::kTracks);
+    r.run(2); // four blocks have room for 192 old Offs, 32 queued events and both hits on every track
+    CHECK(r.seq.pendingOffs() == 2 * engine::kTracks);
+    const auto offs = r.of(NoteKind::Off);
+    REQUIRE(offs.size() == firstRun.size());
+    std::map<std::int32_t, int> paired;
+    for (const auto& hit : firstRun)
+        ++paired[hit.e.noteId];
+    for (const auto& off : offs)
+    {
+        CHECK(off.e.frame == 0);
+        --paired[off.e.noteId];
+    }
+    for (const auto& [id, balance] : paired)
+        CHECK(balance == 0);
+}
+
+TEST_CASE("seq.gate: repeated STOP and restart keep deferred gates through a track swap and count-in", "[seq][gate]")
+{
+    Rig r;
+    constexpr int capacity = engine::notes::NoteRouter::kMaxEvents;
+    const auto fill = [&] {
+        while (r.router.pending() < capacity)
+        {
+            NoteEvent e;
+            e.kind = NoteKind::Expr;
+            REQUIRE(r.router.push(e));
+        }
+    };
+    r.clock.play();
+    r.step();
+    for (int i = 0; i < 3; ++i)
+    {
+        for (int j = 0; j < capacity; ++j)
+            r.seq.scheduleOff(0, r.router.newNoteId(), 100000, r.router, true);
+        r.clock.stop();
+        fill();
+        r.step(); // no slots to send the old notes
+        r.clock.play();
+        fill();
+        r.step(); // still no slots, start again with the releases pending
+        REQUIRE(r.seq.pendingOffs() == (i + 1) * capacity);
+    }
+    r.seq.exchangeTracks(0, 0, 1, true);
+    r.clock.preCount = true;
+    r.run(3);
+    CHECK(r.seq.pendingOffs() == 0);
+    const auto offs = r.of(NoteKind::Off, 1);
+    REQUIRE(offs.size() == 3 * capacity);
+    std::map<std::int32_t, int> ids;
+    for (const auto& off : offs)
+    {
+        CHECK(off.e.dry);
+        CHECK(++ids[off.e.noteId] == 1);
+    }
+}
+
 TEST_CASE("seq.gate: a full Off heap sends its earliest Off early; every On still gets its Off", "[seq][gate]")
 {
     Rig r;

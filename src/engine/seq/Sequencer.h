@@ -29,8 +29,8 @@
 //              stock MIDI / AS-1 tracks the gate's end stays on the straight grid as swing delays the onset. Pending
 //              Offs wait in a fixed min-heap of absolute frames; a refused push is retried at the next block start; a
 //              full heap sends its earliest Off at once, and keeps in spare room what a full router refuses, so that
-//              no note loses its Off. When the transport stops or pauses every pending Off goes out
-//              at frame 0 of that block: no stuck notes.
+//              no note loses its Off. STOP and pause release every note at frame 0. Any that did not fit use
+//              spare router slots in the following blocks, even when playback starts again.
 //   generate   (GENERATE, model/Generative.h, engine/seq/Generative.h) a track with it on takes its triggers from a
 //              Euclidean cell instead of, or together with, the stored steps (PLAY / GATE / ADD). The cell and the
 //              chaos that moves it are a pure function of the transport clock, so a render repeats. A stored step
@@ -317,7 +317,7 @@ public:
     }
     int eventsThisBlock() const noexcept { return pushed_; }
     std::uint64_t routerDropped() const noexcept { return routerDropped_; }
-    int pendingOffs() const noexcept { return numOffs_; }
+    int pendingOffs() const noexcept { return numOffs_ + stoppedOffs_; }
     std::uint64_t offsForced() const noexcept { return offsForced_; } // Offs sent early because the heap was full
     std::int64_t clock() const noexcept { return clock_; }           // absolute frame of the next block
     struct CaptureCycle
@@ -574,6 +574,7 @@ private:
                   double gridPpq, double gridUnit) const noexcept;
     // Pending Offs (min-heap on `at`).
     void flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept;
+    void drainStopped(notes::NoteRouter& router) noexcept;
     bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router, bool dry) noexcept;
     void schedule(PendingOff, notes::NoteRouter& router) noexcept;
     bool forceOff(notes::NoteRouter& router) noexcept;
@@ -687,7 +688,7 @@ private:
 
     notes::NoteEvent blankStep_ {}; // what emit() starts each step's event from; never written
     std::array<PendingOff, kMaxPendingOffs + kSpareOffs> offs_ {};
-    int numOffs_ = 0;
+    int numOffs_ = 0, stoppedOffs_ = 0; // live heap at the front, releases still owed after STOP at the back
     double offsPpf_ = 0.0, offsPpq_ = 0.0; // the tempo their frames are at, and where the next block starts by it
 
     // Recorded MIDI IN keys still held (key length), at most as many as the router pairs.

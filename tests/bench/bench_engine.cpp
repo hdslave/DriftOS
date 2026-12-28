@@ -49,6 +49,7 @@
 //   midi_sample_gate_full     gated sample keys arriving with every held MIDI slot occupied
 //   midi_plugin_key_off       release the oldest of 64 overlapping strikes of one plug-in key
 //   sequencer_gate_retime      256 held plug-in notes while the tempo moves in every block
+//   sequencer_gate_restart     first playing block after a full STOP with 192 releases still pending
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks and a preview, with new pad hits in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
@@ -1054,6 +1055,33 @@ BENCH(sequencer_gate_retime, 60000)
         bench::doNotOptimize(router->blockEvents().size());
     });
     engine::seq::destroyPattern(data);
+}
+
+BENCH(sequencer_gate_restart, 60000)
+{
+    auto seq = std::make_unique<engine::seq::Sequencer>();
+    auto router = std::make_unique<engine::notes::NoteRouter>();
+    router->prepare();
+    engine::BlockBuffers::Timing timing {};
+    engine::BlockContext play {};
+    play.frames = N;
+    play.bpm = 120.0;
+    play.ppqEnd = play.bpm * N / (60.0 * base::kEngineRate);
+    play.startedThisBlock = play.playing = true;
+    state.runAfter(
+        [&] {
+            router->process();
+            seq->prepare(base::kEngineRate);
+            constexpr auto end = static_cast<std::int64_t>(base::kEngineRate);
+            for (int i = 0; i < engine::seq::Sequencer::kMaxPendingOffs; ++i)
+                seq->scheduleOff(i % base::kTracks, router->newNoteId(), end, *router);
+            seq->collect({}, timing, *router); // STOP can release 64 of the 256 notes
+            router->process();
+        },
+        [&] {
+            seq->collect(play, timing, *router);
+            bench::doNotOptimize(router->pending());
+        });
 }
 
 BENCH(engine_lfo_sparse_routes, 12000)
