@@ -46,7 +46,7 @@ private:
     void rebuild(double elapsedMs) const
     {
         const float x0 = zone_.x + 16, w = zone_.w - 32, mid = zone_.y + zone_.h / 2;
-        const float amp = 56 * std::clamp(model_.depth, 0.0f, 1.0f);
+        const float amp = (zone_.h / 2 - 20) * std::clamp(model_.depth, 0.0f, 1.0f);
         const float scroll = static_cast<float>(std::fmod(elapsedMs / 4000.0, 1.0)) * model_.cycles;
         for (int side = 0; side < 2; ++side)
         {

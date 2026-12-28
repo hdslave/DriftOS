@@ -5,7 +5,7 @@
 //     dB, −52 … 0 dBFS (THRESHOLD's range), so the input bar reaches the marker where the effect starts to work.
 //     Reduction (of the wet signal) reads from the right. The bars rise at once and fall 20 dB in 300 ms, as the
 //     mixer's.
-//   duckEnvelope (DUCKER): SOURCE TRIGGER caption + 40 × 40 chip of the source track at (100, 384) whose frame flashes
+//   duckEnvelope (DUCKER): SOURCE TRIGGER caption + 40 × 40 chip in the source track colour whose frame flashes
 //     on every source trigger; graph x 248–1232 with the gain-reduction axis 0 / 50 / 100, the duck shape (ATTACK,
 //     CURVE, RELEASE, CURVE, DEPTH) 2 lpx in the slot ink and a `playhead` dot riding the live envelope.
 #include "gui/screens/effects/visuals/EffectLaws.h"
@@ -124,8 +124,8 @@ public:
     std::string_view kind() const noexcept override { return "duckEnvelope"; }
     float gx0() const noexcept { return 248; }
     float gx1() const noexcept { return 1232; }
-    float gy0() const noexcept { return zone_.y + 12; }
-    float gy1() const noexcept { return zone_.bottom() - 12; }
+    float gy0() const noexcept { return zone_.y + 20; }
+    float gy1() const noexcept { return zone_.bottom() - 20; }
 
     bool setModel(const VisualModel& m) override
     {
@@ -133,14 +133,13 @@ public:
                              m.releaseFraction != model_.releaseFraction || m.attackCurve != model_.attackCurve ||
                              m.releaseCurve != model_.releaseCurve || m.duckDepth != model_.duckDepth;
         model_ = m;
-        number_.format("%d", model_.sourceTrack);
         if (! changed)
             return false;
         built_ = true;
-        const float w = gx1() - gx0(), depth = std::clamp(model_.duckDepth, 0.0f, 1.0f);
-        const float floor = gy0() + (gy1() - gy0()) * depth;
-        ax_ = gx0() + 8 + w * std::clamp(model_.attackFraction, 0.0f, 0.5f);
-        rx_ = ax_ + w * std::clamp(model_.releaseFraction, 0.01f, 0.9f);
+        const DuckPoints points(zone_, model_);
+        const float floor = points.floor;
+        ax_ = points.attack;
+        rx_ = points.release;
         floor_ = floor;
         int n = 0;
         auto add = [&](float x, float y)
@@ -150,12 +149,12 @@ public:
             ++n;
         };
         add(gx0(), gy0());
-        add(gx0() + 8, gy0());
+        add(kDuckStart, gy0());
         constexpr int kSeg = 70;
         for (int i = 1; i <= kSeg; ++i)
         {
             const float t = static_cast<float>(i) / kSeg;
-            add(gx0() + 8 + (ax_ - gx0() - 8) * t, gy0() + (floor - gy0()) * duckShape(t, model_.attackCurve));
+            add(kDuckStart + (ax_ - kDuckStart) * t, gy0() + (floor - gy0()) * duckShape(t, model_.attackCurve));
         }
         for (int i = 1; i <= kSeg; ++i)
         {
@@ -171,11 +170,17 @@ public:
         const auto& p = ctx.palette;
         zoneBox(dl, p, zone_);
         const auto src = model_.sourceColour != 0 ? model_.sourceColour : ink(model_, p);
-        dl.text(120, zone_.y + 22, Align::Centre, TextStyleId::Caption, p.text2, "SOURCE TRIGGER");
-        dl.fill({100, zone_.y + 48, 40, 40}, src, 6);
-        dl.text(120, CapMid{zone_.y + 68}, Align::Centre, TextStyleId::Label, p.bg, number_.view());
-        dl.stroke({96, zone_.y + 44, 48, 48}, model_.sourceFlash ? p.text1 : src, 2, 6);
-        dl.text(120, zone_.y + 112, Align::Centre, TextStyleId::Caption, p.text3, "flashes on hit");
+        // The SOURCE selector already names the track. This lamp only shows trigger activity.
+        const float mid = zone_.y + zone_.h / 2 + 12;
+        dl.text(120, mid - 40, Align::Centre, TextStyleId::Caption, p.text2, "SOURCE TRIGGER");
+        dl.fill({100, mid - 20, 40, 40}, src, 6);
+        dl.stroke({96, mid - 24, 48, 48}, model_.sourceFlash ? p.text1 : src, model_.sourceFlash ? 4 : 2, 6);
+        const auto pulse = model_.sourceFlash ? p.text1 : p.bg;
+        dl.fill({107, mid + 5, 9, 3}, pulse);
+        dl.fill({114, mid - 8, 3, 16}, pulse);
+        dl.fill({114, mid - 8, 12, 3}, pulse);
+        dl.fill({123, mid - 8, 3, 16}, pulse);
+        dl.fill({124, mid + 5, 9, 3}, pulse);
         static constexpr std::string_view marks[] = {"0", "50", "100"};
         for (int v = 0; v < 3; ++v)
         {
@@ -184,9 +189,11 @@ public:
             dl.text(gx0() - 8, CapMid{y}, Align::Right, TextStyleId::Caption, p.text3, marks[v]);
         }
         shape_.emit(dl, ink(model_, p), 0);
-        // The dot rides the live envelope along the release (idle: halfway down the release, as drawn in the spec).
+        // Keep the release bend clear when there is no moving playhead.
+        if (! model_.playing)
+            return;
         const float depth = std::max(model_.duckDepth, 0.01f);
-        const float env = model_.playing ? std::clamp(model_.envelope / depth, 0.0f, 1.0f) : 0.55f;
+        const float env = std::clamp(model_.envelope / depth, 0.0f, 1.0f);
         const float x = ax_ + (rx_ - ax_) * std::clamp(duckPhase(1 - env, model_.releaseCurve), 0.0f, 1.0f);
         const float y = gy0() + (floor_ - gy0()) * env;
         dl.fill({x - 5, y - 5, 10, 10}, p.playhead, 5);
@@ -198,7 +205,6 @@ private:
     float ax_ = 0, rx_ = 0, floor_ = 0;
     Polyline shape_;
     std::array<float, kPoints> xs_{}, ys_{};
-    FixedText<4> number_;
 };
 } // namespace
 

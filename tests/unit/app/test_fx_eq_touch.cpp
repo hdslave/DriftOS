@@ -52,7 +52,13 @@ struct Bench
     // (EffectScreens' kRackBodyY - kOptionY).
     static constexpr float kRackDrop = 40.0f;
     float drop = 0.0f; // kRackDrop while openSlot shows the mixer's DEVICE CHAIN
-    gui::RectF zone() const { return {fxvis::kZone.x, fxvis::kZone.y + drop, fxvis::kZone.w, fxvis::kZone.h}; }
+    bool stock = false;
+    gui::RectF zone() const
+    {
+        if (stock)
+            return {fxvis::kZone.x, 304 + drop, fxvis::kZone.w, drop ? 264.0f : 304.0f};
+        return {fxvis::kZone.x, fxvis::kZone.y + drop, fxvis::kZone.w, fxvis::kZone.h};
+    }
 
     static int panelCoord(float canvas) { return static_cast<int>(std::lround(canvas / gui::touch::kToCanvas)); }
 
@@ -112,6 +118,7 @@ struct Bench
         const bool onBus = slot == base::FxSlot::Send || slot == base::FxSlot::Master;
         if (onBus)
             shell().state().rackSlot = slot; // the mixer's DEVICE CHAIN shows rackSlot's device
+        stock = type == model::EffectType::ParametricEq2;
         drop = onBus ? kRackDrop : 0.0f;
         if (! shell().open(screen))
             return false;
@@ -150,30 +157,29 @@ TEST_CASE("fx eq touch: 2 BAND EQ drags both bands across all slots, respects HP
         CHECK(fxSlot.params[0] == Catch::Approx(initF1).margin(1e-3));
         CHECK(fxSlot.params[1] == Catch::Approx(initG1).margin(0.02));
 
-        // Drag B1 down-left to low frequency & cut gain; verify opposite-corner readout pill appears on right side.
-        b.move(x1 - 240.0f, y1 + 32.0f);
+        // Drag B1 down-left to low frequency & cut gain. Values stay in the encoder strip.
+        const float cut = b.zone().h * 0.21f;
+        b.move(x1 - 240.0f, y1 + cut);
         b.render();
         CHECK(fxSlot.params[0] < initF1 - 0.15);
         CHECK(fxSlot.params[1] < initG1 - 0.15);
         float pillX = 0;
-        const std::string pill = b.findReadoutPill(pillX);
-        CHECK(pill.rfind("B1 ", 0) == 0);
-        CHECK(pill.find("dB") != std::string::npos);
-        CHECK(pillX > 640.0f); // handle is on left half -> pill on right corner
-        b.up(x1 - 240.0f, y1 + 32.0f);
+        CHECK(b.findReadoutPill(pillX).empty());
+        b.up(x1 - 240.0f, y1 + cut);
         b.render();
         CHECK(b.findReadoutPill(pillX).empty());
 
         // Drag B2 up-right to high frequency & boost gain (full -30..+15 dB range).
         REQUIRE(b.findZoneText("2", x2, y2));
         b.down(x2, y2);
-        b.move(x2 + 200.0f, y2 - 48.0f);
+        const float boost = b.zone().h * 0.27f;
+        b.move(x2 + 200.0f, y2 - boost);
         CHECK(fxSlot.params[3] > initF2 + 0.12);
         CHECK(fxSlot.params[4] > initG2 + 0.20);
-        b.up(x2 + 200.0f, y2 - 48.0f);
+        b.up(x2 + 200.0f, y2 - boost);
     }
 
-    // HPF on Band 1: freq-only drag (gain stays unchanged, readout omits dB).
+    // HPF on Band 1: freq-only drag (gain stays unchanged).
     Bench b;
     REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::ParametricEq2));
     domain::setFxOption(b.bus, static_cast<int>(base::FxSlot::Fx1), 0, 0, "type1", 0); // HPF
@@ -189,9 +195,7 @@ TEST_CASE("fx eq touch: 2 BAND EQ drags both bands across all slots, respects HP
     CHECK(fxSlot.params[0] < 0.5);
     CHECK(fxSlot.params[1] == Catch::Approx(savedGain)); // gain untouched on HPF!
     float pillX = 0;
-    const std::string pill = b.findReadoutPill(pillX);
-    CHECK(pill.rfind("B1 ", 0) == 0);
-    CHECK(pill.find("dB") == std::string::npos);
+    CHECK(b.findReadoutPill(pillX).empty());
     b.up(x1 - 160.0f, y1 - 60.0f);
 
     // Tapping option cell 0 (BAND1 TYPE) still opens its option list popup.
@@ -334,7 +338,7 @@ TEST_CASE("fx eq touch: step locks (single, multi, partial CHANNEL EQ, FX3, lock
         float x1 = 0, y1 = 0;
         REQUIRE(b.findZoneText("1", x1, y1));
         b.down(x1, y1);
-        b.move(x1 - 150.0f, y1 - 24.0f);
+        b.move(x1 - 150.0f, y1 - 40.0f);
         CHECK(b.shell().state().stepKeyHold(3).edited);
         CHECK(b.shell().state().stepKeyHold(5).edited);
         // Track base untouched; steps 3 & 5 (0-based 2 & 4) both locked!
@@ -697,7 +701,15 @@ TEST_CASE("fx eq touch: inactive bus ignores grabs; track switch, bus page switc
     b2.move(x1 - 120.0f, y1 - 16.0f);
     b2.render();
     float pillX = 0.0f;
-    CHECK(b2.findReadoutPill(pillX).rfind("B1 ", 0) == 0);
+    CHECK(b2.findReadoutPill(pillX).empty());
+    const auto hot = [&] {
+        for (const auto& c : b2.dl.commands())
+            if (c.rect.y >= b2.zone().y && c.rect.y <= b2.zone().bottom() && c.radius == fxvis::kEqHotRadius &&
+                c.rect.w == 2 * fxvis::kEqHotRadius)
+                return true;
+        return false;
+    };
+    CHECK(hot());
     const double fBeforePopup = t1Fx.params[0];
     b2.shell().open("bpmQuantize");
     REQUIRE(b2.shell().popupOpen());
@@ -706,7 +718,7 @@ TEST_CASE("fx eq touch: inactive bus ignores grabs; track switch, bus page switc
     b2.render();
     b2.render();
     b2.render(); // let the popup's close fade finish so only the EQ panel draws in kZone
-    CHECK(b2.findReadoutPill(pillX).empty()); // drag was ended, not left stuck active
+    CHECK_FALSE(hot());
     b2.move(x1 + 200.0f, y1 + 40.0f);
     CHECK(t1Fx.params[0] == Catch::Approx(fBeforePopup));
 
@@ -874,7 +886,7 @@ void renderGallery(bool dynamic)
         return;
     }
 
-    // 1. SP-16 CLASSIC: 2 BAND EQ active drag on B1 (readout pill top-right)
+    // 1. SP-16 CLASSIC: 2 BAND EQ active drag on B1 (readouts in strip)
     {
         Bench b;
         setSkin(b, gui::theme::Skin::Classic);

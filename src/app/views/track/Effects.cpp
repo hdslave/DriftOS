@@ -216,6 +216,7 @@ struct EffectsPart
             v.pluginMixKey = keys.knobKey(slot, *d, d->params[base::kKnobs - 1], false);
             return;
         }
+        v.stock = fx::isStockStyle(d->id);
         v.visual = d->visual;
         if (type == model::EffectType::DynamicEq)
         {

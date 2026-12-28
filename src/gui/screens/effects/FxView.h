@@ -90,6 +90,7 @@ struct FxSlotView
     std::string_view name{};   // display name ("DELAY"); empty = the id
     std::string_view icon{};   // icon id (EffectIcon); empty = the effect id's own, else EXT
     bool bypass = false;
+    bool stock = false; // same group as SELECT FX, including the bus version of DELAY
     // The strip's six knob keys (the synced forms while the effect's SYNC is on); empty = an empty column.
     std::array<std::string_view, base::kKnobs> columns {}, shiftColumns {};
     int eqBand = 0;
