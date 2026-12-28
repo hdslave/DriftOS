@@ -706,3 +706,28 @@ TEST_CASE("EMBER16 exchange: settings that cannot be matched are said on the scr
     CHECK(opened.report.count(sp::Severity::Lost) >= 1);
     CHECK_FALSE(opened.report.notices().empty());
 }
+
+TEST_CASE("EMBER16 exchange: a renamed plug-in keeps its state on export", "[ember16][plugin-ids]")
+{
+    const auto disk = scratch("renamed");
+    const auto bundle = disk / "First.sixteen";
+    const auto state = blockText({11, 0, 42});
+    auto stock = pluginProject(state);
+    auto& original = at(stock, "SceneData0/TrackData2");
+    set(original, "sp16xPlugin", Var::ofString("com.hdslave.riptide"));
+    set(original, "sp16xPluginName", Var::ofString("Riptide"));
+    set(original, "sp16xPluginFile", Var::ofString("Riptide.clap"));
+    auto first = sp::importPrjBytes(sp::writeContainer(stock), "Set.prj", bundle, {});
+    REQUIRE(first);
+    CHECK(first->project->scenes[0].tracks[2].plugin.id == "com.hdslave.mist");
+    auto saved = domain::packages::savePackage(*first->project, "Set", disk, {}, bundle);
+    REQUIRE(saved);
+    CHECK(saved->foreignLost == 0);
+    auto there = emberView(saved->file).tree;
+    const auto& track = at(there, "SceneData0/TrackData2");
+    REQUIRE(track.prop("sp16xPluginState"));
+    CHECK(track.prop("sp16xPluginState")->s == state);
+    CHECK(track.prop("sp16xPlugin")->s == "com.hdslave.mist");
+    CHECK(track.prop("sp16xPluginName")->s == "Mist");
+    CHECK(track.prop("sp16xPluginFile")->s == "Mist.clap");
+}

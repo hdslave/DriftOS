@@ -697,6 +697,14 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
             newer(parts[i].newer);
         out.damagedChunks.set(i, parts[i].report.damaged > 0 && ! parts[i].validUnmarked);
         out.unknownValues[i] = parts[i].report.unknownValues;
+        // Never force a rewrite of a chunk we could not read in full.
+        if (parts[i].report.migratedPluginIds && parts[i].report.warnings.empty())
+        {
+            if (i == 0)
+                out.migratedPlugins.project = true;
+            else
+                out.migratedPlugins.scenes.set(i - 1);
+        }
         out.report.merge(std::move(parts[i].report));
     }
     // An older stock import's scenes as the unit reads them: a scene saved without the mark converts at every open

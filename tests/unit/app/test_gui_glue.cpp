@@ -619,11 +619,12 @@ TEST_CASE("fillUiState: a renamed plug-in shows its current name, whatever the p
         std::string id, saved, shown;
     };
     const std::vector<Row> rows {
-        {"io.github.minitonic.minitonic", "Minitonic", "Fonic"},
-        {"com.hdslave.riptide", "hdslave Riptide", "Mist"},
-        {"com.hdslave.syllable", "Syllable", "Zilla"},
-        {"com.hdslave.tb-mpc-3-p-0", "hdslave TB-MPC-3-P-0", "Slink"},
-        {"com.hdslave.tb-mpc-3-p-0", "", "Slink"}, // saved without a name
+        {"com.hdslave.fonic", "Minitonic", "Fonic"},
+        {"com.hdslave.mist", "hdslave Riptide", "Mist"},
+        {"com.hdslave.zilla", "Syllable", "Zilla"},
+        {"com.hdslave.slink", "hdslave TB-MPC-3-P-0", "Slink"},
+        {"com.hdslave.pro1", "", "PRO1"},
+        {"com.hdslave.slink", "", "Slink"}, // saved without a name
         {"com.hdslave.anvil", "hdslave Anvil", "Anvil"},
         {"org.other.riptide", "Riptide", "Riptide"}, // somebody else's
         {"org.other.unnamed", "", "org.other.unnamed"},
@@ -649,9 +650,9 @@ TEST_CASE("fillUiState: a renamed plug-in shows its current name, whatever the p
 TEST_CASE("plug-in pickers: the order is A to Z by the names they show", "[plugin][names]")
 {
     using Row = std::pair<std::string, std::string>;
-    std::vector<Row> rows {{"io.github.minitonic.minitonic", "Minitonic"}, {"org.b.bass", "bass"},
-                           {"com.hdslave.syllable", "Syllable"},           {"com.hdslave.anvil", "hdslave Anvil"},
-                           {"org.k.kerf", "Kerf"},                         {"com.hdslave.riptide", "hdslave Mist"}};
+    std::vector<Row> rows {{"com.hdslave.fonic", "Minitonic"}, {"org.b.bass", "bass"},
+                           {"com.hdslave.zilla", "Syllable"},           {"com.hdslave.anvil", "hdslave Anvil"},
+                           {"org.k.kerf", "Kerf"},                         {"com.hdslave.mist", "hdslave Mist"}};
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
         return gui::pluginBefore(a.first, a.second, b.first, b.second);
     });

@@ -11,7 +11,7 @@
 
 namespace app::track::slink
 {
-constexpr std::string_view kId = "com.hdslave.tb-mpc-3-p-0"; // fixed: saved projects find the plug-in by it
+constexpr std::string_view kId = "com.hdslave.slink"; // fixed: saved projects find the plug-in by it
 // Slink's parameter ids never change once released. ACCENT FROM came with 0.9.33.
 constexpr clap_id kSlide = 8, kScale = 13, kStepCount = 16, kClockDiv = 18, kReset = 19, kMode = 20, kSwing = 22,
                   kGate = 23, kAccentFrom = 36;

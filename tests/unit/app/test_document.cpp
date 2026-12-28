@@ -1882,3 +1882,27 @@ TEST_CASE("document: a damaged autosave stays protected after a second restart",
     REQUIRE(resumed.saveAs(dir / "Projects" / "Recovered.sixteen"));
     CHECK(resumed.recoveryWarning().empty());
 }
+
+TEST_CASE("document: the next SAVE rewrites only clean chunks with migrated plug-in IDs", "[app][document][plugin-ids]")
+{
+    const auto dir = scratch("plugin-ids");
+    fs::create_directories(dir / "Projects");
+    const auto bundle = dir / "Projects" / "Old.sixteen";
+    auto p = model::newProject();
+    p->scenes[2].tracks[0].plugin.id = "com.hdslave.riptide";
+    p->midiLearn.push_back({1, 74, "plugin", 0, "usb-b", 2, "com.hdslave.riptide", "17"});
+    REQUIRE(services::store::saveBundle(*p, bundle));
+    app::Document doc(config(dir, false));
+    REQUIRE(doc.open(bundle));
+    CHECK_FALSE(doc.bus().dirty());
+    CHECK(doc.bus().dirtyChunks().scenes.to_ulong() == 4);
+    CHECK(doc.bus().dirtyChunks().project);
+    CHECK(doc.bus().project().scenes[2].tracks[0].plugin.id == "com.hdslave.mist");
+    REQUIRE(doc.save());
+    auto saved = services::store::openBundle(bundle);
+    REQUIRE(saved);
+    CHECK_FALSE(saved->report.migratedPluginIds);
+    CHECK(saved->project->midiLearn[0].pluginId == "com.hdslave.mist");
+    CHECK(saved->project->scenes[2].tracks[0].plugin.id == "com.hdslave.mist");
+    doc.shutdown();
+}

@@ -9,20 +9,20 @@
 
 namespace gui
 {
-// Display branding. A renamed plug-in is shown by its current name, whichever name its file or a saved project still
-// holds. Plug-in IDs keep their old spelling, because saved projects and presets find the plug-in by them.
-inline constexpr std::string_view kFonicPlugin = "io.github.minitonic.minitonic";
-inline constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kRenamedPlugins {{
+// Keep picker and track labels consistent even when a project lacks a display name.
+inline constexpr std::string_view kFonicPlugin = "com.hdslave.fonic";
+inline constexpr std::array<std::pair<std::string_view, std::string_view>, 5> kPluginNames {{
     {kFonicPlugin, "Fonic"},
-    {"com.hdslave.riptide", "Mist"},
-    {"com.hdslave.syllable", "Zilla"},
-    {"com.hdslave.tb-mpc-3-p-0", "Slink"},
+    {"com.hdslave.pro1", "PRO1"},
+    {"com.hdslave.mist", "Mist"},
+    {"com.hdslave.zilla", "Zilla"},
+    {"com.hdslave.slink", "Slink"},
 }};
 
 inline constexpr std::string_view pluginName(std::string_view id, std::string_view name) noexcept
 {
-    for (const auto& [renamed, current] : kRenamedPlugins)
-        if (id == renamed)
+    for (const auto& [plugin, current] : kPluginNames)
+        if (id == plugin)
             return current;
     if (name.starts_with("hdslave ") && name.size() > 8)
         name.remove_prefix(8);
@@ -52,13 +52,13 @@ inline constexpr std::array<std::pair<std::string_view, std::string_view>, 14> k
     {"com.hdslave.foundry", "16-voice analog-style drum machine"},
     {"com.hdslave.kerf", "Monophonic subtractive synth"},
     {"com.hdslave.machine", "18-engine synth and drum kit"},
-    {"com.hdslave.riptide", "Eight-voice Super Saw synth"},
+    {"com.hdslave.mist", "Eight-voice Super Saw synth"},
     {"com.hdslave.moonbass", "Analog-style kick synth"},
     {"com.hdslave.mystik", "Hand percussion synth"},
     {"com.hdslave.nexus", "Macro oscillator synth"},
     {"com.hdslave.reverie", "Pad and chord synth"},
-    {"com.hdslave.tb-mpc-3-p-0", "Acid bass synth and step sequencer"},
-    {"com.hdslave.syllable", "Vocal harmony and vocoder"},
+    {"com.hdslave.slink", "Acid bass synth and step sequencer"},
+    {"com.hdslave.zilla", "Vocal harmony and vocoder"},
 }};
 
 // What a picker says a plug-in is: the words above, else the first line of the plug-in's own description, at most

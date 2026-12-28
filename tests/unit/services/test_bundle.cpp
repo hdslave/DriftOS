@@ -792,3 +792,75 @@ TEST_CASE("bundle: a controller linked to GENERATE's ACCENT DEPTH stays linked u
     CHECK(links[0].track == 3);
     CHECK(links[1].param == "seq.gen.woggle");
 }
+
+TEST_CASE("bundle: migrate plug-in references only when loading a project", "[services][bundle][plugin-ids]")
+{
+    const auto dir = scratch("plugin-ids");
+    const auto bundle = dir / "Old.sixteen";
+    auto p = model::newProject();
+    auto& scene = p->scenes[3];
+    auto& t = scene.tracks[0];
+    t.type = model::TrackType::Plugin;
+    t.name = "Riptide";
+    t.plugin.id = "com.hdslave.tb-mpc-3-p-0";
+    t.plugin.name = "TB-MPC-3-P-0";
+    t.plugin.state = "saved-sound";
+    t.plugin.preset = "plugin:factory-12";
+    t.plugin.mark.name = "My sound";
+    t.motion.push_back({"plugin:-1:com.hdslave.tb-mpc-3-p-0:3", 0, {{2, 0.7, {}}}, {}, true, "Old", "Slide"});
+    t.motion.push_back({"plugin:0:com.hdslave.syllable:30", 0, {}, {}, true, "Old", "Mix"});
+    t.motion.push_back({"plugin:-1:lv2:com.hdslave.riptide:freq"});
+    t.motion.push_back({"plugin:-1:com.hdslave.riptide:"});
+    auto& fx = t.insertFx[0];
+    fx.type = model::EffectType::Plugin;
+    fx.plugin.id = "com.hdslave.syllable";
+    fx.plugin.path = "/Plugins/Syllable.clap";
+    fx.plugin.xyParams[1] = 30;
+    t.lfo.links.emplace_back().pluginId = t.plugin.id;
+    auto& clip = scene.patterns[0].pluginClips.emplace_back();
+    clip.pluginId = fx.plugin.id;
+    clip.paramId = 30;
+    clip.points.push_back({3, 0.8, true});
+    scene.tracks[1].plugin.id = "com.hdslave.riptide";
+    scene.tracks[2].plugin.id = "io.github.minitonic.minitonic";
+    scene.tracks[3].plugin.id = "com.hdslave.pro8-sp16";
+    scene.tracks[4].plugin.id = "com.hdslave.riptide.extra";
+    p->midiLearn.push_back({1, 74, "plugin", 3, "usb-b", 2, "com.hdslave.pro8-sp16", "23"});
+    REQUIRE(saveBundle(*p, bundle));
+    const auto before = readText(bundle / "scene-04.cbor");
+    REQUIRE(before.find(t.plugin.id) != std::string::npos);
+    auto loaded = openBundle(bundle);
+    REQUIRE(loaded);
+    CHECK(loaded->report.warnings.empty());
+    CHECK(loaded->report.migratedPluginIds);
+    CHECK(loaded->migratedPlugins.project);
+    CHECK(loaded->migratedPlugins.scenes.to_ulong() == 8);
+    CHECK(readText(bundle / "scene-04.cbor") == before);
+    // Only the IDs and their cached device labels and binary hint change.
+    t.plugin.id = "com.hdslave.slink";
+    t.plugin.name = "Slink";
+    t.motion[0].param = "plugin:-1:com.hdslave.slink:3";
+    t.motion[0].device = "Slink";
+    t.motion[1].param = "plugin:0:com.hdslave.zilla:30";
+    t.motion[1].device = "Zilla";
+    fx.plugin.id = "com.hdslave.zilla";
+    fx.plugin.name = "Zilla";
+    fx.plugin.path = "/Plugins/Zilla.clap";
+    t.lfo.links[0].pluginId = t.plugin.id;
+    t.lfo.links[0].device = "Slink";
+    clip.pluginId = fx.plugin.id;
+    clip.device = "Zilla";
+    scene.tracks[1].plugin.id = "com.hdslave.mist";
+    scene.tracks[1].plugin.name = "Mist";
+    scene.tracks[2].plugin.id = "com.hdslave.fonic";
+    scene.tracks[2].plugin.name = "Fonic";
+    scene.tracks[3].plugin.id = "com.hdslave.pro1";
+    scene.tracks[3].plugin.name = "PRO1";
+    p->midiLearn[0].pluginId = "com.hdslave.pro1";
+    CHECK(*loaded->project == *p);
+    REQUIRE(saveBundle(*loaded->project, bundle));
+    auto reopened = openBundle(bundle);
+    REQUIRE(reopened);
+    CHECK_FALSE(reopened->report.migratedPluginIds);
+    CHECK(*reopened->project == *p);
+}

@@ -437,6 +437,7 @@ std::vector<std::string> Document::start(double nowMs)
             restored(*d.newerAutosave);
             log.push_back("restored the unsaved changes of the last session (autosave)");
         }
+    bus_.restoreDirtyChunks({opened->migratedPlugins.project, opened->migratedPlugins.scenes});
     if (d.newerAutosave && restoredCopy.empty())
     {
         startNotice_ = "The unsaved changes of the last session could not be read.";
@@ -591,6 +592,7 @@ base::Result<void> Document::applyOpen(PreparedOpen prepared)
     else
         target(std::move(prepared.bundle), std::move(prepared.volume), std::move(prepared.manifest));
     bus_.replaceProject(std::move(opened.project));
+    bus_.restoreDirtyChunks({opened.migratedPlugins.project, opened.migratedPlugins.scenes});
     selection_ = {};
     if (imported_)
         bus_.markModified(edit::DirtyChunks::all());

@@ -580,7 +580,7 @@ TEST_CASE("track popups: SELECT PLUGIN lists NONE and the scanned instruments, t
     const std::vector<gui::popups::PluginChoice> plugins {
         {"org.a.bass", "hdslave Bass", "hdslave"},
         {"org.b.pad", "Pad", ""},
-        {"io.github.minitonic.minitonic", fonic, "Minitonic"}};
+        {"com.hdslave.fonic", fonic, "Minitonic"}};
     gui::popups::PluginSelectView view;
     view.plugins = plugins;
     view.current = 1;

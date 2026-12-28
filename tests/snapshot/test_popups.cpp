@@ -45,18 +45,18 @@ constexpr std::string_view kLongNote =
 constexpr gui::popups::PluginChoice kInstruments[] = {
     {"com.hdslave.foundry", "Foundry", "hdslave", "0.7.2-sp16.4", "16-voice analog-style drum machine"},
     {"lv2:urn:test:tone", "LV2 Tone", "LV2", "2.4"},
-    {"com.hdslave.riptide", "Mist", "hdslave", "0.6.5", "Eight-voice Super Saw synth"},
+    {"com.hdslave.mist", "Mist", "hdslave", "0.6.5", "Eight-voice Super Saw synth"},
     {"org.test.long", "Polyphonic Granular Wavetable Workstation", "Long Name Instruments", "1.12.0-beta.3", kLongNote},
     {"com.hdslave.reverie", "Reverie", "hdslave", "0.4.4-sp16.29", "Pad and chord synth"},
     {"org.test.bare", "Unversioned", "test", "", "Says what it is"},
-    {"com.hdslave.syllable", "Zilla", "hdslave", "0.4.5", "Vocal harmony and vocoder"}};
+    {"com.hdslave.zilla", "Zilla", "hdslave", "0.4.5", "Vocal harmony and vocoder"}};
 constexpr gui::popups::FxPluginChoice kEffects[] = {
     {"com.hdslave.cortex-filter", "Cortex Filter", "hdslave", "CLAP", "0.4.2", "Morphing stereo filter"},
     {"lv2:urn:test:gain", "LV2 Gain", "LV2", "LV2", "2.4"},
     {"org.test.long", "Multiband Spectral Transient Processor", "Long Name Effects", "CLAP", "0.4.4-sp16.29",
      kLongNote},
     {"org.test.bare", "Unversioned", "test", "CLAP", "", "Says what it is"},
-    {"com.hdslave.syllable", "Zilla", "hdslave", "CLAP", "0.4.5", "Vocal harmony and vocoder"}};
+    {"com.hdslave.zilla", "Zilla", "hdslave", "CLAP", "0.4.5", "Vocal harmony and vocoder"}};
 
 struct PluginLists
 {

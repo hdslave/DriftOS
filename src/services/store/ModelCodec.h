@@ -23,6 +23,7 @@
 #include "model/Reflect.h"
 #include "services/store/Cbor.h"
 #include "services/store/Pace.h"
+#include "services/store/ProjectPluginIds.h"
 
 #include <cstdint>
 #include <limits>
@@ -41,6 +42,7 @@ struct DecodeReport
     int damaged = 0;                   // every other warning, past the first 200 too
     // Invalid identifiers and the ones already handled by a nested entry.
     int entryKinds = 0, absorbed = 0;
+    bool migratedPluginIds = false;
     void warn(const std::string& path, const std::string& what)
     {
         ++damaged;
@@ -64,6 +66,7 @@ struct DecodeReport
         damaged += part.damaged;
         entryKinds += part.entryKinds;
         absorbed += part.absorbed;
+        migratedPluginIds |= part.migratedPluginIds;
     }
 
 private:
@@ -331,6 +334,7 @@ void decodeStruct(const cbor::Value& in, S& out, Path& path, DecodeReport& repor
     }
     else
         fields();
+    report.migratedPluginIds |= migrateProjectPlugin(out);
 }
 
 template <typename T>

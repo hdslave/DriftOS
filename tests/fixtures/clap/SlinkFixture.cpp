@@ -132,7 +132,7 @@ const clap_plugin_note_ports_t kNotes = {
 
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, nullptr};
 const clap_plugin_descriptor_t kDesc = {.clap_version = CLAP_VERSION,
-                                        .id = "com.hdslave.tb-mpc-3-p-0",
+                                        .id = "com.hdslave.slink",
                                         .name = "Slink fixture",
                                         .vendor = "test",
                                         .features = kFeatures};

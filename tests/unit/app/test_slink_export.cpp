@@ -82,7 +82,7 @@ struct Rig
     std::unique_ptr<app::track::Shared> shared;
     std::unique_ptr<app::UiRouter> router = std::make_unique<app::UiRouter>();
 
-    explicit Rig(const char* id = "com.hdslave.tb-mpc-3-p-0")
+    explicit Rig(const char* id = "com.hdslave.slink")
     {
         fs::remove_all(dir);
         fs::create_directories(dir / "clap");
