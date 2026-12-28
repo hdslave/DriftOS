@@ -9,6 +9,7 @@
 - `seq.randomizeSlices` — a = track, b = bar, c = step mask as above. On a sample track this appears when the shown bar contains a FULL trigger with a playable slice lock. It picks a different playable slice for each masked slice lock on a FULL trigger, in one undo step. The trigger cells and all other locks stay as set.
 
 - `seq.loop` — a = track, b = the loop's first step 0–127, c = its steps 1–128 (POLYMETER, ported from tristantinus's SP-16 APP): the track plays steps [b, b + c) of the pattern and wraps on them; a loop that is the whole pattern is stored as "the pattern's LENGTH". Turns of one pattern coalesce into one undo step.
+- `seq.direction` takes track a (0–15) and mode b (0 FORWARD, 1 REVERSE, 2 PENDULUM, 3 PING-PONG). PENDULUM visits each end once. PING-PONG plays each end twice. RESET starts a new traversal. The track keeps its direction in this pattern.
 - `seq.rate` — a = track, b = RATE 0 1/32, 1 1/16T, 2 1/16, 3 1/8T, 4 1/8, 5 1/4: the grid the track steps on.
 - `seq.reset` — b = RESET 0 FREE, 1 PATTERN, 2–6 = 1, 2, 4, 8, 16 BARS: when the pattern's tracks with a loop or RATE of their own start their loop again (FREE: never during the run; PATTERN: every pass; N BARS: every N × 4 quarters of the run).
 
@@ -157,6 +158,6 @@ Selected steps stay selected across bars of the same track and pattern. The stat
 
 The `sequence` view supplies the grid and playing step. The knob strip uses `sequence.controls` for the selected track's stored timing, loop, RATE and RESET between frames. Only unlocked counts and speeds that may have a generated roll need the full grid.
 
-SHIFT page (SEQUENCE SHIFT): while SHIFT is held, the on-screen BAR buttons select bars 5–8; bars past the pattern length are disabled. The strip shows CONDITION on column 2 (`seq.condition`), PROBABILITY on column 3 (`seq.probability`) and POLYMETER's RESET · RATE · LENGTH on columns 4–6 (screen columns `seq.reset`, `seq.rate`, `seq.loopLength`); LENGTH runs 1 to the steps left after the loop's first step. The grid dims the steps outside the selected track's loop.
+SHIFT page (SEQUENCE SHIFT): while SHIFT is held, the on-screen BAR buttons select bars 5–8; bars past the pattern length are disabled. On STEP, column 1 sets DIRECTION with no held or selected steps. With targets it keeps OFFSET. The strip shows CONDITION on column 2 (`seq.condition`), PROBABILITY on column 3 (`seq.probability`) and POLYMETER's RESET · RATE · LENGTH on columns 4–6 (screen columns `seq.reset`, `seq.rate`, `seq.loopLength`); LENGTH runs 1 to the steps left after the loop's first step. The grid dims the steps outside the selected track's loop.
 
 CONDITION and PROBABILITY independently use held steps, selected targets or the track default, in that order. While SHIFT is held, the grid shows conditions and chances below active triggers in place of the STEP / GENERATE switch. Passes count from PLAY or a pattern change, including on tracks with their own loops.

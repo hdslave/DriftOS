@@ -25,7 +25,7 @@ struct SequenceControls
     int maxBars = base::kBarsPerPattern; // BAR MODE: 4 in 4 BARS (SHIFT shows no BAR5–BAR8, LENGTH stops at 64)
     // POLYMETER: the selected track's loop (first step 0-based, steps), RATE (0 1/32 … 5 1/4, 2 = 1/16) and the
     // pattern's RESET (0 FREE, 1 PATTERN, 2–6 = 1, 2, 4, 8, 16 BARS). playStep follows the track's own loop.
-    int loopStart = 0, loopLength = kStepsPerBar, rate = 2, reset = 0;
+    int loopStart = 0, loopLength = kStepsPerBar, rate = 2, reset = 0, direction = 0;
     std::array<std::int8_t, base::kStepsPerPattern> offsets {};
     std::array<std::uint8_t, base::kStepsPerPattern> counts {};
     bool hasBursts = false;

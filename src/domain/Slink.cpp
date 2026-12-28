@@ -134,8 +134,7 @@ Report print(model::Pattern& p, const model::Track& tr, int track, int length, i
         return r;
     }
     const auto t = static_cast<std::size_t>(track);
-    const auto grid =
-        model::trackloop::gridOf(length, p.loops.start[t], p.loops.length[t], p.loops.rate[t], p.loops.reset);
+    const auto grid = p.loops.grid(length, t);
     const double unit = grid.step / model::musictime::kQuartersPerStep;
     const double swung = grid.swings ? unit * projectSwing / model::musictime::kSwingPerStep : 0;
     const double span = grid.length * unit;
@@ -143,7 +142,7 @@ Report print(model::Pattern& p, const model::Track& tr, int track, int length, i
     r.cut = ! comesOutEven(score, opt, span);
 
     auto& cells = p.cells[t];
-    const auto cellOf = [&](int n) -> auto& { return cells[static_cast<std::size_t>(grid.start + n)]; };
+    const auto cellOf = [&](int n) -> auto& { return cells[static_cast<std::size_t>(grid.stepAtPoint(n))]; };
     std::array<bool, base::kStepsPerPattern> used {};
     for (int n = 0; n < grid.length; ++n)
     {
@@ -155,7 +154,7 @@ Report print(model::Pattern& p, const model::Track& tr, int track, int length, i
         r.replaced += sounds ? 1 : 0;
         if (sounds)
             cell = {};
-        clearNotes(p, grid.start + n, track);
+        clearNotes(p, grid.stepAtPoint(n), track);
     }
 
     const int plain = std::clamp(score.accentFrom - 1, 1, kPlain);
@@ -217,7 +216,7 @@ Report print(model::Pattern& p, const model::Track& tr, int track, int length, i
         const auto& chord = chords[static_cast<std::size_t>(n)];
         if (chord.count == 0)
             continue;
-        const int s = grid.start + n;
+        const int s = grid.stepAtPoint(n);
         clearNotes(p, s, track);
         if (const auto* v = p.lock(s, track, Slot::Velocity); v != nullptr && v->value == 0)
             p.clearLock(s, track, Slot::Velocity); // it would keep the step silent

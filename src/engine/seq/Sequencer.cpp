@@ -471,6 +471,8 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
     auto& cache = rollCache_;
     const auto scene = static_cast<std::size_t>(w.scene);
     const bool linked = kitVoices_[scene] != 0 || performance_.gesture == 3;
+    // Direction changes where a peer plays. Only a linked kit may listen across different rates or spans.
+    const bool byTime = linked || (pattern.directedTracks & (pattern.tracksWithSteps | genVoice_[scene])) != 0;
     if (cache.pattern != &pattern || cache.clock.tick != point.clock.tick ||
         cache.clock.stride != point.clock.stride || (! linked && (cache.phase != point.phase || cache.span != point.span)))
     {
@@ -503,6 +505,8 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
             if (! pat)
                 continue;
             const auto& lane = pat->grids[i];
+            if (! linked && (lane.length != grid.length || lane.step != grid.step))
+                continue;
             const bool own = fromSource || (pat->ownGridMask & bit);
             const double unit = own ? kStepPpq / GenClock::kTicks : kStepPpq;
             const auto* playsAs = &playingGenerators(w.scene)[i];
@@ -556,7 +560,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
                 return router.stepAudible(other, locks) && conditionMet(w, other, locks, at) &&
                        stepWins(w.scene, other, *pat, locks, at, unit);
             };
-            if (linked)
+            if (byTime)
             {
                 const auto base = ! own || playing->reset == model::PhaseReset::Pattern ? pass :
                                   fromSource ? GenClock::at(srcOrigin_[i] - w.runStart).tick : origin;
@@ -571,7 +575,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
                     window.observe(other, peer, lane, own, point.clock, base, seed_, starts_, read, &randomHalf_[i],
                                    &kitMemory_[i], genRevision_);
             }
-            else if (lane.length == grid.length && lane.step == grid.step)
+            else
                 cache.row.observe(other, peer, point.phase, point.span, point.clock, seed_, starts_,
                     [&](int delta, bool& stored, bool& manual) {
                         KitStep info;
@@ -581,7 +585,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
                         return plays;
                     }, &randomHalf_[i]);
         }
-        if (linked)
+        if (byTime)
             cache.row = window.finish(playingGenerators(w.scene));
     }
     const auto swing = swung ? static_cast<int>(swing_ * model::musictime::kSwingPerStep / kStepPpq + 0.5) : 0;
@@ -1627,7 +1631,7 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
         if (const auto* pd = installed(cur_.scene, cur_.pattern); ownGrid(pd, track)) // POLYMETER: the loop's start
         {
             ownFirst_ = static_cast<std::uint16_t>(ownFirst_ | (1u << track));
-            const int first = pd->grids[static_cast<std::size_t>(track)].start;
+            const int first = pd->grids[static_cast<std::size_t>(track)].stepOf(0);
             push(EngineEvent::Kind::RecordedHit, track, first, e.velocity, 0, origin, pitch, cur_.scene, cur_.pattern);
             holdKey(e, first, cur_, 0.0, true, pitch); // a MIDI key's length counts from the pass's start
             return;

@@ -403,6 +403,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
   PATTERN works the same on every page: the first press shows LENGTH, the second TRACK LENGTH, and BACK leaves. A
   pattern still ends on its own length; each track wraps on its own. Saved in native projects.
+- **Track direction**. In **TRACK MENU › SEQUENCE › STEP**, leave all steps unselected and turn **SHIFT + knob 1**.
+  Each pattern remembers the direction of each track. FORWARD and REVERSE loop in one direction. PENDULUM
+  turns around after playing each end once. PING-PONG plays each end twice. Use RESET FREE to hear the return
+  trip across pattern boundaries. Holding or selecting steps keeps knob 1 on OFFSET.
 - **PATTERN CHAIN** after tristantinus's EMBER16: in PATTERN mode, hold a pattern key and press another. The
   patterns from the lower key to the higher one play in turn and loop, starting with the lower one: at once when
   stopped, at PATTERN QUANTIZE while playing. The chain's keys light dim white. SHIFT + a pattern key keeps the
@@ -1918,7 +1922,7 @@ live instrument in place.
 Save a copy before changing the sequence.
 
 - Use **WRITE STEPS** first if you want to keep a generated rhythm, then turn off **GENERATE**.
-- Turn off track **FOLLOW ACTIONS** and clear custom **POLYMETER** loops and rates for the parts that play.
+- Turn off track **FOLLOW ACTIONS** and clear custom **POLYMETER** loops and rates and set DIRECTION to FORWARD for the parts that play.
 - Set **CONDITION** to **ALWAYS** and **PROBABILITY** to **100%** on the instrument’s active steps
   and notes that choke it. Check step locks as well as track defaults.
 - Enable the instrument and bypass its MIDI FX where they process notes. **FREEZE TO PATTERN** on

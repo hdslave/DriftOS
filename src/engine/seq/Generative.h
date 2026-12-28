@@ -870,23 +870,26 @@ struct GenPosition
 
     // First grid point of the current track cycle. Preview and writing must use the same origin as emitGrid.
     // An odd-length loop swaps the swung and straight positions on alternate cycles within a segment.
-    GenClock cycle(int length, model::trackloop::Loop loop, model::TrackRate rate, model::PhaseReset reset,
-                   bool* oddStart = nullptr) const noexcept
+    GenClock cycle(const model::trackloop::Grid& g, model::PhaseReset reset, bool* oddStart = nullptr) const noexcept
     {
-        namespace tl = model::trackloop;
         if (oddStart != nullptr)
             *oddStart = false;
-        if (! tl::ownGrid(length, loop, rate))
+        if (! g.independent)
             return GenClock::at(patternStart - runStart);
-        const auto g = tl::gridOf(length, loop.start, loop.length, rate, reset);
         double origin = reset == model::PhaseReset::Pattern ? patternStart : phaseOrigin;
         if (g.period > 0 && reset != model::PhaseReset::Pattern)
             origin += std::floor(std::max(0.0, heard - origin) / g.period + 1e-9) * g.period;
         const auto k = static_cast<long long>(std::max(0.0, heard - origin) / g.step + 1e-6);
-        const auto first = k - k % g.length;
+        const auto first = k - g.cyclePoint(k);
         if (oddStart != nullptr)
             *oddStart = (first & 1) != 0;
         return GenClock::at(origin - runStart + static_cast<double>(first) * g.step, g.step);
+    }
+
+    GenClock cycle(int length, model::trackloop::Loop loop, model::TrackRate rate, model::PhaseReset reset,
+                   bool* oddStart = nullptr) const noexcept
+    {
+        return cycle(model::trackloop::gridOf(length, loop.start, loop.length, rate, reset), reset, oddStart);
     }
 };
 

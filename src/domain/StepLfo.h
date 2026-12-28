@@ -36,12 +36,13 @@ inline StepLfoRoutes stepLfoRoutes(const model::Pattern& pat, const model::Track
 
         // A primary DEPTH lock on a reachable trigger can activate a zero-depth route.
         const auto& loops = pat.loops;
-        const auto grid = model::trackloop::gridOf(length, loops.start[i], loops.length[i], loops.rate[i], loops.reset);
-        const int count = grid.points > 0 && grid.points < grid.length ? static_cast<int>(grid.points) : grid.length;
+        const auto grid = loops.grid(length, i);
         const bool generated = tr.seq.gen.enabled && ! pat.generatorFrozen(i) && tr.seq.gen.route != model::GenRoute::Gate;
         return std::any_of(pat.locks.begin(), pat.locks.end(), [&](const model::StepLock& l) {
             return l.track == i && l.slot == model::LockSlot::LfoDepth && l.value > 0 &&
-                   l.step >= grid.start && l.step < grid.start + count && (generated || ! pat.cells[i][l.step].empty());
+                   l.step >= grid.start && l.step < grid.start + grid.length &&
+                   (! grid.points || grid.firstPoint(l.step - grid.start) < grid.points) &&
+                   (generated || ! pat.cells[i][l.step].empty());
         });
     };
     return {routed(params::ParamId::SeqProbability), routed(params::ParamId::TrackMute)};

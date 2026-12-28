@@ -351,6 +351,12 @@ A three-step figure against four beats keeps changing its point of contact with 
 2. In SEQUENCE hold SHIFT. **Knob 6** sets track LENGTH. **Knob 5** sets RATE, from 1/32 through 1/4 including triplets. Rate is the duration of one local step.
 3. **Knob 4** sets RESET for the pattern. FREE lets local cycles cross the boundary. PATTERN restarts them each pass. The bar choices realign them every 1, 2, 4, 8 or 16 bars.
 
+### Choose a direction
+
+On **SEQUENCE > STEP**, hold **SHIFT** and turn **knob 1** for DIRECTION. With a step held or selected, it edits OFFSET instead. Each pattern remembers the direction of each track.
+
+Try four steps with RESET on FREE. FORWARD plays **1 2 3 4** and REVERSE plays **4 3 2 1**. PENDULUM plays **1 2 3 4 3 2**. PING-PONG repeats both ends, **1 2 3 4 4 3 2 1**. RESET PATTERN can cut the return short.
+
 ### Hear the arithmetic
 
 With both rates at 1/16 and FREE selected, a 12-step phrase and a 16-step bar start together every 48 steps. That is four turns of the short phrase and three turns of the long one. Change RESET to PATTERN and the short phrase restarts at every one-bar boundary.

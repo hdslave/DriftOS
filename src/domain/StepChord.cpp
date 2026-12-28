@@ -86,7 +86,7 @@ int playedOffset(const model::Pattern& p, int track, int step, int trackOffset) 
 bool opensLoop(const model::Pattern& p, int track, int step) noexcept
 {
     const auto t = static_cast<std::size_t>(track);
-    return step == model::trackloop::effectiveLoop(p.length, p.loops.start[t], p.loops.length[t]).start;
+    return step == p.loops.grid(p.length, t).stepOf(0);
 }
 
 void clearOwnValues(model::Pattern& p, int step, int track, std::size_t slot)

@@ -526,6 +526,27 @@ TEST_CASE("FREEZE TO PATTERN: a POLYMETER track (its own loop and RATE) freezes 
     sameNotes(bus.project(), bus.project(), r.target, 4.0 * period, period);
 }
 
+TEST_CASE("FREEZE TO PATTERN: print the return leg once and play the take forward",
+          "[domain][midi-fx][freeze][polymeter][direction]")
+{
+    auto p = midiProject(16);
+    p->scenes[0].patterns[0].loops.direction[0] = model::TrackDirection::PingPong;
+    step(*p, 2, 105);
+    step(*p, 6, 80);
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 2}});
+    edit::CommandBus bus(std::move(p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    bus.execute(std::move(f.command));
+    const auto& target = bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)];
+    CHECK(target.loops.direction[0] == model::TrackDirection::Forward);
+    CHECK(target.length == 32);
+    CHECK(target.cells[0][25].trig == model::Trig::Full);
+    CHECK(target.cells[0][29].trig == model::Trig::Full);
+    sameNotes(bus.project(), bus.project(), f.report.target, 128, 32);
+}
+
 TEST_CASE("FREEZE TO PATTERN: the render rolls PROBABILITY once and keeps the first pass silent for !1ST",
           "[domain][midi-fx][freeze][probability]")
 {

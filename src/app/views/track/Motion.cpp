@@ -370,7 +370,7 @@ struct MotionPart
         lanesView.length = length;
         lanesView.rows = laneRows;
         float fraction = 0;
-        const int step = sh.playStep(length, &fraction);
+        const int step = sh.patternStep(length, &fraction);
         lanesView.playStep = step > 0 ? static_cast<float>(step - 1) + fraction : -1.0f;
         lanesView.focusLane = focusLane;
         lanesView.focusRequest = focusRequest;

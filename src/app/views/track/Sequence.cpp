@@ -142,6 +142,7 @@ struct SequencePart
         v.loopStart = loop.start;
         v.loopLength = loop.length;
         v.rate = static_cast<int>(pat.loops.rate[ti]);
+        v.direction = static_cast<int>(pat.loops.direction[ti]);
         v.reset = static_cast<int>(pat.loops.reset);
         v.hasBursts = track.seq.gen.enabled && (track.seq.gen.roll > 0 || track.seq.gen.burst > 0) && ! pat.generatorFrozen(ti);
         const auto& cells = pat.cells[ti];
@@ -328,8 +329,10 @@ struct SequencePart
         const int span = view.loopLength;
         const auto rate = model::trackloop::rateOf(view.rate);
         bool oddStart = false;
-        const auto cycle = pos.cycle(view.length, {view.loopStart, span}, rate, model::trackloop::resetOf(view.reset),
-                                     &oddStart);
+        const auto reset = model::trackloop::resetOf(view.reset);
+        const auto grid = model::trackloop::gridOf(view.length, view.loopStart, span, rate, reset,
+                                                   model::trackloop::directionOf(view.direction));
+        const auto cycle = pos.cycle(grid, reset, &oddStart);
         view.genCell = cellName(spec);
         view.genLength = engine::seq::cellSteps(spec, span);
         const auto now = engine::seq::masterStep(pos.heard, pos.runStart);
@@ -341,7 +344,7 @@ struct SequencePart
         view.genGroove = spec.groove;
         view.genBurst = spec.roll != 0 ? spec.roll : spec.burst;
         if (context.kit.on)
-            return paintDrums(context, pos, cycle, oddStart);
+            return paintDrums(context, pos, cycle, oddStart, grid);
         engine::seq::RandomHalf half;
         for (int phase = 0; phase < view.loopLength; ++phase)
         {
@@ -350,11 +353,10 @@ struct SequencePart
                 continue;
             auto& cell = view.cells[static_cast<std::size_t>(s)];
             const bool stored = view.programmed[static_cast<std::size_t>(s)];
-            const auto parts = (spec.roll || spec.reacts())
-                                   ? context.rolls(pos, cycle.advance(phase), view.length, phase, oddStart)
-                                   : engine::seq::RollContext{};
-            const auto d = engine::seq::decide(spec, stored, phase, span, cycle.advance(phase), pos.seed, pos.starts,
-                                               &half, parts);
+            const auto clock = cycle.advance(grid.firstPoint(phase));
+            const auto parts = (spec.roll || spec.reacts()) ? context.rolls(pos, clock, view.length, phase, oddStart)
+                                                           : engine::seq::RollContext{};
+            const auto d = engine::seq::decide(spec, stored, phase, span, clock, pos.seed, pos.starts, &half, parts);
             if (! d.play)
                 cell.kind = StepKind::Empty;
             else if (d.bare || (d.hit && ! d.kept && spec.route != 1 && cell.kind == StepKind::Param))
@@ -375,7 +377,7 @@ struct SequencePart
 
     // DRUM MACHINE: a step is lit while any of its drums plays on it.
     void paintDrums(const domain::GenerateContext& context, const engine::seq::GenPosition& pos,
-                    engine::seq::GenClock cycle, bool oddStart)
+                    engine::seq::GenClock cycle, bool oddStart, const model::trackloop::Grid& grid)
     {
         view.genCell = "DRUM MACHINE";
         view.genHits = 0;
@@ -386,7 +388,7 @@ struct SequencePart
             const int s = view.loopStart + phase;
             if (s < 0 || s >= base::kStepsPerPattern)
                 continue;
-            const auto drums = context.drumsAt(pos, cycle.advance(phase), view.length, phase, oddStart);
+            const auto drums = context.drumsAt(pos, cycle.advance(grid.firstPoint(phase)), view.length, phase, oddStart);
             auto& cell = view.cells[static_cast<std::size_t>(s)];
             const bool written = context.writtenPlays(s, drums);
             const bool plays =
@@ -635,7 +637,8 @@ struct SequencePart
         const int first = state != nullptr ? state->bars.shown() * base::kStepsPerBar : 0;
         const auto pos = position();
         bool oddStart = false;
-        const auto cycle = pos.cycle(length, loop, pat.loops.rate[ti], pat.loops.reset, &oddStart);
+        const auto grid = pat.loops.grid(length, ti);
+        const auto cycle = pos.cycle(grid, pat.loops.reset, &oddStart);
         const bool printed = pat.generatorFrozen(ti);
         for (int i = 0; i < base::kStepsPerBar; ++i)
         {
@@ -644,7 +647,7 @@ struct SequencePart
                 continue;
             const auto bit = 1u << i;
             const auto now = printed ? domain::GenerateContext::DrumSteps{}
-                                     : context.drumsAt(pos, cycle.advance(phase), length, phase, oddStart);
+                                     : context.drumsAt(pos, cycle.advance(grid.firstPoint(phase)), length, phase, oddStart);
             for (std::size_t d = 0; d < now.size(); ++d)
             {
                 auto& v = drumsView.drums[d];
@@ -695,10 +698,9 @@ struct SequencePart
             // different beats each pass even when all probabilities are 100%.
             const auto cycleTicks = [&](std::size_t i) {
                 const auto& loops = pat.loops;
-                const auto grid = tl::gridOf(genView.patternLength, loops.start[i], loops.length[i],
-                                             loops.rate[i], loops.reset);
-                const auto ticks = engine::seq::GenClock::at(grid.step * grid.length).tick;
-                if (! tl::ownGrid(genView.patternLength, {grid.start, grid.length}, loops.rate[i]))
+                const auto grid = loops.grid(genView.patternLength, i);
+                const auto ticks = engine::seq::GenClock::at(grid.step * grid.cycleSteps()).tick;
+                if (! grid.independent)
                     return ticks;
                 const auto reset = engine::seq::GenClock::at(grid.period).tick;
                 return reset && reset % ticks ? reset : ticks;
@@ -739,17 +741,9 @@ struct SequencePart
         const auto pos = position();
         const auto now = engine::seq::masterStep(pos.heard, pos.runStart);
         const auto seed = pos.seed, starts = pos.starts;
-        const auto rate = pat.loops.rate[ti];
-        const auto reset = pat.loops.reset;
-        const bool own = tl::ownGrid(genView.patternLength, loop, rate);
         bool oddStart = false;
-        const auto cycle = pos.cycle(genView.patternLength, loop, rate, reset, &oddStart);
-        if (playing && own)
-        {
-            const auto grid = tl::gridOf(genView.patternLength, loop.start, loop.length, rate, reset);
-            genView.playStep = tl::stepAt(grid, reset, pos.heard, pos.phaseOrigin, pos.patternStart) + 1;
-        }
-
+        const auto grid = pat.loops.grid(genView.patternLength, ti);
+        const auto cycle = pos.cycle(grid, pat.loops.reset, &oddStart);
         // Live chaos at current transport clock
         const auto live = engine::seq::woggleAt(spec, effLen, now, seed, starts);
         genView.liveStepped = live.stepped;
@@ -827,7 +821,7 @@ struct SequencePart
         for (int i = 0; i < genView.wheelSteps; ++i)
         {
             const int phase = wheelStart + i;
-            const auto clock = cycle.advance(phase);
+            const auto clock = cycle.advance(grid.firstPoint(phase));
             // Where each part's hits land once WOGGLE has moved them.
             for (int part = 0; previewSpec.enabled && part < 4; ++part)
                 if (engine::seq::landAt<true>(spec, part, phase, span, clock, seed, starts, &wheelHalf).hit)
@@ -848,7 +842,7 @@ struct SequencePart
                 continue;
             const auto su = static_cast<std::size_t>(s);
             const bool st = genView.stored[su], struck = machine ? context.stored(s) : st;
-            const auto clock = cycle.advance(phase);
+            const auto clock = cycle.advance(grid.firstPoint(phase));
             const auto parts = (spec.roll || spec.reacts())
                                    ? context.rolls(pos, clock, genView.patternLength, phase, oddStart)
                                    : engine::seq::RollContext{};
@@ -913,8 +907,9 @@ struct SequencePart
                 if (! model::condition::plays(condition, pass))
                     continue;
             }
-            const auto grid = own ? run.tick + clock.tick : engine::seq::GenClock{run.tick + clock.tick}.sixteenth();
-            if (! engine::seq::Sequencer::chanceWins(seed, starts, grid, ownStep ? t : context.voice, chance))
+            const auto chancePoint = grid.independent ? run.tick + clock.tick
+                                                      : engine::seq::GenClock{run.tick + clock.tick}.sixteenth();
+            if (! engine::seq::Sequencer::chanceWins(seed, starts, chancePoint, ownStep ? t : context.voice, chance))
                 continue;
             if (canRoll && (genView.legacyBurst || effLen == 1 || phase % effLen != 0 || d.burst >= 2))
             {
@@ -943,7 +938,6 @@ struct SequencePart
     // a track with a POLYMETER loop or RATE of its own is in it.
     void fillFromFeed(const model::Pattern& pat, const model::Track& track, int t)
     {
-        namespace tl = model::trackloop;
         // Sample the transport once so the cursor, local loop and held notes refer to the same block.
         view.playStep = 0;
         view.playFraction = 0;
@@ -953,12 +947,9 @@ struct SequencePart
         const auto feed = sh.ctx.engine->feed();
         if (! feed.playing || feed.scene != sh.scene() || feed.pattern != sh.pattern())
             return;
-        view.playStep = heardPatternStep(feed, view.length, &view.playFraction) + 1;
+        view.playStep = heardTrackStep(feed, view.length, pat.loops, t, &view.playFraction) + 1;
         if (view.playStep <= 0)
             return;
-        const auto i = static_cast<std::size_t>(t);
-        const tl::Loop loop{view.loopStart, view.loopLength};
-        const bool ownGrid = tl::ownGrid(view.length, loop, pat.loops.rate[i]);
         if (view.noteTrack)
         {
             std::size_t n = 0;
@@ -972,13 +963,6 @@ struct SequencePart
                 }
             view.held = {holdBuf.data(), n};
         }
-        if (! ownGrid)
-            return;
-        const auto g = tl::gridOf(view.length, loop.start, loop.length, pat.loops.rate[i], pat.loops.reset);
-        double fraction = 0;
-        view.playStep = tl::stepAt(g, pat.loops.reset, feed.heardPpq, feed.phaseOriginPpq, feed.patternStartPpq,
-                                   &fraction) + 1;
-        view.playFraction = static_cast<float>(fraction);
     }
 
     domain::TrackPattern at(int track) const noexcept
@@ -1209,6 +1193,10 @@ void registerSequence(UiRouter& r, Shared& sh)
     });
     r.addCommand("seq.loop", [part](const gui::UiCommand& c) { // POLYMETER
         domain::setTrackLoop(part->sh.bus(), part->at(c.a), c.b, c.c, part->sh.maxSteps());
+        return true;
+    });
+    r.addCommand("seq.direction", [part](const gui::UiCommand& c) {
+        domain::setTrackDirection(part->sh.bus(), part->at(c.a), model::trackloop::directionOf(c.b));
         return true;
     });
     r.addCommand("seq.rate", [part](const gui::UiCommand& c) {

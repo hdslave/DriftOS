@@ -637,7 +637,9 @@ int SurfaceHost::playheadStep(const engine::UiFeed* feed) const noexcept
     if (feed == nullptr || (! feed->playing && perf_.transport() != domain::TransportState::Paused))
         return -1;
     const int length = std::clamp(perf_.patternLength(feed->scene, feed->pattern), 1, base::kStepsPerPattern);
-    return heardPatternStep(*feed, length);
+    const auto& scene = perf_.bus().project().scenes[static_cast<std::size_t>(feed->scene % base::kScenes)];
+    const auto& pattern = scene.patterns[static_cast<std::size_t>(feed->pattern % base::kPatterns)];
+    return heardTrackStep(*feed, length, pattern.loops, port_->selectedTrack());
 }
 
 void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playStep)

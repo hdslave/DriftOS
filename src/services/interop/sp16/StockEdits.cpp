@@ -151,6 +151,7 @@ void forgetTrack(Pattern& ours, const Pattern& saved, std::size_t t)
     ours.loops.length[t] = saved.loops.length[t];
     ours.loops.start[t] = saved.loops.start[t];
     ours.loops.rate[t] = saved.loops.rate[t];
+    ours.loops.direction[t] = saved.loops.direction[t];
     ours.loops.conditionLength[t] = saved.loops.conditionLength[t];
     ours.trackFollow[t] = saved.trackFollow[t];
     ours.midiFxOff[t] = saved.midiFxOff[t];

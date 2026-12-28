@@ -403,6 +403,16 @@ TEST_CASE("domain: POLYMETER loop, RATE and RESET edits; the whole pattern is st
     REQUIRE(domain::setLoopReset(bus, kAt, model::PhaseReset::Pattern));
     CHECK(p.loops.reset == model::PhaseReset::Pattern);
     CHECK(p.loops.rate[4] == model::TrackRate::Sixteenth); // other tracks untouched
+    REQUIRE(domain::setTrackDirection(bus, kAt, model::TrackDirection::Reverse));
+    REQUIRE(domain::setTrackDirection(bus, kAt, model::TrackDirection::Pendulum));
+    CHECK_FALSE(domain::setTrackDirection(bus, kAt, model::TrackDirection::Pendulum));
+    CHECK(p.loops.direction[5] == model::TrackDirection::Pendulum);
+    CHECK(p.loops.direction[4] == model::TrackDirection::Forward);
+    REQUIRE(bus.undo());
+    CHECK(p.loops.direction[5] == model::TrackDirection::Forward);
+    CHECK(p.loops.reset == model::PhaseReset::Pattern);
+    REQUIRE(bus.redo());
+    CHECK(p.loops.direction[5] == model::TrackDirection::Pendulum);
     while (bus.undo())
         ;
     CHECK(pat(bus) == before);

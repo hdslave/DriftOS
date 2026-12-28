@@ -23,7 +23,6 @@ using model::LockSlot;
 // As DrumMachine::write() and setPattern() give them to the kit's player.
 void GenerateContext::drums(int maxSteps)
 {
-    namespace tl = model::trackloop;
     const auto t = static_cast<std::size_t>(at.track);
     const auto& scene = project.scenes[static_cast<std::size_t>(at.scene)];
     const auto& pat = scene.patterns[static_cast<std::size_t>(at.pattern)];
@@ -39,10 +38,7 @@ void GenerateContext::drums(int maxSteps)
         tracks[static_cast<std::size_t>(drums::kDrums + d)] = drums::playerOf(d);
     }
     const int length = model::playedSteps(pat.length, maxSteps);
-    const auto gridOf = [&](std::size_t i)
-    { return tl::gridOf(length, pat.loops.start[i], pat.loops.length[i], pat.loops.rate[i], pat.loops.reset); };
-    const auto ownGrid = [&](std::size_t i)
-    { return tl::ownGrid(length, {gridOf(i).start, gridOf(i).length}, pat.loops.rate[i]); };
+    const auto grid = pat.loops.grid(length, t);
     const bool gated = machine.route == 1, around = machine.playsWritten();
     if (! pat.generatorFrozen(t) && (gated || around))
     {
@@ -63,9 +59,8 @@ void GenerateContext::drums(int maxSteps)
                 strokes[d < 0 ? kOther : static_cast<std::size_t>(kit.plays(d) ? d : drums::kDrums + d)].set(step);
             }
         }
-        const auto grid = gridOf(t);
         for (int i = 0; i < base::kTracks; ++i)
-            steps.fold(i, grid.length, grid.step == model::musictime::kQuartersPerStep, [&](int k)
+            steps.fold(i, grid.cycleSteps(), grid.step == model::musictime::kQuartersPerStep, [&](int k)
                        { return strokes[static_cast<std::size_t>(i)].test(static_cast<std::size_t>(grid.stepOf(k))); });
     }
     auto specs = others;
@@ -80,7 +75,7 @@ void GenerateContext::drums(int maxSteps)
         const auto to = static_cast<std::size_t>(drums::kDrums + role - model::kit::Kick);
         steps.any[to] = static_cast<std::uint16_t>(steps.any[to] | written.any[i]);
         steps.every[to] = static_cast<std::uint16_t>(steps.every[to] | written.every[i]);
-        for (int s = 0; s < length && ! ownGrid(t) && ! ownGrid(i); ++s)
+        for (int s = 0; s < length && ! grid.independent && ! pat.loops.grid(length, i).independent; ++s)
             if (strikes(pat, static_cast<int>(i), s))
                 strokes[to].set(static_cast<std::size_t>(s));
     }
@@ -117,8 +112,8 @@ GenerateContext::DrumSteps GenerateContext::drumsAt(const engine::seq::GenPositi
     const auto& loops =
         project.scenes[static_cast<std::size_t>(at.scene)].patterns[static_cast<std::size_t>(at.pattern)].loops;
     const auto t = static_cast<std::size_t>(at.track);
-    const auto grid = model::trackloop::gridOf(length, loops.start[t], loops.length[t], loops.rate[t], loops.reset);
-    const auto step = static_cast<std::size_t>(grid.stepOf(phase));
+    const auto grid = loops.grid(length, t);
+    const auto step = static_cast<std::size_t>(grid.start + phase);
     const bool rolling = machine.roll != 0 || responding;
     const auto all = rolling ? row(pos, clock, length, phase) : engine::seq::RollRow{};
     const int late = swing(length, phase, oddStart);
@@ -250,8 +245,7 @@ int writeKit(model::Pattern& next, const GenerateContext& context, const engine:
     const model::Pattern now = next;
     const int length = model::playedSteps(now.length, maxSteps);
     const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[t], now.loops.length[t]);
-    const auto grid =
-        model::trackloop::gridOf(length, now.loops.start[t], now.loops.length[t], now.loops.rate[t], now.loops.reset);
+    const auto grid = now.loops.grid(length, t);
     const double swing = std::clamp(settings.swing, 0, model::musictime::kMaxSwing) /
                          static_cast<double>(model::musictime::kSwingPerStep);
     const bool around = context.machine.playsWritten();
@@ -261,17 +255,18 @@ int writeKit(model::Pattern& next, const GenerateContext& context, const engine:
     std::vector<Step> steps(static_cast<std::size_t>(std::max(0, loop.length)));
     std::vector<Repeat> repeats;
     std::array<std::vector<double>, drums::kDrums> starts; // of each drum, in order
-    for (int phase = 0; phase < loop.length; ++phase)
+    for (int point = 0; point < loop.length; ++point)
     {
-        const auto i = static_cast<std::size_t>(phase);
+        const auto i = static_cast<std::size_t>(point);
         auto& step = steps[i];
-        const int s = loop.start + phase;
-        step.grid = (phase + (grid.swings && ((phase & 1) != 0) != oddStart ? swing : 0.0)) * stepScale;
+        const int s = grid.stepAtPoint(point);
+        const int phase = s - loop.start;
+        step.grid = (point + (grid.swings && ((point & 1) != 0) != oddStart ? swing : 0.0)) * stepScale;
         if (s < 0 || s >= length)
             continue;
         step.index = s;
         step.note = strikes(now, track, s);
-        const auto clock = cycle.advance(phase);
+        const auto clock = cycle.advance(point);
         const auto written = step.note ? chordOf(now, tr, track, s, tr.seq.offset) : StepChord{};
         auto& chord = step.chord;
         chord = around ? written : StepChord{};

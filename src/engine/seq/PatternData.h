@@ -77,6 +77,7 @@ struct PatternData
     std::array<model::PatternMidiProgram, base::kTracks> midiPrograms {};
     // POLYMETER (model/TrackLoop.h): bit t = track t steps on its own grid, grids[t]; `reset` = the pattern's RESET.
     std::uint16_t ownGridMask = 0;
+    std::uint16_t directedTracks = 0; // peer hits must be located by time, even for a forward track
     std::uint16_t frozenGenerators = 0; // these tracks already contain the output of GENERATE
     std::uint16_t frozenStepLfos = 0; // the MIDI FX take already rolled the LFO's probability and mute
     model::PhaseReset reset = model::PhaseReset::Free;

@@ -193,22 +193,24 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
             }
         }
 
-    // POLYMETER: the tracks with a loop or rate of their own.
+    // POLYMETER: the tracks with a loop, rate or direction of their own.
     d.reset = in.loops.reset;
     for (int t = 0; t < base::kTracks; ++t)
     {
         const auto i = static_cast<std::size_t>(t);
         namespace tl = model::trackloop;
         auto& g = d.grids[i];
-        g = tl::gridOf(d.length, in.loops.start[i], in.loops.length[i], in.loops.rate[i], in.loops.reset);
+        g = in.loops.grid(d.length, i);
+        if (g.direction != model::TrackDirection::Forward)
+            d.directedTracks = static_cast<std::uint16_t>(d.directedTracks | (1u << t));
         g.conditionPasses = tl::conditionPasses(d.length, in.loops.conditionLength[i]);
         if (in.midiFxOff[i] && in.printedStepLfo[i])
             d.frozenStepLfos = static_cast<std::uint16_t>(d.frozenStepLfos | (1u << t));
         if (in.generatorFrozen(i))
             d.frozenGenerators = static_cast<std::uint16_t>(d.frozenGenerators | (1u << t));
-        if (tl::ownGrid(d.length, {g.start, g.length}, in.loops.rate[i]))
+        if (g.independent)
             d.ownGridMask = static_cast<std::uint16_t>(d.ownGridMask | (1u << t));
-        d.steps.fold(t, g.length, g.step == model::musictime::kQuartersPerStep,
+        d.steps.fold(t, g.cycleSteps(), g.step == model::musictime::kQuartersPerStep,
                      [&](int step)
                      {
                          const auto& c = d.cells[static_cast<std::size_t>(g.stepOf(step))][i];

@@ -1388,12 +1388,13 @@ TEST_CASE("stock project sidecar keeps the chord notes' own velocities, lengths 
     }
 }
 
-TEST_CASE("stock project sidecar keeps the step chance: the track PROBABILITY and its step locks",
-          "[services][interop][sp16x][chance]")
+TEST_CASE("stock project sidecar keeps the track direction, track PROBABILITY and its step locks",
+          "[services][interop][sp16x][chance][direction]")
 {
     auto source = model::newProject();
     source->scenes[0].tracks[3].seq.condition = 2;
     source->scenes[0].patterns[1].loops.conditionLength[3] = 8;
+    source->scenes[0].patterns[1].loops.direction[3] = model::TrackDirection::Pendulum;
     source->scenes[0].patterns[1].printedGenerator[3] = true;
     source->scenes[0].patterns[1].printedStepLfo[3] = true;
     source->scenes[0].tracks[3].lfo.destination = "track.mute";
@@ -1415,6 +1416,7 @@ TEST_CASE("stock project sidecar keeps the step chance: the track PROBABILITY an
     REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
     CHECK(project->scenes[0].tracks[3].seq.condition == 2);
     CHECK(project->scenes[0].patterns[1].loops.conditionLength[3] == 8);
+    CHECK(project->scenes[0].patterns[1].loops.direction[3] == model::TrackDirection::Pendulum);
     CHECK(project->scenes[0].patterns[1].generatorFrozen(3));
     CHECK(project->scenes[0].patterns[1].printedStepLfo[3]);
     CHECK(project->scenes[0].tracks[3].lfo.destination == "track.mute");

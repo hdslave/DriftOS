@@ -279,6 +279,7 @@ constexpr int fxLockUnit(LockSlot slot) noexcept
 // (RATE, 1/32 … 1/4 note) and when the tracks with a loop of their own start it again (RESET: never, at every pass of
 // the pattern, or every 1–16 bars of the pattern's run).
 enum class TrackRate : std::uint8_t { ThirtySecond, SixteenthTriplet, Sixteenth, EighthTriplet, Eighth, Quarter };
+enum class TrackDirection : std::uint8_t { Forward, Reverse, Pendulum, PingPong };
 enum class PhaseReset : std::uint8_t { Free, Pattern, Bar1, Bars2, Bars4, Bars8, Bars16 };
 
 // FOLLOW ACTIONS (ported from tristantinus's SP-16 APP, its own design; model/FollowRule.h): what a pattern, a track's

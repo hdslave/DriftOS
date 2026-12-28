@@ -6,6 +6,7 @@
 #include "model/Enums.h"
 #include "model/FollowRule.h"
 #include "model/PatternMidiProgram.h"
+#include "model/TrackLoop.h"
 #include "model/Unknown.h"
 
 #include <array>
@@ -106,6 +107,12 @@ struct TrackLoops
     // FREEZE can pack several passes into one pattern. On other tracks, conditions still count the
     // original passes, in steps of the master grid. Zero follows the current pattern length.
     std::array<std::uint8_t, base::kTracks> conditionLength {};
+    std::array<TrackDirection, base::kTracks> direction {}; // forward when absent in older projects
+
+    trackloop::Grid grid(int patternLength, std::size_t t) const noexcept
+    {
+        return trackloop::gridOf(patternLength, start[t], length[t], rate[t], reset, direction[t]);
+    }
     friend bool operator== (const TrackLoops&, const TrackLoops&) = default;
 };
 

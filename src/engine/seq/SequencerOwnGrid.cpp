@@ -52,7 +52,7 @@ Sequencer::CaptureCycle gridCycle(const model::trackloop::Grid& grid, const Segm
     const double segment = segments.period > 0.0
                                ? segments.base + std::floor((from - segments.base) / segments.period + kEps) * segments.period
                                : segments.base;
-    const double nominal = grid.step * grid.length;
+    const double nominal = grid.step * grid.cycleSteps();
     const double beats = segments.period > 0.0 ? std::min(nominal, segments.period) : nominal;
     double next = segment + std::ceil((from - segment) / nominal - kEps) * nominal;
     // Skip a final partial cycle when the phase reset would restart the track before the take ends.
@@ -162,11 +162,15 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
     // A track with a point seen ahead that has not sounded keeps a step either way: a knob that turns GROOVE or
     // DRIFT off can move that note back before this block, to be played late, not lost (Sequencer.h GenStep).
     const bool offGrid = performance_.gesture == 2 || (genOffGrid_[static_cast<std::size_t>(w.scene)] & track) != 0;
-    const auto& timing = playingGenerators(w.scene)[ti];
+    const auto& spec = playingGenerators(w.scene)[ti];
+    const bool generate = spec.decides() && (pd.frozenGenerators & track) == 0;
+    // A clip still needs its edge on a silent step, including a rest in a reversed pattern.
+    const bool clip = (clipTracks_ & track) != 0 &&
+                      (&pd == installed(cur_.scene, cur_.pattern) || (srcMask_ & track) != 0);
     const double timingRoom =
         (genPending_ & track) != 0
             ? g.step
-            : offGrid ? timingReach(timing) * g.step : 0.0;
+            : offGrid ? timingReach(spec) * g.step : 0.0;
     const double swingRoom = g.swings || moved ? swingFraction * g.step : 0.0;
     const double early = offset + timingRoom - shift, late = swingRoom + offset + timingRoom;
     double until = std::numeric_limits<double>::infinity();
@@ -197,17 +201,18 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             comesIntoView(origin + static_cast<double>(std::max(kHi, 0LL)) * g.step);
         if (kLo >= kHi)
             continue;
-        const int last = g.start + g.length - 1;
-        int s = g.stepOf(kLo);
-        for (auto k = kLo; k < kHi; ++k, s = s == last ? g.start : s + 1)
+        const int count = g.cycleSteps();
+        int point = g.cyclePoint(kLo);
+        for (auto k = kLo; k < kHi; ++k, point = point + 1 == count ? 0 : point + 1)
         {
+            const int s = g.stepAtPoint(point);
             const bool stored = (pd.stepTracks[static_cast<std::size_t>(s)] & track) != 0;
+            if (! stored && ! generate && ! clip)
+                continue;
             const double gridAt = origin + static_cast<double>(k) * g.step;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             StepCell c = pd.cells[static_cast<std::size_t>(s)][ti];
-            const auto& spec = playingGenerators(w.scene)[static_cast<std::size_t>(t)];
-            const bool generate = spec.decides() && (pd.frozenGenerators & track) == 0;
-            const auto clock = GenClock::at(gridAt - w.runStart, g.step);
+            const auto clock = generate ? GenClock::at(gridAt - w.runStart, g.step) : GenClock{};
             // GENERATE decides the point before the block places it (DRIFT and GROOVE time the note off its step,
             // in the track's own step) and keeps that decision until the point's time comes: Sequencer.h GenStep.
             GenStep* gs = generate ? &genStep(spec, stored, s - g.start, g.length, clock, t) : nullptr;
@@ -247,7 +252,7 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
                 markHeard(*gs, spec, d, t);
             // Advance STEP even on a rest. Never synthesize a trigger, which would also fire dormant native locks.
             base::ClipBlock::Edge* clipEdge = nullptr;
-            if (! future && (&pd == installed(cur_.scene, cur_.pattern) || (srcMask_ & track) != 0) && (clipTracks_ & (1u << t)))
+            if (! future && clip)
             {
                 const auto clipFrame = std::max(firstFrame_, frameAt(at, p0_, ppf_));
                 if (clipFrame < frameEnd)

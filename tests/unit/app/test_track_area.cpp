@@ -5,9 +5,11 @@
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
+#include "app/ModelParamSource.h"
 #include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
+#include "app/UiSync.h"
 #include "app/views/Areas.h"
 
 #include "base/os/File.h"
@@ -3166,13 +3168,15 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     CHECK(sel().end == samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0})->frames);
 }
 
-TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LENGTH", "[app][track][polymeter]")
+TEST_CASE("track area: SEQUENCE SHIFT sets DIRECTION, RESET, RATE and LENGTH", "[app][track][polymeter]")
 {
     Area a;
     gui::ScreenRegistry screens;
     gui::BodyRegistry bodies;
     gui::screens::registerAll(screens, bodies);
-    auto& values = a.router.values();
+    const int pattern = 0;
+    app::ModelParamSource values(a.bus, &pattern);
+    values.setFallback(&a.router.values());
     gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &values,
                       .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
                       .views = [&](std::string_view key) { return a.router.view(key); }});
@@ -3187,6 +3191,14 @@ TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LE
     draw.clear();
     shell.frame(draw, 1002);
     CHECK(shell.strip().model().tab == "SEQUENCE SHIFT");
+    CHECK(shell.strip().model().columns[0].spec->label == "DIRECTION");
+    shell.dispatch({Turn, Knob1, 1}, 1002);
+    CHECK(loops.direction[0] == model::TrackDirection::Reverse);
+    shell.dispatch({Turn, Knob1, 1}, 1002); // a second turn before the frame
+    CHECK(loops.direction[0] == model::TrackDirection::Pendulum);
+    shell.dispatch({Turn, Knob1, 6}, 1002);
+    CHECK(loops.direction[0] == model::TrackDirection::PingPong);
+    CHECK(loops.direction[1] == model::TrackDirection::Forward);
     CHECK(shell.strip().model().columns[3].spec->label == "RESET");
     CHECK(shell.strip().model().columns[5].valueText == "16");
     shell.dispatch({Turn, Knob6, -4}, 1003); // LENGTH 16 → 12
@@ -3200,13 +3212,51 @@ TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LE
     const auto* v = a.view<gui::screens::SequenceView>("sequence");
     REQUIRE(v != nullptr);
     CHECK(v->loopLength == 12);
+    CHECK(v->direction == 3);
     CHECK(v->rate == 4);
     CHECK(v->reset == 1);
     shell.dispatch({Release, Shift}, 1007);
     draw.clear();
     shell.frame(draw, 1008);
     CHECK(shell.strip().model().tab == "SEQUENCE");
+    CHECK(std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+        return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == "BAR · PING-PONG";
+    }));
     CHECK(loops.rate[1] == model::TrackRate::Sixteenth); // only the selected track
+    shell.dispatch({Press, Step1}, 1009);
+    shell.dispatch({Press, Shift}, 1010);
+    draw.clear();
+    shell.frame(draw, 1011);
+    REQUIRE(values.spec("seq.offset") != nullptr);
+    CHECK(shell.strip().model().columns[0].spec == values.spec("seq.offset"));
+    shell.dispatch({Turn, Knob1, -1}, 1012);
+    float offset = 0;
+    REQUIRE(values.lockOf("seq.offset", shell.state().trackScope(), 1, offset));
+    CHECK(offset == -1);
+    CHECK(loops.direction[0] == model::TrackDirection::PingPong);
+}
+
+TEST_CASE("track area: the audible cursor follows direction while the master steps forward", "[app][polymeter]")
+{
+    engine::UiFeed feed {};
+    feed.ppq = 1;
+    feed.heardPpq = 0.875;
+    feed.patternStartPpq = 1;
+    model::TrackLoops loops;
+    loops.direction[0] = model::TrackDirection::Reverse;
+    loops.reset = model::PhaseReset::Pattern;
+    float fraction = 0;
+    CHECK(app::heardTrackStep(feed, 4, loops, 0, &fraction) == 0);
+    CHECK(fraction == Catch::Approx(0.5).margin(0.00001));
+    CHECK(app::heardTrackStep(feed, 4, loops, 1) == 3);
+    feed.heardPpq = 1;
+    CHECK(app::heardTrackStep(feed, 4, loops, 0) == 3);
+    loops.direction[0] = model::TrackDirection::Pendulum;
+    loops.reset = model::PhaseReset::Free;
+    CHECK(app::heardTrackStep(feed, 4, loops, 0) == 2);
+    feed.ppq = feed.heardPpq = 1.0625;
+    CHECK(app::heardTrackStep(feed, 4, loops, 0, &fraction) == 2);
+    CHECK(fraction == Catch::Approx(0.75).margin(0.00001));
 }
 
 TEST_CASE("track area: TRANCE GATE exposes two pages and factory patterns across the rack", "[app][fx][trancegate]")

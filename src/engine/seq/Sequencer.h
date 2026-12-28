@@ -59,16 +59,16 @@
 //              a key, kOriginLive for a pad; amount = the steps from where it was heard to where its release was}
 //              (domain::Recorder keeps a pad's on a PLUGIN track only). Stop and REC off forget held keys (their
 //              steps keep the track's LENGTH); a key recorded while stopped (PAD STARTS SEQ) counts from the start.
-//   polymeter  (ported from tristantinus's SP-16 APP, its own design; SequencerOwnGrid.cpp) a track whose loop or rate
-//              is its own (PatternData::ownGridMask, model/TrackLoop.h) steps on its own grid from the run's phase
+//   polymeter  (ported from tristantinus's SP-16 APP, its own design; SequencerOwnGrid.cpp) a track with its own loop,
+//              rate or direction (PatternData::ownGridMask, model/TrackLoop.h) steps from the run's phase
 //              origin (Where::origin: the first pass of the run; a start edge on the same pattern keeps it, so a pause
-//              and CONTINUE keep the phase) or from each pass (RESET PATTERN): grid point k plays loop step
-//              start + k mod length, odd points swing by swing × the track's step (triplets straight), the step's
+//              and CONTINUE keep the phase) or from each pass (RESET PATTERN). Grid::stepOf maps the clock point
+//              to a stored step. Odd points swing by swing × the track's step (triplets straight). The step's
 //              offset still moves it in 1/48 of a 1/16 step. Recording on such a track places a hit on its own grid
 //              (PAD QUANTIZE OFF keeps the offset, any other value snaps to the track's step); PAD STARTS SEQ records
 //              on the loop's first step. The pattern's own passes, switches and playhead are unchanged.
 //   follow     (FOLLOW ACTIONS, engine/seq/FollowPlayer.h) setTrackSources: from a pass end on, a track plays another
-//              pattern's steps of the scene (that pattern's loop and RATE for the track, the playing pattern's RESET;
+//              pattern's steps of the scene (that pattern's loop, RATE and DIRECTION, the playing pattern's RESET;
 //              FREE and N BARS count from the take-over), until another pattern plays or the transport stops. The block
 //              is split at the take-over as at a switch. A live hit on such a track is recorded into the playing
 //              pattern's own steps; ERASE leaves its source's steps alone. fenceAt: a follow STOP's pass end, nothing of

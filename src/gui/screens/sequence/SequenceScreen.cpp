@@ -4,6 +4,7 @@
 // knob strip OFF SET · RETRIGGER CNT · RETRIGGER SPD | SHIFT · SHIFT AREA · TRANSPOSE (separator after column 3).
 // With SHIFT held, columns 2 and 3 set CONDITION and PROBABILITY. A held step or selected targets get their
 // own locks. With neither selected, the knobs edit the track defaults.
+// SHIFT + knob 1 sets DIRECTION when no steps are targeted.
 // POLYMETER uses columns 4–6 for RESET · RATE · LENGTH (seq.reset, seq.rate, seq.loopLength).
 //   - Step keys toggle target steps (UI-246; cleared on leaving: the targets live in the body). Holding a step key and
 //     turning a lockable column still locks (UID-759, the shell's hold + turn); a release after such a turn does not
@@ -93,8 +94,20 @@ constexpr int kFocusQuantize = 3; // the SELECTOR's place on QUANTIZE
 constexpr int kPressZoomOut = 5, kPressFit = 6, kPressZoomIn = 7;
 constexpr std::string_view kRanges[] = {"ALL", "1 BAR"};
 constexpr RectF kRollSwitch{880, 456, 384, 56}; // STEP | ROLL | GENERATE (a segment as wide as the STEP switch's)
-// ROLL's strip, one copy for each meaning of its columns (stripSpec): the shell binds the columns again when the
-// strip's address changes.
+// The shell rebinds the columns when the strip's address changes.
+constexpr StripSpec kStepStrip {"SEQUENCE",
+                                {"seq.offset", "seq.retriggerCount", "seq.retriggerSpeed", "seq.shift",
+                                 "seq.shiftArea", "seq.transpose"},
+                                1u << 3, // separator before column 4 (KnobStrip groupMask)
+                                {"seq.direction", "seq.condition", "seq.probability", "seq.reset", "seq.rate",
+                                 "seq.loopLength"},
+                                "SEQUENCE SHIFT"};
+constexpr StripSpec kTargetStrip = [] {
+    auto strip = kStepStrip;
+    strip.shiftColumns[0] = "seq.offset"; // held and selected steps keep both OFFSET bindings
+    return strip;
+}();
+// ROLL's strip has one copy for each meaning of its columns (stripSpec).
 constexpr std::string_view kAreaKey = "midi.scale.degreeOffset", kRotateKey = "seq.rotate";
 constexpr StripSpec kRollStrip {"SEQUENCE",
                                 {kAreaKey, "seq.retriggerCount", "seq.retriggerSpeed", "seq.shift", "seq.shiftArea",
@@ -193,6 +206,13 @@ const ColumnSpec kShiftColumn = relativeColumn("SHIFT"), kRotateColumn = relativ
 constexpr const char* kResetNames[] = {"FREE", "PATTERN", "1 BAR", "2 BARS", "4 BARS", "8 BARS", "16 BARS"};
 constexpr const char* kRateNames[] = {"1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4"};
 constexpr int kResets = 7, kRates = 6;
+constexpr const char* kDirections[] = {"FORWARD", "REVERSE", "PENDULUM", "PING-PONG"};
+constexpr int kLastDirection = static_cast<int>(std::size(kDirections)) - 1;
+int formatDirection(const void*, float v, char* buf, int n) noexcept
+{
+    const int i = std::clamp(static_cast<int>(std::lround(v)), 0, kLastDirection);
+    return std::snprintf(buf, static_cast<std::size_t>(std::max(0, n)), "%s", kDirections[i]);
+}
 int formatReset(const void*, float v, char* buf, int n) noexcept
 {
     const int i = std::clamp(static_cast<int>(std::lround(v)), 0, kResets - 1);
@@ -213,6 +233,7 @@ ColumnSpec ownColumn(std::string_view label, float maxValue, int (*format)(const
     c.format = format;
     return c;
 }
+const ColumnSpec kDirectionColumn = ownColumn("DIRECTION", kLastDirection, &formatDirection);
 const ColumnSpec kResetColumn = ownColumn("RESET", kResets - 1, &formatReset);
 const ColumnSpec kRateColumn = ownColumn("RATE", kRates - 1, &formatRate);
 const ColumnSpec kLoopColumn = ownColumn("LENGTH", base::kStepsPerPattern, nullptr);
@@ -320,7 +341,14 @@ public:
         drawnBars_ = {bank, static_cast<int>(items.size()), available};
         const auto disabled = (1u << items.size()) - (1u << available);
         const bool follow = host_ != nullptr && host_->state().playing && host_->state().bars.following();
-        SegmentedModel page {items, bar() - bank, disabled, follow ? "BAR / FOLLOW" : "BAR", 0, focus_ == 1};
+        const char* caption = follow ? "BAR / FOLLOW" : "BAR";
+        char barText[40];
+        if (v.direction > 0 && v.direction <= kLastDirection)
+        {
+            std::snprintf(barText, sizeof barText, "%s · %s", caption, kDirections[v.direction]);
+            caption = barText;
+        }
+        SegmentedModel page {items, bar() - bank, disabled, caption, 0, focus_ == 1};
         Segmented::draw(dl, ctx, row.bar, page);
         Button::draw(dl, ctx, row.clear, {"CLEAR", ButtonStyle::Plain, false, pressed_ == 2, focus_ == 2,
                                              host_ != nullptr && host_->state().shift ? "ALL BARS" : "TRIGGERS"});
@@ -399,7 +427,10 @@ public:
             rollsRead_ = false;
             syncSelection(strip_);
         }
-        return rollArmed() ? &kRollStrips[! selValid_ ? 0 : velocityKnob() ? 1 : 2] : nullptr;
+        if (rollArmed())
+            return &kRollStrips[! selValid_ ? 0 : velocityKnob() ? 1 : 2];
+        return host_ != nullptr && host_->state().shift && (host_->state().stepHeld > 0 || targets_.any())
+                   ? &kTargetStrip : nullptr;
     }
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
@@ -420,6 +451,7 @@ public:
                 return &kRollNoteColumn;
         }
         return key == "seq.shift"        ? &kShiftColumn
+               : key == "seq.direction" ? &kDirectionColumn
                : key == "seq.reset"      ? &kResetColumn
                : key == "seq.rate"       ? &kRateColumn
                : key == "seq.loopLength" ? (strip_.maxBars > kBarsPerBank ? &kLoopColumn : &kStockLoopColumn)
@@ -541,10 +573,12 @@ private:
     // loop length.
     bool loopColumn(ParamColumnModel& c) const
     {
-        if (c.spec != &kResetColumn && c.spec != &kRateColumn && ! isLoopColumn(c.spec))
+        if (c.spec != &kDirectionColumn && c.spec != &kResetColumn && c.spec != &kRateColumn && ! isLoopColumn(c.spec))
             return false;
         const auto& v = strip_;
-        if (c.spec == &kResetColumn)
+        if (c.spec == &kDirectionColumn)
+            c.value = static_cast<float>(v.direction);
+        else if (c.spec == &kResetColumn)
             c.value = static_cast<float>(v.reset);
         else if (c.spec == &kRateColumn)
             c.value = static_cast<float>(v.rate);
@@ -560,11 +594,14 @@ private:
     }
     bool loopTurn(const ColumnSpec& spec, int detents)
     {
-        if (host_ == nullptr || (&spec != &kResetColumn && &spec != &kRateColumn && ! isLoopColumn(&spec)))
+        if (host_ == nullptr || (&spec != &kDirectionColumn && &spec != &kResetColumn &&
+                                 &spec != &kRateColumn && ! isLoopColumn(&spec)))
             return false;
         const auto& v = strip_;
         const int track = host_->state().selectedTrack - 1;
-        if (&spec == &kResetColumn)
+        if (&spec == &kDirectionColumn)
+            host_->command({"seq.direction", track, std::clamp(v.direction + detents, 0, kLastDirection), 0});
+        else if (&spec == &kResetColumn)
             host_->command({"seq.reset", track, std::clamp(v.reset + detents, 0, kResets - 1), 0});
         else if (&spec == &kRateColumn)
             host_->command({"seq.rate", track, std::clamp(v.rate + detents, 0, kRates - 1), 0});
@@ -1958,12 +1995,6 @@ void registerSequence(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::TrackContext,
                             .rail = {},
                             .bodyComponent = "StepGrid",
-                            .strip = {"SEQUENCE",
-                                      {"seq.offset", "seq.retriggerCount", "seq.retriggerSpeed", "seq.shift",
-                                       "seq.shiftArea", "seq.transpose"},
-                                      1u << 3, // separator before column 4 (KnobStrip groupMask)
-                                      {"seq.offset", "seq.condition", "seq.probability", "seq.reset", "seq.rate",
-                                       "seq.loopLength"},
-                                      "SEQUENCE SHIFT"}}); // SHIFT held: the step chance and the track's own loop
+                            .strip = kStepStrip});
 }
 } // namespace gui::screens

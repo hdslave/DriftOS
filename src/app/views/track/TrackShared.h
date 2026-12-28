@@ -66,9 +66,10 @@ struct Shared
     int track() const noexcept;
     edit::CommandBus& bus() const noexcept { return *ctx.bus; }
     const model::Project& project() const noexcept;
-    // The transport's step in the current pattern (1–length) while it plays the current scene / pattern, else 0;
-    // `fraction` = the position inside that step.
-    int playStep(int length, float* fraction = nullptr) const noexcept;
+    // The selected track's step (1–length), or zero when this scene and pattern are not playing.
+    int playStep(int length) const noexcept;
+    // Continuous MOTION lanes run on the pattern clock, independently of the track's step order.
+    int patternStep(int length, float* fraction) const noexcept;
     // BAR MODE (model/BarMode.h): the most steps a pattern plays and shows (64 in 4 BARS), and a pattern's length so.
     int maxSteps() const noexcept;
     int playedSteps(int length) const noexcept;

@@ -1,12 +1,14 @@
 // POLYMETER (engine/seq/SequencerOwnGrid.cpp, model/TrackLoop.h): a track's own loop, rate and RESET on the
 // switcher + sequencer + NoteRouter rig. The pattern still ends on its own LENGTH; each own-grid track wraps on its own.
 #include "SeqRig.h"
+#include "engine/seq/KitWindow.h"
 
 #include "model/TrackLoop.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 using namespace seqtest;
@@ -375,16 +377,20 @@ TEST_CASE("poly: PAD STARTS SEQ records on the loop's first step", "[seq][poly][
     auto p = pattern(16, 2, {}); // lint-ok: steps
     p.loops.start[2] = 8;
     p.loops.length[2] = 4;
+    const bool reverse = GENERATE(false, true);
+    if (reverse)
+        p.loops.direction[2] = model::TrackDirection::Reverse;
+    const int first = reverse ? 11 : 8;
     r.setPattern(0, 0, p);
     r.seq.setRecordArmed(true);
     r.seq.setPadStartsSequence(true);
     r.step({{.pad = 2, .track = 2, .velocity = 100}});
     const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
     REQUIRE(rec.size() == 1);
-    CHECK(rec[0].step == 8);
+    CHECK(rec[0].step == first);
     CHECK(r.seq.takeStartRequest());
     auto written = p;
-    written.cells[2][8].trig = model::Trig::Full;
+    written.cells[2][first].trig = model::Trig::Full;
     r.setPattern(0, 0, written);
     r.clock.play();
     const auto start = r.clock.block * engine::kBlockFrames;
@@ -495,6 +501,193 @@ TEST_CASE("poly: STEP PROBABILITY, MIDI FX OFF and MIDI FX SHIFT reach a track's
         const auto at = framesAt({off ? 0.5 : 0.5 - 0.125})[0];
         const auto frames = onFrames(r, 0);
         CHECK(std::find(frames.begin(), frames.end(), at) != frames.end());
+    }
+}
+
+TEST_CASE("poly: four independent track directions keep clock time across passes", "[seq][poly][direction]")
+{
+    using enum model::TrackDirection;
+    Rig r;
+    auto p = pattern(4, 0, {0, 1, 2, 3});
+    p.loops.direction = {Forward, Reverse, Pendulum, PingPong};
+    for (int s = 0; s < 4; ++s)
+        p.cells[0][s].velocity = static_cast<std::uint8_t>(s + 1);
+    for (int t = 1; t < 4; ++t)
+        p.cells[t] = p.cells[0];
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(2.01);
+    const auto order = [&](int t) {
+        std::vector<int> out;
+        for (const auto& h : r.of(NoteKind::On, t))
+        {
+            CHECK(h.frame == frameOf(0.25 * static_cast<double>(out.size())));
+            out.push_back(h.e.velocity);
+        }
+        return out;
+    };
+    CHECK(order(0) == std::vector<int>{1, 2, 3, 4, 1, 2, 3, 4, 1});
+    CHECK(order(1) == std::vector<int>{4, 3, 2, 1, 4, 3, 2, 1, 4});
+    CHECK(order(2) == std::vector<int>{1, 2, 3, 4, 3, 2, 1, 2, 3});
+    CHECK(order(3) == std::vector<int>{1, 2, 3, 4, 4, 3, 2, 1, 1});
+}
+
+TEST_CASE("poly: direction stays inside the loop at fast rates, through resets and recording",
+          "[seq][poly][direction]")
+{
+    Rig r;
+    auto p = pattern(5, 0, {0, 2, 4});
+    p.loops.direction[0] = model::TrackDirection::PingPong;
+    p.loops.start[0] = 2;
+    p.loops.length[0] = 3;
+    p.loops.rate[0] = model::TrackRate::ThirtySecond;
+    p.loops.reset = model::PhaseReset::Pattern;
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.runUntilPpq(0.50);
+    r.step({{.pad = 0, .track = 0, .velocity = 90}});
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    CHECK(rec[0].step == 3); // fourth step on the way back
+    r.runUntilPpq(1.26);
+    std::vector<std::int64_t> hits;
+    for (const auto& h : r.of(NoteKind::On, 0))
+        if (h.e.source == NoteSource::Sequencer)
+            hits.push_back(h.frame);
+    CHECK(hits == framesAt({0, 0.25, 0.375, 0.625, 0.75, 1, 1.125, 1.25}));
+}
+
+TEST_CASE("poly: reverse carries the step lock and offset while swing follows elapsed time", "[seq][poly][direction]")
+{
+    Rig r;
+    auto p = pattern(4, 0, {0, 1, 2, 3});
+    p.loops.direction[0] = model::TrackDirection::Reverse;
+    p.cells[0][3].offset = 12;
+    p.setLock({.step = 3, .track = 0, .slot = model::LockSlot::Volume, .value = 93.0});
+    r.seq.setSwing(150);
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(1.1);
+    CHECK(onFrames(r, 0) == framesAt({0.0625, 0.375, 0.5, 0.875, 1.0625}));
+    const auto notes = r.of(NoteKind::On, 0);
+    REQUIRE(notes.size() == 5);
+    REQUIRE(notes[0].e.locks != nullptr);
+    float volume = 0;
+    CHECK(notes[0].e.locks->get(static_cast<int>(model::LockSlot::Volume), volume));
+    CHECK(volume == 93.0f);
+    CHECK(notes[1].e.locks == nullptr);
+    CHECK(notes[4].e.locks == notes[0].e.locks);
+}
+
+TEST_CASE("poly: direction changes the step a roll hears, not which tracks share the grid",
+          "[seq][poly][direction][roll]")
+{
+    const auto roll = [](model::TrackDirection other, int length, model::TrackDirection unused) {
+        Rig r;
+        auto p = pattern(16, 1, {3, 4});
+        p.loops.length[1] = static_cast<std::uint8_t>(length);
+        p.loops.direction[1] = other;
+        p.loops.direction[2] = unused;
+        engine::seq::GenSpec g;
+        g.enabled = g.groove = true;
+        g.hits = 16;
+        g.seed = 1;
+        g.woggle = 1;
+        g.roll = 100;
+        r.seq.setGenerative(0, 0, g);
+        r.seq.setSwing(150);
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(0.99);
+        const auto notes = r.of(NoteKind::On, 0);
+        REQUIRE(notes.size() == 4);
+        return notes.back().e.rollShape;
+    };
+    using enum model::TrackDirection;
+    const auto alone = roll(Forward, 8, Forward); // only a matching length and rate compete for this roll
+    CHECK(roll(Forward, 8, Reverse) == alone); // an empty track cannot change another lane's roll
+    CHECK(roll(PingPong, 8, Forward) == alone);
+    CHECK(roll(Forward, 16, Forward) != alone);
+    CHECK(roll(Reverse, 16, Forward) == alone); // hits at stored steps 4 and 5 now arrive much later
+}
+
+TEST_CASE("poly: the kit hears the clock neighbours through both turnarounds", "[poly][direction][kit]")
+{
+    using namespace engine::seq;
+    using enum model::TrackDirection;
+    for (auto mode : {Forward, Reverse, Pendulum, PingPong})
+    {
+        const auto grid = model::trackloop::gridOf(16, 3, 4, model::TrackRate::Sixteenth, model::PhaseReset::Free, mode);
+        for (int k = 0; k < grid.cycleSteps(); ++k)
+        {
+            KitWindow window;
+            int delta = -1;
+            window.observe(0, GenSpec{}, grid, true, GenClock{}.advance(k), 0, 1, 1,
+                           [&](int step, GenClock, KitStep&) {
+                               CHECK(step == grid.stepOf(k + delta));
+                               ++delta;
+                               return false;
+                           });
+            CHECK(delta == 2);
+        }
+        for (auto k : {std::numeric_limits<long long>::min(), -1LL, 0xffffffffLL, 0x100000000LL,
+                       std::numeric_limits<long long>::max()})
+        {
+            const int count = grid.cycleSteps();
+            CHECK(grid.cyclePoint(k) == (k % count + count) % count);
+        }
+    }
+}
+
+TEST_CASE("poly: a silent plug-in clip follows both visits to a repeated endpoint", "[poly][direction][plugin-clips]")
+{
+    Rig r;
+    auto p = pattern(4, 0, {});
+    p.loops.direction[0] = model::TrackDirection::PingPong;
+    model::PluginClip lane;
+    lane.pluginId = "test.synth.clap";
+    lane.paramId = 1;
+    lane.put({0, 0.25, false});
+    p.pluginClips.push_back(lane);
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    std::vector<int> steps;
+    while (r.clock.ppqAt(r.clock.block) < 2.01)
+    {
+        r.step();
+        const auto& clips = r.seq.clips(0);
+        for (int i = 0; i < clips.count; ++i)
+        {
+            const auto& edge = clips.edges[static_cast<std::size_t>(i)];
+            CHECK(edge.play);
+            steps.push_back(edge.step);
+        }
+    }
+    CHECK(steps == std::vector<int>{0, 1, 2, 3, 3, 2, 1, 0, 0});
+    CHECK(r.hits.empty());
+}
+
+TEST_CASE("poly: a single cell and a shortened pattern are safe in every direction", "[seq][poly][direction]")
+{
+    const auto direction = GENERATE(model::TrackDirection::Forward, model::TrackDirection::Reverse,
+                                    model::TrackDirection::Pendulum, model::TrackDirection::PingPong);
+    model::TrackLoops loops;
+    loops.start[0] = 5;
+    loops.length[0] = 1;
+    loops.direction[0] = direction;
+    const auto one = loops.grid(8, 0);
+    CHECK(one.cycleSteps() == 1);
+    const auto shortened = loops.grid(4, 0);
+    CHECK(shortened.start == 0);
+    CHECK(shortened.length == 4);
+    for (int i = -10; i <= 10; ++i)
+    {
+        CHECK(one.stepOf(i) == 5);
+        CHECK(shortened.stepOf(i) >= 0);
+        CHECK(shortened.stepOf(i) < 4);
+        CHECK(shortened.stepOf(i) == shortened.stepOf(i + shortened.cycleSteps()));
     }
 }
 

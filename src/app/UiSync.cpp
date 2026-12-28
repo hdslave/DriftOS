@@ -122,6 +122,27 @@ int heardPatternStep(const engine::UiFeed& feed, int length, float* fraction) no
     return step < 0 ? step + length : step;
 }
 
+int heardTrackStep(const engine::UiFeed& feed, int length, const model::TrackLoops& loops, int track,
+                   float* fraction) noexcept
+{
+    const int step = heardPatternStep(feed, length, fraction);
+    if (step < 0 || track < 0 || track >= base::kTracks)
+        return step;
+    const auto i = static_cast<std::size_t>(track);
+    const auto grid = loops.grid(length, i);
+    if (! grid.independent)
+        return step;
+    // Output latency can put the audible point just before the rendered pass.
+    double pass = feed.patternStartPpq;
+    if (loops.reset == model::PhaseReset::Pattern && feed.heardPpq < pass)
+        pass -= std::ceil((pass - feed.heardPpq) / grid.period) * grid.period;
+    double position = 0;
+    const int cell = model::trackloop::stepAt(grid, loops.reset, feed.heardPpq, feed.phaseOriginPpq, pass, &position);
+    if (fraction != nullptr)
+        *fraction = static_cast<float>(position);
+    return cell;
+}
+
 void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
 {
     gui::MeterSnapshot m;

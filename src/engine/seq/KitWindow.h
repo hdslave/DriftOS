@@ -242,19 +242,22 @@ struct KitWindow
         }
         const auto role = model::kit::checked(g.role > model::kit::Auto ? g.role : g.sampleRole);
         const auto offset = clock.tick - originTick;
-        const bool straight = common || (clock.stride == stride && ! period && offset % stride == 0);
-        const int centre = common ? mainPhase : straight ? grid.stepOf(offset / stride) - grid.start : 0;
+        // On an aligned grid the neighbours are adjacent clock points, even when they repeat a cell.
+        const bool aligned = common || (clock.stride == stride && ! period && offset % stride == 0);
+        const int centre = common ? mainPhase : aligned ? grid.cyclePoint(offset / stride) : 0;
+        const int count = grid.cycleSteps();
         for (int delta = -1; delta <= 1; ++delta)
         {
             GenClock point{clock.tick + delta * clock.stride, stride};
             int phase;
-            if (straight)
+            if (aligned)
             {
-                phase = centre + delta;
-                if (phase < 0)
-                    phase += grid.length;
-                else if (phase >= grid.length)
-                    phase -= grid.length;
+                int index = centre + delta;
+                if (index < 0)
+                    index += count;
+                else if (index >= count)
+                    index -= count;
+                phase = grid.stepAtPoint(index) - grid.start;
             }
             else
             {

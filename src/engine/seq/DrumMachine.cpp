@@ -262,6 +262,7 @@ bool DrumMachine::write(Slot& slot, const StepKeySource& keys) noexcept
     put(p.frozenGenerators, allOf(real.frozenGenerators)); // a printed kit is in the track's steps
     put(p.frozenStepLfos, allOf(real.frozenStepLfos));
     const auto& grid = real.grids[t];
+    put(p.directedTracks, allOf(real.directedTracks));
     if (p.grids[0] != grid)
     {
         p.grids.fill(grid);
@@ -332,9 +333,9 @@ bool DrumMachine::write(Slot& slot, const StepKeySource& keys) noexcept
     const bool straight = grid.step == model::musictime::kQuartersPerStep;
     for (std::size_t i = 0; own != 0 && i < strokes.size(); ++i)
         if (strokes[i].any())
-            bar.fold(static_cast<int>(i), grid.length, straight,
+            bar.fold(static_cast<int>(i), grid.cycleSteps(), straight,
                      [&](int k) { return strokes[i].test(static_cast<std::size_t>(grid.stepOf(k))); });
-        else if (! straight || ! KitSteps::inBars(grid.length))
+        else if (! straight || ! KitSteps::inBars(grid.cycleSteps()))
             bar.loose = static_cast<std::uint16_t>(bar.loose | 1u << i);
     for (unsigned left = others; left != 0; left &= left - 1)
     {

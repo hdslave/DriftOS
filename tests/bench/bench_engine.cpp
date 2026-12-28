@@ -23,6 +23,7 @@
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   engine_16_starts_*         the dearest block of a pattern, timed alone: all 16 tracks start a note over the last one
 //                              (_new_pitch: every step locks its own pitch, so no note repeats the one before it)
+//   sequencer_direction        independent track directions on fast straight and triplet grids
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
 //   sequencer_stock_midi_gates eight bars of swung MIDI triggers with stock note-off timing
 //   sequencer_zero_locks       sparse pattern with AMP ENVELOPE velocity zero on triggered steps
@@ -233,7 +234,7 @@ enum class Groove { Off, Ghost, Kit, Peers };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
                     Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false,
-                    bool stockMidiGates = false, Groove groove = Groove::Off)
+                    bool stockMidiGates = false, Groove groove = Groove::Off, bool directions = false)
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -248,6 +249,8 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         }
         else if (polymeter)
         {
+            if (directions)
+                pattern.loops.direction[t] = static_cast<model::TrackDirection>(1 + t % 3);
             pattern.loops.length[t] = generate ? 0 : static_cast<std::uint8_t>(5 + t % 8);
             pattern.loops.rate[t] = t % 2 == 0 ? model::TrackRate::ThirtySecond : model::TrackRate::SixteenthTriplet;
             for (int s = 0; s < pattern.loops.length[t]; ++s)
@@ -733,6 +736,11 @@ BENCH(sequencer_zero_locks, 12000)
 BENCH(sequencer_polymeter, 18000)
 {
     sequencerBench(state, true);
+}
+
+BENCH(sequencer_direction, 18000)
+{
+    sequencerBench(state, true, false, -1, Conditions::Off, 0, false, false, Groove::Off, true);
 }
 
 BENCH(sequencer_generate, 18000)

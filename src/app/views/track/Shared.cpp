@@ -50,7 +50,7 @@ int Shared::track() const noexcept
     return 0;
 }
 
-int Shared::playStep(int length, float* fraction) const noexcept
+int Shared::patternStep(int length, float* fraction) const noexcept
 {
     if (fraction != nullptr)
         *fraction = 0;
@@ -60,6 +60,17 @@ int Shared::playStep(int length, float* fraction) const noexcept
     if (! feed.playing || feed.scene != scene() || feed.pattern != pattern())
         return 0;
     return heardPatternStep(feed, length, fraction) + 1;
+}
+
+int Shared::playStep(int length) const noexcept
+{
+    if (ctx.engine == nullptr || length <= 0)
+        return 0;
+    const auto feed = ctx.engine->feed();
+    if (! feed.playing || feed.scene != scene() || feed.pattern != pattern())
+        return 0;
+    const auto& sc = project().scenes[static_cast<std::size_t>(scene())];
+    return heardTrackStep(feed, length, sc.patterns[static_cast<std::size_t>(pattern())].loops, track()) + 1;
 }
 
 int Shared::maxSteps() const noexcept

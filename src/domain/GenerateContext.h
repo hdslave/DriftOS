@@ -41,6 +41,7 @@ struct GenerateContext
     unsigned solo = 0, candidates = 0;
     int linked = 0;
     bool responding = false;
+    bool directed = false; // the participating voices need their positions resolved by time
     int voice = 0; // the track, or a drum
     engine::seq::drums::Kit kit{};
     engine::seq::GenSpec machine{};                      // DRUM MACHINE: the track's own settings

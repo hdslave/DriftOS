@@ -892,6 +892,29 @@ TEST_CASE("FUNKY ROLL prints the sounding counts and rates and respects manual o
     }
 }
 
+TEST_CASE("direction: a roll preview follows the matching peer on its return", "[domain][polymeter][roll]")
+{
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    auto& p = scene.patterns[0];
+    p.length = 16;
+    auto& gen = scene.tracks[0].seq.gen;
+    gen.enabled = gen.groove = true;
+    gen.hits = 16;
+    gen.roll = 100;
+    p.cells[1][3].trig = model::Trig::Full;
+    const auto at = [&](int k) {
+        const domain::GenerateContext kit(*project, {0, 0, 0}, 120);
+        return kit.rolls({.starts = 1}, {k * 24}, 16, k % 16).here;
+    };
+    p.loops.direction[1] = model::TrackDirection::PingPong;
+    CHECK(at(3) == 1);
+    CHECK(at(19) == 0);
+    CHECK(at(28) == 1);
+    p.loops.length[1] = 8;
+    CHECK(at(3) == 0);
+}
+
 TEST_CASE("FUNKY ROLL phrases around other parts and keeps its articulation when printed", "[domain][generative][roll]")
 {
     namespace rt = base::retrig;

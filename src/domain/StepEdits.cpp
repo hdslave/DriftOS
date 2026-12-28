@@ -215,15 +215,13 @@ bool GenerateContext::stored(int step) const noexcept
 engine::seq::KitSteps writtenSteps(const model::Project& project, const model::Scene& scene, const model::Pattern& pat,
                                    int maxSteps, std::array<engine::seq::GenSpec, base::kTracks>& tracks)
 {
-    namespace tl = model::trackloop;
     engine::seq::KitSteps steps;
     const int length = model::playedSteps(pat.length, maxSteps);
     for (std::size_t i = 0; i < tracks.size(); ++i)
     {
-        const auto grid =
-            tl::gridOf(length, pat.loops.start[i], pat.loops.length[i], pat.loops.rate[i], pat.loops.reset);
+        const auto grid = pat.loops.grid(length, i);
         const int lane = static_cast<int>(i);
-        steps.fold(lane, grid.length, grid.step == model::musictime::kQuartersPerStep,
+        steps.fold(lane, grid.cycleSteps(), grid.step == model::musictime::kQuartersPerStep,
                    [&](int phase) { return strikes(pat, lane, grid.stepOf(phase)); });
         if (pat.generatorFrozen(i))
             steps.printed = static_cast<std::uint16_t>(steps.printed | 1u << i);
@@ -262,6 +260,7 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
     if (asKit && selected().drums)
     {
         drums(maxSteps);
+        directed = pat.loops.direction[static_cast<std::size_t>(at.track)] != model::TrackDirection::Forward;
         return;
     }
     if (mine)
@@ -279,6 +278,7 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
         if (g.drums && g.enabled && ! pat.generatorFrozen(i))
             continue; // a kit of its own
         candidates |= 1u << i;
+        directed |= pat.loops.direction[i] != model::TrackDirection::Forward;
         // GROOVE gives each role its own rolls, so who takes one depends on what the others are.
         if ((responding || selectedTrack.reacts() || g.feel) && ! g.role)
             g.sampleRole = model::kit::detect(project, scene.tracks[i]);
@@ -296,15 +296,14 @@ int GenerateContext::swing(int length, int phase, bool oddStart) const noexcept
     const auto& loops =
         project.scenes[static_cast<std::size_t>(at.scene)].patterns[static_cast<std::size_t>(at.pattern)].loops;
     const auto t = static_cast<std::size_t>(at.track);
-    const auto grid = model::trackloop::gridOf(length, loops.start[t], loops.length[t], loops.rate[t], loops.reset);
-    const bool late = grid.swings && (((phase & 1) != 0) != oddStart);
+    const auto grid = loops.grid(length, t);
+    const bool late = grid.swings && (((grid.firstPoint(phase) & 1) != 0) != oddStart);
     return late ? std::clamp(project.settings.swing, 0, model::musictime::kMaxSwing) : 0;
 }
 
 engine::seq::RollRow GenerateContext::row(const engine::seq::GenPosition& pos, engine::seq::GenClock clock, int length,
                                           int phase) const noexcept
 {
-    namespace tl = model::trackloop;
     using model::LockSlot;
     const auto& scene = project.scenes[static_cast<std::size_t>(at.scene)];
     const auto& pat = scene.patterns[static_cast<std::size_t>(at.pattern)];
@@ -312,19 +311,17 @@ engine::seq::RollRow GenerateContext::row(const engine::seq::GenPosition& pos, e
     const auto t = static_cast<std::size_t>(voice);
     // A drum steps, rests and is muted with its track.
     const auto laneOf = [&](std::size_t i) { return kit.on ? static_cast<std::size_t>(at.track) : i; };
-    const auto grid = [&](std::size_t i) {
-        return tl::gridOf(length, loops.start[i], loops.length[i], loops.rate[i], loops.reset);
-    };
-    const auto main = grid(laneOf(t));
+    const auto main = loops.grid(length, laneOf(t));
     const auto run = engine::seq::GenClock::at(pos.runStart);
     const bool liveKit = responding || (! kit.on && selected().reacts());
+    const bool byTime = liveKit || directed;
     const auto pass = engine::seq::GenClock::at(pos.patternStart - pos.runStart).tick;
     const auto origin = engine::seq::GenClock::at(pos.phaseOrigin - pos.runStart).tick;
     engine::seq::RollRow row;
     engine::seq::KitWindow window;
-    if (liveKit && ! memory_)
+    if (byTime && ! memory_)
         memory_.emplace();
-    if (! tl::ownGrid(length, {main.start, main.length}, loops.rate[laneOf(t)]))
+    if (! main.independent)
         window.mainPhase = phase;
     for (unsigned bits = candidates; bits; bits &= bits - 1)
     {
@@ -334,13 +331,15 @@ engine::seq::RollRow GenerateContext::row(const engine::seq::GenPosition& pos, e
         if ((solo && ! (solo & (1u << source))) || pat.trackMutes[source] ||
             (tr.mute && tr.muteMode == model::MuteMode::Steps))
             continue;
-        const auto other = grid(source);
+        const auto other = loops.grid(length, source);
+        if (! liveKit && (other.length != main.length || other.step != main.step))
+            continue;
         auto peer = tracks[i];
         if (i == t && ! kit.on)
             peer.enabled = true; // GEN OFF previews the selected track
         else if (pat.generatorFrozen(source))
             peer.enabled = false;
-        const bool own = tl::ownGrid(length, {other.start, other.length}, loops.rate[source]);
+        const bool own = other.independent;
         const int lane = static_cast<int>(i);
         const auto read = [&](int s, engine::seq::GenClock point, engine::seq::KitStep& info)
         {
@@ -367,11 +366,11 @@ engine::seq::RollRow GenerateContext::row(const engine::seq::GenPosition& pos, e
             return engine::seq::Sequencer::chanceWins(pos.seed, pos.starts,
                 own ? tick : engine::seq::GenClock{tick}.sixteenth(), lane, chance);
         };
-        if (liveKit)
+        if (byTime)
             window.observe(lane, peer, other, own, clock,
                            ! own || loops.reset == model::PhaseReset::Pattern ? pass : origin,
                            pos.seed, pos.starts, read, &half_[i], &(*memory_)[i]);
-        else if (other.length == main.length && other.step == main.step)
+        else
             row.observe(lane, peer, phase, main.length, clock, pos.seed, pos.starts,
                 [&](int delta, bool& stored, bool& manual) {
                     engine::seq::KitStep info;
@@ -381,7 +380,7 @@ engine::seq::RollRow GenerateContext::row(const engine::seq::GenPosition& pos, e
                     return plays;
                 }, &half_[i]);
     }
-    if (liveKit)
+    if (byTime)
         row = window.finish(tracks);
     return row;
 }
@@ -401,14 +400,11 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     const int length = model::playedSteps(now.length, maxSteps);
     const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[track], now.loops.length[track]);
     bool oddStart = false;
-    const auto cycle = pos.cycle(length, loop, now.loops.rate[track], now.loops.reset, &oddStart);
+    const auto grid = now.loops.grid(length, track);
+    const auto cycle = pos.cycle(grid, now.loops.reset, &oddStart);
     const int trackOffset = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.offset;
     // DRIFT counts in the track's own step. A step's OFF SET counts 1/48 of a 1/16.
-    const double stepScale =
-        model::trackloop::ownGrid(length, loop, now.loops.rate[track])
-            ? model::trackloop::gridOf(length, loop.start, loop.length, now.loops.rate[track], now.loops.reset).step /
-                  model::musictime::kQuartersPerStep
-            : 1.0;
+    const double stepScale = grid.step / model::musictime::kQuartersPerStep;
     model::Pattern next = now;
     base::StepMask clear;
     int changed = 0;
@@ -422,11 +418,10 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
             continue;
         auto& c = next.cells[track][static_cast<std::size_t>(s)];
         const bool stored = ! c.empty();
-        const auto parts = (spec.roll || spec.reacts())
-                               ? context.rolls(pos, cycle.advance(phase), length, phase, oddStart)
-                               : engine::seq::RollContext{};
-        const auto d = engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts,
-                                           &half, parts);
+        const auto clock = cycle.advance(grid.firstPoint(phase));
+        const auto parts = (spec.roll || spec.reacts()) ? context.rolls(pos, clock, length, phase, oddStart)
+                                                       : engine::seq::RollContext{};
+        const auto d = engine::seq::decide(spec, stored, phase, loop.length, clock, pos.seed, pos.starts, &half, parts);
         // Print GROOVE, WOGGLE's groove and DRIFT together, to the nearest 1/48 the step can hold.
         const double moved = static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset * stepScale;
         if (! d.play)
@@ -1010,6 +1005,18 @@ bool setTrackRate(edit::CommandBus& bus, TrackPattern at, model::TrackRate rate)
     next.loops.rate[t] = rate;
     commit(bus, at, std::move(next), "TRACK RATE", edit::Coalesce::Yes,
            (4ULL << 8) | static_cast<std::uint64_t>(at.track & (base::kTracks - 1)));
+    return true;
+}
+
+bool setTrackDirection(edit::CommandBus& bus, TrackPattern at, model::TrackDirection direction)
+{
+    const auto& now = patternOf(bus.project(), at);
+    const auto t = static_cast<std::size_t>(at.track & (base::kTracks - 1));
+    if (now.loops.direction[t] == direction)
+        return false;
+    model::Pattern next = now;
+    next.loops.direction[t] = direction;
+    commit(bus, at, std::move(next), "TRACK DIRECTION", edit::Coalesce::Yes, (6ULL << 8) | t);
     return true;
 }
 

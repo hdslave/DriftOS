@@ -134,15 +134,16 @@ Conditions conditionsOf(const model::Pattern& pat, const model::Track& tr, int t
     namespace cond = model::condition;
     namespace tl = model::trackloop;
     const auto i = at(track);
-    const auto grid = tl::gridOf(length, pat.loops.start[i], pat.loops.length[i], pat.loops.rate[i], pat.loops.reset);
+    const auto grid = pat.loops.grid(length, i);
     const int reachable = grid.points > 0 && grid.points < grid.length ? static_cast<int>(grid.points) : grid.length;
     const int passes = tl::conditionPasses(length, pat.loops.conditionLength[i]);
     const bool generated = tr.seq.gen.enabled && ! pat.generatorFrozen(i) && tr.seq.gen.route != model::GenRoute::Gate;
     const auto routes = stepLfoRoutes(pat, tr, i, length);
     Conditions result;
     result.stepLfo = routes.active();
-    for (int s = grid.start; s < grid.start + reachable; ++s)
+    for (int point = 0; point < reachable; ++point)
     {
+        const int s = grid.stepAtPoint(point);
         // Only PLAY and ADD can voice a PARAM step. Other tracks still need their lock-only
         // events on the original passes when the frozen pattern grows.
         const auto& cell = pat.cells[i][at(s)];
@@ -172,13 +173,12 @@ Conditions conditionsOf(const model::Pattern& pat, const model::Track& tr, int t
 // Integer ticks represent triplets exactly. A reset can interrupt the loop before it wraps.
 int captureCycle(const Conditions& conditions, const model::TrackLoops& loops, int track, int length, int swing)
 {
-    namespace tl = model::trackloop;
     using engine::seq::GenClock;
     const auto i = at(track);
-    const auto g = tl::gridOf(length, loops.start[i], loops.length[i], loops.rate[i], loops.reset);
-    if (conditions.length == 0 || ! conditions.recurring || ! tl::ownGrid(length, {g.start, g.length}, loops.rate[i]))
+    const auto g = loops.grid(length, i);
+    if (! g.independent || ! conditions.recurring || (conditions.length == 0 && g.direction == model::TrackDirection::Forward))
         return conditions.cycle;
-    const int points = swing > 0 && g.swings ? std::lcm(g.length, 2) : g.length;
+    const int points = swing > 0 && g.swings ? std::lcm(g.cycleSteps(), 2) : g.cycleSteps();
     const int loop = points * GenClock::at(0, g.step).stride;
     const int reset = static_cast<int>(GenClock::at(g.period).tick);
     const int ticks = reset == 0 || reset % loop == 0 ? loop : reset;
@@ -189,21 +189,19 @@ int captureCycle(const Conditions& conditions, const model::TrackLoops& loops, i
 // Whether an own-grid track plays otherwise when its loop starts again with every pass of `length` steps (RESET
 // PATTERN) than when it runs on through the passes: not when a pass holds a whole number of its loops (on whole grid
 // steps) and, swung, an even number of grid points (the swing falls on the odd ones, counted from the segment's start).
-bool restartMatters(int length, model::trackloop::Loop loop, model::TrackRate rate, double swing) noexcept
+bool restartMatters(int length, const model::trackloop::Grid& grid, double swing) noexcept
 {
-    namespace tl = model::trackloop;
-    const double points = length * model::musictime::kQuartersPerStep / tl::quartersPerStep(rate);
+    const double points = length * model::musictime::kQuartersPerStep / grid.step;
     const auto whole = std::llround(points);
     if (std::abs(points - static_cast<double>(whole)) > 1e-9)
         return true; // a partial last grid step is cut short
-    return whole % loop.length != 0 || (swing > 0.0 && ! tl::triplet(rate) && whole % 2 != 0);
+    return whole % grid.cycleSteps() != 0 || (swing > 0.0 && grid.swings && whole % 2 != 0);
 }
 
 // The target holds `passes` passes of the source (`length` steps each) as one (MidiFxFreeze.h "Longer").
 void keepPasses(model::Pattern& np, const model::Pattern& src, const model::Scene& sc, int target, int track,
                 int length, int passes, double swing, FreezeReport& r)
 {
-    namespace tl = model::trackloop;
     const auto steps = [&src, length](int t) { // what the source plays of the track: its steps within its length
         const auto& col = src.cells[static_cast<std::size_t>(t)];
         return std::any_of(col.begin(), col.begin() + length, [](const model::StepCell& c) { return ! c.empty(); });
@@ -214,9 +212,8 @@ void keepPasses(model::Pattern& np, const model::Pattern& src, const model::Scen
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto i = static_cast<std::size_t>(t);
-            const auto loop = tl::effectiveLoop(length, src.loops.start[i], src.loops.length[i]);
-            if (t != track && steps(t) && tl::ownGrid(length, loop, src.loops.rate[i]) &&
-                restartMatters(length, loop, src.loops.rate[i], swing))
+            const auto grid = src.loops.grid(length, i);
+            if (t != track && steps(t) && grid.independent && restartMatters(length, grid, swing))
                 ++own;
         }
         if (own > 0 && (length == 16 || length == 32)) // lint-ok: steps in 1 and 2 bars
@@ -803,7 +800,8 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     const int capacity = std::clamp(maxSteps, 1, kMaxSteps) / length;
     if (conditionCycle > capacity)
     {
-        f.why = "CONDITION CYCLE EXCEEDS PATTERN LENGTH LIMIT";
+        f.why = conditions.length == 0 ? "TRACK CYCLE EXCEEDS PATTERN LENGTH LIMIT"
+                                       : "CONDITION CYCLE EXCEEDS PATTERN LENGTH LIMIT";
         return f;
     }
     // A synced wave can leave several passes silent before the first hit. The render has
@@ -910,7 +908,7 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
             // GENERATE places its cell over the track's loop (the pattern, for a track without one): a live generator
             // keeps the source's span as a loop of its own, so its rhythm still restarts every source pass.
             const bool generates = sc.tracks[at(t)].seq.gen.enabled && ! src.generatorFrozen(at(t));
-            if (whole && generates)
+            if (whole && (generates || src.loops.direction[at(t)] != model::TrackDirection::Forward))
             {
                 start = 0;
                 len = static_cast<std::uint8_t>(length);
@@ -939,6 +937,7 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     np->loops.length[at(track)] = 0;
     np->loops.start[at(track)] = 0;
     np->loops.rate[at(track)] = model::TrackRate::Sixteenth;
+    np->loops.direction[at(track)] = model::TrackDirection::Forward;
     if (passes > 1)
         keepPasses(*np, src, sc, target, track, length, passes, heard.swing, f.report);
     constexpr auto& kNoteLocks = model::kNoteSlots;

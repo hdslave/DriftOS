@@ -857,7 +857,7 @@ namespace
 bool ownGrid(int length, const Column& c) noexcept
 {
     namespace loops = model::trackloop;
-    return loops::ownGrid(length, loops::effectiveLoop(length, c.loopStart, c.loopLength), c.rate);
+    return loops::ownGrid(length, loops::effectiveLoop(length, c.loopStart, c.loopLength), c.rate, c.direction);
 }
 
 // When a column's steps play besides the steps themselves: its own loop and RATE with the pattern's RESET
@@ -870,6 +870,8 @@ services::store::cbor::Array timingOf(const Pattern& p, const Column& c)
     {
         const auto loop = loops::effectiveLoop(p.length, c.loopStart, c.loopLength);
         out = {loop.start, loop.length, static_cast<int>(c.rate), static_cast<int>(p.loops.reset)};
+        if (c.direction != model::TrackDirection::Forward)
+            out.push_back(static_cast<int>(c.direction));
     }
     if (const auto rule = model::normalisedRule(c.follow); rule.on())
         out.push_back(services::store::cbor::Array{static_cast<int>(rule.action), static_cast<int>(rule.count),
@@ -1015,9 +1017,7 @@ std::string_view freezeRefusal(const Scene& scene, int track, int maxSteps)
                     return peer ? "Set the choke group's PROBABILITY to 100 to freeze"
                                 : "Set the track's PROBABILITY to 100 to freeze";
             }
-            namespace loops = model::trackloop;
-            const auto loop = loops::effectiveLoop(length, p.loops.start[lane], p.loops.length[lane]);
-            if (steps && loops::ownGrid(length, loop, p.loops.rate[lane]))
+            if (steps && p.loops.grid(length, lane).independent)
                 return peer ? "Clear the choke group's POLYMETER to freeze" : "Clear the track's POLYMETER to freeze";
             if (! peer && notes && midiFx && ! p.midiFxOff[lane]) // the steps the recording plays from are not the notes
                 return "Bypass the track's MIDI FX to freeze";
@@ -1045,6 +1045,7 @@ Column columnValues(const Pattern& p, int track)
     c.loopLength = p.loops.length[at(track)];
     c.conditionLength = p.loops.conditionLength[at(track)];
     c.rate = p.loops.rate[at(track)];
+    c.direction = p.loops.direction[at(track)];
     c.follow = p.trackFollow[at(track)];
     c.midiFxOff = p.midiFxOff[at(track)];
     c.printedGenerator = p.printedGenerator[at(track)];
@@ -1069,6 +1070,7 @@ void putColumnValues(Pattern& p, int track, const Column& c)
     p.loops.length[at(track)] = c.loopLength;
     p.loops.conditionLength[at(track)] = c.conditionLength;
     p.loops.rate[at(track)] = c.rate;
+    p.loops.direction[at(track)] = c.direction;
     p.trackFollow[at(track)] = c.follow;
     p.midiFxOff[at(track)] = c.midiFxOff;
     p.printedGenerator[at(track)] = c.printedGenerator;

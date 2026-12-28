@@ -618,6 +618,24 @@ TEST_CASE("model codec: damaged values keep their defaults and are reported by p
     CHECK(sawVolume);
 }
 
+TEST_CASE("model codec: pattern directions round-trip and missing directions play forward",
+          "[services][codec][direction]")
+{
+    using enum model::TrackDirection;
+    auto project = model::newProject();
+    auto& loops = project->scenes[1].patterns[2].loops;
+    loops.direction = {Reverse, Pendulum, PingPong};
+    DecodeReport report;
+    const auto back = roundTrip(*project, report);
+    CHECK(report.warnings.empty());
+    CHECK(back->scenes[1].patterns[2].loops == loops);
+    CHECK(back->scenes[1].patterns[3].loops.direction[0] == Forward);
+    loops.direction[4] = static_cast<model::TrackDirection>(99);
+    const auto repaired = roundTrip(*project, report);
+    CHECK(repaired->scenes[1].patterns[2].loops.direction[4] == Forward);
+    CHECK(report.unknownValues == 1);
+}
+
 TEST_CASE("model enums: every named value is accepted, and no other number", "[services][codec][enum-values]")
 {
     // Every enum names 0…n−1 (Enums.h appends values and never renumbers them): at least up to the last value this test
@@ -652,6 +670,7 @@ TEST_CASE("model enums: every named value is accepted, and no other number", "[s
     check(model::AfsRouteMode::Master, "AfsRouteMode");
     check(model::LockSlot::NoteDelay8, "LockSlot");
     check(model::TrackRate::Quarter, "TrackRate");
+    check(model::TrackDirection::PingPong, "TrackDirection");
     check(model::PhaseReset::Bars16, "PhaseReset");
     check(model::FollowAction::Stop, "FollowAction");
     check(model::PresetOrigin::Init, "PresetOrigin");

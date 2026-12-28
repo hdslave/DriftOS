@@ -199,6 +199,8 @@ POLYMETER gives each track its own loop and rate. CONDITION picks which passes c
 
 **Try it.** In TRACK MENU › SEQUENCE, hold a step first, then press <kbd>SHIFT</kbd>. Turn knob 2 to 4:4 and knob 3 to 50%. The step now has a 50% chance of playing on every fourth pass. You can also select several steps first. With no held or selected steps, the knobs set the track defaults. Knobs 4–6 set POLYMETER's RESET, RATE and LENGTH.
 
+**Track direction.** On SEQUENCE › STEP, leave all steps unselected and hold <kbd>SHIFT</kbd> while turning knob 1. DIRECTION saves with the track in this pattern. Try four steps with RESET FREE. FORWARD plays 1 2 3 4, REVERSE plays 4 3 2 1, PENDULUM plays 1 2 3 4 3 2 and PING-PONG plays 1 2 3 4 4 3 2 1. Holding or selecting a step keeps knob 1 on OFFSET.
+
 <img src="img/shot-sequence.webp" alt="The DriftOS SEQUENCE screen with SHIFT held, on an eight-bar pattern. Eight of the sixteen steps hold triggers, each showing a slice number. The bar buttons read BAR5, BAR6, BAR7 and BAR8. The six knobs read OFFSET 0, CONDITION ALWAYS, PROBABILITY 100, RESET FREE, RATE 1/16 and LENGTH 128." width="100%">
 
 *Screenshot.* SEQUENCE with SHIFT held. Knob 2 is CONDITION and knob 3 is PROBABILITY.
