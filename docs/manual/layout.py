@@ -268,7 +268,7 @@ def plugin_rows():
              "Machine":"Multi-engine synthesizer and kit", "Mist":"Eight-voice Super Saw", "MoonBass":"Kick synth",
              "Mystik":"Hand percussion",
              "Nexus":"Macro oscillator synth", "PRO1":"Mono synth with up to four voices",
-             "re-encode":"12-bit memory effect", "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
+             "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
              "Smooth Drive":"Tube and Tape saturation",
              "Zilla":"Vocal harmony and vocoder"}
     roster = (ROOT/"tools/bundled-plugins.tsv").read_text().splitlines()

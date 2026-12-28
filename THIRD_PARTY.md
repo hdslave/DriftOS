@@ -46,13 +46,13 @@ generated signals run through those models; nothing firmware-derived is loaded (
 
 ## Bundled SP-16 plug-ins
 
-Anvil, Cortex Filter, Echelon, Foundry, Machine, Mist, MoonBass, Mystik, Nexus, re:encode, Reverie, Slink and Smooth Drive use the
+Anvil, Cortex Filter, Echelon, Foundry, Machine, Mist, MoonBass, Mystik, Nexus, Reverie, Slink and Smooth Drive use the
 [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 [Smooth Drive](https://github.com/hdslave/SmoothDrive/tree/v0.1.2/docs) also includes MIT notices for CLAP, the screen SDK and sp16plugins, and the SIL Open Font License 1.1 for Inter.
 [Cirrus](https://github.com/hdslave/Cirrus/blob/v0.1.0/release-docs/LICENSES.txt) uses the MIT license.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code and the SIL Open Font License 1.1 for Inter.
 Fonic and Zilla supply their own notices.
-[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.2.0/sp16/README.md#license) uses GPL-3.0-or-later. The ZIP collects all eighteen plug-ins’ notices in `app/LICENSES.txt`.
+[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.2.0/sp16/README.md#license) uses GPL-3.0-or-later. The ZIP collects all seventeen plug-ins’ notices in `app/LICENSES.txt`.
 On the stick, see `apps/driftos/LICENSES.txt`.
 
 Each plug-in runs as a separate CLAP module. The ZIP brings the original binaries in
