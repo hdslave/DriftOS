@@ -1759,12 +1759,12 @@ Save a project copy before using the new controls, since older versions cannot r
 
 | Plug-in | SP-16 release | Type |
 |---|---|---|
-| Anvil | [0.11.10](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.10) | Percussion synth |
+| Anvil | [0.11.12](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.12) | Percussion synth |
 | Cirrus | [0.1.0](https://github.com/hdslave/Cirrus/releases/tag/v0.1.0) | Granular effect and playable instrument |
 | Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
-| Echelon | [0.4.10](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.10) | Synth and sequencer |
+| Echelon | [0.4.13](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.13) | Synth and sequencer |
 | Fonic | [0.2.0](https://github.com/hdslave/Fonic/releases/tag/v0.2.0) | Monophonic drum synth with Morph and 462 presets |
-| Foundry | [0.7.2-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.4) | 16-voice 808/909/606 drum machine |
+| Foundry | [0.8.0-sp16.3](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.3) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
 | Mist | [0.6.6](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.6.6) | Eight-voice Super Saw synth |
@@ -1772,8 +1772,8 @@ Save a project copy before using the new controls, since older versions cannot r
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
 | re-encode | [0.1.0](https://github.com/hdslave/hdslave-re-encode/releases/tag/v0.1.0) | 12-bit programmable memory effect |
-| Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
-| Slink | [0.9.31](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.31) | Acid bass synth and step sequencer |
+| Reverie | [0.4.4-sp16.35](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.35) | Pad and chord synth |
+| Slink | [0.9.33](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.33) | Acid bass synth and step sequencer |
 | Zilla | [0.4.6](https://github.com/hdslave/Zilla/releases/tag/v0.4.6) | Vocal harmony instrument and vocoder effect |
 
 The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`, which lists the versions. Nothing of
