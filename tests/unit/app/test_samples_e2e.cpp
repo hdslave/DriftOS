@@ -126,13 +126,19 @@ struct SliceRig
     using Control = hal::Control;
     using Kind = hal::ControlEvent::Kind;
 
-    explicit SliceRig(const char* dir) : rig(folder(dir))
+    explicit SliceRig(const char* dir, model::TrackType type = model::TrackType::Sample) : rig(folder(dir))
     {
         auto project = std::make_unique<model::Project>(rig.bus.project());
-        project->samples.push_back({"tone", "$Lib/Samples/tone.wav", "tone", {}});
-        project->scenes[0].tracks[0].playback.sample = "tone";
+        auto& track = project->scenes[0].tracks[0];
+        track.type = type;
+        if (type == model::TrackType::Sample)
+        {
+            project->samples.push_back({"tone", "$Lib/Samples/tone.wav", "tone", {}});
+            track.playback.sample = "tone";
+        }
         rig.bus.replaceProject(std::move(project));
-        REQUIRE(rig.waitLoaded());
+        if (type == model::TrackType::Sample)
+            REQUIRE(rig.waitLoaded());
         app::AppContext ctx;
         ctx.samples = &rig.samples;
         gui = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, ctx);
@@ -853,6 +859,43 @@ TEST_CASE("SEQUENCE: read an unchanged grid during playback", "[.sequence-reads]
     const auto elapsed = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
     std::printf("SEQUENCE %s %d reads, %.3f us/read\n", notes ? "MIDI" : "SAMPLE", reads, elapsed / reads);
     CHECK(count == reads);
+}
+
+TEST_CASE("app: DECK steps take cue numbers from SLICE pads and display them on SEQUENCE", "[step-slice][deck-seq]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-deck", model::TrackType::Deck);
+    r.tap(Control::Pad16);
+    r.tap(Control::Step1);
+    CHECK(r.slice(0) == 15);
+    REQUIRE(r.gui->shell().open("track.sequence"));
+    r.frames(2);
+    r.press(Control::Step1);
+    r.tap(Control::Pad1);
+    r.release(Control::Step1);
+    CHECK(r.slice(0) == 0);
+    const auto* v = static_cast<const gui::screens::SequenceView*>(r.gui->router().view("sequence"));
+    REQUIRE(v != nullptr);
+    CHECK(v->cells[0].slice == 0);
+    CHECK(v->sliceCount == 0); // no SAMPLE randomizer
+    REQUIRE(r.rig.bus.undo());
+    CHECK(r.slice(0) == 15);
+}
+
+TEST_CASE("app: REC records a DECK pad once and skips pads assigned directly to held steps", "[step-slice][deck-seq]")
+{
+    using Control = hal::Control;
+    SliceRig r("step-deck-rec", model::TrackType::Deck);
+    r.record();
+    r.tap(Control::Pad3);
+    r.frames(4);
+    CHECK(std::ranges::count(r.row(), 'c') == 1);
+    r.press(Control::Step14);
+    r.tap(Control::Pad5);
+    r.release(Control::Step14);
+    r.frames(4);
+    CHECK(r.slice(13) == 4);
+    CHECK(std::ranges::count(r.row(), 'e') == 1);
 }
 
 TEST_CASE("app: a slice pad and then a step key put that slice on the step", "[step-slice]")

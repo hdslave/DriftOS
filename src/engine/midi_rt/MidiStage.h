@@ -7,7 +7,8 @@
 //                         velocity, pitch bend, CCs (sustain and bank select included), channel / poly pressure and
 //                         program change reach its instrument, CC123 releases and CC120 chokes it; on such a channel
 //                         notes 0–15 trigger no track and CC0 / CC32 select no scene / pattern
-//                         notes 0–15 (any channel) → SAMPLE track n+1; notes 24–72 (mapped channel) → each SAMPLE
+//                         notes 0–15 (any channel) → SAMPLE / DECK pad n+1. On a DECK's IN channel notes 36–51
+//                         recall hot cues 1–16. Notes 24–72 (mapped channel) → each SAMPLE
 //                         track of the channel at note − 48 (±12 under MASTER TEMPO); Note Off / On vel 0 releases
 //                         the notes the same (port, channel, key) started (NoteRouter::midiOff)
 //                         MIDI IN TO MIDI TRACKS (machine setting, default on): every key on the IN channel of a MIDI /

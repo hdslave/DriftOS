@@ -672,6 +672,29 @@ TEST_CASE("app: cues set on a deck are the project's, and the song has them wher
     CHECK(rig.track(0, 5).deck.hotCues.empty());
 }
 
+TEST_CASE("app: a DECK hot cue on step one starts the loaded song on the downbeat", "[app][deck][deck-seq]")
+{
+    Rig rig("decks-step");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    REQUIRE(rig.ready(2));
+    auto p = std::make_unique<model::Project>(rig.bus.project());
+    auto& scene = p->scenes[0];
+    scene.tracks[2].deck.hotCues = {{4, 3000, {}}};
+    scene.patterns[0].cells[2][0].trig = model::Trig::Full;
+    scene.patterns[0].setLock({0, 2, model::LockSlot::Slice, 4});
+    rig.bus.replaceProject(std::move(p));
+    REQUIRE(rig.ready(2));
+    rig.run(4);
+    REQUIRE_FALSE(rig.status(2).playing);
+    REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::Play));
+    rig.run(1);
+    CHECK(rig.status(2).playing);
+    CHECK(rig.status(2).position == 3000 + 256);
+    CHECK(rig.run(5) > 0.01f);
+    CHECK(rig.track(0, 2).deck.hotCues.size() == 1);
+}
+
 TEST_CASE("app: a deck starts at its cue point, and a project's cues win over the song's", "[app][deck]")
 {
     Rig rig("decks-project-cues");

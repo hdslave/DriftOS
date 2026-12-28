@@ -4,6 +4,7 @@
 #include "dsp/stretch/WsolaStretcher.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/fx/XyFx.h"
+#include "model/Enums.h"
 
 #include <algorithm>
 #include <cmath>
@@ -209,18 +210,35 @@ void DeckSource::push(const notes::NoteEvent& e) noexcept
         playing_ = cueing_ = false;
         return;
     }
-    if (e.kind != notes::NoteKind::On || (e.source != notes::NoteSource::Pad && e.source != notes::NoteSource::Midi) ||
-        hitCount_ >= kHits)
+    if (e.kind != notes::NoteKind::On || hitCount_ >= kHits)
         return;
     Command c;
     c.frame = std::min<int>(e.frame, kBlockFrames - 1);
-    switch (e.deck)
+    if (e.source == notes::NoteSource::Sequencer || e.source == notes::NoteSource::Retrigger)
     {
-        case notes::DeckPad::Play: c.what = Do::Toggle; break;
-        case notes::DeckPad::HotCue: c.what = Do::HotCue, c.value = e.pad; break;
-        case notes::DeckPad::ClearHotCue: c.what = Do::ClearHotCue, c.value = e.pad; break;
-        case notes::DeckPad::Key: c.what = Do::Key, c.value = e.semitones; break;
+        // A plain trigger never toggles PLAY. Copy the cue number while the step's locks are valid.
+        float cue = 0.0f;
+        if (! e.locks || ! e.locks->values || ! e.locks->get(static_cast<int>(model::LockSlot::Slice), cue) ||
+            ! (cue >= 0.0f && cue + 0.5f < kHotCues))
+            return;
+        c.what = Do::RecallHotCue;
+        c.value = static_cast<int>(cue + 0.5f);
     }
+    else if (e.source == notes::NoteSource::Pad || e.source == notes::NoteSource::Midi)
+    {
+        switch (e.deck)
+        {
+            case notes::DeckPad::Play: c.what = Do::Toggle; break;
+            case notes::DeckPad::HotCue:
+                c.what = e.source == notes::NoteSource::Midi ? Do::RecallHotCue : Do::HotCue;
+                c.value = e.hotCuePad();
+                break;
+            case notes::DeckPad::ClearHotCue: c.what = Do::ClearHotCue, c.value = e.pad; break;
+            case notes::DeckPad::Key: c.what = Do::Key, c.value = e.semitones; break;
+        }
+    }
+    else
+        return;
     hits_[static_cast<std::size_t>(hitCount_++)] = c;
 }
 
@@ -318,11 +336,15 @@ void DeckSource::act(const Command& c) noexcept
             }
             break;
         case Do::HotCue:
+        case Do::RecallHotCue:
             if (! known(c.value))
                 break;
             if (const auto place = hot_[static_cast<std::size_t>(c.value)].load(std::memory_order_relaxed);
                 place == kNoCue)
-                mark(c.value, onBeat(here()));
+            {
+                if (c.what == Do::HotCue)
+                    mark(c.value, onBeat(here()));
+            }
             else
             {
                 goTo(place);

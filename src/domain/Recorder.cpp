@@ -183,9 +183,10 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     const base::TrackIndex t {e.track % base::kTracks};
     const int step = e.step % base::kStepsPerPattern;
     const edit::StepAt at {s, p, t, step};
-    if (e.kind == Kind::RecordedHit && bus_.project().scenes[static_cast<std::size_t>(s.value())]
-                                               .tracks[static_cast<std::size_t>(t.value())].type == model::TrackType::Deck)
-        return true; // its pad started or paused the song: a step would not
+    const auto& track = bus_.project().scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
+    const bool deck = track.type == model::TrackType::Deck;
+    if (deck && e.kind == Kind::RecordedHit && (e.slice < 0 || e.slice >= base::kPads))
+        return true; // Only a hot cue goes on a DECK step. PLAY, key changes and clearing a cue stay live.
     begin();
     if (e.kind == Kind::ErasedStep)
     {
@@ -203,7 +204,6 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         ++erased_;
         return true;
     }
-    const auto& track = bus_.project().scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
     // A MIDI IN key on a MIDI / AS-1 / PLUGIN track (a PLUGIN track's steps play their NOTE … NOTE8 too): the keys
     // played on a step are its chord.
     const bool plugin = track.type == model::TrackType::Plugin;
@@ -249,8 +249,8 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         // A previous OFF SET lock takes precedence over the new cell, even when the
         // corrected hit landed exactly on a step. Keep the other locks on that step.
         const auto& project = bus_.project();
-        if (track.type == model::TrackType::Sample && e.origin == engine::EngineEvent::kOriginLive &&
-            ! project.settings.liveQuantize && project.settings.padQuantize != model::QuantizeUnit::Off)
+        if (deck || (track.type == model::TrackType::Sample && e.origin == engine::EngineEvent::kOriginLive &&
+                     ! project.settings.liveQuantize && project.settings.padQuantize != model::QuantizeUnit::Off))
         {
             const auto& pat = project.scenes[static_cast<std::size_t>(s.value())]
                                   .patterns[static_cast<std::size_t>(p.value())];
@@ -265,7 +265,7 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         const double v = stepPitchOf(bus_.project(), base::Scope::ofTrack(s, t), e.semitones);
         bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Pitch, edit::SetStepLock::Lock {v}));
     }
-    if (e.slice >= 0 && track.type == model::TrackType::Sample) // a SLICE-mode pad: the step replays that slice
+    if (e.slice >= 0 && (deck || track.type == model::TrackType::Sample)) // slice or hot cue
         bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Slice,
                                                          edit::SetStepLock::Lock {static_cast<double>(e.slice)}));
     ++recorded_;

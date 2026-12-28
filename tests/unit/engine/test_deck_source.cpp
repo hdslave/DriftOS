@@ -10,6 +10,7 @@
 #include "engine/sources/DeckSource.h"
 #include "engine/sources/SourceBank.h"
 #include "model/Enums.h"
+#include "model/Pattern.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -401,6 +402,84 @@ struct Rig
     }
 };
 } // namespace
+
+TEST_CASE("deck: only a full step assigned to a set hot cue launches the song", "[engine][deck][deck-seq]")
+{
+    Song song(200000, 44100, tone(300), 18); // the cue stays in the decoded window across the loop
+    Rig rig;
+    rig.songs = {&song};
+    rig.type(0, 2, model::TrackType::Deck);
+    REQUIRE(song.deck->installInto(*rig.bridge, 0, 2));
+    song.deck->setHotCue(15, 12000);
+    model::Pattern pattern;
+    pattern.cells[2][0].trig = model::Trig::Full; // plain, never PLAY
+    pattern.cells[2][1].trig = model::Trig::Full;
+    pattern.setLock({1, 2, model::LockSlot::Slice, 0}); // empty cue
+    pattern.cells[2][2].trig = model::Trig::Param;
+    pattern.setLock({2, 2, model::LockSlot::Slice, 15});
+    pattern.cells[2][3].trig = model::Trig::Full;
+    pattern.setLock({3, 2, model::LockSlot::Slice, 15});
+    REQUIRE(rig.bridge->installRaw(engine::bridge::InstallKind::Pattern, 0, 0, engine::seq::buildPattern(pattern),
+                                    &engine::seq::destroyPattern));
+    rig.run(8);
+    rig.e->transport().setTempo(120);
+    rig.bridge->transport(engine::TransportCmd::Play);
+    constexpr int kOnset = 16537; // floor(3 sixteenths at 120 BPM and 44100 Hz)
+    rig.run(kOnset / kBlockFrames);
+    CHECK_FALSE(song.deck->state().playing);
+    rig.run(1);
+    REQUIRE(song.deck->state().playing);
+    CHECK(song.deck->state().position == 12000 + kBlockFrames - kOnset % kBlockFrames);
+    // Loop to the same cue. The usual fade out precedes the jump while playing.
+    constexpr int kNext = kOnset + 88200;
+    constexpr int kBlocks = kNext / kBlockFrames + DeckSource::kFadeFrames / kBlockFrames + 1;
+    CHECK(peak(rig.run(kBlocks - (kOnset / kBlockFrames + 1))) > 0.1f);
+    CHECK(song.deck->state().playing);
+    CHECK(song.deck->state().position == 12000 + kBlocks * kBlockFrames - kNext - DeckSource::kFadeFrames);
+    DeckSource::Mark mark;
+    CHECK_FALSE(song.deck->nextMark(mark));
+}
+
+TEST_CASE("deck: MIDI recalls the mapped cue at its frame and does not set empty cues", "[engine][deck][deck-seq]")
+{
+    Song song(200000, 44100, tone(300));
+    Rig rig;
+    rig.songs = {&song};
+    rig.type(0, 2, model::TrackType::Deck);
+    REQUIRE(song.deck->installInto(*rig.bridge, 0, 2));
+    song.deck->setHotCue(0, 9000);
+    rig.run(8);
+    const auto send = [&](int channel, int key, int velocity) {
+        engine::midi_rt::MidiInEvent msg;
+        msg.size = 3;
+        msg.bytes[0] = static_cast<std::uint8_t>(0x90 | channel);
+        msg.bytes[1] = static_cast<std::uint8_t>(key);
+        msg.bytes[2] = static_cast<std::uint8_t>(velocity);
+        rig.e->midi().injectAt(msg, static_cast<double>(rig.e->blocks() * kBlockFrames + 23));
+        rig.run(1);
+    };
+    send(1, 36, 100); // wrong channel
+    send(2, 35, 100);
+    send(2, 52, 100);
+    send(2, 51, 100); // unset
+    send(2, 36, 0);
+    CHECK_FALSE(song.deck->state().playing);
+    send(2, 36, 100);
+    REQUIRE(song.deck->state().playing);
+    CHECK(song.deck->state().position == 9000 + kBlockFrames - 23);
+    send(2, 36, 0);
+    send(2, 51, 100);
+    REQUIRE(song.deck->state().playing);
+    CHECK(song.deck->state().position == 9000 + 3 * kBlockFrames - 23);
+    song.deck->setHotCue(15, 16000);
+    rig.run(6);
+    send(2, 51, 100);
+    rig.run(6);
+    CHECK(song.deck->state().playing);
+    CHECK(song.deck->state().position == 16000 + 7 * kBlockFrames - 23 - DeckSource::kFadeFrames);
+    DeckSource::Mark mark;
+    CHECK_FALSE(song.deck->nextMark(mark));
+}
 
 TEST_CASE("deck: two decks play on their tracks; the pad plays and pauses", "[engine][deck]")
 {
@@ -1092,6 +1171,13 @@ TEST_CASE("deck: SLICE and SCALE pads reach the selected DECK track through the 
         CHECK(mark.hotCue == 6);
         CHECK(mark.frame == 30000);
         CHECK_FALSE(a.deck->state().playing);
+        router.setPadMode(engine::notes::PadMode::Slice, false, true); // a step is held
+        rig.pad(6, 100);
+        rig.pad(7, 100);
+        rig.run(4);
+        CHECK_FALSE(a.deck->state().playing);
+        CHECK_FALSE(a.deck->nextMark(mark));
+        router.setPadMode(engine::notes::PadMode::Slice);
         rig.pad(6, 100);
         rig.run(10);
         CHECK(a.deck->state().playing);

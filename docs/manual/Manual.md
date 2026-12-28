@@ -1230,7 +1230,7 @@ A THRU track is a live channel for an input. Use it to add a filter to a drum ma
 
 ## Play a song on a deck {deck}
 
-A DECK track plays a whole song straight from the stick. It has no steps: the pattern's PLAY and STOP leave it alone.
+A DECK plays a song from the stick. The pattern can trigger hot cues. Plain steps leave playback alone.
 
 1. Choose **DECK** in TRACK TYPE, then tap **BROWSE** and load a WAV, AIFF, FLAC or MP3 file. The song waits at its start.
 2. Tap **PLAY** in TRACK MENU or strike the track's pad. The same action pauses it.
@@ -1238,7 +1238,11 @@ A DECK track plays a whole song straight from the stick. It has no steps: the pa
 4. Turn **TEMPO** for up to 50% slower or faster. Pitch follows the speed. **KEY** changes the pitch alone, up to 12 semitones either way.
 5. Tap the large waveform to select it. Tap it again to open the full **DECK** page.
 
-The large waveform runs through the line in the middle: what you hear now is at the line, what comes next is on its right. Its darkest shade is the bass, its lightest the highs. After a song loads, its waveform, BPM and first beats of the bars are worked out a little at a time, over roughly a quarter of the song's length. You can play it meanwhile.
+The line in the middle shows what you hear now. The next beats are on the right. Dark shades show bass and light shades show highs. You can play while the waveform, BPM and downbeats load over roughly a quarter of the song's length.
+
+**Sequence a hot cue.** Set a cue in **SLICE** mode. Hold **step 1** and hit the lit pad to start there on the first beat of the bar. On the full DECK page you can also hold a step and tap a cue. Tap **SEQUENCE** to see the cue numbers. Each pass jumps back to the cue.
+
+On the deck's **MIDI IN** channel, notes **36–51** recall cues **1–16**. REC captures pad and MIDI cue hits. An empty cue leaves playback unchanged.
 
 The song goes through the track's effects, sends, mute and fader like any other track. A deck's DEVICE CHAIN takes three devices. Two decks can be open in a scene. A third one says so and stays silent. The song plays on into a scene that has the same song on the same track, and pauses in one that does not.
 

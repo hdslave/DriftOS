@@ -711,6 +711,39 @@ TEST_CASE("EchoGuard: same kind, channel, number and value within the window; on
     CHECK_FALSE(g.echo(EchoGuard::Kind::Cc, 0, 1, 127, 1100));
 }
 
+TEST_CASE("recording: a DECK records cue numbers on its assigned MIDI input only", "[midi-in-tracks][record][deck-seq]")
+{
+    Rig r;
+    r.setType(2, TrackType::Deck);
+    r.midi().setInChannel(2, 8);
+    r.e->sequencer().setRecordArmed(true);
+    r.play();
+    r.blocks(4);
+    noteIn(r, 2, 36); // previous assignment
+    noteIn(r, 7, 35);
+    noteIn(r, 7, 52);
+    noteIn(r, 7, 51, 90, 13);
+    noteIn(r, 7, 51, 0, 25);
+    r.blocks(2);
+    const auto played = ons(r, 2);
+    REQUIRE(played.size() == 1);
+    CHECK(played.front().e.deck == engine::notes::DeckPad::HotCue);
+    CHECK(played.front().e.frame == 13);
+    const auto hits = r.events(EngineEvent::Kind::RecordedHit);
+    const auto cue = std::find_if(hits.begin(), hits.end(), [](const auto& h) { return h.track == 2; });
+    REQUIRE(cue != hits.end());
+    CHECK(cue->slice == 15);
+    CHECK(cue->origin == EngineEvent::kOriginMidi);
+    r.clear();
+    r.midi().setInChannel(2, 0);
+    noteIn(r, 7, 36);
+    noteIn(r, 7, 2); // existing global track pad still toggles PLAY
+    r.blocks(2);
+    const auto pad = ons(r, 2);
+    REQUIRE(pad.size() == 1);
+    CHECK(pad.front().e.deck == engine::notes::DeckPad::Play);
+}
+
 TEST_CASE("recording: MIDI IN keys on a MIDI track are recorded with their pitch, velocity and held length",
           "[midi-in-tracks][record]")
 {

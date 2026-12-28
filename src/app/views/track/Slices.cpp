@@ -47,6 +47,7 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
     {
         std::uint64_t serial = 0; // 0 = none
         int slice = -1;
+        bool deck = false;
     };
     std::array<std::array<Hit, base::kTracks>, base::kScenes> hits {};
     std::uint64_t hitSerial = 0, hitGeneration = 0;
@@ -109,7 +110,10 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
         const int t = sh.track();
         const auto& s = settings(t);
         const auto n = frames(t);
-        const auto hit = hitOf(sh.scene(), t);
+        auto& hit = hitOf(sh.scene(), t);
+        const bool deck = sceneTracks()[static_cast<std::size_t>(t)].type == model::TrackType::Deck;
+        if (hit.deck != deck)
+            hit = {++hitSerial, -1, deck};
         const bool loading = sh.ctx.samples != nullptr &&
                              sh.ctx.samples->tracks().loading(base::SceneIndex {sh.scene()}, base::TrackIndex {t});
         // SLICE and the panel lamps share this view. Leave a steady grid alone between frames.
@@ -124,7 +128,7 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
         view.customPoints = s.gridStart != 0;
         view.hitSerial = hit.serial;
         view.loading = loading;
-        if (hit.slice < pts.count)
+        if (hit.slice < (deck ? base::kPads : pts.count))
             view.lastPadSlice = hit.slice;
         for (int i = 0; i < pts.count; ++i)
         {
@@ -158,6 +162,12 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
     {
         if (pad < 0 || pad >= base::kPads)
             return false;
+        if (sceneTracks()[static_cast<std::size_t>(sh.track())].type == model::TrackType::Deck)
+        {
+            hitOf(sh.scene(), sh.track()) = {++hitSerial, pad, true};
+            giveToHeldSteps(pad);
+            return true;
+        }
         const auto* v = fill();
         const int index = v->area * v->areaStride + pad;
         if (static_cast<std::size_t>(index) >= v->starts.size())

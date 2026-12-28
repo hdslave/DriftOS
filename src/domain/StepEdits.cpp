@@ -561,7 +561,9 @@ int setStepSlice(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, i
     edit::StepAt where {base::SceneIndex {at.scene & (base::kScenes - 1)},
                         base::PatternIndex {at.pattern & (base::kPatterns - 1)}, base::TrackIndex {t}, 0};
     const auto& scene = bus.project().scenes[static_cast<std::size_t>(where.scene.value())];
-    if (slice < 0 || slice >= base::kSlices || scene.tracks[t].type != model::TrackType::Sample)
+    const auto type = scene.tracks[t].type;
+    const int count = type == model::TrackType::Deck ? base::kPads : type == model::TrackType::Sample ? base::kSlices : 0;
+    if (slice < 0 || slice >= count)
         return 0;
     const auto& now = patternOf(bus.project(), at);
     auto command = std::make_unique<edit::CommandGroup>("STEP");

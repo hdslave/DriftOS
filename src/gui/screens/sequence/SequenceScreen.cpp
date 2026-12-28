@@ -1720,6 +1720,8 @@ private:
 
     std::uint16_t sliceSteps(const SequenceView& v) const noexcept
     {
+        if (v.sliceCount == 0) // DECK cue numbers use the same cells, without a sample grid.
+            return 0;
         const int first = firstStep();
         std::uint16_t mask = 0;
         for (int n = 0; n < kStepsPerBar; ++n)

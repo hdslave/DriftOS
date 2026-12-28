@@ -2,8 +2,8 @@
 // DJ's media player has it: play, pause, seek, a cue point and hot cues, a TEMPO that takes the pitch along, SYNC, a
 // hand on the record, a change of key, and an XY pad of its own.
 //
-// A deck runs on its own: PLAY, STOP and the patterns of the sequencer do not touch it. The track's pad (or its MIDI
-// note) starts it and pauses it again; SLICE pads are its hot cues and SCALE pads its key (NoteEvent::deck). Every
+// A deck runs independently of the transport. Only steps with a cue number recall a hot cue. The track's pad (or its
+// MIDI note) plays and pauses it. SLICE pads are its hot cues and SCALE pads its key (NoteEvent::deck). Every
 // start, stop and jump fades over kFadeFrames, so none of them clicks. A jump into the part of the song that is decoded
 // is immediate; elsewhere the deck is silent until some of the new place is there. Playback also waits, silent, when
 // the decoded part runs out (a slow stick), and goes on from there.
@@ -152,7 +152,7 @@ private:
     static_assert(kScratch > kMaxStep * kBlockFrames + voice::kernels::kSincTaps + 4);
     static constexpr int kHits = 8; // pad hits in one block
 
-    enum class Do : std::uint8_t { Toggle, CueDown, CueUp, HotCue, ClearHotCue, Key };
+    enum class Do : std::uint8_t { Toggle, CueDown, CueUp, HotCue, RecallHotCue, ClearHotCue, Key };
     struct Command
     {
         Do what = Do::Toggle;

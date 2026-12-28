@@ -682,9 +682,16 @@ void MidiStage::note(const MidiInEvent& e, int frame, bool instrument) noexcept
         return;
     }
     const int scene = engine_->currentScene();
-    for (int t = 0; t < base::kTracks; ++t) // notes 24–72 on the channel → each SAMPLE track of it, note − 48
+    for (int t = 0; t < base::kTracks; ++t) // mapped SAMPLE pitches and DECK hot cues
     {
-        if (inChannel_[static_cast<std::size_t>(t)] != ch + 1 || ! trackIs(t, true))
+        if (inChannel_[static_cast<std::size_t>(t)] != ch + 1)
+            continue;
+        if (notes::isDeckCueKey(key) && router.settings(router.scene(), t).type == model::TrackType::Deck)
+        {
+            play(t, 0);
+            continue;
+        }
+        if (! trackIs(t, true))
             continue;
         int semis = key - kPitchedRoot;
         if (model::usesMasterTempo(engine_->playback(scene, t).stretch))

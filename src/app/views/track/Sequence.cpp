@@ -238,7 +238,8 @@ struct SequencePart
             {
                 if (slices < 0)
                     slices = sliceCount(t, track);
-                v.slice = domain::sequencedSlice(pat, l, slices);
+                // Show cue numbers on the grid without offering SAMPLE slice randomization.
+                v.slice = domain::sequencedSlice(pat, l, track.type == model::TrackType::Deck ? base::kPads : slices);
             }
             else if (model::ownNoteSlot(l.slot))
                 ownSteps.set(static_cast<std::size_t>(l.step & (base::kStepsPerPattern - 1)));

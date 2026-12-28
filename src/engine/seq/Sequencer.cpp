@@ -1630,8 +1630,10 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
     pitch.ownTranspose = e.ownTranspose;
     // A SLICE-mode pad carries its slice as a slice-number lock (voice/SlicePadLocks.h): the step records it, so that
     // it replays the slice that was heard.
-    if (float slice = 0.0f;
-        e.locks != nullptr && e.locks->get(static_cast<int>(model::LockSlot::Slice), slice) && slice >= 0.0f)
+    if (e.deck == notes::DeckPad::HotCue)
+        pitch.slice = static_cast<std::int8_t>(e.hotCuePad());
+    else if (float slice = 0.0f;
+             e.locks != nullptr && e.locks->get(static_cast<int>(model::LockSlot::Slice), slice) && slice >= 0.0f)
         pitch.slice = static_cast<std::int8_t>(std::min(static_cast<int>(slice + 0.5f), 127));
     // A repeat is recorded into the running pass only: it never starts the transport or fills a count-in. Its
     // recordFrames is 0, or (a quantised pad press played late) back to the grid line it belongs to.

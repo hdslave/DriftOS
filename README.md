@@ -31,6 +31,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 - Sixteen tracks: Sample, Thru (the audio input through the track's effects), External MIDI, PLUGIN and DECK
   tracks. A DECK plays a whole song from the stick, two at once, with scratching, hot cues, beat sync, key and an XY pad.
+  In SLICE mode hold a step and press a lit pad to sequence its hot cue. Use step 1 to launch on the downbeat.
+  MIDI notes 36–51 recall cues 1–16 on the deck's input channel. Plain steps and empty cues leave playback alone.
 - Up to 128 steps per pattern, with a piano roll, parameter locks, retriggers, micro-offsets, swing and live recording.
 - 16 scenes of 16 patterns, pattern chains and an arranger.
 - A mixer with sends, separate outputs, headphone cue and the analog-filter loop.

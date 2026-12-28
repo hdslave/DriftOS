@@ -562,7 +562,7 @@ void voices(Engine& e, engine::bridge::EngineBridge& b, const dsp::SampleBuffer*
 namespace
 {
 // The whole song is in the window: a run renders one block of it, back at the start each time it nears the end.
-void deckBlocks(bench::State& state, double rate, double tempo)
+void deckBlocks(bench::State& state, double rate, double tempo, bool sequence = false)
 {
     constexpr int kBits = 18; // lint-ok: ring size
     constexpr std::int64_t kFrames = (std::int64_t {1} << kBits) * 3 / 4;
@@ -583,7 +583,19 @@ void deckBlocks(bench::State& state, double rate, double tempo)
     engine::StereoBlock block;
     const engine::BlockContext ctx;
     const auto last = kFrames - 2048;
+    std::array<float, model::kLockSlotCount> values {};
+    engine::notes::LockSet locks;
+    locks.set(static_cast<int>(model::LockSlot::Slice));
+    locks.values = values.data();
+    engine::notes::NoteEvent hit;
+    hit.source = engine::notes::NoteSource::Sequencer;
+    hit.velocity = 100;
+    hit.frame = engine::kBlockFrames / 2;
+    hit.locks = &locks;
+    deck->setHotCue(0, 4096);
     state.run([&] {
+        if (sequence)
+            deck->push(hit);
         if (deck->state().position > last)
             deck->seek(0);
         deck->render(ctx, block.l, block.r);
@@ -594,6 +606,7 @@ void deckBlocks(bench::State& state, double rate, double tempo)
 } // namespace
 
 BENCH(deck_block, 3000) { deckBlocks(state, 44100, 0); }
+BENCH(deck_block_hot_cue, 12000) { deckBlocks(state, 44100, 0, true); }
 BENCH(deck_block_tempo, 12000) { deckBlocks(state, 44100, 4); }
 BENCH(deck_block_48k, 12000) { deckBlocks(state, 48000, 0); }
 BENCH(deck_block_dearest, 30000) { deckBlocks(state, 192000, 50); }

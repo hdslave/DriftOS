@@ -1,6 +1,6 @@
 // DECK: the full page of a DECK track. The song runs through a playhead that stands still, with its beats, CUE and hot
 // cues in it, over the whole song; below them its time, tempo, key and place in the bar, the deck's keys, its sixteen hot
-// cues and its own XY pad.
+// cues and its own XY pad. Hold a step to assign a hot cue. SEQUENCE shows those steps.
 //
 // A finger on the song scratches at once here, or nudges it (JOG), one on the whole song jumps. CUE plays as long as it is held. A tap on a
 // hot cue sets it or jumps to it, SHIFT and a tap takes it off, as the pads do in SLICE. STRIP hands the touch strip to
@@ -42,6 +42,11 @@ using Kind = hal::ControlEvent::Kind;
 constexpr RectF kBody {16, 152, 1248, 480};
 constexpr RectF kHead {16, 152, 1248, 40};
 constexpr RectF kOther {956, 152, 308, 40}; // the scene's other deck
+constexpr RectF sequenceKey(bool other) noexcept
+{
+    constexpr float width = 164;
+    return {(other ? kOther.x - 12 : kHead.right()) - width, kHead.y, width, kHead.h};
+}
 constexpr float kWaveX = 35.2f, kWaveY = 198.4f;
 constexpr int kWaveW = 756, kWaveRows = 96;
 constexpr RectF kPad {924, 412, 340, 220};
@@ -64,7 +69,8 @@ enum Key : int
     kKeys
 };
 constexpr std::string_view kLabels[kKeys] = {"CUE", "PLAY", "RESTART", "SYNC", "QUANTIZE", "JOG", "STRIP"};
-constexpr int kHotCue0 = kKeys, kPadItem = kHotCue0 + base::kPads, kOtherItem = kPadItem + 1, kItems = kOtherItem + 1;
+constexpr int kHotCue0 = kKeys, kPadItem = kHotCue0 + base::kPads, kSequenceItem = kPadItem + 1,
+              kOtherItem = kSequenceItem + 1, kItems = kOtherItem + 1;
 
 constexpr RectF keyRect(int i) noexcept
 {
@@ -267,6 +273,8 @@ private:
         const auto track = host_->state().trackScope();
         if (i == kPadItem)
             host_->open(kDeckXyScreen);
+        else if (i == kSequenceItem)
+            host_->open("track.sequence");
         else if (i == kOtherItem)
             host_->selectTrack(v->otherTrack);
         else if (i == kStripItem) // OFF, SEARCH, JOG's, OFF …
@@ -278,7 +286,12 @@ private:
         else if (v->state == DeckView::State::Empty)
             browse();
         else if (i >= kHotCue0)
-            host_->command({kDeckHotCue, i - kHotCue0, host_->state().shift ? 1 : 0});
+        {
+            if (! host_->state().shift && host_->state().heldPatternStep() > 0)
+                host_->command({"slice.selectPad", i - kHotCue0});
+            else
+                host_->command({kDeckHotCue, i - kHotCue0, host_->state().shift ? 1 : 0});
+        }
         else if (i == kCueKey)
             cueHeld_ = host_->command({kDeckCue, 1});
         else if (i == kPlayKey)
@@ -326,7 +339,10 @@ private:
         for (int i = 0; i < base::kPads; ++i)
             if (contains(grown(hotCueRect(i), kCueGap / 2), x, y))
                 return kHotCue0 + i;
-        return usable(kOtherItem) && contains(kOther, x, y) ? kOtherItem : -1;
+        const bool other = usable(kOtherItem);
+        if (contains(sequenceKey(other), x, y))
+            return kSequenceItem;
+        return other && contains(kOther, x, y) ? kOtherItem : -1;
     }
     void endCue()
     {
@@ -356,7 +372,9 @@ private:
         const float mid = kHead.y + kHead.h / 2;
         chip(dl, p, {kHead.x, mid - 14, 36, 28}, host_->state().selectedTrack);
         const bool other = v != nullptr && v->otherTrack > 0;
-        const float x = kHead.x + 52, right = (other ? kOther.x - 16 : kHead.right()) - 128;
+        const auto seq = sequenceKey(other);
+        Button::draw(dl, ctx, seq, {.label = "SEQUENCE", .focused = focus_ == kSequenceItem});
+        const float x = kHead.x + 52, right = seq.x - 128;
         const bool song = v != nullptr && ! v->name.empty();
         TrackTile::drawName(dl, ctx, x, mid, right - x, TextStyleId::Title, song ? p.text1 : p.text3,
                             song ? v->name : std::string_view("NO SONG"));

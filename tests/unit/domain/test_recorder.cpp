@@ -57,6 +57,35 @@ const model::StepCell& cell(const edit::CommandBus& bus, int s, int p, int t, in
 }
 } // namespace
 
+TEST_CASE("recording: DECK cue hits replace cue and timing together, other controls leave them alone", "[deck-seq]")
+{
+    auto p = model::newProject();
+    p->scenes[0].tracks[2].type = model::TrackType::Deck;
+    auto& pattern = p->scenes[0].patterns[0];
+    pattern.cells[2][4].trig = model::Trig::Full;
+    pattern.setLock({4, 2, model::LockSlot::Slice, 3.0});
+    pattern.setLock({4, 2, model::LockSlot::Offset, 12.0});
+    const auto before = pattern;
+    edit::CommandBus bus(std::move(p));
+    domain::Recorder rec(bus);
+    auto e = hit(2, 4, 90, 7);
+    REQUIRE(rec.onEvent(e, 0, 0)); // PLAY
+    e.slice = base::kPads;
+    REQUIRE(rec.onEvent(e, 0, 0));
+    CHECK_FALSE(rec.passOpen());
+    CHECK(pattern == before);
+    e.slice = 0;
+    e.origin = engine::EngineEvent::kOriginMidi;
+    REQUIRE(rec.onEvent(e, 0, 0));
+    rec.update(false, false);
+    REQUIRE(pattern.lock(4, 2, model::LockSlot::Slice));
+    CHECK(pattern.lock(4, 2, model::LockSlot::Slice)->value == 0);
+    CHECK_FALSE(pattern.lock(4, 2, model::LockSlot::Offset));
+    CHECK(pattern.cells[2][4].offset == 7);
+    REQUIRE(bus.undo());
+    CHECK(pattern == before);
+}
+
 TEST_CASE("recorded hits and erased steps land in the pattern; a pass is one undo step")
 {
     edit::CommandBus bus;

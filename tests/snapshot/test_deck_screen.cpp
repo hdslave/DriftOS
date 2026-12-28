@@ -199,11 +199,22 @@ TEST_CASE("snapshot.deck: TRACK MENU and DECK in every state of the song", "[sna
                 CAPTURE(text);
                 CHECK(fx.drew(text));
             }
-            CHECK_FALSE(fx.drew("SEQUENCE"));
+            CHECK(fx.drew("SEQUENCE") == (page == gui::screens::kDeckScreen));
             CHECK_FALSE(fx.drew("0 / 6")); // a deck takes three devices
             fx.picture(std::string(page == "track.menu" ? "menu-" : "full-") + c.file + "-" +
                        std::to_string(static_cast<int>(skin)));
         }
+}
+
+TEST_CASE("snapshot.deck: SEQUENCE opens beside the other deck or at the far right", "[snapshot][deck][deck-seq]")
+{
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const bool two = GENERATE(false, true);
+    fx.view = {.state = DeckView::State::Ready, .name = "Song", .track = 4, .otherTrack = two ? 7 : 0};
+    REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
+    REQUIRE(fx.drew("SEQUENCE"));
+    fx.tap(two ? 860 : 1180, 172);
+    CHECK(fx.shell->current().id == "track.sequence");
 }
 
 TEST_CASE("snapshot.deck: a finger on the whole song aims, and only its lift jumps", "[snapshot][deck]")
@@ -347,6 +358,13 @@ TEST_CASE("snapshot.deck: the keys of the header and of DECK", "[snapshot][deck]
     CHECK((cues[0].a == 0 && cues[0].b == 0));
     CHECK((cues[1].a == 9 && cues[1].b == 0));
     CHECK((cues[2].a == 9 && cues[2].b == 1));
+    fx.shell->state().setStepKeyHeld(1, true);
+    fx.tap(cue(9), 608);
+    fx.shell->state().setStepKeyHeld(1, false);
+    const auto assigned = fx.sentOf("slice.selectPad");
+    REQUIRE(assigned.size() == 1);
+    CHECK(assigned[0].a == 9);
+    CHECK(fx.sentOf(kDeckHotCue).size() == 3);
 
     // The scene's other deck.
     fx.tap(1100, 172);

@@ -249,6 +249,8 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
                 e.track = pads_.selected;
                 if (settings_[scene_][pads_.selected].type == TrackType::Deck)
                 {
+                    if (padsToStep_)
+                        return true; // assigning a cue must not start or jump the song
                     e.deck = DeckPad::HotCue;
                     return push(e);
                 }
@@ -397,6 +399,8 @@ bool NoteRouter::pushMidi(int track, int frame, std::uint8_t key, std::uint8_t c
     e.channel = channel;
     e.port = port;
     e.semitones = clampSemis(semitones);
+    if (isDeckCueKey(key) && settings_[scene_][e.track].type == TrackType::Deck)
+        e.deck = DeckPad::HotCue;
     e.recordFrames = midiRecordFrames_; // recorded where it was heard (setMidiRecordFrames)
     return pushLiveNote(e, -1);
 }

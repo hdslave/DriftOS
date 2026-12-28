@@ -126,8 +126,8 @@ public:
     bool stepTakesSlices() const override
     {
         const auto& scene = perf_.bus().project().scenes[static_cast<std::size_t>(perf_.currentScene())];
-        return stepTakesPads() &&
-               scene.tracks[static_cast<std::size_t>(selectedTrack())].type == model::TrackType::Sample;
+        const auto type = scene.tracks[static_cast<std::size_t>(selectedTrack())].type;
+        return stepTakesPads() && (type == model::TrackType::Sample || type == model::TrackType::Deck);
     }
     bool deferStepEntry() const override { return shell_.hasPluginStrip(); }
     bool stepKeyEdited(int key) const override
