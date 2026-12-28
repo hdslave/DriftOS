@@ -29,7 +29,7 @@ inline constexpr int kFilterQSteps = 98; // fx.filter.q grid [2, 101)
 
 float filterFrequencyAt(int i) noexcept; // 20 Hz … 20 kHz log over kFilterPoints
 int filterPointAt(float hz) noexcept;     // the point nearest hz, clamped
-inline float filterZeroY(RectF zone) noexcept { return zone.y + kFilterZeroOffset; }
+inline float filterZeroY(RectF zone) noexcept { return zone.y + kFilterZeroOffset + (zone.h - kZone.h) * 0.5f; }
 inline float filterFloorY(RectF zone) noexcept { return zone.bottom() - kFilterFloorMargin; }
 float filterFrequencyFrom01(float v) noexcept; // 20 · 1000^v
 float filter01FromFrequency(float hz) noexcept;

@@ -88,6 +88,10 @@ model::LockSlot lockSlotOf(int slot, int k) noexcept
 
 std::string_view FxKeys::knobLabel(const fx::EffectParamDef& d, bool sync) noexcept
 {
+    if (d.key == "attackCurve")
+        return "ATK CURVE";
+    if (d.key == "releaseCurve")
+        return "REL CURVE";
     const bool ducker = d.family == fx::Family::DuckerAttack || d.family == fx::Family::DuckerRelease;
     return sync && fx::hasSync(d.family) && ! ducker ? std::string_view("DIV") : d.label;
 }
@@ -118,7 +122,7 @@ FxKeys::FxKeys(Shared& shared) : shared_(shared)
                     e.div = div != 0;
                     const float def = fx::defaultFor(d, bit);
                     e.defaultValue = e.div ? fx::convertSync(def, d.family, true, 120.0) : def;
-                    e.spec.label = knobLabel(d, e.div);
+                    e.spec.label = set->effect == "eq2" && d.label.size() > 10 ? d.shortLabel : knobLabel(d, e.div);
                     e.spec.kind = gui::ColumnSpec::Kind::Continuous;
                     e.spec.minValue = 0;
                     e.spec.maxValue = 1;
@@ -287,7 +291,14 @@ void FxKeys::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, st
         knobEdits[i] = {e->def->k, target};
     }
     if (gesture != 0)
-        firstLabel = matched[0]->effect == "trancegate" ? "TRANCE GATE" : "EQ";
+    {
+        // Both axes of a stroke share one undo label, regardless of which axis moved first.
+        const auto id = matched[0]->effect;
+        firstLabel = id == "trancegate" ? "TRANCE GATE" : "EQ";
+        if (fx::isStockStyle(id))
+            if (const auto* effect = fx::EffectRegistry::builtin().find(id))
+                firstLabel = effect->name;
+    }
     domain::setFxKnobs(shared_.bus(), slot, scene, track, {knobEdits.data(), edits.size()}, gesture,
                        firstLabel.empty() ? std::string_view("FX") : firstLabel);
 }

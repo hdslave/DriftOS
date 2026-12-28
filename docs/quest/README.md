@@ -343,7 +343,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 - **Edit a bus from MIXER.** Tap the SEND or MASTER FX row to open its DEVICE CHAIN. SEND has four slots and a send fader. MASTER has six slots. A label like REVERB +1 means one more device is in use. BACK returns to MIXER.
 - **Save a master level per scene.** Turn on UTILITY › AUDIO › MASTER LEVEL PER SCENE and adjust MASTER in MIXER for each scene. A scene uses the project level until you give it its own. Turning the setting off restores the shared project level and keeps your scene levels for later.
 - **ADD EFFECT or ADD PLUG-IN.** In the rack editor an empty device offers ADD EFFECT and, where the track can take one, ADD PLUG-IN.
-- **Knobs over their encoders.** In the SP-16 CLASSIC theme, an effect's knobs sit above the encoders that turn them.
+- **Touch controls for STOCK effects.** Drag the graph left or right for X and up or down for Y. The arrows above the encoder readouts show which two controls move. On DELAY, tap TONE. Drag the dot sideways for high cut, or swipe the DRY and WET bars vertically for mix. On COMPRESSOR, tap TIMING and drag A or R sideways to adjust attack or release on its own. On LO-FI, drag left on CRUSH for wider steps and down for fewer levels. The faint line shows the original test wave. Tap FILTER for cutoff and resonance. Turn a hardware knob or swipe one readout vertically for individual edits. On MULTI MODE FILTER and 2 BAND EQ you can grab the points directly. On 2 BAND EQ the Q slider follows the last band you tapped or grabbed. Slide it sideways to adjust Q without moving the band. The B1 and B2 menus select the filter types.
 
 ### Check pitch and frequency
 

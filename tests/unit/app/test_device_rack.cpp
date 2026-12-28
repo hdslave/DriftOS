@@ -21,6 +21,15 @@
 #include <utility>
 #include <vector>
 
+// STOCK shows the selected position on the device row, without a duplicate title over the plot.
+static bool selectedDevice(const gui::DrawList& dl, int position)
+{
+    return std::ranges::any_of(dl.commands(), [position](const auto& c) {
+        return c.op == gui::DrawCmd::Op::Stroke && c.rect.x == 28 + 206 * (position - 1) &&
+               c.rect.y == 216 && c.rect.w == 194 && c.rect.h == 56 && c.strokeWidth == 2;
+    });
+}
+
 TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-rack]")
 {
     using namespace services::interop::sp16;
@@ -102,13 +111,13 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     CHECK_FALSE(drew("SEND A"));
     CHECK_FALSE(drew("RACK"));
     CHECK_FALSE(drew("TRACK 01 SEND"));
-    CHECK(drew("TRACK 01  ·  DEVICE 2"));
+    CHECK(selectedDevice(dl, 2));
     CHECK(drew("BYPASSED"));
     tap(638, 206); // move earlier near the bottom edge of the taller key
     const auto view = [&] { return shell.viewAs<gui::screens::FxSlotsView>("fx.slots"); };
     REQUIRE(view()->trackOrder[0] == FxSlot::Fx2);
     CHECK(view()->trackOrder[1] == FxSlot::Fx1);
-    CHECK(drew("TRACK 01  ·  DEVICE 1"));
+    CHECK(selectedDevice(dl, 1));
     tap(201, 268); // the right 44 lpx of the device now in first position, where its on / bypassed dot is
     CHECK_FALSE(inserts[1].bypass);
     CHECK_FALSE(drew("BYPASSED"));
@@ -304,9 +313,9 @@ TEST_CASE("the rack's body focus moves to a stop the next track's device has, wh
         draw();
     };
     // Classic snaps the ring to screen pixels. Draw the reference at the option's actual position.
-    const auto optionRing = [&](float x) {
+    const auto optionRing = [&](gui::RectF rect) {
         gui::DrawList ring;
-        gui::draw::focusRing(ring, gui::theme::palette(shell.state().skin), {x, 280, 192, 80}, gui::tokens::radiusS);
+        gui::draw::focusRing(ring, gui::theme::palette(shell.state().skin), rect, gui::tokens::radiusS);
         REQUIRE_FALSE(ring.commands().empty());
         const auto same = [](const auto& a, const auto& b) {
             return a.op == b.op && a.argb == b.argb && a.strokeWidth == b.strokeWidth &&
@@ -317,21 +326,21 @@ TEST_CASE("the rack's body focus moves to a stop the next track's device has, wh
     shell.state().rackSlot = FxSlot::Fx1;
     REQUIRE(shell.open("track.rack"));
     draw();
-    CHECK_FALSE(optionRing(1060));
+    CHECK_FALSE(optionRing({1060, 280, 192, 56}));
     host.control({Kind::Turn, hal::Control::Selector, 20}, ++now); // past + ADD, to the compressor's last option
     draw();
-    REQUIRE(optionRing(1060)); // SOFT KNEE
+    REQUIRE(optionRing({1060, 280, 192, 56})); // SOFT KNEE
     const auto& chorus = bus.project().scenes[0].tracks[1].insertFx[0];
     REQUIRE_FALSE(chorus.sync);
     shell.selectTrack(2);
     draw();
     REQUIRE(shell.state().rackSlot == FxSlot::Fx1);
-    CHECK(optionRing(1060)); // the focus shows on the chorus's one option, SYNC …
+    CHECK(optionRing({1072, 288, 160, 56})); // the focus shows on the chorus's one option, SYNC …
     push();
     CHECK(chorus.sync); // … and a push turns it on
     shell.selectTrack(3);
     draw();
-    CHECK_FALSE(optionRing(1060)); // the plate has no option: the focus goes back to its device …
+    CHECK_FALSE(optionRing({1072, 288, 160, 56})); // the plate has no option: the focus goes back to its device …
     push();
     CHECK(shell.popupDepth() == 0); // … where a push only selects it (not the + ADD place after it)
     CHECK(shell.state().rackSlot == FxSlot::Fx1);
@@ -347,7 +356,7 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     edit::CommandBus bus;
     REQUIRE(domain::selectFxType(bus, fx1, 0, 0, EffectType::Chorus));           // SYNC and its knobs
     REQUIRE(domain::selectFxType(bus, fx1, 0, 1, EffectType::ParametricEqFour)); // the EQ's handles
-    REQUIRE(domain::selectFxType(bus, fx1, 0, 2, EffectType::LoFi));            // two switches and large dials
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 2, EffectType::LoFi));            // two switches and one pad
     app::GuiHost host(bus, nullptr, "");
     auto& shell = host.shell();
     double now = 1000;
@@ -377,21 +386,21 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     for (int i = 0; i < 7; ++i)
         CHECK(drewRect({28 + 176.0f * static_cast<float>(i), 154, 168, 56}));
     CHECK(drewRect({28, 216, 194, 56}));
-    CHECK(drewRect({1060, 280, 192, 80}));
+    CHECK(drewRect({1078, 292, 148, 48}));
     CHECK_FALSE(drewRect({24, 240, 192, 80}));
-    CHECK(drewRect({32, 376, 1216, 152}));
-    CHECK(drewRect({92 - 26, 588 - 26, 52, 52}));
+    CHECK(drewRect({32, 280, 1216, 328}));
+    CHECK_FALSE(drewRect({92 - 26, 588 - 26, 52, 52}));
 
     const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[0];
     const auto params = chorus.params;
-    gesture(92, 508, 92, 448); // where the page's first knob is, above the rack's: nothing turns
+    gesture(92, 368, 92, 368); // tapping the expanded graph preserves both values
     CHECK(chorus.params == params);
-    gesture(92, 626, 92, 566); // the foot of the rack's first knob, under the page's: a drag up turns it
+    gesture(92, 734, 92, 674); // drag the RATE label beneath the rack plot
     CHECK(chorus.params != params);
     REQUIRE_FALSE(chorus.sync);
     gesture(1150, 276, 1150, 276); // the margin above SYNC
     CHECK_FALSE(chorus.sync);
-    gesture(1150, 356, 1150, 356); // the foot of the rack's SYNC
+    gesture(1150, 342, 1150, 342); // the foot of the rack's SYNC
     CHECK(chorus.sync);
 
     shell.selectTrack(2);
@@ -404,28 +413,32 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     REQUIRE(hx >= 0);
     // 26 lpx under the handle drawn: inside its 34 lpx reach, outside the reach of a handle 40 lpx higher.
     const double freq = eq.params[0], gain = eq.params[1];
-    gesture(hx, hy + 26, hx + 120, hy + 2);
+    gesture(hx, hy + 26, hx + 120, hy - 32);
     CHECK(eq.params[0] > freq + 0.08);
     CHECK(eq.params[1] > gain + 0.20);
 
     shell.selectTrack(3);
     draw();
     const auto& lofi = bus.project().scenes[0].tracks[2].insertFx[0];
-    CHECK(drewRect({92 - 39, 468 - 39, 78, 78}));
+    CHECK_FALSE(drewRect({92 - 39, 468 - 39, 78, 78}));
+    CHECK(drewRect({32, 344, 1216, 264})); // 165 display pixels for the pad
+    CHECK(drewRect({32, 284, 336, 48}));   // compact two-way switch
+    CHECK(drewRect({277, 612, 68, 24}));   // X above REDUCTION
+    CHECK(drewRect({496, 612, 68, 24}));   // Y above BIT DEPTH
     REQUIRE(lofi.type2 == 1);
-    // The four filter modes get 60 screen pixels each. The caption and the segments share a touch target.
+    // The four filter modes get 60 screen pixels each. Test both edges of the compact row.
     for (int mode = 0; mode < 4; ++mode)
     {
         const float x = 600 + 96 * static_cast<float>(mode) + 48;
-        const float y = mode % 2 == 0 ? 292.0f : 346.0f;
+        const float y = mode % 2 == 0 ? 284.0f : 332.0f;
         gesture(x, y, x, y);
         CHECK(lofi.type1 == mode);
     }
-    gesture(1010, 340, 1010, 340);
+    gesture(1010, 324, 1010, 324);
     CHECK(lofi.type2 == 0);
     CHECK(lofi.type1 == 3);
     const auto before = lofi.params;
-    gesture(92, 492, 92, 420); // the large first dial takes a drag where the EQ plot was
+    gesture(92, 731, 92, 667); // edit PREAMP directly on the encoder strip
     CHECK(lofi.params[0] > before[0]);
     CHECK(lofi.params[1] == before[1]);
 }
@@ -562,7 +575,7 @@ TEST_CASE("the rack's devices show place, icon, name and state; empty places are
     CHECK(outlinedEmpty({440, 216, 194, 56}));
 }
 
-TEST_CASE("every theme puts the effect knobs over the strip's readouts, and their drags follow", "[app][device-rack]")
+TEST_CASE("every theme gives STOCK a full graph and encoder strip without rotary controls", "[app][device-rack]")
 {
     using base::FxSlot;
     using model::EffectType;
@@ -591,7 +604,7 @@ TEST_CASE("every theme puts the effect knobs over the strip's readouts, and thei
         });
     };
     const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::Dark, gui::theme::Skin::Light,
-                               gui::theme::Skin::DriftOS);
+                               gui::theme::Skin::DriftOS, gui::theme::Skin::Noir);
     CAPTURE(static_cast<int>(skin));
     shell.state().skin = skin;
     const auto page = GENERATE(std::string_view("track.rack"), std::string_view("track.fx1"));
@@ -601,23 +614,22 @@ TEST_CASE("every theme puts the effect knobs over the strip's readouts, and thei
     for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
         draw();
     const float y = page == "track.rack" ? 588 : 548;
-    // Knob 1 over readout 1 (x 92) and knob 6 over readout 6 (x 1187), not over their columns' centres (120, 1160).
-    CHECK(knobBody(92, y));
-    CHECK(knobBody(1187, y));
+    CHECK_FALSE(knobBody(92, y));
+    CHECK_FALSE(knobBody(1187, y));
     CHECK_FALSE(knobBody(120, y));
     CHECK_FALSE(knobBody(1160, y));
     const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[0];
     const auto params = chorus.params;
-    gesture(150, y + 30, 150, y - 30); // 58 lpx right of knob 1: past its reach
+    gesture(52, 684, 52, 684); // tapping a readout leaves the sound alone
     CHECK(chorus.params == params);
-    gesture(60, y + 30, 60, y - 30); // 32 lpx left of knob 1: inside it
+    gesture(150, 730, 150, 670); // the whole RATE label takes a swipe
     CHECK(chorus.params != params);
     host.control({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Shift}, ++now);
-    gesture(60, y + 10, 79, y - 10); // 12 px each way, as a tap on the unit wanders
+    gesture(60, 720, 79, 700); // 12 px each way, as a tap on the unit wanders
     CHECK(chorus.params == params);
-    gesture(60, y + 30, 60, y - 60); // several steps, so that the next touch can only get back by a reset
+    gesture(60, 730, 60, 640); // several steps, so that the next touch can only get back by a reset
     CHECK(chorus.params != params);
-    gesture(60, y - 10, 79, y + 10); // downward too
+    gesture(60, 700, 68, 709); // stay below the strip’s 8-pixel downward turn threshold
     CHECK(chorus.params == params);
     host.control({.kind = hal::ControlEvent::Kind::Release, .control = hal::Control::Shift}, ++now);
 }
@@ -974,7 +986,7 @@ TEST_CASE("an EXTERNAL MIDI track's DEVICE CHAIN opens its own inserts", "[app][
     tap(703, 382); // the second device: the chain holds three, beside the CC1-CC4 tiles
     REQUIRE(shell.current().id == "track.rack");
     CHECK(shell.state().rackSlot == FxSlot::Fx2);
-    CHECK(drew("TRACK 01  \xC2\xB7  DEVICE 2"));
+    CHECK(selectedDevice(dl, 2));
     shell.back(); // BACK lands on the chain (and leaves no focus behind for the next Track Menu)
     draw();
     CHECK(shell.current().id == "track.menu");
@@ -1099,7 +1111,7 @@ TEST_CASE("MOVE re-orders SEND's and MASTER's devices as it does a track's, and 
     CHECK(b.chain(scope) == Chain {second, first, third});
     CHECK(changes() != unmoved); // the screen shows an order changed elsewhere too (an undo)
     CHECK(b.shell().state().rackSlot == first);
-    CHECK(b.drew(name + "  \xC2\xB7  DEVICE 2"));
+    CHECK(selectedDevice(b.dl, 2));
     b.tap(b.kMoveLaterX, b.kKeyY);
     CHECK(b.chain(scope) == Chain {second, third, first});
     b.tap(b.kMoveLaterX, b.kKeyY); // last: the key is greyed, though a bus has empty places after it

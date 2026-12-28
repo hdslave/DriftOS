@@ -5,6 +5,45 @@ TRACK MENU opens `track.rack` on the stable address of the tapped device. MIXER'
 BACK returns to MIXER. Each chain has its own DEVICE PANEL and PLUGIN XY (`track.rack.editor` / `track.rack.xy`,
 `mixer.busFx.editor` / `mixer.busFx.xy`), so their BACK returns to it (gui/screens/effects/ChainScreens.h). Both effect
 pickers use that address.
+
+STOCK effects have a graph or pad above the hardware encoder readouts. The arrows mark the controls
+for horizontal and vertical motion. Swipe one readout vertically to edit just that control. Each stroke
+starts from the current settings and one undo restores both values. SYNC and SHIFT follow the encoder
+bindings. Held steps target locks on lockable inserts. BYPASSED appears between the axis indicators
+when the device is bypassed. DRY ONLY reminds you to raise the mix on effects that start at zero.
+
+Some effects offer two views. Tap a view above the graph to change the pair without changing the sound or
+adding an undo entry. The Q meter on 2 BAND EQ follows the selected tab or the numbered point you grab.
+Drag the meter horizontally to adjust just that band's Q. High and low passes also use Q for Y.
+MULTI MODE FILTER keeps its cutoff line and resonance point. On DUCKER, grab A for attack or R for
+release, then drag down for deeper ducking or up for less. Drag the square arrow on either slope
+vertically to bend just that curve. The rest of the graph follows the last A or R selected.
+
+On COMPRESSOR LEVEL, a horizontal sweep spends the first 60% of its travel on ratios from 1:1 through
+6:1, then speeds up gradually to 30:1. In TIMING, drag the A or R point sideways to change just
+that time. Drag elsewhere for attack on X and release on Y. Short times have more travel.
+The envelope illustrates the response to a pulse. SHIFT on LEVEL and the encoder strip keep their
+usual scales.
+
+On DELAY TONE, drag the cutoff point sideways to shape the repeats. Drag up or down on the DRY
+and WET bars for mix alone, or drag the graph background for both controls. The bars show the
+signal gains. At 75% both are at full level. Above that, only the dry signal fades.
+
+SPACE shows room size and a moving reflection pattern. LO-FI CRUSH illustrates the effect on a test wave.
+Drag left to hold each sample longer and down to reduce the number of amplitude levels. The faint
+line is the original. The display exaggerates small steps. FILTER shows the selected response, or a dim
+low-pass preview while the filter is off. DRIVE shows the transfer curve and a test wave through the
+tone filter. BAND plots both input filters together, including the loss when their cutoffs cross.
+
+| Effect | First view (X, Y) | Second view (X, Y) |
+| --- | --- | --- |
+| 2 BAND EQ | BAND 1 frequency, gain | BAND 2 frequency, gain |
+| DELAY | ECHO time, feedback | TONE high cut, mix |
+| REVERB | TAIL time, damping | SPACE pre-delay, room size |
+| LO-FI | CRUSH reduction, bit depth | FILTER cutoff, resonance |
+| DISTORTION | DRIVE drive, tone | BAND low frequency, high frequency |
+| COMPRESSOR | LEVEL ratio, threshold | TIMING attack, release |
+
 `fx.placeDevice` takes the addresses of a device and of the place it moves to, both in the same chain: a track’s, SEND’s
 or MASTER’s. Dragging a grip in TRACK MENU sends it, and so do dragging a device along the rack’s row and SHIFT + a turn of
 the selector (one place per detent). After a move the empty places are behind the devices, so a grip dropped on an empty

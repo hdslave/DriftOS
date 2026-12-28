@@ -22,8 +22,8 @@ struct Panel
     Panel()
     {
         auto& s = slots.slots[0];
-        s.effect = "delay";
-        s.name = "DELAY";
+        s.effect = "freqshift";
+        s.name = "FREQ SHIFTER";
         s.visual = "none";
         s.columns[0] = kKey;
         slots.changes = 1;
@@ -54,7 +54,7 @@ int knobDots(const gui::DrawList& dl) { return accentFills(dl, 8, 8, 500, 590); 
 int stripTicks(const gui::DrawList& dl) { return accentFills(dl, 4, 12, 724, 744); } // on the strip's value track
 } // namespace
 
-TEST_CASE("fx live marker: the knob and its strip column show the value the effect hears", "[snapshot][fx][fx-live]")
+TEST_CASE("fx live marker: the NEW knob and its strip column show the value the effect hears", "[snapshot][fx][fx-live]")
 {
     Panel p;
     CHECK(knobDots(p.fx.dl) == 0); // no live values: the page as before

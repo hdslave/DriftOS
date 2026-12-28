@@ -33,7 +33,7 @@ public:
         const float x0 = zone_.x + 24, x1 = zone_.right() - 24, w = x1 - x0;
         const bool split = pingPong_ || (model_.bus && model_.spread > 0);
         const float base = split ? zone_.y + zone_.h / 2 : zone_.bottom() - 16;
-        const float full = split ? 56 : 112;
+        const float full = (zone_.h - 40) * (split ? 0.5f : 1.0f);
         if (model_.beatLines > 0)
             for (int i = 0; i <= model_.beatLines; ++i)
                 vline(dl, x0 + w * static_cast<float>(i) / static_cast<float>(model_.beatLines), zone_.y + 8,
@@ -103,7 +103,7 @@ public:
         {
             const float t = static_cast<float>(i) / (kPoints - 2);
             xs_[static_cast<std::size_t>(i + 1)] = px + t * (x1 - px);
-            ys_[static_cast<std::size_t>(i + 1)] = base - 104 * std::exp(-5 * t / len);
+            ys_[static_cast<std::size_t>(i + 1)] = base - (zone_.h - 48) * std::exp(-5 * t / len);
         }
         tail_.build(xs_.data(), ys_.data(), kPoints, 2, base);
         preX_ = px;
@@ -115,11 +115,11 @@ public:
         zoneBox(dl, p, zone_);
         const float x0 = zone_.x + 24, x1 = zone_.right() - 24, base = zone_.bottom() - 16;
         hline(dl, x0, x1, base, p.borderStrong);
-        dl.fill({x0, base - 112, 6, 112}, theme::withOpacity(p.text2, model_.opacity), 2);
+        dl.fill({x0, zone_.y + 24, 6, zone_.h - 40}, theme::withOpacity(p.text2, model_.opacity), 2);
         const float bright = 1 - 0.5f * std::clamp(model_.damping, 0.0f, 1.0f); // damping darkens the tail
         tail_.emit(dl, ink(model_, p, bright), ink(model_, p, 0.16f));
         dl.text(x0, zone_.y + 16, Align::Left, TextStyleId::Caption, p.text3, "DRY");
-        if (reverse_)
+        if (reverse_ || zone_.h > kZone.h)
             return;
         // After its mark, and clear of DRY while the pre-delay is short.
         const float dryW = ctx.measure ? ctx.measure(TextStyleId::Caption, "DRY") : 30.0f;
