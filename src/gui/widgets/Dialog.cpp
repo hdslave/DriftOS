@@ -65,6 +65,12 @@ bool Dialog::textKey(TextKey k)
     case TextKey::Backspace:
         field_.backspace();
         break;
+    case TextKey::Delete:
+        field_.deleteForward();
+        break;
+    case TextKey::SelectAll:
+        field_.selectAll();
+        break;
     case TextKey::Left:
         field_.moveCaret(-1);
         break;

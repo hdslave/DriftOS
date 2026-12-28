@@ -2060,7 +2060,7 @@ PopupWidget* Shell::pushPopup(std::unique_ptr<PopupWidget> p)
     stack_.push_back(std::move(p));
     if (raw->modal())
     {
-        ++state_.popupSerial;
+        raw->serial = ++state_.popupSerial;
         state_.sequenceStepTouched = false;
         state_.setTouchStepHeld(0);
         touchOwner_ = TouchOwner::None;

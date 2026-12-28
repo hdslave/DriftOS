@@ -8,6 +8,7 @@
 #include "base/os/Time.h"
 #include "edit/CommandBus.h"
 #include "gui/screens/utility/SettingsList.h"
+#include "gui/widgets/Dialog.h"
 #include "model/Project.h"
 #include "platform/shared/display/MemorySurface.h"
 
@@ -667,7 +668,8 @@ TEST_CASE("Web display connects before sending pixels or operating the GUI", "[w
         // buffer holding the frame already (an empty list: nothing drawn since the last fill).
         std::uint64_t frameNumber = 1'000;
         std::int64_t readAt = 0; // when the last refill's capture was granted
-        const auto refill = [&](const std::vector<int>& bands, int seed, bool waitForGate = true)
+        const auto refill = [&](const std::vector<int>& bands, int seed, bool waitForGate = true,
+                                std::uint32_t focus = 0)
         {
             gui::FrameCapture* capture = web.beginCapture(++frameNumber);
             const auto deadline = monotonicNs() + 3'000'000'000;
@@ -695,12 +697,13 @@ TEST_CASE("Web display connects before sending pixels or operating the GUI", "[w
                         to[1] = want[1] = static_cast<std::uint8_t>(v >> 8);
                     }
             }
-            web.finishCapture(frameNumber);
+            web.finishCapture(frameNumber, focus);
         };
         // The viewer's next frame: whole, or tiles against its frame. Its image is then the screen's.
-        const auto fetch = [&](bool whole)
+        const auto fetch = [&](bool whole, std::string_view focus = {})
         {
             const auto frame = request();
+            CHECK(header(frame, "X-Drift-Text") == focus);
             CHECK(header(frame, "X-Drift-Format") == "rgb565");
             CHECK(header(frame, "X-Drift-Base") == (whole ? "0" : have));
             const auto body = frame.find("\r\n\r\n") + 4;
@@ -718,6 +721,10 @@ TEST_CASE("Web display connects before sending pixels or operating the GUI", "[w
             every[static_cast<std::size_t>(band)] = band;
         refill(every, 0); // another format than the GUI's frame: whole
         CHECK(fetch(true) == kTiles);
+        refill({}, 0, true, 9); // identical pixels, different field
+        CHECK(fetch(false, "9") == 0);
+        refill({}, 0);
+        CHECK(fetch(false) == 0);
         refill({}, 0); // nothing drawn: nothing sent, the next frame is read
         refill({3}, 1);
         CHECK(fetch(false) == kTilesX);
@@ -739,6 +746,143 @@ TEST_CASE("Web display connects before sending pixels or operating the GUI", "[w
         }
         else
             WARN("the fetch took more than a tick: the read gap was not checked");
+    }
+
+    SECTION("only the text field shown to the connected browser accepts its keyboard edits")
+    {
+        auto& shell = host.shell();
+        std::string have = "0";
+        const auto nextFocus = [&]
+        {
+            const auto deadline = monotonicNs() + 3'000'000'000;
+            std::string frame;
+            do
+            {
+                web.capture(host);
+                frame = browser.request("POST /frame", auth + "X-Drift-Frame: " + have + "\r\n");
+            } while (frame.starts_with("HTTP/1.1 204") && monotonicNs() < deadline);
+            REQUIRE(frame.starts_with("HTTP/1.1 200"));
+            have = header(frame, "X-Drift-Frame");
+            return header(frame, "X-Drift-Text");
+        };
+        const auto post = [&](const std::string& command, bool valid = true)
+        {
+            CAPTURE(command);
+            const auto response = browser.request("POST /input", auth + "X-Drift-Input: " + command + "\r\n");
+            REQUIRE(response.starts_with(valid ? "HTTP/1.1 204" : "HTTP/1.1 400"));
+        };
+        shell.state().reduceMotion = true; // no opening or closing fades between the frames under test
+        CHECK(nextFocus().empty());
+        REQUIRE(shell.open("browse.filterType"));
+        REQUIRE(host.frame(surface, ms += 300));
+        CHECK(nextFocus().empty()); // a regular list can interpret letters and Enter, but has no field
+        REQUIRE(shell.textKey(gui::TextKey::End));
+        REQUIRE(shell.textKey(gui::TextKey::Return)); // TEXT opens Search samples
+        REQUIRE(host.frame(surface, ms += 300));
+        const auto id = nextFocus();
+        REQUIRE_FALSE(id.empty());
+        const auto* dialog = dynamic_cast<const gui::Dialog*>(shell.topPopup());
+        REQUIRE(dialog);
+        const auto key = "key " + id + " ";
+        const auto text = "text " + id + " ";
+        for (const auto* bad : {"0", "xx", "00", "09", "0d0a", "c080", "c3", "eda080"})
+            post(text + bad, false);
+        post(text + std::string(512, '1'), false);
+        post("key 0 Enter", false);
+        post("key 1x Enter", false);
+        post(key + "Play", false);
+        CHECK(browser.request("POST /input", "X-Drift-Client: second\r\nX-Drift-Input: " + key + "Enter\r\n")
+                  .starts_with("HTTP/1.1 409"));
+        post(key + "Enter"); // empty query cannot be submitted
+        web.pump(host);
+        REQUIRE(shell.topPopup() == dialog);
+        post(text + "636c6f7365"); // close
+        post(text + "64");         // d
+        web.pump(host);
+        CHECK(dialog->field().text() == "closed");
+        post(key + "Enter");
+        post(key + "Enter"); // queued before the viewer was told that the dialog closed
+        web.pump(host);
+        CHECK_FALSE(shell.popupOpen());
+
+        int button = -1;
+        std::string result;
+        gui::DialogRequest name;
+        name.text = "Old";
+        name.validate = [](std::string_view value) { return value.find('/') == value.npos ? "" : "Invalid name"; };
+        name.onResult = [&](int chosen, std::string_view value)
+        {
+            button = chosen;
+            result = value;
+        };
+        shell.showDialog(std::move(name));
+        REQUIRE(host.frame(surface, ms += 300));
+        const auto other = nextFocus();
+        REQUIRE_FALSE(other.empty());
+        REQUIRE(other != id);
+        post(text + "78");
+        post(key + "Enter"); // cannot confirm a different dialog
+        web.pump(host);
+        CHECK(button == -1);
+        const auto edit = "key " + other + " ";
+        const auto nameText = "text " + other + " ";
+        post(nameText + "78");
+        web.localTouch(host, {hal::TouchEvent::Kind::Down});
+        web.pump(host);
+        web.localTouch(host, {hal::TouchEvent::Kind::Up});
+        const auto* rename = dynamic_cast<const gui::Dialog*>(shell.topPopup());
+        REQUIRE(rename);
+        CHECK(rename->field().text() == "Old"); // panel touch took priority
+        post(nameText + "436166c3a92078"); // Café x, replacing the initial selection
+        post(edit + "ArrowLeft");
+        post(edit + "Delete");
+        post(edit + "Backspace");
+        post(nameText + "2f");
+        post(edit + "Enter");
+        web.pump(host);
+        REQUIRE(shell.topPopup() == rename);
+        CHECK_FALSE(rename->valid());
+        post(edit + "Backspace");
+        post(edit + "Escape");
+        web.pump(host);
+        CHECK(button == 0);
+        CHECK(result == "Café");
+
+        gui::ListRequest list;
+        list.items = {{"One"}, {"Two"}};
+        list.search = [&](std::string_view query, std::vector<int>& rows)
+        {
+            result = query;
+            rows = {1};
+        };
+        list.onChoose = [&](int index, const gui::ListItem&) { button = index; };
+        shell.showList(std::move(list));
+        REQUIRE(host.frame(surface, ms += 300));
+        const auto search = nextFocus();
+        REQUIRE_FALSE(search.empty());
+        const auto searchText = "text " + search + " ";
+        const auto searchKey = "key " + search + " ";
+        post(searchText + std::string(510, '6')); // a full field of 'f' in one request
+        post(searchText + "61"); // no room left
+        web.pump(host);
+        CHECK(result == std::string(255, 'f'));
+        post(searchKey + "SelectAll");
+        post(searchText + "c3a978"); // éx
+        post(searchKey + "ArrowLeft");
+        post(searchKey + "ArrowLeft");
+        post(searchKey + "Delete");
+        web.pump(host);
+        CHECK(result == "x");
+        post(searchKey + "SelectAll");
+        post(searchKey + "Delete");
+        post(searchText + "54776f");
+        post(searchKey + "Enter");
+        web.pump(host);
+        CHECK(result == "Two");
+        CHECK(button == 1);
+        CHECK_FALSE(shell.popupOpen());
+        REQUIRE(host.frame(surface, ms += 300));
+        CHECK(nextFocus().empty());
     }
 
     SECTION("click, turn, press, drag, release and physical touch takeover reach XY FX")

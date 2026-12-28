@@ -1518,6 +1518,10 @@ It opens the matching release source archive or the exact commit for a developme
 | Wheel up / down | Turn the selector forward / backward |
 | Right-click | Press and release the selector |
 
+When a text field opens, type or paste directly from your computer. For example,
+choose **BROWSE › FILTER TYPE › TEXT**, type a sample name and press **Enter** to search.
+**Escape** cancels. You can still click the on-screen keyboard.
+
 One browser tab controls the screen at a time. The physical touch panel takes priority.
 **Disconnect** closes the viewer. To stop serving the page, turn **WEB DISPLAY** off
 on the sampler. It starts off each launch. A second tab says that another one is

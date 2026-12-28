@@ -1517,7 +1517,9 @@ Enable Link on the other machine and choose it as SYNC SOURCE. Look for peers or
 ### Use Web Display
 
 1. Open **UTILITY > DISPLAY** and turn on **WEB DISPLAY**. Enter the displayed **BROWSER ADDRESS** in your browser, including port 8080. The page connects straight away; DriftOS 0.0.7 and earlier ask for the 8-digit code shown on the sampler first. One browser at a time can control the screen. The hardware panel has priority.
-2. Click to tap and drag to move a finger. Scroll to turn the selector and right-click to press it. Disconnect or turn the service off at the sampler.
+2. Click to tap and drag to move a finger. Scroll to turn the selector and right-click to press it.
+3. When a text field opens, type or paste from your computer. In **BROWSE > FILTER TYPE > TEXT**, type a sample name and press **Enter** to search. Use the left and right arrows to move the cursor, **Backspace** or **Delete** to edit, and **Ctrl+A** (**Command+A** on Mac) to select all. **Escape** cancels the dialog.
+4. Select **Disconnect** or turn the service off at the sampler.
 
 Below the connected screen, **Source code for this build** opens the exact development revision or the source archive for a release.
 

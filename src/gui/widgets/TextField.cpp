@@ -20,13 +20,13 @@ bool continuation(char c) noexcept
 }
 } // namespace
 
-void TextField::setText(std::string_view s, bool selectAll) noexcept
+void TextField::setText(std::string_view s, bool selected) noexcept
 {
     len_ = 0;
     caret_ = 0;
     selectAll_ = false;
     insert(s);
-    selectAll_ = selectAll && len_ > 0;
+    selectAll_ = selected && len_ > 0;
 }
 
 std::size_t TextField::characters() const noexcept
@@ -71,6 +71,17 @@ void TextField::backspace() noexcept
     std::memmove(buf_ + start, buf_ + caret_, len_ - caret_);
     len_ -= caret_ - start;
     caret_ = start;
+}
+
+void TextField::deleteForward() noexcept
+{
+    if (! selectAll_)
+    {
+        if (caret_ == len_)
+            return;
+        moveCaret(1);
+    }
+    backspace();
 }
 
 void TextField::moveCaret(int chars) noexcept

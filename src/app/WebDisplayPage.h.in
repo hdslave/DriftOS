@@ -33,7 +33,9 @@ button:hover{background:#2f3e48}
 #message:empty{display:none}
 canvas{display:block;width:100%;height:auto;background:black;touch-action:none;user-select:none;cursor:crosshair;
        outline:1px solid var(--edge);box-shadow:0 10px 40px #0005}
-canvas:fullscreen{width:100%;height:100%;object-fit:contain;outline:none}
+#screen{position:relative}
+#screen:fullscreen canvas{width:100%;height:100%;object-fit:contain;outline:none}
+#typing{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;font-size:16px}
 footer{justify-content:center;flex-wrap:wrap;margin-top:20px;gap:8px 24px;font-size:13px;color:var(--muted)}
 .source{margin-top:12px;color:var(--muted);text-align:center;font-size:13px}
 .source a{color:var(--accent)}
@@ -50,9 +52,14 @@ header svg{display:none}footer{font-size:12px}strong{font-size:18px}}
 <nav><button id="full" hidden>Full screen</button><button id="leave" hidden>Disconnect</button><button id="connect" hidden>Connect</button></nav>
 </header>
 <section>
+<div id="screen">
 <canvas width="800" height="480" aria-label="DriftOS live touch screen"></canvas>
+<input id="typing" aria-label="Type in the active DriftOS text field" tabindex="-1" disabled
+       autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+</div>
 <footer><span><b>Click</b>Tap</span><span><b>Drag</b>Slide</span>
-<span><b>Wheel</b>Turn selector</span><span><b>Right-click</b>Press selector</span></footer>
+<span><b>Wheel</b>Turn selector</span><span><b>Right-click</b>Press selector</span>
+<span><b>Keyboard</b>Type in text fields</span></footer>
 </section>
 <p id="message" role="alert"></p>
 <footer class="source">@web_display_source_offer@</footer>
@@ -62,6 +69,7 @@ header svg{display:none}footer{font-size:12px}strong{font-size:18px}}
 const find = s => document.querySelector(s);
 const canvas = find('canvas'), statusText = find('#status'), messageText = find('#message');
 const fullButton = find('#full'), leaveButton = find('#leave'), connectButton = find('#connect');
+const typing = find('#typing');
 const ctx = canvas.getContext('2d', {alpha:false});
 // A reload keeps this tab's ID, so the sampler does not take it for another tab.
 let client = '';
@@ -84,6 +92,7 @@ function say(message) {
 }
 // The reason stays on the page until a frame arrives. Retries to a missing sampler slow from 1 s to 5 s.
 function disconnect(message = '', retry = true, label = 'CONNECTING') {
+  textFocus(null);
   if (document.fullscreenElement) document.exitFullscreen();
   if (session && session.waiting) session.waiting.abort();
   session = pointer = null;
@@ -125,7 +134,8 @@ async function request(s, path, headers) {
     const data = response.status === 200 ? await response.arrayBuffer() : null;
     const h = response.headers;
     if (session === s)
-      return {data, frame:h.get('X-Drift-Frame'), base:h.get('X-Drift-Base'), format:h.get('X-Drift-Format')};
+      return {data, frame:h.get('X-Drift-Frame'), base:h.get('X-Drift-Base'), format:h.get('X-Drift-Format'),
+              focus:h.get('X-Drift-Text')};
   } catch {
     if (session === s) disconnect('Connection lost. Check the Ethernet cable and browser address. Reconnecting…');
   } finally { clearTimeout(timer); }
@@ -174,7 +184,7 @@ async function refresh(s) {
     }
     const result = await request(s, '/frame', {'X-Drift-Frame':s.frame});
     if (!result || s !== session) return;
-    if (result.data) {
+    if (result.data && !document.hidden) {
       if (result.base !== '0' && result.base !== s.frame) s.frame = '0'; // out of step: ask for a whole frame
       else if (!apply(s, result)) return disconnect('Incomplete display frame. Reconnecting…');
       else {
@@ -183,13 +193,69 @@ async function refresh(s) {
         say('');
         statusLabel('LIVE');
         setButtons(true);
+        textFocus(result.focus);
       }
     }
   }
 }
 leaveButton.onclick = () => disconnect('Disconnected.', false);
 connectButton.onclick = () => { tries = 0; say(''); statusLabel('CONNECTING'); connect(); };
-fullButton.onclick = () => canvas.requestFullscreen();
+fullButton.onclick = () => find('#screen').requestFullscreen();
+document.addEventListener('fullscreenchange', () => typing.focus({preventScroll:true}));
+// Only the sampler owns the text and selection. Use a native input to receive committed characters,
+// including dead keys, IME and paste. Never carry a composition or a queued edit into another field.
+let focusId = null;
+function textFocus(id) {
+  if (id === focusId) return;
+  focusId = null;
+  typing.blur();
+  typing.value = '';
+  typing.disabled = !id;
+  focusId = id;
+  if (id) typing.focus({preventScroll:true});
+}
+const encoder = new TextEncoder();
+const textBytes = new Uint8Array(255);
+function commitText() {
+  const value = typing.value;
+  typing.value = '';
+  if (!focusId || !value) return;
+  // Fit the sampler's 255-byte field without cutting through a UTF-8 character.
+  const {written} = encoder.encodeInto(value.replace(/[\x00-\x1f\x7f]/g, ''), textBytes);
+  if (!written) return;
+  const hex = Array.from(textBytes.subarray(0,written), b => b.toString(16).padStart(2,'0')).join('');
+  // While a request is in flight, batch adjacent text for this field. Keys and touches stay in order.
+  const prefix = 'text '+focusId+' ', q = session.queue, last = q[q.length-1];
+  if (last && last.startsWith(prefix) && last.length + hex.length <= prefix.length + 2*textBytes.length)
+    q[q.length-1] += hex;
+  else send(prefix+hex);
+}
+typing.oninput = e => { if (!e.isComposing) commitText(); };
+typing.addEventListener('compositionend', commitText);
+function edit(e, key) {
+  if (!focusId) return;
+  e.preventDefault();
+  send('key '+focusId+' '+key);
+}
+typing.onkeydown = e => {
+  if (e.isComposing || e.keyCode === 229) return;
+  const k = e.key;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && k.toLowerCase() === 'a') return edit(e, 'SelectAll');
+  if ((e.ctrlKey || e.altKey) && !e.metaKey && (k === 'ArrowLeft' || k === 'ArrowRight'))
+    return edit(e, k === 'ArrowLeft' ? 'WordLeft' : 'WordRight');
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (['Backspace','Delete','ArrowLeft','ArrowRight','Home','End','ArrowUp','ArrowDown',
+       'PageUp','PageDown','Enter','Escape'].includes(k)) {
+    if (e.repeat && (k === 'Enter' || k === 'Escape')) e.preventDefault();
+    else edit(e, k);
+  }
+};
+typing.onbeforeinput = e => {
+  if (e.isComposing) return;
+  if (e.inputType === 'deleteContentBackward') edit(e, 'Backspace');
+  if (e.inputType === 'deleteContentForward') edit(e, 'Delete');
+  if (e.inputType === 'insertLineBreak') edit(e, 'Enter');
+};
 connect();
 async function send(action) {
   const s = session;
@@ -215,6 +281,7 @@ canvas.oncontextmenu = e => e.preventDefault();
 canvas.onpointerdown = e => {
   if (pointer !== null || !point(e,false)) return;
   e.preventDefault();
+  if (focusId) typing.focus({preventScroll:true});
   if (e.button === 2) return send('click');
   if (e.button !== 0) return;
   pointer = e.pointerId;
@@ -242,7 +309,13 @@ canvas.onpointerup = e => {
 canvas.onlostpointercapture = canvas.onpointercancel = e => { if (e.pointerId === pointer) lift(); };
 window.addEventListener('blur', lift);
 window.addEventListener('pagehide', lift);
-document.addEventListener('visibilitychange', () => { if (document.hidden) lift(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  lift();
+  textFocus(null);
+  // Even a brief tab switch can clear focus between two unchanged frames.
+  if (session) session.frame = '0';
+});
 setInterval(() => { if (pointer !== null) send('hold'); }, 300);
 canvas.addEventListener('wheel', e => {
   if (e.ctrlKey || !point(e,false) || !e.deltaY) return;

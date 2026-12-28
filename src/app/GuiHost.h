@@ -23,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace edit
@@ -52,6 +53,9 @@ public:
 
     void control(const hal::ControlEvent& e, double nowMs);
     void touch(const hal::TouchEvent& e, double nowMs);
+    // Web Display edits belong to the field the viewer saw. An empty string carries an editing key.
+    std::uint32_t drawnTextFocus() const noexcept { return drawnTextFocus_; }
+    void textInput(std::uint32_t focus, std::string_view text, gui::TextKey key, double nowMs);
     // Builds and, when something changed, draws and presents one frame. False: no frame was drawn.
     bool frame(hal::RenderSurface& surface, double nowMs);
     bool canIdle() const noexcept;
@@ -85,6 +89,7 @@ private:
     // nowhere).
     bool admit(const hal::ControlEvent& e, double nowMs);
     bool operation(double nowMs);
+    std::uint32_t textFocus() const noexcept;
     bool filmKnobTurned(const hal::ControlEvent& e);
     void render(double nowMs, std::int64_t startNs, bool tickBeforeDrew); // dl_, on the screen
     // The film's part of a frame: whether it drew, or nothing when it is over and the screens are to be drawn.
@@ -117,6 +122,7 @@ private:
     // The press, or the finger on the strip, that woke the screen, until its release.
     hal::Control swallowControl_ = hal::Control::Count;
     std::uint64_t drawn_ = 0, visibleFrame_ = 0;
+    std::uint32_t drawnTextFocus_ = 0;
     std::uint64_t drawnPluginScan_ = 0;
     gui::TextScrollCadence textScrollCadence_;
     bool atlasFailed_ = false;

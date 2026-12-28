@@ -22,12 +22,14 @@ public:
     void build(DrawList&, const UiContext&) const override;
     bool dirty(double) const override { return focused; } // caret blink
 
-    void setText(std::string_view s, bool selectAll) noexcept;
+    void setText(std::string_view s, bool selected) noexcept;
     std::string_view text() const noexcept { return {buf_, len_}; }
     std::size_t caret() const noexcept { return caret_; }
     bool allSelected() const noexcept { return selectAll_; }
     void insert(std::string_view utf8) noexcept; // replaces the selection
     void backspace() noexcept;
+    void deleteForward() noexcept;
+    void selectAll() noexcept { selectAll_ = len_ != 0; }
     void moveCaret(int chars) noexcept; // ± characters, clears the selection
     void moveWord(int words) noexcept;  // SHIFT + turn: caret by word
     std::size_t characters() const noexcept;
