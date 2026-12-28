@@ -9,6 +9,7 @@
 #include "gui/screens/utility/SettingsColumns.h"
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/screens/utility/UtilityView.h"
+#include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/StatusRow.h"
@@ -128,6 +129,53 @@ void tap(snapshot::ShellFixture& fx, float canvasX, float canvasY)
     e.value = gui::touch::kUp;
     fx.shell->dispatch(e, fx.now);
     fx.settle();
+}
+
+TEST_CASE("snapshot.utility: the BACK arrow leaves UTILITY for the screen that opened it", "[snapshot][nav]")
+{
+    gui::screens::utility::forgetUtilityFocus();
+    snapshot::ShellFixture fx(false);
+    const bool onRelease = GENERATE(false, true);
+    fx.values.set("ui.touchRelease", 0, onRelease ? 1 : 0);
+    fx.settle();
+    const auto hit = [&](gui::RectF r) { tap(fx, r.x + r.w / 2, r.y + r.h / 2); };
+    const auto arrow = [&] {
+        REQUIRE(fx.shell->contextBar().model().back);
+        hit(gui::layout::slotA);
+    };
+    SECTION("HOME and an XY FX detour")
+    {
+        hit(gui::layout::menuButton(4));
+        REQUIRE(fx.shell->current().id == "utility");
+        arrow();
+        REQUIRE(fx.shell->current().id == "home");
+        hit(gui::layout::menuButton(4));
+        hit(gui::layout::menuButton(2));
+        REQUIRE(fx.shell->current().id == "xyfx");
+        arrow();
+        REQUIRE(fx.shell->current().id == "utility");
+        arrow();
+        CHECK(fx.shell->current().id == "home");
+    }
+    SECTION("PROJECT and a theme change")
+    {
+        hit(gui::layout::slotA);
+        REQUIRE(fx.shell->current().id == "project");
+        hit(gui::layout::menuButton(4));
+        REQUIRE(fx.shell->current().id == "utility");
+        tap(fx, 482, 508); // DISPLAY
+        REQUIRE(fx.shell->current().id == "utility.display");
+        push(fx);
+        turn(fx, 1);
+        push(fx);
+        REQUIRE(fx.shell->state().skin == gui::theme::Skin::Noir);
+        arrow();
+        REQUIRE(fx.shell->current().id == "utility");
+        arrow();
+        REQUIRE(fx.shell->current().id == "project");
+        arrow();
+        CHECK(fx.shell->current().id == "home");
+    }
 }
 
 TEST_CASE("snapshot.utility: UTILITY is a panel of categories; BACK returns to the category's tile", "[snapshot]")

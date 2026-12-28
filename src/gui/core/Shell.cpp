@@ -912,7 +912,7 @@ void Shell::updateFrameModels(double nowMs)
         projectPage |= id == kProject;
     const bool childPage = nav_.path().size() > 2;
     cb.back = s.contextBar == ContextBarKind::TrackContext || s.contextBar == ContextBarKind::TrackTypeBypass ||
-              projectPage || childPage || (s.id != Navigator::kRoot && nav_.hasNonHomeBack());
+              projectPage || s.id == kUtility || childPage || (s.id != Navigator::kRoot && nav_.hasNonHomeBack());
     cb.bpm = state_.bpm.view();
     cb.quantize = state_.quantize.view();
     sceneText_.format("%02d", state_.scene);

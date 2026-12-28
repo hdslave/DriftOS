@@ -19,7 +19,7 @@ namespace gui
 struct ContextBarModel
 {
     ContextBarKind kind = ContextBarKind::Menu;
-    bool back = false; // slot A shows BACK (PROJECT pages and track screens, UI-343)
+    bool back = false; // slot A shows BACK when true, PROJECT otherwise (UI-343)
     std::string_view bpm = "120.0", quantize = "1/16", scene = "01", pattern = "01", position = "001:01:01";
     BarCounterModel bars{};
     bool playing = false;

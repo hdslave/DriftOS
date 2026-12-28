@@ -147,8 +147,8 @@ TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snap
             const auto e = edges(fx.settle(), 58);
             CHECK(e.crumb == gui::layout::breadcrumbX);
             CHECK(e.key == gui::layout::slotA.x);
-            tap(fx, 20, keyMidY); // inside the key now: PROJECT
-            CHECK(fx.shell->current().id == "project");
+            tap(fx, 20, keyMidY); // inside the key now: BACK on UTILITY, PROJECT on the others
+            CHECK(fx.shell->current().id == (atMargin == "utility" ? "home" : "project"));
         }
         // A track screen: the key is BACK and reaches the margin too.
         snapshot::ShellFixture fx;
