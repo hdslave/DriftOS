@@ -267,7 +267,8 @@ def plugin_rows():
              "Kerf":"Monophonic subtractive synth",
              "Machine":"Multi-engine synthesizer and kit", "Mist":"Eight-voice Super Saw", "MoonBass":"Kick synth",
              "Mystik":"Hand percussion",
-             "Nexus":"Macro oscillator synth", "re-encode":"12-bit memory effect", "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
+             "Nexus":"Macro oscillator synth", "PRO1":"Mono synth with up to four voices",
+             "re-encode":"12-bit memory effect", "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
              "Zilla":"Vocal harmony and vocoder"}
     roster = (ROOT/"tools/bundled-plugins.tsv").read_text().splitlines()
     return [["Plug-in", "Version", "Sound"]] + [

@@ -1113,7 +1113,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-On main, the launcher installs these sixteen plug-ins in **Plugins/**. Find the manuals in **-docs.zip**. The updated 0.0.7 stick has fourteen plug-ins without Cirrus and re:encode. Its manuals are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+On main, find these seventeen plug-ins in **Plugins/** and their manuals in **-docs.zip**. The updated 0.0.7 stick has fourteen, without Cirrus, PRO1 and re:encode. Its manuals are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
