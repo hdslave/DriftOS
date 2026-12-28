@@ -1752,6 +1752,11 @@ The [bundle manifest](tools/bundled-plugins.tsv) pins each release ZIP and its A
 The 0.0.6-alpha stick includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink.
 Use the individual release links below to add or update a plug-in on an existing stick.
 
+**Upgrading Mist** — Back up your projects and presets. Mist 0.7.0 uses `Mist.clap` and the ID
+`com.hdslave.mist`. This build of DriftOS reads older project references and looks for your earlier
+presets. Saving an edited preset writes a new copy under the current ID. Keep the original project
+and Mist 0.6.6 together if you also use DriftOS 0.0.7.
+
 **Upgrading from PRO8** — Back up your projects and move `PRO8.clap` off the stick before adding PRO1.
 They use the same CLAP ID for project recall. PRO1 starts in mono. Turn **Voice → Voices** up to four
 for chords. PRO8 cannot open projects saved with PRO1.
@@ -1771,7 +1776,7 @@ Save a project copy before using the new controls, since older versions cannot r
 | Foundry | [0.8.0-sp16.3](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.3) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
-| Mist | [0.6.6](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.6.6) | Eight-voice Super Saw synth |
+| Mist | [0.7.0](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.7.0) | Eight-voice Super Saw with an XY oscillator pad |
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
