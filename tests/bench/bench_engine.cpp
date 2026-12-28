@@ -46,6 +46,7 @@
 //   sequencer_live_quant_midi  LIVE QNT with a full keyboard block and no pads
 //   sequencer_live_quant_full  a quantized pad tap with just one slot left in the router
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
+//   midi_sample_gate_full     gated sample keys arriving with every held MIDI slot occupied
 //   sequencer_gate_retime      256 held plug-in notes while the tempo moves in every block
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks and a preview, with new pad hits in the same block
@@ -969,6 +970,24 @@ BENCH(sequencer_gate_offs, 10000)
         }
         router->process();
         bench::doNotOptimize(router->blockEvents().size());
+    });
+}
+
+BENCH(midi_sample_gate_full, 10000)
+{
+    using namespace engine::notes;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    router->setTrackParam(0, 0, TrackField::TriggerMode, static_cast<float>(model::TriggerMode::Gate));
+    for (int key = 0; key < NoteRouter::kMaxHeldMidi; ++key)
+    {
+        if (key == NoteRouter::kMaxLiveEvents)
+            router->process();
+        router->pushMidi(1, 0, static_cast<std::uint8_t>(key), 1, 0, 100, 0);
+    }
+    state.runAfter([&] { router->process(); }, [&] {
+        for (int i = 0; i < base::kTracks; ++i)
+            bench::doNotOptimize(router->pushMidi(0, i, static_cast<std::uint8_t>(48 + i), 0, 0, 100, i));
     });
 }
 

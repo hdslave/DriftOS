@@ -104,20 +104,21 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
 {
     const int t = e.track;
     auto& latch = latch_[static_cast<std::size_t>(t)];
-    // A keyboard note (MIDI in on a note track) is held while its key is: gated, never latched, and refused when its
-    // Off could not be paired (a note track sends it until that Off).
+    // Note tracks, gated samples and auditions need a slot for the key-up before the attack can sound.
     const auto& settings = settings_[scene_][t];
     if (settings.type == TrackType::Deck)
         return push(e); // a press is all it hears: nothing to hold or to latch
     const bool noteTrack = isNoteTrack(settings.type);
-    if (pad < 0 && (noteTrack || e.port == LiveNote::kAuditionPort))
+    const bool audition = e.port == LiveNote::kAuditionPort;
+    if (pad < 0 && (noteTrack || settings.triggerMode == TriggerMode::Gate || audition))
     {
         const auto slot =
             std::find_if(heldMidi_.begin(), heldMidi_.end(), [](const HeldMidi& h) { return h.noteId == kNoNote; });
         if (slot == heldMidi_.end())
-            return e.port == LiveNote::kAuditionPort; // consume the preview; a deferred press could block note-offs
+            return false;
         e.noteId = newNoteId();
-        e.gate = e.gate || noteTrack || settings.triggerMode != TriggerMode::OneShot;
+        // Ordinary sample hits still take their gate from the settings when the block is applied.
+        e.gate = e.gate || noteTrack || (audition && settings.triggerMode != TriggerMode::OneShot);
         if (! push(e))
             return false;
         *slot = HeldMidi {e.noteId, e.port, e.channel, e.key, e.track, e.semitones};
@@ -309,7 +310,10 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
                     e.locks = slicePads_->lock(t.auditionSlice);
             }
         }
-        return pushLiveNote(e, -1);
+        // This block has room. Consume a press refused for lack of a hold slot, or it would
+        // block the queued key-ups that free those slots.
+        pushLiveNote(e, -1);
+        return true;
     }
     for (auto& h : heldMidi_) // note off: the note of the same port / channel / key (a TOGGLE note has none)
         if (h.noteId != kNoNote && h.port == t.port && h.channel == t.channel && h.key == t.key)

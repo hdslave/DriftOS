@@ -18,6 +18,17 @@ float at(const Rig& r, int track, int block, int frame)
     return r.history[static_cast<std::size_t>(track)][static_cast<std::size_t>(block * kBlockFrames + frame)];
 }
 
+void fillMidiHolds(Rig& r, int used)
+{
+    for (int key = 0; key < used; ++key)
+    {
+        if (key == NoteRouter::kMaxLiveEvents)
+            r.block();
+        REQUIRE(r.router.pushMidi(1, 0, static_cast<std::uint8_t>(key), 1, 0, 100, 0));
+    }
+    r.block();
+}
+
 struct Sink final : LiveHitSink
 {
     int hits = 0;
@@ -781,4 +792,63 @@ TEST_CASE("mixer: MUTE MODE is per track — STOP SOUND and STOP STEPS tracks si
     CHECK_FALSE(m.stepsMuted(0));
     CHECK(m.stepsMuted(1));
     CHECK_FALSE(m.stepsMuted(2));
+}
+
+TEST_CASE("notes.router: a full MIDI hold table cannot strand a gated sample", "[notes]")
+{
+    const int used = GENERATE(NoteRouter::kMaxHeldMidi - 1, NoteRouter::kMaxHeldMidi);
+    CAPTURE(used);
+    TestBuffer buf(dc(100000));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    r->param(0, TrackField::TriggerMode, static_cast<float>(model::TriggerMode::Gate));
+    auto& router = r->router;
+    fillMidiHolds(*r, used);
+    const bool accepted = router.pushMidi(0, 0, 60, 0, 0, 127, 0);
+    r->blocks(3);
+    const float start = r->history[0].back();
+    router.midiOff(0, 60, 0, 0, 0);
+    r->blocks(120);
+    CAPTURE(accepted, start, r->history[0].back());
+    CHECK(r->history[0].back() == 0.0f);
+    CHECK(accepted == (used < NoteRouter::kMaxHeldMidi));
+    CHECK((start > 0.0f) == accepted);
+    router.midiOff(0, 0, 1, 0, 0);
+    r->block();
+    REQUIRE(router.pushMidi(0, 0, 60, 0, 0, 127, 0));
+    r->blocks(3);
+    CHECK(r->history[0].back() > 0.0f);
+    router.midiOff(0, 60, 0, 0, 0);
+    r->blocks(120);
+    CHECK(r->history[0].back() == 0.0f);
+}
+
+TEST_CASE("notes.router: a full MIDI hold table leaves one-shots, toggle and pads available", "[notes]")
+{
+    auto r = makeRig();
+    auto& router = r->router;
+    fillMidiHolds(*r, NoteRouter::kMaxHeldMidi);
+    REQUIRE(router.pushMidi(0, 0, 60, 0, 0, 100, 0));
+    r->param(2, TrackField::TriggerMode, static_cast<float>(TriggerMode::Toggle));
+    REQUIRE(router.pushMidi(2, 0, 62, 0, 0, 100, 0));
+    REQUIRE(router.pushMidi(2, 0, 62, 0, 0, 100, 0));
+    r->param(3, TrackField::TriggerMode, static_cast<float>(TriggerMode::Gate));
+    REQUIRE(router.pushLive(live(3, 100, 60, 3)));
+    REQUIRE(router.pushLive(live(3, 0, 60, 3)));
+    r->block();
+    const auto events = router.blockEvents();
+    REQUIRE(events.size() == 5);
+    CHECK_FALSE(events[0].gate);
+    for (int i : {1, 3})
+    {
+        const auto& on = events[static_cast<std::size_t>(i)];
+        const auto& off = events[static_cast<std::size_t>(i + 1)];
+        CHECK(on.kind == NoteKind::On);
+        CHECK(off.kind == NoteKind::Off);
+        CHECK(on.noteId == off.noteId);
+    }
+    // This bridge message must be consumed without sounding or blocking the following release.
+    REQUIRE(router.pushLive(live(3, 100, 60, -1)));
+    REQUIRE(router.pushLive(live(3, 0, 60, -1)));
+    CHECK(router.pending() == 0);
 }
