@@ -429,18 +429,20 @@ void drawDrive(DrawList& dl, const UiContext& ctx, RectF r, float drive, float t
     }
 }
 
-void drawBand(DrawList& dl, const UiContext& ctx, RectF r, float low, float high, std::uint32_t colour)
+void drawBand(DrawList& dl, const UiContext& ctx, RectF r, float low, float high, int grabbed, std::uint32_t colour)
 {
     const auto& p = ctx.palette;
     zoneBox(dl, p, r);
-    const float x0 = r.x + 78, x1 = r.right() - 24, top = r.y + 32, bottom = r.bottom() - 30;
+    const BandPlot band(r);
+    const float x0 = band.left, x1 = band.right, top = band.top, bottom = band.bottom;
     constexpr std::string_view labels[] = {"0 dB", "-12", "-24", "-36", "-48"};
     for (int i = 0; i <= 4; ++i)
         dl.text(x0 - 10, CapMid{top + (bottom - top) * static_cast<float>(i) / 4}, Align::Right,
                 TextStyleId::Caption, p.text3, labels[i]);
     freqGrid(dl, p, x0, x1, r.y, r.bottom());
-    const float lo = hz(low), hi = hz(high), a = pole(lo), b = pole(hi);
-    const float lx = logX(lo, x0, x1), hx = logX(hi, x0, x1);
+    const float a = pole(hz(low)), b = pole(hz(high));
+    const float a2 = a * a, lowTerm = (1 - a) * (1 - a), highTerm = (1 - b) * (1 - b);
+    const float lx = band.x(low), hx = band.x(high);
     const auto fill = theme::withOpacity(colour, 0.17f);
     static const auto frequencies = []
     {
@@ -463,8 +465,8 @@ void drawBand(DrawList& dl, const UiContext& ctx, RectF r, float low, float high
         {
             const float t = static_cast<float>(i) / 256;
             const float d = frequencies[i];
-            const float hp = a * a * d / ((1 - a) * (1 - a) + a * d);
-            const float lp = (1 - b) * (1 - b) / ((1 - b) * (1 - b) + b * d);
+            const float hp = a2 * d / (lowTerm + a * d);
+            const float lp = highTerm / (highTerm + b * d);
             const float drop = std::clamp(-10 * std::log10(std::max(hp * lp, 1e-8f)) / 48, 0.0f, 1.0f);
             const Point pt{x0 + t * (x1 - x0), top + drop * (bottom - top)};
             if (i > 0)
@@ -477,7 +479,13 @@ void drawBand(DrawList& dl, const UiContext& ctx, RectF r, float low, float high
     }
     vline(dl, lx, top - 10, bottom, p.accent, 2);
     vline(dl, hx, top, bottom, p.mod, 2);
-    dl.fill({lx - 10, top - 14, 20, 20}, p.accent, 10);
-    dl.fill({hx - 10, bottom - 16, 20, 20}, p.mod, 10);
+    for (int i = 0; i < 2; ++i)
+    {
+        const float cx = i == 0 ? lx : hx, cy = band.y(i);
+        const float radius = grabbed == i ? 18 : 13;
+        const auto c = i == 0 ? p.accent : p.mod;
+        dl.fill({cx - radius, cy - radius, 2 * radius, 2 * radius}, c, radius);
+        hline(dl, cx - 7, cx + 7, cy, p.bg, 3);
+    }
 }
 } // namespace gui::screens::fxvis

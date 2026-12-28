@@ -3,8 +3,8 @@
 // side is engine/fx/effects/ParametricEq (descriptor "eq2", knobs in page order B1 Q, B1 Freq, B1 Gain, B2 Q, B2 Freq,
 // B2 Gain; the internal index k below routes each knob, FX-060).
 //
-//   k    key             grid [lo, hi)   value              default (Insert = Send = Master, F154/F156)
-//   0/3  b1freq/b2freq   [0, 1001)       f = 20·1000^v Hz   0.566 (≈ 998 Hz)
+//   k    key             grid [lo, hi)   value              default (Insert = Send = Master)
+//   0/3  b1freq/b2freq   [0, 1001)       f = 20·1000^v Hz   B1 ≈ 200 Hz, B2 ≈ 4 kHz
 //   1/4  b1gain/b2gain   [−30, 16)       45v − 30 dB        2/3 (0 dB)
 //   2/5  b1q/b2q         [1, 101)        0.1 + 9.9v         6/99 (Q 0.7)
 //   type1 / type2  band 1 / band 2 type, stored in the UI order of FX-069 / screens/effects.md: HPF 0, LPF 1, PEAK 2,
@@ -44,19 +44,19 @@ int formatQ(float v, char* buf, int n) noexcept
     return clip(std::snprintf(buf, static_cast<std::size_t>(n), "%.1f", 0.1 + 9.9 * static_cast<double>(v)), n);
 }
 
-constexpr float kF = 0.566f, kG = 2.0f / 3.0f, kQ = 6.0f / 99.0f;
+constexpr float kLow = 0.333f, kHigh = 0.767f, kG = 2.0f / 3.0f, kQ = 6.0f / 99.0f;
 // page order (FX-067): B1 Q, B1 Freq, B1 Gain, B2 Q, B2 Freq, B2 Gain
 constexpr EffectParamDef kEq2Params[] = {
     {.key = "b1q", .label = "B1 Q", .shortLabel = "B1 Q", .k = 2, .free = {1, 101},
      .defInsert = kQ, .defSend = kQ, .defMaster = kQ, .format = &formatQ},
     {.key = "b1freq", .label = "B1 FREQUENCY", .shortLabel = "B1 FREQ", .k = 0, .free = {0, 1001},
-     .defInsert = kF, .defSend = kF, .defMaster = kF, .format = &formatFreq},
+     .defInsert = kLow, .defSend = kLow, .defMaster = kLow, .format = &formatFreq},
     {.key = "b1gain", .label = "B1 GAIN", .shortLabel = "B1 GAIN", .k = 1, .free = {-30, 16},
      .defInsert = kG, .defSend = kG, .defMaster = kG, .bipolar = true, .format = &formatGain},
     {.key = "b2q", .label = "B2 Q", .shortLabel = "B2 Q", .k = 5, .free = {1, 101},
      .defInsert = kQ, .defSend = kQ, .defMaster = kQ, .format = &formatQ},
     {.key = "b2freq", .label = "B2 FREQUENCY", .shortLabel = "B2 FREQ", .k = 3, .free = {0, 1001},
-     .defInsert = kF, .defSend = kF, .defMaster = kF, .format = &formatFreq},
+     .defInsert = kHigh, .defSend = kHigh, .defMaster = kHigh, .format = &formatFreq},
     {.key = "b2gain", .label = "B2 GAIN", .shortLabel = "B2 GAIN", .k = 4, .free = {-30, 16},
      .defInsert = kG, .defSend = kG, .defMaster = kG, .bipolar = true, .format = &formatGain},
 };

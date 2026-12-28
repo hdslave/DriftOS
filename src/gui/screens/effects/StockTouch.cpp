@@ -120,22 +120,34 @@ bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, bool shifted, fl
     stroke.ratio = slot.effect == "compressor" && view_ == 0 && ! shifted;
     if (stroke.ratio)
         stroke.rangeX = 1024; // 640 panel pixels, 384 for the first five ratio units.
-    if (picture() == Plot::Timing)
+    const auto plot = picture();
+    const auto grab = [&](int i, float cx, float cy, float travel)
     {
-        const fxvis::TimingPoints points(plot_, timing_[0], timing_[1]);
-        for (int i = 0; i < 2; ++i)
+        const float dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy <= 44 * 44)
         {
-            const float dx = x - points.x[i], dy = y - points.y[i];
-            if (dx * dx + dy * dy <= 44 * 44)
-            {
-                stroke.timeHandle = i;
-                stroke.rangeX = points.travel[i];
-                break;
-            }
+            stroke.horizontalHandle = i;
+            stroke.rangeX = travel;
         }
+    };
+    if (plot == Plot::Timing)
+    {
+        stroke.rangeX = 1024;
+        stroke.rangeY = plot_.h - 16;
+        const fxvis::TimingPoints points(plot_, handleValues_[0], handleValues_[1]);
+        for (int i = 0; i < 2; ++i)
+            grab(i, points.x[i], points.y[i], points.travel[i]);
+    }
+    if (plot == Plot::Band)
+    {
+        // On the background, right and up both narrow the passband.
+        stroke.downIncreases = true;
+        const fxvis::BandPlot band(plot_);
+        for (int i = 0; i < 2; ++i)
+            grab(i, band.x(handleValues_[i]), band.y(i), band.travel());
     }
     bool mixOnly = false;
-    if (picture() == Plot::Tone)
+    if (plot == Plot::Tone)
     {
         const fxvis::TonePlot t(plot_);
         mixOnly = x >= t.split;
@@ -146,7 +158,7 @@ bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, bool shifted, fl
             stroke.rangeX = t.x(t.cut(1)) - t.x(t.cut(0));
         }
     }
-    if (picture() == Plot::Duck)
+    if (plot == Plot::Duck)
     {
         float nearest = 44 * 44;
         int handle = -1;
@@ -178,8 +190,8 @@ bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, bool shifted, fl
     const auto scope = state.trackScope();
     float markerX = 0, markerY = 0;
     const int first = stroke.bend >= 0 || mixOnly ? 1 : 0;
-    const int last = stroke.timeHandle >= 0 || stroke.toneHandle || stroke.qMeter ? 0 : 1;
-    const int binding[] = {stroke.qMeter ? qColumn() : stroke.timeHandle == 1 ? vertical() : horizontal(),
+    const int last = stroke.horizontalHandle >= 0 || stroke.toneHandle || stroke.qMeter ? 0 : 1;
+    const int binding[] = {stroke.qMeter ? qColumn() : stroke.horizontalHandle == 1 ? vertical() : horizontal(),
                            stroke.bend >= 0 ? stroke.bend : vertical()};
     for (int axis = first; axis <= last; ++axis)
     {
@@ -194,14 +206,15 @@ bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, bool shifted, fl
         if (state.stepHeld)
             host.values().lockOf(key, scope, state.heldPatternStep(), v);
         stroke.start[axis] = v;
-        const bool release = stroke.timeHandle == 1 || axis == 1;
+        const bool release = stroke.horizontalHandle == 1 || axis == 1;
         stroke.position[axis] = stroke.toneHandle ? fxvis::TonePlot::position(v) :
-                                picture() == Plot::Timing ? fxvis::TimingPoints::position(v, release) :
+                                plot == Plot::Timing ? fxvis::TimingPoints::position(v, release) :
+                                plot == Plot::Band ? fxvis::BandPlot::position(v) :
                                 stroke.ratio && axis == 0 ? ratioPosition(v) :
                                 stroke.bend >= 0 ? bendPosition(v) : v;
-        if (axis == 0)
+        if (axis == 0 && (plot == Plot::Crush || plot == Plot::Filter))
             markerX = plot_.x + 20 + spec->normalised(v) * (plot_.w - 40);
-        else
+        else if (plot == Plot::Crush)
             markerY = plot_.y + 16 + (1 - spec->normalised(v)) * (plot_.h - 32);
     }
     if (host.mapParameter(columns[binding[first]], scope))
@@ -212,9 +225,9 @@ bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, bool shifted, fl
     stroke.steps = state.heldPatternSteps();
     stroke.origin = {x, stroke.downIncreases ? y : -y};
     // Follow a finger placed on the pad handle at 1:1. Elsewhere use a shorter relative sweep.
-    if (picture() == Plot::Crush && std::abs(x - markerX) <= 40 && std::abs(y - markerY) <= 40)
+    if (plot == Plot::Crush && std::abs(x - markerX) <= 40 && std::abs(y - markerY) <= 40)
         stroke.rangeX = plot_.w - 40;
-    if (picture() == Plot::Filter && std::abs(x - markerX) <= 40)
+    if (plot == Plot::Filter && std::abs(x - markerX) <= 40)
         stroke.rangeX = plot_.w - 48;
     stroke.gesture = ParamSource::nextGesture();
     drag_ = stroke;
@@ -231,6 +244,7 @@ bool StockTouch::move(ScreenHost& host, float x, float y)
     auto& state = host.state();
     auto& values = host.values();
     const auto scope = state.trackScope();
+    const auto plot = picture();
     const float point[] = {x, drag_.downIncreases ? y : -y};
     const float range[] = {drag_.rangeX, drag_.rangeY};
     std::array<ParamSource::ParamEdit, 2> params{};
@@ -239,9 +253,6 @@ bool StockTouch::move(ScreenHost& host, float x, float y)
     {
         const auto key = drag_.key[axis].view();
         if (key.empty())
-            continue;
-        const auto* spec = values.spec(key);
-        if (! spec)
             continue;
         // Take up five panel pixels of slop once per axis. Only the moving axis starts editing.
         auto& origin = drag_.origin[axis];
@@ -253,10 +264,12 @@ bool StockTouch::move(ScreenHost& host, float x, float y)
             origin += std::copysign(8.0f, distance);
             drag_.engaged[axis] = true;
         }
+        const auto* spec = values.spec(key);
+        if (! spec)
+            continue;
         const float start = drag_.start[axis];
         const bool ratio = drag_.ratio && axis == 0, bend = drag_.bend >= 0;
-        const bool timing = picture() == Plot::Timing;
-        const bool release = drag_.timeHandle == 1 || axis == 1;
+        const bool release = drag_.horizontalHandle == 1 || axis == 1;
         const float initial = drag_.position[axis];
         const float scale = (spec->maxValue - spec->minValue) / range[axis];
         const float raw = initial + (point[axis] - origin) * scale;
@@ -266,7 +279,8 @@ bool StockTouch::move(ScreenHost& host, float x, float y)
             origin = point[axis] - (position - initial) / scale;
         const float next = position == initial ? start :
                            drag_.toneHandle ? fxvis::TonePlot::value(position) :
-                           timing ? fxvis::TimingPoints::value(position, release) :
+                           plot == Plot::Timing ? fxvis::TimingPoints::value(position, release) :
+                           plot == Plot::Band ? fxvis::BandPlot::value(position) :
                            ratio ? ratioValue(position) : bend ? bendValue(position) : position;
         const float target =
             next == start || spec->fineStep <= 0
@@ -328,17 +342,27 @@ void direction(DrawList& dl, float x, float y, bool vertical, std::uint32_t colo
 
 void StockTouch::drawXY(DrawList& dl, const UiContext& ctx, float u, float v, std::uint32_t ink)
 {
-    const auto& p = ctx.palette;
+    const auto plot = picture();
     const auto r = plot_;
-    const float x0 = r.x + 20, y0 = r.y + 16, w = r.w - 40, h = r.h - 32;
-    const float x = x0 + (drag_.ratio ? ratioPosition(u) : u) * w, y = y0 + (1 - v) * h;
-    if (picture() == Plot::Timing)
+    if (plot == Plot::Timing || plot == Plot::Band)
     {
-        timing_ = {u, v};
-        fxvis::drawTiming(dl, ctx, r, fxvis::TimingPoints(r, u, v), drag_.timeHandle, ink);
+        handleValues_ = {u, v};
+        if (plot == Plot::Timing)
+            fxvis::drawTiming(dl, ctx, r, fxvis::TimingPoints(r, u, v), drag_.horizontalHandle, ink);
+        else
+            fxvis::drawBand(dl, ctx, r, u, v, drag_.horizontalHandle, ink);
         return;
     }
-    if (picture() == Plot::Crush)
+    if (plot == Plot::Tone)
+    {
+        toneCutoff_ = u;
+        fxvis::drawTone(dl, ctx, r, u, v, ink, drag_.toneHandle);
+        return;
+    }
+    const auto& p = ctx.palette;
+    const float x0 = r.x + 20, y0 = r.y + 16, w = r.w - 40, h = r.h - 32;
+    const float x = x0 + (drag_.ratio ? ratioPosition(u) : u) * w, y = y0 + (1 - v) * h;
+    if (plot == Plot::Crush)
     {
         fxvis::drawCrush(dl, ctx, r, u, v, ink);
         // Preserve direct pickup without drawing grid lines through the waveform.
@@ -347,12 +371,6 @@ void StockTouch::drawXY(DrawList& dl, const UiContext& ctx, float u, float v, st
         dl.fill(face, p.bg, 4);
         dl.stroke(face, ink, 3, 4);
         dl.fill({x - 4, y - 4, 8, 8}, p.text1, 2);
-        return;
-    }
-    if (picture() == Plot::Tone)
-    {
-        toneCutoff_ = u;
-        fxvis::drawTone(dl, ctx, r, u, v, ink, drag_.toneHandle);
         return;
     }
     // Edge ticks keep the response curve unobscured during the sweep.
@@ -439,9 +457,12 @@ void StockTouch::drawAxes(DrawList& dl, const UiContext& ctx) const
         direction(dl, cx - 12, y, vertical, text);
         dl.text(cx + 11, CapMid{y}, Align::Centre, TextStyleId::Label, text, vertical ? "Y" : "X");
     };
-    if (drag_.timeHandle >= 0)
+    if (drag_.horizontalHandle >= 0)
     {
-        mark(drag_.timeHandle == 0 ? horizontal() : vertical(), false, p.accent, p.onAccent);
+        if (drag_.horizontalHandle == 0)
+            mark(horizontal(), false, p.accent, p.onAccent);
+        else
+            mark(vertical(), false, p.mod, p.bg);
         return;
     }
     if (! active() || ! drag_.key[0].view().empty())

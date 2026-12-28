@@ -19,7 +19,21 @@ namespace tk = ::gui::tokens;
 
 void drawSpace(DrawList&, const UiContext&, RectF, float preDelay, float size, std::uint32_t colour, float phase);
 void drawDrive(DrawList&, const UiContext&, RectF, float drive, float tone, std::uint32_t colour);
-void drawBand(DrawList&, const UiContext&, RectF, float low, float high, std::uint32_t colour);
+
+// Distortion clamps the first part of its knob range to 50 Hz. A finger starts at
+// the audible edge, so neither pickup nor reversal has to traverse that flat region.
+struct BandPlot
+{
+    static constexpr float floor = 0.13264667f; // log10(50 / 20) / 3
+    float left, right, top, bottom;
+    explicit BandPlot(RectF r) : left(r.x + 78), right(r.right() - 24), top(r.y + 32), bottom(r.bottom() - 30) {}
+    static float position(float v) { return std::max(0.0f, (v - floor) / (1 - floor)); }
+    static float value(float pos) { return pos <= 0 ? 0 : floor + pos * (1 - floor); }
+    float travel() const { return (right - left) * (1 - floor); }
+    float x(float v) const { return left + std::max(floor, v) * (right - left); }
+    float y(int i) const { return i == 0 ? top - 4 : bottom - 6; }
+};
+void drawBand(DrawList&, const UiContext&, RectF, float low, float high, int grabbed, std::uint32_t colour);
 
 // Logarithmic frequency axis after the delay filter's bilinear transform. This leaves
 // a visible roll-off even at 20 kHz. The cutoff dot and its drag use the same scale.
@@ -39,29 +53,47 @@ struct TonePlot
 void drawTone(DrawList&, const UiContext&, RectF r, float cutoff, float mix, std::uint32_t colour,
               bool grabbed);
 
-// A and R get separate, non-overlapping time ranges. Use the same logarithmic scale
-// for drawing and pickup. The first parameter step takes about 4 and 2 panel pixels
-// respectively, so even the shortest time responds just beyond the drag threshold.
+// Leave 82% of each gesture for the times up to 400 ms. The attack grid
+// begins with 20 steps through 1 ms. Release starts at 10 ms. Both curves
+// accelerate continuously through the join and keep the full encoder ranges.
 struct TimingPoints
 {
     float start, turn;
     std::array<float, 2> travel, x, y;
+    static constexpr float knee = 0.82f;
+    static constexpr float at400(bool release) { return release ? 390.0f / 3990 : 418.0f / 1018; }
+    // Match the short-time curve's slope at 400 ms in the tail's local coordinates.
+    static constexpr float tailSlope(float limit) { return 1.5f * limit * (1 - knee) / knee; }
     static float position(float v, bool release)
     {
-        const float span = release ? 256.0f : 100.0f;
-        return std::log1p(v * span) / std::log1p(span);
+        if (v == 0 || v == 1)
+            return v;
+        const float limit = at400(release);
+        if (v <= limit)
+            return knee * (std::sqrt(0.25f + 2 * v / limit) - 0.5f);
+        const float slope = tailSlope(limit);
+        const float d = v - limit;
+        const float t = 2 * d / (slope + std::sqrt(slope * slope + 4 * (1 - limit - slope) * d));
+        return knee + (1 - knee) * t;
     }
     static float value(float pos, bool release)
     {
         if (pos == 0 || pos == 1)
             return pos;
-        const float span = release ? 256.0f : 100.0f;
-        return std::expm1(pos * std::log1p(span)) / span;
+        const float limit = at400(release);
+        if (pos <= knee)
+        {
+            const float t = pos / knee;
+            return limit * t * (0.5f + 0.5f * t);
+        }
+        const float slope = tailSlope(limit);
+        const float t = (pos - knee) / (1 - knee);
+        return limit + t * (slope + (1 - limit - slope) * t);
     }
     TimingPoints(RectF r, float attack, float release)
-        : start(r.x + 48), turn(r.x + r.w * 0.5f), travel{turn - start - 234, r.right() - turn - 264},
-          x{start + 164 + travel[0] * position(attack, false),
-            turn + 210 + travel[1] * position(release, true)},
+        : start(r.x + 48), turn(r.x + r.w * 0.5f), travel{turn - start - 112, r.right() - turn - 128},
+          x{start + 64 + travel[0] * position(attack, false),
+            turn + 80 + travel[1] * position(release, true)},
           y{r.bottom() - 30, r.y + 30} {}
 };
 void drawTiming(DrawList&, const UiContext&, RectF, const TimingPoints&, int grabbed, std::uint32_t colour);

@@ -14,14 +14,16 @@ when the device is bypassed. DRY ONLY reminds you to raise the mix on effects th
 
 Some effects offer two views. Tap a view above the graph to change the pair without changing the sound or
 adding an undo entry. The Q meter on 2 BAND EQ follows the selected tab or the numbered point you grab.
-Drag the meter horizontally to adjust just that band's Q. High and low passes also use Q for Y.
+Drag the meter horizontally to adjust just that band's Q. On a new 2 BAND EQ or INIT, the two
+shelves start near 200 Hz and 4 kHz at 0 dB. High and low passes also use Q for Y.
 MULTI MODE FILTER keeps its cutoff line and resonance point. On DUCKER, grab A for attack or R for
 release, then drag down for deeper ducking or up for less. Drag the square arrow on either slope
 vertically to bend just that curve. The rest of the graph follows the last A or R selected.
 
 On COMPRESSOR LEVEL, a horizontal sweep spends the first 60% of its travel on ratios from 1:1 through
 6:1, then speeds up gradually to 30:1. In TIMING, drag the A or R point sideways to change just
-that time. Drag elsewhere for attack on X and release on Y. Short times have more travel.
+that time. Drag elsewhere for attack on X and release on Y. Times up to 400 ms take
+82% of the travel on both the handles and the background. The remainder reaches 1 s attack and 4 s release.
 The envelope illustrates the response to a pulse. SHIFT on LEVEL and the encoder strip keep their
 usual scales.
 
@@ -34,6 +36,8 @@ Drag left to hold each sample longer and down to reduce the number of amplitude 
 line is the original. The display exaggerates small steps. FILTER shows the selected response, or a dim
 low-pass preview while the filter is off. DRIVE shows the transfer curve and a test wave through the
 tone filter. BAND plots both input filters together, including the loss when their cutoffs cross.
+Drag either cutoff dot sideways for that filter alone. On the background, right raises the low cutoff
+and up lowers the high cutoff. Move left and down to open the band.
 
 | Effect | First view (X, Y) | Second view (X, Y) |
 | --- | --- | --- |

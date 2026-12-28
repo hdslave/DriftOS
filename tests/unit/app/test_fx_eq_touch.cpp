@@ -131,6 +131,44 @@ constexpr base::FxSlot kAllSlots[] = {base::FxSlot::Fx1, base::FxSlot::Fx2, base
                                       base::FxSlot::Master};
 } // namespace
 
+TEST_CASE("fx eq touch: 2 BAND EQ recalls coincident frequencies and INIT separates them", "[app][fx][eq-touch]")
+{
+    using namespace services::store;
+    const auto init = domain::withFxType({}, model::EffectType::ParametricEq2, 0, 0);
+    auto previous = init;
+    previous.params[0] = previous.params[3] = 0.566;
+    const auto bytes = cbor::encode(toCbor(previous));
+    model::EffectSlot saved;
+    DecodeReport report;
+    fromCbor(cbor::decode(bytes).value(), saved, report);
+    REQUIRE(saved == previous);
+    const auto recalled = domain::withFxPreset(init, domain::fxPresetPayload(saved, 0), 0, 0, false);
+    REQUIRE(recalled.ok());
+    CHECK(recalled.value().params[0] == Catch::Approx(0.566));
+    CHECK(recalled.value().params[3] == Catch::Approx(0.566));
+    const auto reset = domain::withFxPreset(recalled.value(), {}, 0, 0, false);
+    REQUIRE(reset.ok());
+    CHECK(reset.value().params == init.params);
+
+    // Both handles on older, coincident shelves must still be selectable without a jump.
+    Bench b;
+    REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::ParametricEq2));
+    for (int k : {0, 3})
+        REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, k, recalled.value().params[k]));
+    b.render();
+    float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    REQUIRE(b.findZoneText("1", x1, y1));
+    REQUIRE(b.findZoneText("2", x2, y2));
+    CHECK(x2 - x1 >= fxvis::kEqMinSep - 0.5f);
+    const auto& eq = domain::fxSlotOf(b.bus.project(), 0, 0, 0);
+    const auto before = eq.params;
+    b.down(x1, y1);
+    b.up(x1, y1);
+    b.down(x2, y2);
+    b.up(x2, y2);
+    CHECK(eq.params == before);
+}
+
 TEST_CASE("fx eq touch: 2 BAND EQ drags both bands across all slots, respects HPF/LPF freq-only, keeps options",
           "[app][fx][eq-touch]")
 {
@@ -145,13 +183,17 @@ TEST_CASE("fx eq touch: 2 BAND EQ drags both bands across all slots, respects HP
         const double initF2 = fxSlot.params[3]; // b2freq (k=3)
         const double initG2 = fxSlot.params[4]; // b2gain (k=4)
 
-        // Default handles coincide in freq/gain and must be separated horizontally at rest.
+        // New low and high shelves start around 200 Hz and 4 kHz with a flat response.
+        CHECK(initF1 == Catch::Approx(0.333));
+        CHECK(initF2 == Catch::Approx(0.767));
+        CHECK(initG1 == Catch::Approx(2.0 / 3));
+        CHECK(initG2 == Catch::Approx(2.0 / 3));
         float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
         REQUIRE(b.findZoneText("1", x1, y1));
         REQUIRE(b.findZoneText("2", x2, y2));
-        CHECK(x2 - x1 >= fxvis::kEqMinSep - 0.5f);
+        CHECK(x2 - x1 > 0.4f * b.zone().w);
 
-        // Zero-jump grab on spread handle 1.
+        // Zero-jump grab on handle 1.
         b.down(x1, y1);
         b.move(x1, y1);
         CHECK(fxSlot.params[0] == Catch::Approx(initF1).margin(1e-3));

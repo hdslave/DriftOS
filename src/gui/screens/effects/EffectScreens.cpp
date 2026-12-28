@@ -2193,9 +2193,6 @@ private:
         case Plot::Drive:
             fxvis::drawDrive(dl, ctx, r, u, v, colour);
             break;
-        case Plot::Band:
-            fxvis::drawBand(dl, ctx, r, u, v, colour);
-            break;
         case Plot::Duck:
             break; // The envelope already has two handles.
         default:

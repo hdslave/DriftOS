@@ -74,7 +74,7 @@ private:
         bool ratio = false;
         bool toneHandle = false;
         bool qMeter = false;
-        int timeHandle = -1; // A or R, horizontal only.
+        int horizontalHandle = -1; // A/R or LO/HI cutoff, picked up directly.
         int bend = -1; // Ducker curve column, independent of the selected endpoint.
         bool downIncreases = false;
     };
@@ -82,7 +82,7 @@ private:
     int view_ = 0;
     RectF plot_{};
     Stroke drag_{};
-    std::array<float, 2> timing_{};
+    std::array<float, 2> handleValues_{}; // Last drawn pair for Timing or Band.
     float toneCutoff_ = 0;
     // Release, attack, attack bend, release bend, in the most recently drawn frame.
     std::array<float, 4> duckX_{}, duckY_{};

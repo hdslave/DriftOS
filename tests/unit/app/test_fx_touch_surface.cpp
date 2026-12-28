@@ -7,6 +7,7 @@
 #include "gui/core/Touch.h"
 #include "gui/render/OffscreenRenderer.h"
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/effects/visuals/VisualDraw.h"
 #include "model/Project.h"
 #include "platform/shared/display/MemorySurface.h"
 
@@ -71,6 +72,14 @@ struct Rack
         touch(Phase::Move, x + dx, y + dy);
         touch(Phase::Up, x + dx, y + dy);
         draw();
+    }
+    gui::RectF graphPoint(std::string_view label) const
+    {
+        for (const auto& cmd : dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label && cmd.rect.y > 340 && cmd.rect.y < 608)
+                return cmd.rect;
+        FAIL("Missing graph point " << label);
+        return {};
     }
     bool dials() const
     {
@@ -318,7 +327,8 @@ TEST_CASE("STOCK EQ Q meter follows the band switch and the last grabbed graph p
     REQUIRE(r.bus.undo());
     r.draw();
     REQUIRE(r.model().params == start);
-    r.drag(701, 476, 0, 0); // first of the two coincident handles
+    const auto first = r.graphPoint("1");
+    r.drag(first.x, first.y, 0, 0);
     r.drag(468, 309, 88, 0);
     CHECK(r.column(0) > q1);
     CHECK(r.column(3) == q2);
@@ -479,6 +489,70 @@ TEST_CASE("STOCK graph yields to a conflicting encoder and a changed binding", "
     CHECK_FALSE(r.host.router().values().lockOf(r.view().columns[0], r.shell.state().trackScope(), 3, lock));
 }
 
+TEST_CASE("STOCK Band responds immediately above 50 Hz and either dot slides independently",
+          "[app][driftmix][fx-touch-surface]")
+{
+    Rack r;
+    r.open(Type::Distortion);
+    r.drag(284, 309, 0, 0);
+    const auto start = r.model().params;
+    r.drag(258, 372, 40, 85); // Low dot with vertical drift.
+    CHECK(r.column(1) > 0.15);
+    CHECK(r.column(2) == 1);
+    const auto low = r.column(1);
+    r.drag(1224, 572, -150, -92); // High dot.
+    CHECK(r.column(1) == low);
+    CHECK(r.column(2) == Catch::Approx(0.873).margin(0.003));
+    REQUIRE(r.bus.undo());
+    REQUIRE(r.bus.undo());
+    r.draw();
+    CHECK(r.model().params == start);
+    r.drag(490, 510, 74, -62); // Background right and up narrows the band.
+    CHECK(r.column(1) > 0.2);
+    CHECK(r.column(2) < 0.85);
+    r.drag(600, 420, -130, 92);
+    CHECK(r.model().params == start);
+}
+
+TEST_CASE("STOCK timing pickup preserves every attack and release step", "[app][driftmix][fx-touch-surface]")
+{
+    using gui::screens::fxvis::TimingPoints;
+    for (bool release : {false, true})
+    {
+        const int steps = release ? 3990 : 1018;
+        const float count = static_cast<float>(steps);
+        float last = -1;
+        for (int i = 0; i <= steps; ++i)
+        {
+            const float pos = TimingPoints::position(static_cast<float>(i) / count, release);
+            REQUIRE(pos > last);
+            REQUIRE(std::lround(TimingPoints::value(pos, release) * count) == i);
+            last = pos;
+        }
+        CHECK(last == 1);
+    }
+}
+
+TEST_CASE("STOCK compressor leaves most of each timing gesture for up to 400 ms",
+          "[app][driftmix][fx-touch-surface]")
+{
+    Rack r;
+    r.open(Type::Compressor);
+    r.drag(284, 309, 0, 0);
+    const auto a = r.graphPoint("A"), release = r.graphPoint("R");
+    r.drag(260, 578, 848, -211);
+    CHECK(r.column(1) * 1018 - 18 == Catch::Approx(400).margin(3));
+    CHECK(r.column(2) * 3990 + 10 == Catch::Approx(400).margin(4));
+    CHECK(r.graphPoint("A").x - a.x > 360);
+    CHECK(r.graphPoint("R").x - release.x > 380);
+    r.drag(440, 536, 320, -110);
+    CHECK(r.column(1) == 1);
+    CHECK(r.column(2) == 1);
+    r.drag(1100, 352, -1060, 264); // Clear of R even at its maximum.
+    CHECK(r.column(1) == 0);
+    CHECK(r.column(2) == 0);
+}
+
 TEST_CASE("STOCK compressor timing lets either handle move sideways without editing the other",
           "[app][fx-touch-surface]")
 {
@@ -487,15 +561,7 @@ TEST_CASE("STOCK compressor timing lets either handle move sideways without edit
         Rack r;
         r.open(Type::Compressor);
         r.drag(284, 309, 0, 0);
-        const auto handle = [&]
-        {
-            for (const auto& cmd : r.dl.commands())
-                if (cmd.op == gui::DrawCmd::Op::Text && r.dl.textOf(cmd) == (column == 1 ? "A" : "R") &&
-                    cmd.rect.y > 340 && cmd.rect.y < 608)
-                    return cmd.rect;
-            FAIL("Timing handle missing");
-            return gui::RectF{};
-        };
+        const auto handle = [&] { return r.graphPoint(column == 1 ? "A" : "R"); };
         const auto start = r.model().params;
         const double before[] = {r.column(0), r.column(1), r.column(2), r.column(3), r.column(4), r.column(5)};
         const auto point = handle();
@@ -535,7 +601,8 @@ TEST_CASE("STOCK compressor timing sweeps both times off the points and locks re
     REQUIRE(r.model().params == start);
     r.host.control({Kind::Press, Key::Step2}, ++r.now);
     r.draw();
-    r.drag(850, 374, 130, 82);
+    const auto release = r.graphPoint("R");
+    r.drag(release.x, release.y, 130, 82);
     CHECK(r.model().params == start);
     float value = 0;
     auto& values = r.host.router().values();
