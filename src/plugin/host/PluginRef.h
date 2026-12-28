@@ -6,6 +6,7 @@
 
 #include "base/Result.h"
 
+#include <optional>
 #include <string>
 
 namespace plugin::scan
@@ -15,13 +16,16 @@ class Scanner;
 
 namespace plugin::host
 {
-// Restrict state capture to a scene or to one instrument and its insert effects. Defaults include all slots.
+// A whole scene includes its buses. TRACK ALL (-1) includes just instruments and inserts.
 struct StatePlace
 {
-    int scene = -1, track = -1;
+    int scene = -1;
+    std::optional<int> track = {};
     bool includes(int sc, int tr) const noexcept
     {
-        return (scene < 0 || scene == sc) && (track < 0 || track == tr);
+        if (scene >= 0 && scene != sc)
+            return false;
+        return ! track || (*track == -1 ? tr >= 0 : tr == *track);
     }
 };
 

@@ -39,6 +39,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -224,7 +225,7 @@ struct FrameState
     const model::Project& project() const { return ctx.bus->project(); }
     bool run(std::unique_ptr<edit::Command> c) { return ctx.bus->execute(std::move(c)); } // false: none, or refused
     // A copy or undo needs the sound heard now. Keep the original when it cannot be captured.
-    bool capture(int scene, int track = -1) const
+    bool capture(int scene, std::optional<int> track = {}) const
     {
         if (ctx.plugins == nullptr || scene < 0 || scene >= base::kScenes)
             return true;

@@ -374,4 +374,35 @@ TEST_CASE("plug-in saves: a failed track is only needed for an edit involving th
     REQUIRE(host.tracks().live(0, other));
     CHECK(rig.heard(other) == last);
 }
+
+TEST_CASE("plug-in saves: TRACK ALL leaves a scene's send effect alone", "[plugin][state][undo]")
+{
+    Rig rig;
+    auto p = std::make_unique<model::Project>(rig.bus.project());
+    auto& send = p->scenes[0].sendFx;
+    send.type = model::EffectType::Plugin;
+    send.plugin.id = kEffect;
+    rig.bus.replaceProject(std::move(p));
+    auto& host = rig.start();
+    app::AppContext context;
+    context.bus = &rig.bus;
+    context.document = &rig.document;
+    context.plugins = &host;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    REQUIRE(host.fx().live(0, engine::fxbank::kSendSlot));
+    auto& instance = host.fx().node(0, engine::fxbank::kSendSlot)->instance();
+    REQUIRE(instance.setValue(kLevel, 0.125));
+    rig.frame();
+
+    const int before = rig.probe->saves;
+    rig.probe->failSaves = true;
+    CHECK(router.command({"track.copy", 0, -1, 1}));
+    CHECK(rig.probe->saves == before);
+    CHECK_FALSE(router.command({"scene.copy", 0}));
+    CHECK(rig.probe->saves == before + 1);
+    rig.probe->failSaves = false;
+    REQUIRE(router.command({"scene.copy", 0}));
+    CHECK(rig.level(rig.bus.project().scenes[0].sendFx.plugin.state) == 0.125);
+}
 #endif

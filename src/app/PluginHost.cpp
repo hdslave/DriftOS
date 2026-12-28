@@ -84,8 +84,10 @@ PluginHost::PluginHost(plugin::clap::DsoRegistry& registry, engine::bridge::Engi
         {
             if (change.kind != edit::Structure::Scene && change.kind != edit::Structure::Track)
                 continue;
-            const int track = change.kind == edit::Structure::Track ? change.scope.track.value() : -1;
-            if (! saveForEdit({.scene = change.scope.scene.value(), .track = track}))
+            plugin::host::StatePlace place {.scene = change.scope.scene.value()};
+            if (change.kind == edit::Structure::Track)
+                place.track = change.scope.track.value();
+            if (! saveForEdit(place))
                 return false;
         }
         return true;
