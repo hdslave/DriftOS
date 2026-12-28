@@ -7,6 +7,7 @@
 #include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/MidiHost.h"
+#include "app/PluginHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -222,6 +223,19 @@ struct FrameState
 
     const model::Project& project() const { return ctx.bus->project(); }
     bool run(std::unique_ptr<edit::Command> c) { return ctx.bus->execute(std::move(c)); } // false: none, or refused
+    // A copy or undo needs the sound heard now. Keep the original when it cannot be captured.
+    bool capture(int scene, int track = -1) const
+    {
+        if (ctx.plugins == nullptr || scene < 0 || scene >= base::kScenes)
+            return true;
+        if (auto saved = ctx.plugins->saveForEdit({.scene = scene, .track = track}); ! saved)
+        {
+            if (ctx.host != nullptr)
+                ctx.host->showToast(saved.error().message);
+            return false;
+        }
+        return true;
+    }
     // The current scene / pattern (0-based): the UI's (which follows the engine), else the model's.
     std::pair<int, int> current() const
     {
@@ -672,17 +686,23 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
     r.addCommand("scene.ask", [s](const UiCommand& c) { return s->ask(c.a, c.b); }); // the step keys': true = it asks
     using Kind = gui::screens::SceneClipboard::Kind;
     r.addCommand("scene.copy", [s](const UiCommand& c) {
-        if (! s->clipboard().copyScene(s->project(), c.a))
+        if (! s->capture(c.a) || ! s->clipboard().copyScene(s->project(), c.a))
             return false;
         s->sceneManager.clipboard = {Kind::Scene, c.a};
         return true;
     });
-    r.addCommand("scene.paste", [s](const UiCommand& c) { return s->run(s->clipboard().pasteScene(s->project(), c.a)); });
-    r.addCommand("scene.copyTo", [s](const UiCommand& c) {
-        return s->run(sc::copySceneTo(s->project(), c.a, c.b));
+    r.addCommand("scene.paste", [s](const UiCommand& c) {
+        return s->capture(c.a) && s->run(s->clipboard().pasteScene(s->project(), c.a));
     });
-    r.addCommand("scene.swap", [s](const UiCommand& c) { return s->run(sc::swapScenes(s->project(), c.a, c.b)); });
-    r.addCommand("scene.delete", [s](const UiCommand& c) { return s->run(sc::resetScene(s->project(), c.a)); });
+    r.addCommand("scene.copyTo", [s](const UiCommand& c) {
+        return s->capture(c.a) && s->capture(c.b) && s->run(sc::copySceneTo(s->project(), c.a, c.b));
+    });
+    r.addCommand("scene.swap", [s](const UiCommand& c) {
+        return s->capture(c.a) && s->capture(c.b) && s->run(sc::swapScenes(s->project(), c.a, c.b));
+    });
+    r.addCommand("scene.delete", [s](const UiCommand& c) {
+        return s->capture(c.a) && s->run(sc::resetScene(s->project(), c.a));
+    });
     r.addCommand("pattern.copy", [s](const UiCommand& c) {
         if (! s->clipboard().copyPattern(s->project(), c.a, c.b))
             return false;
@@ -712,19 +732,19 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
                                      c.c & kByteMask));
     });
     r.addCommand("track.copy", [s](const UiCommand& c) {
-        if (! s->clipboard().copyTrack(s->project(), c.a, c.b, c.c != 0))
+        if (! s->capture(c.a, c.b) || ! s->clipboard().copyTrack(s->project(), c.a, c.b, c.c != 0))
             return false;
         s->sceneManager.clipboard = {Kind::Track, c.a, 0, c.b};
         return true;
     });
     r.addCommand("track.paste", [s](const UiCommand& c) {
-        return s->run(s->clipboard().pasteTrack(s->project(), c.a, c.b, c.c != 0));
+        return s->capture(c.a, c.b) && s->run(s->clipboard().pasteTrack(s->project(), c.a, c.b, c.c != 0));
     });
     r.addCommand("track.exchange", [s](const UiCommand& c) { // TRACK SETTING: a = scene, b / c = the tracks
-        return s->run(sc::exchangeTracks(s->project(), c.a, c.b, c.c));
+        return s->capture(c.a, c.b) && s->capture(c.a, c.c) && s->run(sc::exchangeTracks(s->project(), c.a, c.b, c.c));
     });
     r.addCommand("track.delete", [s](const UiCommand& c) {
-        return s->run(sc::resetTrack(s->project(), c.a, c.b, c.c != 0));
+        return s->capture(c.a, c.b) && s->run(sc::resetTrack(s->project(), c.a, c.b, c.c != 0));
     });
     r.addCommand("follow.set", [=](const UiCommand& c) { // FOLLOW ACTIONS: c = field << 8 | value
         const int field = (c.c >> kByte) & kByteMask;

@@ -136,6 +136,8 @@ public:
     // Writes the changed states now into the session store (autosave; `settle`: with the edits still queued for the
     // audio thread, as at shut-down); the number written.
     int save(bool settle = false);
+    // A copy or a history entry must name the latest sound. On failure the caller keeps the original.
+    base::Result<int> saveForEdit(plugin::host::StatePlace place) { return saveInto(true, place); }
     // True once the current project has been reconciled and every requested slot has mounted or failed.
     bool projectReady() const noexcept;
     // A user SAVE / SAVE AS / CREATE NEW into `bundle` (app::Document's before-save hook): the changed states are
@@ -264,14 +266,14 @@ private:
     bool sameProject();
     void reconcile();
     // The changed states into the session store, their ids into the project (`settle`: Instance::saveSettledState).
-    base::Result<int> saveInto(bool settle); // the first failure, the rest tried
+    base::Result<int> saveInto(bool settle, plugin::host::StatePlace place = {}); // the first failure, the rest tried
     // The session store keeps exactly the states the project names (copied from the bundle when only there).
     void adoptSession();
     void reconcileFx(const plugin::clap::StateStore& store);
     void keepFxState(int scene, int engineSlot, int slot, int track);
     // The bytes of `stateId` while held (put into `store` first when there is one now: then null).
     const std::vector<std::byte>* heldFor(const std::string& stateId, const plugin::clap::StateStore& store);
-    void recordFxStates();
+    void recordFxStates(plugin::host::StatePlace place);
     std::filesystem::path bundleStore() const; // the bundle's plugins/ ("" = no bundle yet)
     // A preset's state: put into the open store (else held); its content id ("" for no state).
     std::string keep(const std::vector<std::byte>& state);

@@ -846,6 +846,9 @@ public:
                     return done(false, "The project changed while importing. Import the scene again.");
                 if (auto why = self.importBlocked(scene); ! why.empty())
                     return done(false, std::move(why));
+                if (self.context_.plugins != nullptr)
+                    if (auto saved = self.context_.plugins->saveForEdit({.scene = scene}); ! saved)
+                        return done(false, saved.error().message);
                 bool pressureConflict = false;
                 const bool changed = domain::packages::importScene(self.doc_.bus(), scene, *imported->project,
                                                                    &pressureConflict);

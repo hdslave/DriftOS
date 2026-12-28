@@ -447,6 +447,60 @@ TEST_CASE("edit: the guard refuses a command before it runs, and holds back the 
     CHECK(f.bus.undo());
 }
 
+namespace
+{
+// A change without an undo step, as the id of a plug-in's saved state is (domain/PluginState).
+struct RecordName final : edit::Command
+{
+    explicit RecordName(std::string to) : Command(edit::CommandKind::Other), name(std::move(to)) {}
+    std::string_view label() const override { return "NAME"; }
+    void apply(model::Project& p) override { p.scenes[2].tracks[3].name = name; }
+    std::unique_ptr<edit::Command> inverse(const model::Project&) const override { return nullptr; }
+    void collectChanges(edit::ChangeSet& c) const override { c.add(edit::StructuralChange {edit::Structure::Track, at(2, 3), {}}); }
+    std::size_t sizeBytes() const override { return sizeof(*this); }
+    std::string name;
+};
+} // namespace
+
+TEST_CASE("edit: the before-history hook records what the way back needs, before an undo or a redo runs", "[edit]")
+{
+    Fixture f;
+    const auto slot = edit::trackSlot(base::SceneIndex {2}, base::TrackIndex {3});
+    const auto before = f.track(2, 3).name;
+    auto pasted = std::make_unique<model::Track>(f.track(2, 3));
+    pasted->name = "KICK";
+    REQUIRE(f.bus.execute(edit::makeExchange("PASTE TRACK", slot, std::move(pasted))));
+    int steps = 0;
+    bool refuse = false;
+    f.bus.setGuard([&](const edit::Command&) { return refuse; });
+    f.bus.setBeforeHistory([&](const edit::Command& step) { // a value newer than the document's, without an undo step
+        ++steps;
+        edit::ChangeSet changes;
+        step.collectChanges(changes);
+        CHECK(changes.structural().size() == 1);
+        if (f.track(2, 3).name == "KICK")
+            f.bus.execute(std::make_unique<RecordName>("SNARE"));
+        return true;
+    });
+    REQUIRE(f.bus.undo());
+    CHECK(steps == 1);
+    CHECK(f.track(2, 3).name == before);
+    REQUIRE(f.bus.redo()); // it left the redo in place, and that brings the newer value
+    CHECK(steps == 2);
+    CHECK(f.track(2, 3).name == "SNARE");
+
+    refuse = true;
+    CHECK_FALSE(f.bus.undo());
+    CHECK(steps == 2); // a refused step is none
+    refuse = false;
+    REQUIRE(f.bus.undo());
+    CHECK_FALSE(f.bus.undo());
+    CHECK(steps == 3); // nor is an empty history
+    f.bus.setBeforeHistory({});
+    CHECK(f.bus.redo());
+    CHECK(steps == 3);
+}
+
 TEST_CASE("edit: collectExchanged names the scenes and tracks a command replaces whole, also inside groups", "[edit]")
 {
     Fixture f;

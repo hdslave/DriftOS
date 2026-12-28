@@ -221,14 +221,14 @@ std::optional<PluginRef> PluginTracks::ref(int scene, int track) const
     return r;
 }
 
-base::Result<int> PluginTracks::saveDirty(const clap::StateStore& store, bool settle)
+base::Result<int> PluginTracks::saveDirty(const clap::StateStore& store, bool settle, StatePlace place)
 {
     int written = 0;
     std::optional<base::Error> failed;
     for (int sc = 0; sc < base::kScenes; ++sc)
         for (int t = 0; t < base::kTracks; ++t)
         {
-            if (! mounted(sc, t))
+            if (! place.includes(sc, t) || ! mounted(sc, t))
                 continue;
             Slot& s = at(sc, t);
             if (s.node != nullptr && s.phase == Phase::Live)

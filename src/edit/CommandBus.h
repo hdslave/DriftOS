@@ -111,6 +111,11 @@ public:
     // Resource checks also run on grouped edits and history replay, before any model mutation.
     using InstrumentCheck = std::function<bool(const InstrumentTracks&)>;
     void setInstrumentCheck(InstrumentCheck check) { instruments_ = std::move(check); }
+    // Told of the step an undo or a redo is about to take, before the document changes: a part that holds newer values
+    // than the document (the plug-in host) records them, so that the way back has them.
+    // False leaves the step in place when its current state could not be recorded.
+    using BeforeHistory = std::function<bool(const Command&)>;
+    void setBeforeHistory(BeforeHistory hook) { beforeHistory_ = std::move(hook); }
     void setClock(Clock clock);
     // Observers hear the normalised batch of everything applied since the last flush(); ones added during a delivery
     // hear the next batch, ones removed during it are skipped at once.
@@ -142,8 +147,10 @@ private:
     Clock clock_;
     ApplyHook hook_;
     bool refused(const Command&, bool history) const;
+    bool mayStep(const Command* next); // the next step of the history: true when it may run (or there is none)
     Guard guard_;
     InstrumentCheck instruments_;
+    BeforeHistory beforeHistory_;
     ChangeSet scratch_, batch_, delivering_;
     DirtyChunks chunks_ {};
     std::array<SceneRevision, base::kScenes> sceneRevisions_ {};

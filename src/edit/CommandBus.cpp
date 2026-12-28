@@ -135,10 +135,19 @@ bool CommandBus::execute(std::unique_ptr<Command> cmd)
     return true;
 }
 
+bool CommandBus::mayStep(const Command* next)
+{
+    if (next == nullptr)
+        return true;
+    if (refused(*next, true))
+        return false;
+    return ! beforeHistory_ || beforeHistory_(*next);
+}
+
 bool CommandBus::undo()
 {
     closeGroup(); // undo ends an open pass, then undoes it as one step
-    if (const auto* next = history_.nextUndo(); next != nullptr && refused(*next, true))
+    if (! mayStep(history_.nextUndo()))
         return false;
     return history_.undo([this](Command& c) { return run(c); });
 }
@@ -146,7 +155,7 @@ bool CommandBus::undo()
 bool CommandBus::redo()
 {
     closeGroup();
-    if (const auto* next = history_.nextRedo(); next != nullptr && refused(*next, true))
+    if (! mayStep(history_.nextRedo()))
         return false;
     return history_.redo([this](Command& c) { return run(c); });
 }

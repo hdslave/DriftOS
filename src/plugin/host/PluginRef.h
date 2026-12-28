@@ -15,6 +15,16 @@ class Scanner;
 
 namespace plugin::host
 {
+// Restrict state capture to a scene or to one instrument and its insert effects. Defaults include all slots.
+struct StatePlace
+{
+    int scene = -1, track = -1;
+    bool includes(int sc, int tr) const noexcept
+    {
+        return (scene < 0 || scene == sc) && (track < 0 || track == tr);
+    }
+};
+
 struct PluginRef
 {
     std::string pluginId;

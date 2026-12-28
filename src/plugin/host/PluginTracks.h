@@ -83,7 +83,7 @@ public:
     // or were edited, slots taken down since) into `store`. The number written; the first failure stops it. A live
     // state taken while host edits were still queued for the audio thread is written and stays dirty, so the next
     // autosave writes it again with them; `settle` (a user SAVE) saves it with them now (Instance::saveSettledState).
-    base::Result<int> saveDirty(const clap::StateStore& store, bool settle = false);
+    base::Result<int> saveDirty(const clap::StateStore& store, bool settle = false, StatePlace place = {});
     // The engine's current scene and the queued one (−1 = none).
     void setScenes(int current, int queued);
     // How slots come up from now on (BringUp: the warm-up).
