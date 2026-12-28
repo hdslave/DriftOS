@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include <cmath>
+#include <limits>
 
 namespace engine::notes
 {
@@ -60,9 +61,9 @@ void NoteRouter::attach(TrackSinks* sinks, mix::Mixer* mixer) noexcept
 
 std::int32_t NoteRouter::newNoteId() noexcept
 {
-    if (++nextId_ <= 0) // wraps after 2^31 notes, skipping kNoNote
-        nextId_ = 1;
-    return nextId_;
+    if (nextId_ < 0 || nextId_ == std::numeric_limits<std::int32_t>::max())
+        nextId_ = 0; // wrap before the increment, keeping kNoNote reserved
+    return ++nextId_;
 }
 
 bool NoteRouter::push(const NoteEvent& e) noexcept
@@ -470,6 +471,10 @@ void NoteRouter::releaseMidi(int track, int port) noexcept
 void NoteRouter::midiOff(int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port,
                          std::uint8_t velocity) noexcept
 {
+    // A key still held above the current counter predates the wrap. Rank it before all new positive IDs.
+    const auto order = [this](std::int32_t id) noexcept {
+        return id > nextId_ ? id - std::numeric_limits<std::int32_t>::max() : id;
+    };
     std::array<HeldMidi*, kTracks> oldest {};
     for (auto& h : heldMidi_)
     {
@@ -477,7 +482,7 @@ void NoteRouter::midiOff(int frame, std::uint8_t key, std::uint8_t channel, std:
             continue;
         if (settings_[scene_][h.track].type != TrackType::Plugin)
             releaseMidiNote(h, frame, velocity);
-        else if (oldest[h.track] == nullptr || h.noteId < oldest[h.track]->noteId)
+        else if (oldest[h.track] == nullptr || order(h.noteId) < order(oldest[h.track]->noteId))
             oldest[h.track] = &h; // overlapping strikes of the same pitch: one key-up per note-on, on each layer
     }
     for (auto* h : oldest)

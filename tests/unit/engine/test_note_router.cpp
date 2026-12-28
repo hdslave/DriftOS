@@ -6,6 +6,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
+#include <limits>
 
 using namespace notetest;
 
@@ -360,6 +361,36 @@ TEST_CASE("notes.router: choke group 1 on tracks 1-3 leaves exactly one sounding
     // Leaving the group removes the track from the mask.
     r->param(2, TrackField::ChokeGroup, 0.0f);
     CHECK(r->router.chokeMask(0, 1) == 0b011);
+}
+
+TEST_CASE("notes.router: overlapping plug-in keys release in order across a note ID rollover", "[notes]")
+{
+    auto r = makeRig();
+    r->param(0, TrackField::Type, static_cast<float>(TrackType::Plugin));
+    auto& router = r->router;
+    constexpr auto last = std::numeric_limits<std::int32_t>::max();
+    const bool wrap = GENERATE(false, true);
+    router.countNoteIdsFrom(wrap ? last - 1 : 0);
+    const auto first = wrap ? last : 1;
+    const auto second = wrap ? 1 : 2;
+    REQUIRE(router.pushMidi(0, 0, 60, 0, 0, 100, 0));
+    CHECK(router.lastNoteId() == first);
+    REQUIRE(router.pushMidi(0, 1, 60, 0, 0, 80, 0));
+    CHECK(router.lastNoteId() == second);
+    r->block();
+    const auto lift = [&](std::int32_t id, std::uint8_t velocity) {
+        router.midiOff(0, 60, 0, 0, velocity);
+        r->block();
+        REQUIRE(router.blockEvents().size() == 1);
+        CHECK(router.blockEvents()[0].kind == NoteKind::Off);
+        CHECK(router.blockEvents()[0].noteId == id);
+        CHECK(router.blockEvents()[0].velocity == velocity);
+    };
+    lift(first, 31);
+    REQUIRE(router.pushMidi(0, 0, 60, 0, 0, 90, 0)); // reuse the first slot ahead of the older strike
+    r->block();
+    lift(second, 47);
+    lift(second + 1, 63);
 }
 
 TEST_CASE("notes.router: GATE release enters the envelope's release at the event frame", "[notes]")
