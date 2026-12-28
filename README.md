@@ -1786,7 +1786,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
 | PRO1 | [1.2.1](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.2.1) | Mono synth with up to four voices |
-| Reverie | [0.4.4-sp16.35](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.35) | Pad and chord synth |
+| Reverie | [0.4.4-sp16.36](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.36) | Pad and chord synth |
 | Slink | [0.9.34](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.34) | Acid bass synth and step sequencer |
 | Smooth Drive | [0.1.2](https://github.com/hdslave/SmoothDrive/releases/tag/v0.1.2) | Stereo Tube and Tape saturation |
 | Zilla | [0.4.7](https://github.com/hdslave/Zilla/releases/tag/v0.4.7) | Vocal harmony instrument and vocoder effect |
