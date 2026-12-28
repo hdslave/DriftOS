@@ -150,43 +150,51 @@ public:
         for (int i = 0; i < count_; ++i)
         {
             Pending p = pending_[static_cast<std::size_t>(i)];
-            if (! running) // the transport stopped or a count-in began: what waits plays now
-            {
-                if (! p.fired)
-                    fire(router, p, 0, 0);
-                if (p.released)
-                    lift(router, p, 0);
-                continue;
-            }
+            // On STOP, in a count-in or after a full block, play what is due at the first available frame.
             int onFrame = 0;
             if (! p.fired)
             {
-                if (p.line >= p1 - kGridEpsPpq) // a later block: it keeps waiting
+                std::int32_t recordFrames = 0;
+                if (running && ! p.retry)
                 {
+                    if (p.line >= p1 - kGridEpsPpq)
+                    {
+                        pending_[static_cast<std::size_t>(kept++)] = p;
+                        continue;
+                    }
+                    const double f = (p.line - p0) / ppf;
+                    if (p.line < p0 - kGridEpsPpq) // already rendered: plays now, recorded on its line
+                        recordFrames = static_cast<std::int32_t>(std::lround(f));
+                    else
+                        onFrame = frameInBlock(f);
+                }
+                if (! fire(router, p, onFrame, recordFrames))
+                {
+                    p.retry = true;
                     pending_[static_cast<std::size_t>(kept++)] = p;
                     continue;
-                }
-                const double f = (p.line - p0) / ppf;
-                if (p.line < p0 - kGridEpsPpq) // already rendered: plays now, recorded on its line
-                    fire(router, p, 0, static_cast<std::int32_t>(std::lround(f)));
-                else
-                {
-                    onFrame = f < 0.0 ? 0 : (f > kBlockFrames - 1 ? kBlockFrames - 1 : static_cast<int>(f + 1e-6));
-                    fire(router, p, onFrame, 0);
                 }
                 if (! p.released)
                     continue; // held: the physical lift pairs with it later
                 p.fired = true;
-                p.offAt = std::fmax(p.line, p0) + p.gate;
+                p.offAt = (p.retry ? p0 : std::fmax(p.line, p0)) + p.gate;
+                p.retry = false;
             }
-            if (p.offAt >= p1 - kGridEpsPpq) // the tap's length runs into a later block
+            int offFrame = 0;
+            if (running && ! p.retry)
             {
-                pending_[static_cast<std::size_t>(kept++)] = p;
-                continue;
+                if (p.offAt >= p1 - kGridEpsPpq) // the tap's length runs into a later block
+                {
+                    pending_[static_cast<std::size_t>(kept++)] = p;
+                    continue;
+                }
+                offFrame = frameInBlock((p.offAt - p0) / ppf);
             }
-            const double f = (p.offAt - p0) / ppf;
-            const int offFrame = f < 0.0 ? 0 : (f > kBlockFrames - 1 ? kBlockFrames - 1 : static_cast<int>(f + 1e-6));
-            lift(router, p, offFrame < onFrame ? onFrame : offFrame); // after the note (a stable sort keeps them)
+            if (! lift(router, p, offFrame < onFrame ? onFrame : offFrame))
+            {
+                p.retry = true; // keep only the lift due, even if the transport restarts
+                pending_[static_cast<std::size_t>(kept++)] = p;
+            }
         }
         count_ = kept;
     }
@@ -208,6 +216,7 @@ private:
         float slice = 0.0f;
         bool released = false; // its lift came before the note played: `off` plays after it
         bool fired = false;    // the note played; `off` waits for offAt
+        bool retry = false;    // the router refused the next event (On until fired, then Off)
         double gate = 0.0, offAt = 0.0;
         notes::NoteEvent off {};
     };
@@ -219,8 +228,13 @@ private:
     };
     static constexpr int kSliceSlot = static_cast<int>(model::LockSlot::Slice);
 
+    static int frameInBlock(double f) noexcept
+    {
+        return f < 0.0 ? 0 : (f > kBlockFrames - 1 ? kBlockFrames - 1 : static_cast<int>(f + 1e-6));
+    }
+
     template <class Router>
-    void fire(Router& router, const Pending& p, int frame, std::int32_t recordFrames) noexcept
+    bool fire(Router& router, const Pending& p, int frame, std::int32_t recordFrames) noexcept
     {
         notes::NoteEvent e = p.event;
         e.frame = static_cast<std::uint8_t>(frame);
@@ -233,14 +247,14 @@ private:
             f.lock = notes::LockSet {std::uint64_t {1} << kSliceSlot, f.values.data(), nullptr, 0};
             e.locks = &f.lock;
         }
-        router.push(e);
+        return router.push(e);
     }
-    template <class Router> static void lift(Router& router, const Pending& p, int frame) noexcept
+    template <class Router> static bool lift(Router& router, const Pending& p, int frame) noexcept
     {
         notes::NoteEvent o = p.off;
         o.frame = static_cast<std::uint8_t>(frame);
         o.recordFrames = 0;
-        router.push(o);
+        return router.push(o);
     }
 
     // 1/48 of a 1/16 step = 1/48 of a 0.25-quarter step: a step is 48 units, a quarter 192.

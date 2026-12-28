@@ -42,6 +42,7 @@
 //   sequencer_frozen_passes    conditions counting the original one-bar passes after FREEZE TO PATTERN
 //   sequencer_printed_generator  eight tracks with printed notes alongside eight live generators
 //   engine_mod_envelopes       16 retriggering attack, hold and decay envelopes routed to cutoff
+//   sequencer_live_quant_full  a quantized pad tap with just one slot left in the router
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
 //   sequencer_gate_retime      256 held plug-in notes while the tempo moves in every block
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
@@ -865,6 +866,50 @@ BENCH(engine_mod_envelopes, 18000)
         stage->process(context, 0, {hits.data(), trigger ? hits.size() : 0}, matrix);
         bench::doNotOptimize(matrix.value(0, ParamId::Fx1P1).offset01);
     });
+}
+
+// Defer a short tap, then leave one router slot at its line. Time the handoff when only the attack fits.
+BENCH(sequencer_live_quant_full, 10000)
+{
+    auto router = std::make_unique<engine::notes::NoteRouter>();
+    router->prepare();
+    engine::seq::LiveQuant quant;
+    quant.set(true, 3);
+    engine::BlockContext ctx {};
+    ctx.playing = true;
+    ctx.frames = N;
+    ctx.ppqStart = 0.1;
+    ctx.ppqEnd = 0.103;
+    auto line = ctx;
+    line.ppqStart = 0.249;
+    line.ppqEnd = 0.252;
+    engine::notes::NoteEvent other;
+    other.kind = engine::notes::NoteKind::Off;
+    other.source = engine::notes::NoteSource::Sequencer;
+    other.track = 1;
+    state.runAfter(
+        [&] {
+            router->process();
+            quant.collect(ctx, *router); // clear any release deferred by the preceding iteration
+            router->process();
+            engine::notes::LiveNote pad;
+            pad.pad = 0;
+            pad.velocity = 100;
+            router->pushLive(pad);
+            pad.velocity = 0;
+            router->pushLive(pad);
+            quant.takePresses(ctx, *router);
+            quant.collect(ctx, *router);
+            for (int i = 1; i < engine::notes::NoteRouter::kMaxEvents; ++i)
+            {
+                other.noteId = router->newNoteId();
+                router->push(other);
+            }
+        },
+        [&] {
+            quant.collect(line, *router);
+            bench::doNotOptimize(quant.waiting());
+        });
 }
 
 BENCH(sequencer_gate_offs, 10000)
