@@ -1,7 +1,6 @@
 // The Ducker time knobs' step law (FX-064): the coarse step is sized by the CURRENT value, evaluated live on
 // every turn — 0.5 / 1 / 10 / 50 ms by magnitude on the Ducker's 0.1 ms grid (attack 0…1000 ms, release
-// 0.1…8000 ms) — instead of frozen in the column at the 30 ms attack default (10 ms a detent, a third of the
-// value per click). The DELAY/TAPE ECHO siblings keep their laws; SHIFT stays one grid step (0.1 ms).
+// 0.1…8000 ms). SHIFT stays one grid step (0.1 ms).
 #include "fx/Knobs.h"
 
 #include <catch_amalgamated.hpp>
@@ -32,7 +31,7 @@ TEST_CASE("fx.ducker: the time knobs step by magnitude at the current value (FX-
         CHECK(coarseMs(f, 0.0f) == 5);       // 0.5 ms a detent below 10 ms
         CHECK(coarseMs(f, 5.0f) == 5);
         CHECK(coarseMs(f, 9.4f) == 5);       // (9.9 rounds to the 10 ms step on the 0.1 ms grid)
-        CHECK(coarseMs(f, 10.0f) == 10);     // 1 ms a detent from 10 ms (the 30 ms attack default lives here)
+        CHECK(coarseMs(f, 10.0f) == 10);     // 1 ms a detent from 10 ms
         CHECK(coarseMs(f, 30.0f) == 10);
         CHECK(coarseMs(f, 99.0f) == 10);
         CHECK(coarseMs(f, 100.0f) == 100);   // 10 ms a detent from 100 ms
@@ -56,15 +55,22 @@ TEST_CASE("fx.ducker: the time knobs step by magnitude at the current value (FX-
             break;
     }
     CHECK(fx::stepIndex(v, fx::freeGrid(fx::Family::DuckerAttack)) == 10000);
-    // The defaults are still 30 ms attack / 300 ms release (FX-089), now with usable detents.
-    const auto* set = fx::effectParams("ducker");
-    REQUIRE(set != nullptr);
-    const float defA = fx::defaultFor(*fx::paramByK(*set, 0), fx::kSlotInsert);
-    const float defR = fx::defaultFor(*fx::paramByK(*set, 2), fx::kSlotInsert);
-    CHECK(fx::stepIndex(defA, fx::freeGrid(fx::Family::DuckerAttack)) == 300);
-    CHECK(fx::stepIndex(defR, fx::freeGrid(fx::Family::DuckerRelease)) == 3000);
-    CHECK(fx::coarseMultiplier(fx::freeGrid(fx::Family::DuckerAttack), fx::Family::DuckerAttack, defA, false, false) == 10);
-    CHECK(fx::coarseMultiplier(fx::freeGrid(fx::Family::DuckerRelease), fx::Family::DuckerRelease, defR, false, false) == 100);
+}
+
+TEST_CASE("fx.ducker: every slot starts at 1 ms attack and 300 ms release", "[fx][ducker][knobs]")
+{
+    for (const auto slot : {fx::kSlotInsert, fx::kSlotSend, fx::kSlotMaster})
+    {
+        CAPTURE(slot);
+        const auto* set = fx::effectParams("ducker", slot);
+        REQUIRE(set != nullptr);
+        const auto* attack = fx::paramByK(*set, 0);
+        const auto* release = fx::paramByK(*set, 2);
+        REQUIRE(attack != nullptr);
+        REQUIRE(release != nullptr);
+        CHECK(fx::stepIndex(fx::defaultFor(*attack, slot), attack->free) == 10);
+        CHECK(fx::stepIndex(fx::defaultFor(*release, slot), release->free) == 3000);
+    }
 }
 
 TEST_CASE("fx.delays: the time knobs keep the 10 / 50 / 100 ms law, now live (FX-064)", "[fx][delay][knobs]")

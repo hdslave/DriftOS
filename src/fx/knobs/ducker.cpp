@@ -25,9 +25,8 @@ int formatDepth(float v, char* b, int n) noexcept
     return std::snprintf(b, static_cast<std::size_t>(n), "%d %%", stepIndex(v, kDepth));
 }
 
-// Defaults (F089 insert defaults on the step grids): Attack 30 ms = step 300 of [0, 10001); Release ≈ 300 ms = step
-// 3000 of [1, 80001) (0.037488); curves linear; Depth 100 %.
-constexpr float kAttackDefault = 300.0f / 10000.0f;
+// On the 0.1 ms grids, step 10 gives 1 ms attack and step 3000 gives 300 ms release.
+constexpr float kAttackDefault = 10.0f / 10000.0f;
 constexpr float kReleaseDefault = 2999.0f / 79999.0f;
 
 constexpr EffectParamDef kParams[] = {

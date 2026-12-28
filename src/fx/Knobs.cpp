@@ -366,8 +366,7 @@ int coarseMultiplier(Grid g, Family f, float v, bool sync, bool shift) noexcept
         return 1;
     const auto kind = spec(f).kind;
     // Time parameters on a millisecond grid, stepped by magnitude so the step stays a usable fraction of the
-    // current value (TAPE ECHO's exponential 0…100 grid: 1). Evaluated at the CURRENT value v: a Ducker attack
-    // at its 30 ms default takes 1 ms detents, not the old flat 10 ms (a third of the value per click).
+    // current value (TAPE ECHO's exponential 0…100 grid: 1).
     // Ducker (0.1 ms per index): 0.5 / 1 / 10 / 50 ms. Delays on a 1 ms grid keep the old 10 / 50 / 100 law.
     if ((kind == Kind::Delay && spec(f).i2v == FreeMap::Identity) || kind == Kind::Ducker)
     {

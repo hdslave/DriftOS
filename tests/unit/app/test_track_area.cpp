@@ -1031,10 +1031,8 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
     }
 }
 
-TEST_CASE("track area: the Ducker ATTACK knob steps 1 ms at its default and grows with the value", "[app][track][ducker][knobs]")
+TEST_CASE("track area: Ducker ATTACK starts at 1 ms and steps by magnitude", "[app][track][ducker][knobs]")
 {
-    // The coarse step is live (FX-064): sized by the current value, not frozen at the default. At the 30 ms
-    // attack default one detent is 1 ms (was 10 ms); below 10 ms it is 0.5 ms; at 100 ms and above, 10 ms.
     edit::CommandBus bus;
     app::GuiHost host {bus, nullptr, ""};
     auto& shell = host.shell();
@@ -1051,15 +1049,18 @@ TEST_CASE("track area: the Ducker ATTACK knob steps 1 ms at its default and grow
     REQUIRE(release != nullptr);
     REQUIRE(attack->coarseFor != nullptr);
     REQUIRE(release->coarseFor != nullptr);
-    const float a0 = values.get("fx1.ducker.attack", scope); // the 30 ms default
-    CHECK(a0 == Catch::Approx(0.03f));
-    CHECK(attack->step(a0, 1, false) == Catch::Approx(a0 + 0.001f)); // 1 ms, not 10 ms
-    CHECK(attack->step(a0, 1, true) == Catch::Approx(a0 + 0.0001f));  // SHIFT: one 0.1 ms grid step
-    values.set("fx1.ducker.attack", scope, 0.005f);                   // 5 ms
-    CHECK(attack->step(values.get("fx1.ducker.attack", scope), 1, false) == Catch::Approx(0.0055f)); // 0.5 ms
+    const float a0 = values.get("fx1.ducker.attack", scope);
+    CHECK(a0 == Catch::Approx(0.001f));
+    char text[32];
+    REQUIRE(attack->formatValue(a0, text, sizeof text) > 0);
+    CHECK(std::string_view(text) == "1.0 ms");
+    CHECK(attack->step(a0, -1, false) == Catch::Approx(0.0005f)); // 0.5 ms
+    CHECK(attack->step(a0, 1, false) == Catch::Approx(0.0015f));
+    CHECK(attack->step(a0, 1, true) == Catch::Approx(0.0011f));   // SHIFT: one 0.1 ms grid step
+    values.set("fx1.ducker.attack", scope, 0.03f);                    // 30 ms
+    CHECK(attack->step(values.get("fx1.ducker.attack", scope), 1, false) == Catch::Approx(0.031f));   // 1 ms
     values.set("fx1.ducker.attack", scope, 0.5f);                     // 500 ms
     CHECK(attack->step(values.get("fx1.ducker.attack", scope), 1, false) == Catch::Approx(0.51f));    // 10 ms
-    values.set("fx1.ducker.attack", scope, 0.03f);
     const float r0 = values.get("fx1.ducker.release", scope); // the 300 ms default
     CHECK(release->step(r0, 1, false) == Catch::Approx(r0 + 10.0f / 8000.0f)); // 10 ms a detent
 }

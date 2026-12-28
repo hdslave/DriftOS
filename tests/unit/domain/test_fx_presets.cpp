@@ -139,10 +139,13 @@ TEST_CASE("domain: a preset keeps its steps across slot kinds; SEND stays wet; D
     CHECK(send.params[5] == Catch::Approx(1.0)); // FX-092: a factory preset leaves the send fully wet
 
     REQUIRE(domain::selectFxType(bus, 1, 0, 6, EffectType::Ducker));
-    REQUIRE(domain::loadFxPreset(bus, 1, 0, 6, "fx-v1;effect=ducker;type1=2;depth=40", "D", PresetOrigin::User));
+    REQUIRE(domain::loadFxPreset(bus, 1, 0, 6, "fx-v1;effect=ducker;type1=2;attack=5;depth=40", "D", PresetOrigin::User));
     const auto& d = bus.project().scenes[0].tracks[6].insertFx[1];
     CHECK(d.type1 == 6); // its own track, not the preset's
+    CHECK(d.params[0] == Catch::Approx(0.0005)); // a saved 0.5 ms attack
     CHECK(d.params[5] == Catch::Approx(0.4));
+    REQUIRE(domain::initFxPreset(bus, 1, 0, 6));
+    CHECK(d.params[0] == Catch::Approx(0.001));
 }
 
 TEST_CASE("TRANCE GATE factory presets recall their whole pattern on inserts, send and master", "[domain][trancegate]")
