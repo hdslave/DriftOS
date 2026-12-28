@@ -1745,7 +1745,7 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs seventeen plug-ins.
+All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs eighteen plug-ins.
 Cirrus works as a granular effect and as an instrument you can play from the pads.
 Smooth Drive adds Tube or Tape saturation to a stereo track. Drag across the curve to adjust Drive.
 An update replaces a plug-in only if it matches an unchanged copy from an earlier DriftOS ZIP or release.
@@ -1780,6 +1780,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Fonic | [0.2.2](https://github.com/hdslave/Fonic/releases/tag/v0.2.2) | Monophonic drum synth with Morph and 462 presets |
 | Foundry | [0.8.0-sp16.3](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.3) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
+| Late Night FM | [0.2.4](https://github.com/hdslave/LateNightFM/releases/tag/v0.2.4) | Eight-voice, four-operator FM synth with 1991 Bass |
 | Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
 | Mist | [0.7.0](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.7.0) | Eight-voice Super Saw with an XY oscillator pad |
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
@@ -1795,7 +1796,7 @@ The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
 Cirrus, Fonic and Zilla include their own notices.
-[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.2.1/sp16/README.md#license) uses GPL-3.0-or-later. The remaining twelve use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.2.1/sp16/README.md#license) uses GPL-3.0-or-later. The remaining thirteen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
 To add a plug-in made for the SP-16, put its ZIP, unopened, in `updates/`. The launcher puts it in `Plugins/` at the next
 start and leaves its manual out. Or copy its `.clap` file into `Plugins/` yourself, with the folder beside it if there is
