@@ -385,9 +385,11 @@ TEST_CASE("live retro: LIVE SAMPLING draws the pending take from the capture sta
     // Following a 60 BPM clock (the view's tempo, as the BPM readout shows it): a bar is 176,400 frames. The region,
     // its distance and the countdown are in those bars (100's would put it 5/3 as far, 5/3 as long).
     sampling.bpm = 60;
-    hub.status.liveNextAt.store(kHead + 52920);
-    hub.status.liveNextLength.store(176400);
-    hub.status.liveNextBars.store(1.0f);
+    // An armed lane supplies its own pending take. Leave the idle preview above at a different length.
+    auto& next = hub.status.lane(0).next;
+    next.at.store(kHead + 52920);
+    next.length.store(176400);
+    next.bars.store(1.0f);
     hub.status.lane(0).liveState.store(static_cast<std::int32_t>(base::capture::LiveState::Armed));
     const auto clock = seen();
     REQUIRE(clock.regions == 1);
