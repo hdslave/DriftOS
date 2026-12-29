@@ -1793,7 +1793,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Foundry | [0.8.0-sp16.3](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.3) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
 | Late Night FM | [0.2.4](https://github.com/hdslave/LateNightFM/releases/tag/v0.2.4) | Eight-voice, four-operator FM synth with 1991 Bass |
-| Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
+| Machine | [0.2.18-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.18-sp16.1) | 18-engine synthesizer and drum kit |
 | Mist | [0.7.0](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.7.0) | Eight-voice Super Saw with an XY oscillator pad |
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
