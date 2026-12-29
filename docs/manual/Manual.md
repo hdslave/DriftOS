@@ -401,14 +401,14 @@ Built-in rack knobs generally offer all three modes. PLUGIN FX and ANALOG FILTER
 A lock is a point. Recorded motion follows a gesture through time. AUTOMATION lets you inspect both on the same track.
 
 1. Tap **MOTION RECORD** in TRACK MENU. Arm REC and play. Turn PAN from the centre to one side and back over a bar. Disarm REC and listen. The lane yields while you move the control and keeps the first movement value in each eighth of a step.
-2. Tap the **M** on a knob, track or mixer strip. Red means recording, the accent colour means active and grey means off. Use **MOTION** to switch the lane off and on for comparison.
-3. Open **AUTOMATION**. Four lanes are visible. Turn the selector to scroll, tap a name to select and draw on a lockable graph. **ADD PARAMETER** exposes another lane. Push to zoom or open a recorded-only curve.
+2. Tap **M** on a knob, track or mixer strip to open the recording in **AUTOMATION**. The line shows what plays between steps. Switch the clip off and on to compare.
+3. Tap a clip and press **FOCUS** to use all four rows for it. Tap a step to select it. Turn **VALUE** or drag to replace the movement in that step. Other steps keep their timing. Tap **GRID** or BACK to return.
 
 Draw **VOLUME**, **PAN**, **SEND AMOUNT**, **MUTE** or a built-in insert knob across blank steps to change the sound between notes. AUTOMATION adds **PARAM** steps there. These steps play the control changes without striking the pad. A swipe keeps existing triggers. Steps with other dormant locks and tracks running GENERATE keep their rhythm. Undo the swipe to restore the original steps.
 
 ### Know what you are erasing
 
-CLEAR STEP removes one point. CLEAR PARAMETER removes that parameter's locks and associated recording in the pattern. CLEAR ALL reaches the track's lanes in this pattern. SHIFT + tap an M badge asks to clear its scope. The HOME badge covers the whole track in that pattern.
+**CLEAR STEP** removes the points in that step. UNDO reverses a whole drag. On a lock lane, CLEAR PARAMETER also clears its matching recording. SHIFT + tap an M badge asks before clearing. The HOME badge covers the track in this pattern.
 
 Record volume, pan, send, pitch, envelope, insert, GRAIN and WAVE movements except FRAME SIZE. Strip targets can write too. The controls of a track's plug-ins record from their own screen, the encoders and mapped MIDI. See [[clips]]. Active MIDI bend, pressure and CC1-4 lanes transmit with triggers. **REC INTO OFF LANE** in PLAYBACK decides whether a new pass enables a disabled lane or leaves it off for later.
 
@@ -1168,12 +1168,12 @@ A plug-in can use a different setting for one hit while keeping its saved sound.
 @clip
 
 1. Open the hosted parameter page. Hold an occupied step on the track, then turn the plug-in knob. Release the step and compare with a neighbouring note.
-2. Open **TRACK MENU > AUTOMATION > CLIPS**. Filter by INSTRUMENT, effect slot or ALL USED. Choose the parameter and tap EDIT. Use GRID to place or inspect points and DETAILS for the focused route.
+2. Open **TRACK MENU > AUTOMATION**. In CLIPS, select the parameter and press **FOCUS**. Use the arrows to move between clips and **GRID** to see four at once.
 3. Read BASE for the underlying value. Adjust **STEP**, **VALUE** or **END** where available. **CLEAR STEP** removes its point. Tap the clip's ON or OFF control to compare with the stored patch.
 
 ### Record a movement
 
-Turn on MOTION RECORD, arm REC and play. Move an XY pad or a knob of the instrument or of a plug-in in the rack. The pattern repeats the movement and leaves a control alone while you hold it. **MOTION** lists each lane by its name. A track plays up to 32 of them in a pattern.
+Turn on MOTION RECORD, arm REC and play. Move an XY pad or a plug-in knob. The take appears in **CLIPS**. Filter by **MOTION** to edit just the recorded takes. A track plays up to 32 plug-in recordings in a pattern.
 
 ### Check what else moves the control
 
@@ -1242,7 +1242,7 @@ The line in the middle shows what you hear now. The next beats are on the right.
 
 **Sequence a hot cue.** Set a cue in **SLICE** mode. Hold **step 1** and hit the lit pad to start there on the first beat of the bar. On the full DECK page you can also hold a step and tap a cue. Tap **SEQUENCE** to see the cue numbers. Each pass jumps back to the cue.
 
-On the deck's **MIDI IN** channel, notes **36–51** recall cues **1–16**. REC captures pad and MIDI cue hits. An empty cue leaves playback unchanged.
+Arm **REC** and tap lit SLICE pads or on-screen cues. The piano roll records cues **1–16** as MIDI notes **36–51**. The same notes on the deck’s MIDI IN channel play and record those cues.
 
 The song goes through the track's effects, sends, mute and fader like any other track. A deck's DEVICE CHAIN takes three devices. Two decks can be open in a scene. A third one says so and stays silent. The song plays on into a scene that has the same song on the same track, and pauses in one that does not.
 
