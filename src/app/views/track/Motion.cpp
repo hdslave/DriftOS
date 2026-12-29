@@ -466,7 +466,7 @@ struct MotionPart final : gui::screens::ClipSource
         std::optional<double> value;
         if (action != Clear)
         {
-            const double current = source.curve[static_cast<std::size_t>(step * kBuckets)];
+            const double current = static_cast<double>(source.curve[static_cast<std::size_t>(step * kBuckets)]);
             const double normal = std::clamp(amount, 0, 1000) / 1000.0;
             const bool fine = sh.ctx.state()->shift;
             if (const auto* spec = params::find(lane->param))
