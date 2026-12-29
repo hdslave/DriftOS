@@ -1788,7 +1788,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Anvil | [0.11.12](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.12) | Percussion synth |
 | Cirrus | [0.1.0](https://github.com/hdslave/Cirrus/releases/tag/v0.1.0) | Granular effect and playable instrument |
 | Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
-| Echelon | [0.4.13](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.13) | Synth and sequencer |
+| Echelon | [0.4.14](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.14) | Synth and sequencer |
 | Fonic | [0.2.2](https://github.com/hdslave/Fonic/releases/tag/v0.2.2) | Monophonic drum synth with Morph and 462 presets |
 | Foundry | [0.8.0-sp16.3](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.3) | 16-voice 808/909/606 drum machine |
 | Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
