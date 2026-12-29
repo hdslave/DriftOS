@@ -389,7 +389,8 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     CHECK(drewRect({1078, 292, 148, 48}));
     CHECK_FALSE(drewRect({24, 240, 192, 80}));
     CHECK(drewRect({32, 280, 1216, 328}));
-    CHECK_FALSE(drewRect({92 - 26, 588 - 26, 52, 52}));
+    const float firstEncoder = gui::layout::columnCentre(0);
+    CHECK_FALSE(drewRect({firstEncoder - 26, 588 - 26, 52, 52}));
 
     const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[0];
     const auto params = chorus.params;
@@ -420,11 +421,20 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     shell.selectTrack(3);
     draw();
     const auto& lofi = bus.project().scenes[0].tracks[2].insertFx[0];
-    CHECK_FALSE(drewRect({92 - 39, 468 - 39, 78, 78}));
+    CHECK_FALSE(drewRect({firstEncoder - 39, 468 - 39, 78, 78}));
     CHECK(drewRect({32, 344, 1216, 264})); // 165 display pixels for the pad
     CHECK(drewRect({32, 284, 336, 48}));   // compact two-way switch
-    CHECK(drewRect({277, 612, 68, 24}));   // X above REDUCTION
-    CHECK(drewRect({496, 612, 68, 24}));   // Y above BIT DEPTH
+    const auto checkAxis = [&](int column, std::string_view label) {
+        CAPTURE(column, label);
+        const gui::RectF badge{gui::layout::columnCentre(column) - 34, 612, 68, 24};
+        CHECK(drewRect(badge));
+        CHECK(std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label && cmd.rect.x >= badge.x &&
+                   cmd.rect.x < badge.right() && cmd.rect.y >= badge.y && cmd.rect.y < badge.bottom();
+        }));
+    };
+    checkAxis(1, "X"); // REDUCTION
+    checkAxis(2, "Y"); // BIT DEPTH
     REQUIRE(lofi.type2 == 1);
     // The four filter modes get 60 screen pixels each. Test both edges of the compact row.
     for (int mode = 0; mode < 4; ++mode)
