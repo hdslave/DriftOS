@@ -1374,7 +1374,9 @@ private:
         const auto panel = layout.panel;
         const int cursor = state().stepHeld == 0 ? rackCursor() : -1;
         draw::controlFace(dl, p, panel, p.surface2, tk::radiusM);
-        if (focus_ == kCard0 + rackCard())
+        const bool focused = focus_ == kCard0 + rackCard();
+        const bool classic = p.classic && ! p.driftos;
+        if (focused && ! classic)
             draw::focusRing(dl, p, panel, tk::radiusM);
         dl.text(panel.x + 12, panel.y + 21, Align::Left, TextStyleId::Label, p.text1, "DEVICE CHAIN");
         char count[16]; // lint-ok: text size. Device count and capacity.
@@ -1469,6 +1471,9 @@ private:
             dl.fill({layout.left(), y, width, 3}, p.surface3);
             dl.fill({layout.left() + layout.scroll * scale, y, width * scale, 3}, p.text2);
         }
+        // The diagonal crosses the end of the scrollbar and the last visible device.
+        if (focused && classic)
+            draw::focusRing(dl, p, panel, tk::radiusM);
     }
     RackTouch rackTouch_{};
     float rackScroll_ = 0;

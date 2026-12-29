@@ -781,6 +781,26 @@ TEST_CASE("snapshot.track_menu: a held step hides the chain's cursor", "[snapsho
     CHECK(c.cursors().empty());
 }
 
+TEST_CASE("snapshot.track_menu: the Classic selector crosses the device chain scrollbar intact",
+          "[snapshot][device-rack][classic-focus]")
+{
+    ChainFixture c;
+    c.fx.shell->state().skin = gui::theme::Skin::Classic;
+    REQUIRE(c.toFirstDevice());
+    c.turn(1);
+    const auto img = snapshot::render(c.fx.settle(), 800, 480);
+    const auto pixel = [&](int x, int y) { return img.px[static_cast<std::size_t>(y * img.w + x)]; };
+    constexpr auto frame = gui::tokens::classic.text1 & 0x00FFFFFFu;
+    constexpr auto gap = gui::tokens::classic.bg & 0x00FFFFFFu;
+    // The panel ends at (560, 272). The scrollbar runs through rows 268 and 269.
+    CHECK(pixel(549, 268) == frame);
+    CHECK(pixel(551, 268) == gap);
+    CHECK(pixel(553, 268) == frame);
+    CHECK(pixel(548, 269) == frame);
+    CHECK(pixel(550, 269) == gap);
+    CHECK(pixel(552, 269) == frame);
+}
+
 // For a person to judge (hidden: `tests_snapshot '[chain-gallery]'`): TRACK MENU with the selector on the chain's
 // second device, in each skin, written as <artifacts>/chain-<skin>.ppm.
 TEST_CASE("snapshot.track_menu: the chain's cursor in every skin", "[.][chain-gallery]")
