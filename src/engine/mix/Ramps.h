@@ -251,9 +251,10 @@ private:
 
     float g_ = 1.0f, step_ = -kInv;
     int counter_ = 0;
+    int pendingFrame_ = 0;
+    // Keep the flags next to TrackRt::result so a settled strip touches one cache line for both.
     State state_ = State::Open;
     bool muted_ = false;
     bool pending_ = false, pendingMuted_ = false;
-    int pendingFrame_ = 0;
 };
 } // namespace engine::mix

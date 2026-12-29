@@ -159,7 +159,9 @@ StereoMeter unity(const float* l, const float* r, float* mainL, float* mainR, in
     return m.result();
 }
 
-void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
+namespace
+{
+bool wholeBlock(const Ramp4& s, int n) noexcept
 {
     // Fast path (the usual block of a ramp): every lane either idle (start = end = 0, step 0, cur = target) or ramping
     // through the whole block (start 0, end > n): the four ramps advance in one vector, one add per frame.
@@ -167,7 +169,35 @@ void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
     for (int k = 0; k < kLanes; ++k)
         whole = whole && s.start[k] == 0 &&
                 ((s.end[k] == 0 && s.step[k] == 0.0f && s.cur[k] == s.target[k]) || s.end[k] > n);
-    if (whole)
+    return whole;
+}
+} // namespace
+
+void rampAdvance(const Ramp4& s, float* accOut, int n) noexcept
+{
+    // Match rampFill's vector or scalar adds, including rounding, without transposing or storing unused gains.
+    if (wholeBlock(s, n))
+    {
+        F32x4 acc = F32x4::load(s.cur);
+        const F32x4 step = F32x4::load(s.step);
+        for (int i = 0; i < n; ++i)
+            acc = acc + step;
+        acc.store(accOut);
+        return;
+    }
+    for (int k = 0; k < kLanes; ++k)
+    {
+        const int end = std::clamp(s.end[k], 0, n);
+        float acc = s.cur[k];
+        for (int i = std::clamp(s.start[k], 0, end); i < end; ++i)
+            acc = acc + s.step[k];
+        accOut[k] = acc;
+    }
+}
+
+void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
+{
+    if (wholeBlock(s, n))
     {
         F32x4 acc = F32x4::load(s.cur);
         const F32x4 step = F32x4::load(s.step);
@@ -251,8 +281,10 @@ unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
     // Each load of eight feeds two independent peak reductions on Cortex-A9.
     static_assert(base::kBlockFrames % 8 == 0);
     const auto peak = [](const float* src) {
-        auto first = vdupq_n_u32(0), second = first;
-        for (int i = 0; i < base::kBlockFrames; i += 8)
+        const auto initial = base::simd::loadNext(src).v;
+        auto first = vshlq_n_u32(vreinterpretq_u32_f32(initial.val[0]), 1);
+        auto second = vshlq_n_u32(vreinterpretq_u32_f32(initial.val[1]), 1);
+        for (int i = 8; i < base::kBlockFrames; i += 8)
         {
             const auto x = base::simd::loadNext(src).v;
             first = vmaxq_u32(first, vshlq_n_u32(vreinterpretq_u32_f32(x.val[0]), 1));
@@ -262,7 +294,7 @@ unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
         return vmax_u32(vget_low_u32(bits), vget_high_u32(bits));
     };
     const auto lr = vpmax_u32(peak(left), peak(right));
-    const auto largestL = vget_lane_u32(lr, 0), largestR = vget_lane_u32(lr, 1);
+    const auto largest = vget_lane_u32(vpmax_u32(lr, lr), 0);
 #else
     std::uint32_t largestL = 0, largestR = 0;
     for (int i = 0; i < base::kBlockFrames; ++i)
@@ -270,17 +302,25 @@ unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
         largestL = std::max(largestL, std::bit_cast<std::uint32_t>(left[i]) << 1);
         largestR = std::max(largestR, std::bit_cast<std::uint32_t>(right[i]) << 1);
     }
+    const auto largest = std::max(largestL, largestR);
 #endif
-    if (std::max(largestL, largestR) < kShiftedInfinity)
+    if (largest < kShiftedInfinity)
     {
         if (peaks != nullptr)
         {
             // Use the meter's floating maximum for the platform's subnormal handling.
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+            // The two magnitudes are already paired. Keep the shift and maximum in NEON.
+            const auto pair = vreinterpret_f32_u32(vshr_n_u32(lr, 1));
+            const auto values = vmax_f32(pair, vdup_n_f32(0.0f));
+            *peaks = {vget_lane_f32(values, 0), vget_lane_f32(values, 1)};
+#else
             const auto pair = F32x4::set(std::bit_cast<float>(largestL >> 1), std::bit_cast<float>(largestR >> 1),
                                          0.0f, 0.0f);
             float values[4];
             max(pair, F32x4::zero()).store(values);
             *peaks = {values[0], values[1]};
+#endif
         }
         return 0;
     }

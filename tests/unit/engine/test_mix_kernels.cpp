@@ -251,6 +251,9 @@ TEST_CASE("mix.kernels: unity sum, ramp fill (both paths) and meters match the r
     k::rampFill(w, outB, accB, kN);
     CHECK(same(outA, outB, k::kLanes * kN));
     CHECK(same(accA, accB, 4));
+    alignas(16) float silent[k::kLanes];
+    k::rampAdvance(w, silent, kN);
+    CHECK(same(accB, silent, k::kLanes));
     // lane 3 ends at frame 37: from there it is exactly the target; lane 2 holds until frame 20, then steps
     refRampFill(s, outA, accA, kN);
     CHECK(outA[3 * kN + 36] != 0.3f);
@@ -277,6 +280,9 @@ TEST_CASE("mix.kernels: every ramp boundary preserves the output and next accumu
                 k::rampFill(s, out, acc, n);
                 REQUIRE(same(ref, out, k::kLanes * kN));
                 REQUIRE(same(refAcc, acc, k::kLanes));
+                alignas(16) float silent[k::kLanes];
+                k::rampAdvance(s, silent, n);
+                REQUIRE(same(acc, silent, k::kLanes));
             }
 }
 

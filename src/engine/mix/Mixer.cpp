@@ -561,22 +561,16 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
     // Process the crossfader above even in bypass so its per-track bookkeeping stays current.
     if (pass.metered)
     {
-        auto& tr = rt_[static_cast<std::size_t>(t & (kTracks - 1))];
-        const auto& r = tr.ramps;
-        if (r[kernels::Send].current() == 0.0f && r[kernels::Send].target() == 0.0f &&
-            r[kernels::PanL].current() == 1.0f && r[kernels::PanR].current() == 1.0f &&
-            r[kernels::Fader].current() == 1.0f)
+        const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
+        rt_[ti].result.out = true;
+        if (b.trackFeed.captures(t)) // unity: the block as it is
         {
-            tr.result.out = true;
-            if (b.trackFeed.captures(t)) // unity: the block as it is
-            {
-                const auto& blk = b.track[static_cast<std::size_t>(t & (kTracks - 1))];
-                auto& feed = b.trackFeed.write(t);
-                std::memcpy(feed.l, blk.l, sizeof feed.l);
-                std::memcpy(feed.r, blk.r, sizeof feed.r);
-            }
-            return;
+            const auto& blk = b.track[ti];
+            auto& feed = b.trackFeed.write(t);
+            std::memcpy(feed.l, blk.l, sizeof feed.l);
+            std::memcpy(feed.r, blk.r, sizeof feed.r);
         }
+        return;
     }
     endStrip(t, b, pass);
 }
@@ -624,14 +618,18 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
         if (busy)
         {
             alignas(16) float acc[kernels::kLanes];
-            kernels::rampFill(lanes, gains_[ti], acc, kN);
+            kernels::rampAdvance(lanes, acc, kN);
             res.rampsIdle = finishLanes(static_cast<int>(ti), acc);
         }
         return false;
     }
     // Capture the dry block after the existing finite check, before inserts, crossfader, mute and fader.
     const bool insert = h.insert[ti] != nullptr;
+    // Only the unity path keeps the guard's peaks. The other strips meter after applying their gains.
     pass.metered = ! sumSquares_ && ! busy && mk == MuteRamp::Kind::Open &&
+                   r[kernels::Send].current() == 0.0f && r[kernels::Send].target() == 0.0f &&
+                   r[kernels::PanL].current() == 1.0f && r[kernels::PanR].current() == 1.0f &&
+                   r[kernels::Fader].current() == 1.0f &&
                    (h.xfader == nullptr || h.xfader->bypassed(ti));
     guardTrack(t, blk.l, blk.r, ! insert && pass.metered ? &res.meter : nullptr);
     if ((b.cueCapture & (1u << ti)) != 0)

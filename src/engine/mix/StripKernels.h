@@ -63,6 +63,8 @@ StereoMeter stripTrack(const StripArgs& a, int n) noexcept;
 StereoMeter unity(const float* l, const float* r, float* mainL, float* mainR, int n) noexcept;
 // out[k × n + i] = lane k at frame i; accOut[k] = the lane's running value after the block (the next block's `cur`).
 void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept;
+// Same final accumulators as rampFill for a strip that contributes no audio this block.
+void rampAdvance(const Ramp4& s, float* accOut, int n) noexcept;
 // Inspect one engine block without writing healthy samples. Returns the number of repaired channel samples.
 // When requested, also return the peaks of the repaired block in the same pass on healthy input.
 unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks = nullptr) noexcept;

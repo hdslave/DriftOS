@@ -88,6 +88,22 @@ TEST_CASE("UI feed: without an interval every period is a whole snapshot", "[eng
     CHECK(r.e->uiFeed().blocks == first.blocks + 10);
 }
 
+TEST_CASE("UI feed: disarming record clears the held note count on the next snapshot", "[engine][uifeed]")
+{
+    Rig r(0);
+    r.b->transport(engine::TransportCmd::Play);
+    r.block();
+    auto& seq = r.e->sequencer();
+    seq.setGateSteps(0, 0, 1.0f);
+    seq.setRecordArmed(true);
+    r.note();
+    r.block();
+    REQUIRE(r.e->uiFeed().numHeldNotes == 1);
+    seq.setRecordArmed(false);
+    r.block();
+    CHECK(r.e->uiFeed().numHeldNotes == 0);
+}
+
 TEST_CASE("UI feed: with an interval the clock still moves every period", "[engine][uifeed]")
 {
     Rig r(kInterval);

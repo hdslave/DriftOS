@@ -868,14 +868,19 @@ void Engine::publishFeed() noexcept
         drums_.addTo(feedAcc_.genPlayed, feedAcc_.genRolls);
     }
     feedAcc_.genStarts = sequencer_.chanceStarts();
-    std::array<seq::HeldNote, UiFeed::kMaxHeldNotes> held;
-    const int numHeld = sequencer_.heldNotes(feedAcc_.scene, feedAcc_.pattern, held);
-    for (std::size_t i = 0; i < static_cast<std::size_t>(numHeld); ++i)
-        feedAcc_.heldNotes[i] = {held[i].track, held[i].step, held[i].semitones, held[i].pitched,
-                                 held[i].ownTranspose,
-                                 static_cast<float>(std::max(0.0, feedAcc_.heardPpq - held[i].onPpq) /
-                                                    seq::Sequencer::kStepPpq)};
-    feedAcc_.numHeldNotes = static_cast<std::uint8_t>(numHeld);
+    // The roll has no growing notes outside record. Avoid clearing the temporary array on every snapshot.
+    feedAcc_.numHeldNotes = 0;
+    if (sequencer_.armed())
+    {
+        std::array<seq::HeldNote, UiFeed::kMaxHeldNotes> held;
+        const int numHeld = sequencer_.heldNotes(feedAcc_.scene, feedAcc_.pattern, held);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(numHeld); ++i)
+            feedAcc_.heldNotes[i] = {held[i].track, held[i].step, held[i].semitones, held[i].pitched,
+                                     held[i].ownTranspose,
+                                     static_cast<float>(std::max(0.0, feedAcc_.heardPpq - held[i].onPpq) /
+                                                        seq::Sequencer::kStepPpq)};
+        feedAcc_.numHeldNotes = static_cast<std::uint8_t>(numHeld);
+    }
     feedAcc_.xfadePos = xfader_.position();
     feedAcc_.xfadeAuto = xfader_.autoRunning();
     feedAcc_.xfadeEngaged = xfader_.engaged();
@@ -1582,7 +1587,7 @@ void Engine::stepMaster() noexcept
         if (capturedPreFilter_ || signalScope_.reads(mix::MeterSource::DriftNetPre) ||
             (masterMeter_.active() && masterMeter_.source() == mix::MeterSource::DriftNetPre))
             preFilterMaster_ = b.master;
-        afs_.processMaster(b);
+        afs_.processMaster(b, mixer_.masterOutputPeaks());
     }
     masterMeter_.tap(mix::MeterTap::PostFilter, b.master.l, b.master.r, kBlockFrames);
 }

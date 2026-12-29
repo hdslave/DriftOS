@@ -233,6 +233,9 @@ public:
     std::uint64_t invalidMasterSamples() const noexcept { return invalidMaster_; }
     const auto& invalidSamples() const noexcept { return invalidSamples_; }
 
+    // The meter precedes trim. Only reuse it when the output stage handles the trim.
+    const float* masterOutputPeaks() const noexcept { return trimInMaster_ ? nullptr : meters_.peak[kMeterMaster]; }
+
     bool silentMeters() const noexcept { return silentTracks_; } // after processMaster
     const MeterBlock& meters() const noexcept { return meters_; } // copied into MeterFeed by the engine
     const StripParams& strip(int scene, int track) const noexcept;

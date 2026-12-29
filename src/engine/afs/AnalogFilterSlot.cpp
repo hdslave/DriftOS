@@ -647,14 +647,14 @@ std::uint32_t AnalogFilterSlot::wrapHooks(mix::Hooks& h, mix::Mixer& mixer) noex
     std::uint32_t need = dipBlock_ ? (dipPaths_ & 0xFFFFu) : 0u;
     if (cur_.route != Route::Master && cur_.track >= 0)
         need |= 1u << cur_.track; // whatever ACTIVE says: Prime / CrossfadeIn / CrossfadeOut run in this hook too
-    for (int t = 0; t < kTracks; ++t)
-        if ((need >> t) & 1u)
-        {
-            auto& hook = hooks_[static_cast<std::size_t>(t)];
-            hook.mixer = &mixer;
-            hook.inner = h.insert[static_cast<std::size_t>(t)];
-            h.insert[static_cast<std::size_t>(t)] = &hook;
-        }
+    for (std::uint32_t m = need; m != 0; m &= m - 1)
+    {
+        const auto t = static_cast<std::size_t>(std::countr_zero(m));
+        auto& hook = hooks_[t];
+        hook.mixer = &mixer;
+        hook.inner = h.insert[t];
+        h.insert[t] = &hook;
+    }
     return need;
 }
 
@@ -671,7 +671,7 @@ void AnalogFilterSlot::TrackHook::process(float* l, float* r) noexcept
     slot->processAt(Route::TrackPostFx, track, l, r);
 }
 
-void AnalogFilterSlot::processAt(Route route, int track, float* l, float* r) noexcept
+void AnalogFilterSlot::processAt(Route route, int track, float* l, float* r, const float* masterPeaks) noexcept
 {
     const bool point = route == cur_.route && (route == Route::Master || track == cur_.track);
     const int path = route == Route::Master ? kMasterPath : track & (kTracks - 1);
@@ -707,7 +707,12 @@ void AnalogFilterSlot::processAt(Route route, int track, float* l, float* r) noe
         // point is used or crossfades. OVER watches the master with ACTIVE off, and while a track point crossfades
         // without having metered this block (a MASTER crossfade drives and meters at the point above).
         if (xfBlock_ ? cur_.route != Route::Master && ! overRan_ : ! cur_.active)
-            meterOver(l, r);
+        {
+            if (masterPeaks != nullptr)
+                holdOver(std::max(masterPeaks[0], masterPeaks[1]));
+            else
+                meterOver(l, r);
+        }
     }
     if (dipped && route != Route::TrackPreFx)
         applyDip(path, l, r); // the master, or a track after its FX
@@ -776,8 +781,12 @@ void AnalogFilterSlot::fillDriveGain() noexcept
 void AnalogFilterSlot::meterOver(const float* l, const float* r) noexcept
 {
     // OVER (AFS-011): peak of the drive output (the filter input; with ACTIVE off the undriven master), held 0.5 s.
+    holdOver(std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames)));
+}
+
+void AnalogFilterSlot::holdOver(float peak) noexcept
+{
     overRan_ = true;
-    const float peak = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
     if (peak >= overPeak_ || overHold_ <= 0)
     {
         overPeak_ = peak;
