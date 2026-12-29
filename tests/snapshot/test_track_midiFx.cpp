@@ -142,7 +142,7 @@ struct MidiFxFixture
 
 constexpr gui::RectF tile(int slot) noexcept
 {
-    return {616 + 208 * static_cast<float>(slot), 448, 200, 88};
+    return {644 + 204 * static_cast<float>(slot), 448, 196, 88};
 }
 gui::RectF rail(int i)
 {
@@ -189,7 +189,7 @@ TEST_CASE("midi fx: the TRACK MENU tiles bind the slot's values, open its page, 
     fx.settle();
     { // the slot with an effect wears a solid warn outline just inside its tile, never dashes
         const auto& p = gui::theme::palette(fx.shell->state().skin);
-        const gui::RectF t{608 + 216 * 2, 448, 208, 88};
+        const auto t = tile(2);
         const auto& cmds = fx.dl.commands();
         CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
             return c.op == gui::DrawCmd::Op::Stroke && c.argb == p.warn && c.rect.x == t.x + 0.75f &&

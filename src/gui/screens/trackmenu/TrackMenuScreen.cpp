@@ -112,11 +112,11 @@ constexpr float kActionX[] = {584, 752, 920, 1088};
 constexpr RectF kSequenceRow{32, 448, 1216, 88}, kMotion{32, 544, 1216, 64};
 constexpr RectF kSequence{32, 448, 1016, 88}, kGenerate{1056, 448, 192, 88};
 // With MIDI FX: SEQUENCE and GENERATE on the left, the three MIDI FX tiles on their right (8 lpx apart).
-constexpr RectF kSequenceMidiFx{32, 448, 416, 88}, kGenerateMidiFx{456, 448, 144, 88};
+constexpr RectF kSequenceMidiFx{32, 448, 436, 88}, kGenerateMidiFx{476, 448, 160, 88};
 constexpr int kMidiFxSlots = params::midifx::kSlots;
 constexpr RectF midiFxTile(int slot) noexcept
 {
-    return {608 + 216 * static_cast<float>(slot), 448, 208, 88};
+    return {644 + 204 * static_cast<float>(slot), 448, 196, 88};
 }
 constexpr RectF kSynthPreset {156, 168, 284, 32};
 // Four devices fit the card (8 lpx inside its edges; three on the EXTERNAL MIDI row, midiCardRect). Only the top-left grip starts a reorder.
@@ -1495,20 +1495,20 @@ private:
         const bool held = frozenHeld(kMidiFx0 + s); // disabled: the print holds what the slot did to the notes
         const auto* d = params::midifx::def(slot.type);
         draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focused);
-        dl.text(r.x + 16, r.y + 18, Align::Left, TextStyleId::Caption, held ? p.text3 : p.text2,
+        dl.text(r.x + 10, r.y + 18, Align::Left, TextStyleId::Caption, held ? p.text3 : p.text2,
                 kMidiFxTitles[static_cast<std::size_t>(s)]);
         if (d != nullptr && (slot.bypass || v.patternOff))
-            dl.text(r.right() - 16, r.y + 18, Align::Right, TextStyleId::Caption, held ? p.text3 : p.warn,
+            dl.text(r.right() - 10, r.y + 18, Align::Right, TextStyleId::Caption, held ? p.text3 : p.warn,
                     slot.bypass ? std::string_view("BYPASS") : std::string_view("OFF"));
         const bool dim = held || d == nullptr || slot.bypass || v.patternOff;
-        dl.text(r.x + 16, r.y + 46, Align::Left, TextStyleId::BodyStrong, dim ? p.text3 : p.text1,
+        dl.text(r.x + 10, r.y + 46, Align::Left, TextStyleId::BodyStrong, dim ? p.text3 : p.text1,
                 d == nullptr ? std::string_view("NONE") : d->rowName);
         if (d != nullptr)
         {
             auto& text = midiFxSummary_[static_cast<std::size_t>(s)];
             const int n = params::midifx::summary(text.data(), static_cast<int>(text.size()), d->type, slot.values);
             if (n > 0)
-                dl.text(r.x + 16, r.y + 70, Align::Left, TextStyleId::Caption, dim ? p.text3 : p.text2, text.data());
+                dl.text(r.x + 10, r.y + 70, Align::Left, TextStyleId::Caption, dim ? p.text3 : p.text2, text.data());
         }
         if (state().bypassMode && d != nullptr && ! held)
             ModuleCard::outline(dl, p, r, p.warn, tk::radiusM);

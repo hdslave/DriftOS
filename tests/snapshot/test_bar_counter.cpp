@@ -82,18 +82,18 @@ TEST_CASE("snapshot.bars: the counter stays clear of the readout; only NOIR drop
             const auto digits = snapshot::render(fx.dl, 800, 480);
             fx.shell->state().position.set("888:08:08");
             const auto wide = snapshot::render(fx.settle(), 800, 480);
-            // The lowest pixel row the figures touch ends at least three pixels above the cells.
+            // The lowest pixel row the figures touch ends at least four pixels above the cells.
             int lowest = 0;
             for (int y = 0; y < 90; ++y)
                 for (int x = 0; x < digits.w; ++x)
                     if (const auto i = static_cast<std::size_t>(y * digits.w + x); digits.px[i] != wide.px[i])
                         lowest = y;
             CHECK(lowest > top - 20);
-            CHECK(lowest <= top - 4);
+            CHECK(lowest <= top - 5);
         }
 }
 
-TEST_CASE("snapshot.bars: every header's caption and bars stand two pixels above the keys' rows, the readout three",
+TEST_CASE("snapshot.bars: every header's caption and bars stand two pixels above the keys' rows, the readout four",
           "[snapshot][theme][bar-counter]")
 {
     for (const auto skin : kSkins)
@@ -120,7 +120,7 @@ TEST_CASE("snapshot.bars: every header's caption and bars stand two pixels above
             };
             REQUIRE(line("BPM") > 0);
             REQUIRE(line("120.0") > 0);
-            CHECK(line("120.0") - line("003:02:04") == Catch::Approx(3).margin(0.01));
+            CHECK(line("120.0") - line("003:02:04") == Catch::Approx(4).margin(0.01));
             if (skin != Skin::Noir)
                 CHECK(line("BPM") - line("BAR:BEAT:STEP") == Catch::Approx(2).margin(0.01));
             // The bar in view is marked below the readout, three pixels above the keys' lower edge.

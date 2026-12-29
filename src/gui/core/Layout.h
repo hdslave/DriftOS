@@ -40,8 +40,8 @@ inline constexpr float indicatorsRight = canvasW - pad, indicatorPitch = 48;
 
 // HOME, TRACK SETTING and MIXER align the first key with the pad grid. Other screens extend it to the body margin.
 inline constexpr float ctlY = 58, ctlH = 78;
-// BAR:BEAT:STEP is no key: its caption and bars stand two panel pixels above the keys' rows, its readout three.
-inline constexpr float positionY = ctlY - 2 * 1.6f, positionReadoutUp = 1.6f;
+// BAR:BEAT:STEP is no key: its caption and bars stand two panel pixels above the keys' rows, its readout four.
+inline constexpr float positionY = ctlY - 2 * 1.6f, positionReadoutUp = 2 * 1.6f;
 inline constexpr RectF slotA{pad, ctlY, 142 - pad, ctlH}, padSlotA{29, ctlY, 113, ctlH};
 inline constexpr RectF slotB{152, ctlY, 236, ctlH}, menuTempo{152, ctlY, 228, ctlH};
 inline constexpr RectF slotC{398, ctlY, 236, ctlH}, menuScene{390, ctlY, 192, ctlH};

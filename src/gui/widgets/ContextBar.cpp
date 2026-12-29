@@ -321,7 +321,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
               m.animateNumbers);
     splitItem(dl, ctx, slots.scene, scene, type, m.sceneSelected, m.sceneDimmed,
               m.pressed == Scene || m.pressed == Pattern, scene_, m.animateNumbers);
-    // BAR:BEAT:STEP: no key, its two lines on one axis, the readout no larger than the keys' and a pixel nearer its
+    // BAR:BEAT:STEP: no key, its two lines on one axis, the readout no larger than the keys' and two pixels nearer its
     // caption, clear of the bars. NOIR shows the readout without its caption.
     const float readoutCx = slots.position.x + slots.position.w / 2, readoutW = slots.position.w;
     if (! p.noir)
