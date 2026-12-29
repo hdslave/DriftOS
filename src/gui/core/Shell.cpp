@@ -893,7 +893,6 @@ void Shell::updateFrameModels(double nowMs)
                     muteModeSummary(),
                     state_.wallClock.view(),
                     state_.cpuTemp.view(),
-                    s.alignToPads,
                     {drawnStrip_.owners.data(), static_cast<std::size_t>(drawnStrip_.count)},
                     copySource_,
                     copyDestination_,

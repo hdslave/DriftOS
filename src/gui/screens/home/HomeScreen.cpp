@@ -314,7 +314,6 @@ void registerHome(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = {},
                             .bodyComponent = "TrackTile",
                             .strip = kHomeStrip,
-                            .meter = "master",
-                            .alignToPads = true});
+                            .meter = "master"});
 }
 } // namespace gui::screens

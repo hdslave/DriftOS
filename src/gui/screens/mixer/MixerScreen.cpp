@@ -911,7 +911,6 @@ void registerMixer(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = kMixerRail,
                             .bodyComponent = "ChannelStrip",
-                            .strip = kMixerStrip,
-                            .alignToPads = true});
+                            .strip = kMixerStrip});
 }
 } // namespace gui::screens

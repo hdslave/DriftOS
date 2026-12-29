@@ -33,12 +33,11 @@ inline constexpr RectF body{0, bodyY, canvasW, bodyH};
 inline constexpr RectF knobStrip{0, stripY, canvasW, stripH};
 inline constexpr RectF canvas{0, 0, canvasW, canvasH};
 
-// Status row (frame.md StatusRow): breadcrumb at x 16 (max 560 wide), notification slot x 320–880, indicators to 1264.
-inline constexpr float breadcrumbX = pad, breadcrumbMaxW = 560, statusCentreY = statusH / 2;
+// Every title starts at the left edge of HOME's pad grid, independently of the wider key below.
+inline constexpr float padGridX = 29;
+inline constexpr float breadcrumbX = padGridX, breadcrumbMaxW = 560, statusCentreY = statusH / 2;
 inline constexpr float notifyX0 = 320, notifyX1 = 880;
 inline constexpr float indicatorsRight = canvasW - pad, indicatorPitch = 48;
-
-inline constexpr float padGridX = 29; // HOME breadcrumb and NOIR knob strip
 
 // BACK and PROJECT extend to the body margin on every screen.
 inline constexpr float ctlY = 58, ctlH = 78;

@@ -75,8 +75,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     std::array<int, kMaxSegments> idx{};
     const int n = model_.copySource ? 0 : layout(model_.breadcrumb, ctx.measure, idx);
     dl.fill(layout::statusRow, p.noir ? p.surface2 : p.surface1);
-    const float margin = model_.alignToPads ? layout::padGridX : layout::breadcrumbX;
-    float x = margin, crumbsEnd = 0;
+    float x = layout::breadcrumbX, crumbsEnd = 0;
     if (! p.noir)
     {
         dl.fill({x - 12, cy - 9, 4, 18}, p.accent, 2);
@@ -122,7 +121,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
 
     const auto width = [&ctx](std::string_view s)
     { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 8.0f * static_cast<float>(s.size()); };
-    float ix = p.noir ? layout::canvasW - margin : layout::indicatorsRight;
+    float ix = p.noir ? layout::canvasW - layout::breadcrumbX : layout::indicatorsRight;
     if (! model_.wallClock.empty())
     {
         dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text1, model_.wallClock);

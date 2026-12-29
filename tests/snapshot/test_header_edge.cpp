@@ -1,4 +1,4 @@
-// The breadcrumb follows the body edge. BACK and PROJECT use the wide key on every screen. The key's touch area is its face in every theme.
+// Titles keep HOME's inset above the wide BACK and PROJECT keys in every theme.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
@@ -119,50 +119,38 @@ TEST_CASE("snapshot.header: the original four themes keep the same readout size 
         }
 }
 
-TEST_CASE("snapshot.header: BACK and PROJECT keep the wide face and touch area across screens", "[snapshot]")
+TEST_CASE("snapshot.header: titles keep the HOME inset above the wide BACK and PROJECT keys", "[snapshot]")
 {
     using gui::theme::Skin;
     constexpr float keyMidY = 97;
     for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir})
     {
         CAPTURE(static_cast<int>(skin));
-        for (const std::string_view stockPlaces : {"home", "trackSetting", "mixer"})
+        for (const std::string_view page : {"home", "trackSetting", "mixer", "utility", "arranger", "xyfx", "sceneManager"})
         {
-            CAPTURE(stockPlaces);
+            CAPTURE(page);
             snapshot::ShellFixture fx;
             fx.shell->state().skin = skin;
-            if (stockPlaces != "home")
-                REQUIRE(fx.shell->open(stockPlaces));
+            if (page != "home")
+                REQUIRE(fx.shell->open(page));
             const auto e = edges(fx.settle(), 58);
             CHECK(e.crumb == 29);
             CHECK(e.key == 16);
             CHECK(e.right == 142);
             tap(fx, 12, keyMidY); // outside the key
-            CHECK(fx.shell->current().id == stockPlaces);
-            tap(fx, 20, keyMidY); // PROJECT in the extended area
-            CHECK(fx.shell->current().id == "project");
-        }
-        for (const std::string_view atMargin : {"utility", "arranger", "xyfx", "sceneManager"})
-        {
-            CAPTURE(atMargin);
-            snapshot::ShellFixture fx;
-            fx.shell->state().skin = skin;
-            REQUIRE(fx.shell->open(atMargin));
-            const auto e = edges(fx.settle(), 58);
-            CHECK(e.crumb == gui::layout::breadcrumbX);
-            CHECK(e.key == 16);
-            CHECK(e.right == 142);
-            tap(fx, 12, keyMidY);
-            CHECK(fx.shell->current().id == atMargin);
+            CHECK(fx.shell->current().id == page);
             tap(fx, 20, keyMidY); // BACK on UTILITY, PROJECT on the others
-            CHECK(fx.shell->current().id == (atMargin == "utility" ? "home" : "project"));
+            CHECK(fx.shell->current().id == (page == "utility" ? "home" : "project"));
+            CHECK(edges(fx.settle(), 58).crumb == 29);
         }
         // A track screen has the same BACK hit area.
         snapshot::ShellFixture fx;
         fx.shell->state().skin = skin;
         REQUIRE(fx.shell->open("track.menu"));
+        CHECK(edges(fx.settle(), 58).crumb == 29);
         REQUIRE(fx.shell->open("track.playback"));
         const auto e = edges(fx.settle(), 58);
+        CHECK(e.crumb == 29);
         CHECK(e.key == 16);
         CHECK(e.right == 142);
         tap(fx, 12, keyMidY);
