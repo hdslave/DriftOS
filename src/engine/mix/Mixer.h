@@ -355,7 +355,7 @@ private:
     MeterBlock meters_ {};
     alignas(kCacheLine) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)
     alignas(kCacheLine) float muteGain_[kTracks][kBlockFrames] {};
-    std::array<StereoBlock, kTracks> sendTap_ {}; // per track: the send contribution (−0 + x·send: exact)
+    std::array<StereoBlock, kTracks> sendTap_ {}; // one writer per track, summed in order after the join
     alignas(16) float mainRamp_[kBlockFrames]{};
     alignas(16) float busGain_[kBlockFrames] {};
     alignas(16) float busGain2_[kBlockFrames] {};

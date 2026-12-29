@@ -8,6 +8,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -133,11 +134,11 @@ TEST_CASE("mix.kernels: peak magnitudes match the float reduction for exceptiona
 TEST_CASE("mix.kernels: strip and bus variants match the per-frame reference bit for bit", "[mixer][kernels]")
 {
     mixertest::Noise noise;
-    for (int variant = 0; variant < 32; ++variant)
+    for (int variant = 0; variant < 48; ++variant)
     {
         const bool ramp = (variant & 1) != 0, mute = (variant & 2) != 0, send = (variant & 4) != 0;
-        const bool post = (variant & 8) != 0, mainBus = (variant & 16) == 0;
-        CAPTURE(ramp, mute, send, post, mainBus);
+        const bool post = (variant & 8) != 0, mainBus = variant < 16, tap = variant >= 32;
+        CAPTURE(ramp, mute, send, post, mainBus, tap);
         auto a = std::make_unique<Buffers>(), b = std::make_unique<Buffers>();
         fill(*a, noise);
         *b = *a;
@@ -155,8 +156,16 @@ TEST_CASE("mix.kernels: strip and bus variants match the per-frame reference bit
             s.rampGains = ramp;
             return s;
         };
+        if (tap && send)
+        {
+            // Reference: a freshly cleared private tap. The kernel must overwrite even stale, nonzero samples.
+            std::fill_n(a->sendL, kN, -0.0f);
+            std::fill_n(a->sendR, kN, -0.0f);
+            a->l[0] = b->l[0] = -0.0f;
+            a->r[0] = b->r[0] = 0.0f;
+        }
         const auto ma = refStrip(args(*a), kN);
-        const auto mb = k::strip(args(*b), kN);
+        const auto mb = tap ? k::stripTrack(args(*b), kN) : k::strip(args(*b), kN);
         CHECK(same(a->l, b->l));
         CHECK(same(a->r, b->r));
         CHECK(same(a->mainL, b->mainL));

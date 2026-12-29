@@ -57,6 +57,8 @@ struct alignas(16) Ramp4
 };
 
 StereoMeter strip(const StripArgs& a, int n) noexcept;
+// Parallel strip: leave the main bus alone and overwrite the entire private send tap when present.
+StereoMeter stripTrack(const StripArgs& a, int n) noexcept;
 // main += x (a strip at unity with no ramp, no mute, no send: bit-transparent), with the meters.
 StereoMeter unity(const float* l, const float* r, float* mainL, float* mainR, int n) noexcept;
 // out[k × n + i] = lane k at frame i; accOut[k] = the lane's running value after the block (the next block's `cur`).
