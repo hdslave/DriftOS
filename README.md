@@ -1780,6 +1780,7 @@ Open a copy of the project and check it before saving. Saving changes to an earl
 user preset creates a copy under the current ID and leaves the original intact.
 
 New PRO1 instances start in mono. Turn **Voice → Voices** up to four for chords.
+PRO1 1.3.0 retunes the oscillators and filter. Keep 1.2.1 if you need the previous sound.
 Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 
 | Plug-in | SP-16 release | Type |
@@ -1797,7 +1798,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
-| PRO1 | [1.2.1](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.2.1) | Mono synth with up to four voices |
+| PRO1 | [1.3.0](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.3.0) | Mono synth with up to four voices |
 | Reverie | [0.4.4-sp16.36](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.36) | Pad and chord synth |
 | Slink | [0.9.34](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.34) | Acid bass synth and step sequencer |
 | Smooth Drive | [0.1.2](https://github.com/hdslave/SmoothDrive/releases/tag/v0.1.2) | Stereo Tube and Tape saturation |
@@ -1807,7 +1808,7 @@ The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
 Cirrus, Fonic and Zilla include their own notices.
-[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.2.1/sp16/README.md#license) uses GPL-3.0-or-later. The remaining thirteen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining thirteen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
 To add a plug-in made for the SP-16, put its ZIP, unopened, in `updates/`. The launcher puts it in `Plugins/` at the next
 start and leaves its manual out. Or copy its `.clap` file into `Plugins/` yourself, with the folder beside it if there is
