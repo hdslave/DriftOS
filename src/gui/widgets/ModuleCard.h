@@ -110,7 +110,13 @@ public:
     static void emptyPlace(DrawList&, const UiContext&, RectF r, float radius, bool strong = false);
     // The same warning label on a bypassed panel and on a device in the chain.
     static void bypassBadge(DrawList&, const tokens::Palette&, RectF badge, bool compact);
-    // The accent corner triangle of a focused item that opens a screen.
+    // A shortcut marker over a focus ring. Classic draws the corner as part of the ring itself.
+    static void focusCorner(DrawList& dl, const tokens::Palette& p, RectF r)
+    {
+        if (! p.classic || p.driftos)
+            cornerTriangle(dl, r, p.accent);
+    }
+    // The device cursor inside a chain also uses the triangle on its own.
     static void cornerTriangle(DrawList&, RectF r, std::uint32_t colour);
 };
 } // namespace gui

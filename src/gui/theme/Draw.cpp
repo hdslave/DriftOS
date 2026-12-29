@@ -95,7 +95,7 @@ void selectedRow(DrawList& dl, const tk::Palette& p, RectF r)
     }
 }
 
-void classicFocusRing(DrawList& dl, RectF r, std::uint32_t ink)
+void classicFocusRing(DrawList& dl, const tk::Palette& p, RectF r)
 {
     constexpr float pixel = 1.6f; // 800 px across the 1280 lpx canvas
     constexpr int edge = 2;
@@ -107,28 +107,33 @@ void classicFocusRing(DrawList& dl, RectF r, std::uint32_t ink)
     if (width <= 2 * edge || height <= 2 * edge)
         return;
 
-    const auto fill = [&](int x, int y, int w, int h)
+    const auto fill = [&](int x, int y, int w, int h, bool gap = false)
     {
         dl.fill({static_cast<float>(x) * pixel, static_cast<float>(y) * pixel, static_cast<float>(w) * pixel,
                  static_cast<float>(h) * pixel},
-                ink);
+                gap ? p.bg : p.text1);
     };
-    const int cut = std::min({11, width / 4, height / 4});
+    const int cut = std::min({13, width / 3, height / 3});
     fill(left, top, width, edge);
     fill(left, top + edge, edge, height - edge);
-    if (cut <= edge)
+    if (cut <= 2 * edge) // too small for a distinct tip and gap
     {
         fill(right - edge, top + edge, edge, height - edge);
         fill(left + edge, bottom - edge, width - 2 * edge, edge);
         return;
     }
     fill(right - edge, top + edge, edge, height - cut - edge);
-    // Snap the diagonal and the rails to the same pixel grid. No overlapping translucent edges during fades.
+    // Adjacent runs keep the seam visible on coloured faces without double painting during fades.
     for (int row = 0; row < cut; ++row)
     {
+        const int y = bottom - cut + row;
         const int outer = right - row;
         const int inner = row >= cut - edge ? left + edge : outer - edge - 1;
-        fill(inner, bottom - cut + row, outer - inner, 1);
+        fill(inner, y, outer - inner, 1);
+        if (row > 0)
+            fill(outer, y, std::min(row, edge), 1, true);
+        if (row > edge)
+            fill(outer + edge, y, row - edge, 1);
     }
 }
 

@@ -71,7 +71,7 @@ void DeckPadCard::draw(DrawList& dl, const UiContext& ctx, const DeckView* v, bo
     if (focused)
     {
         draw::focusRing(dl, p, name, tk::radiusS);
-        ModuleCard::cornerTriangle(dl, name, p.accent);
+        ModuleCard::focusCorner(dl, p, name);
     }
     const auto hold = holdKey();
     dl.fill(hold, drawnHold_ ? p.accent : p.surface2, tk::radiusS);

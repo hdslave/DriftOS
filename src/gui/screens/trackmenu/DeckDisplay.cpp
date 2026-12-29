@@ -89,7 +89,7 @@ void DeckDisplay::draw(DrawList& dl, const UiContext& ctx, const DeckView* v, st
     if (focused)
     {
         draw::focusRing(dl, p, kArea, tk::radiusM);
-        ModuleCard::cornerTriangle(dl, kArea, p.accent);
+        ModuleCard::focusCorner(dl, p, kArea);
     }
 }
 

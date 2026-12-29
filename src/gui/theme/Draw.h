@@ -75,15 +75,15 @@ std::uint32_t plotPanelInk(const tk::Palette&) noexcept; // plotPanel's face
 // A focused list row: the accent-weak wash; DRIFTOS prints it with the selection ink and rings it.
 void selectedRow(DrawList&, const tk::Palette&, RectF);
 
-// The white Classic cursor uses a diagonal at the lower-right corner.
-void classicFocusRing(DrawList&, RectF, std::uint32_t ink);
+// Classic includes its own filled corner, separated from the frame by a dark diagonal.
+void classicFocusRing(DrawList&, const tk::Palette&, RectF);
 
 // Keep focus inside the touch target. SP-16 CLASSIC keeps its diagonal cursor.
 inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRadius)
 {
     if (p.classic && ! p.driftos)
     {
-        classicFocusRing(dl, r, p.text1);
+        classicFocusRing(dl, p, r);
         return;
     }
     constexpr float inset = 1.6f;

@@ -1515,7 +1515,7 @@ private:
         if (focused)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
-            ModuleCard::cornerTriangle(dl, r, p.accent);
+            ModuleCard::focusCorner(dl, p, r);
         }
     }
 
@@ -1916,7 +1916,7 @@ private:
             Button::draw(dl, ctx, r, {playing ? "PAUSE" : a.label, lit ? ButtonStyle::Primary : ButtonStyle::Plain, off,
                                       false, focused});
             if (focused && ! p.driftos)
-                ModuleCard::cornerTriangle(dl, r, p.accent);
+                ModuleCard::focusCorner(dl, p, r);
             return;
         }
         case AK::Value:
@@ -1933,7 +1933,7 @@ private:
             {
                 draw::focusRing(dl, p, r, tk::radiusM);
                 if (! a.opens.empty() && a.binds == "track.input")
-                    ModuleCard::cornerTriangle(dl, r, p.accent); // push opens the THRU SOURCE popup
+                    ModuleCard::focusCorner(dl, p, r); // push opens the THRU SOURCE popup
             }
             return;
         case AK::Toggle:
@@ -2139,7 +2139,7 @@ private:
         if (focus_ == kSeqItem)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
-            ModuleCard::cornerTriangle(dl, r, p.accent);
+            ModuleCard::focusCorner(dl, p, r);
         }
     }
 
@@ -2169,7 +2169,7 @@ private:
         if (focus_ == kGenerateItem)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
-            ModuleCard::cornerTriangle(dl, r, p.accent);
+            ModuleCard::focusCorner(dl, p, r);
         }
     }
 
@@ -2221,7 +2221,7 @@ private:
         if (focus_ == kMotionItem)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
-            ModuleCard::cornerTriangle(dl, r, p.accent);
+            ModuleCard::focusCorner(dl, p, r);
         }
     }
 
