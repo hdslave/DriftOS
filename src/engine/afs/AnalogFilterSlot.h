@@ -175,8 +175,12 @@ public:
     void beginBlock(bool sendPort, const float* returnL, const float* returnR, bool transportHealthy = true) noexcept;
     std::uint32_t keepAliveMask() const noexcept;
     std::uint32_t wrapHooks(mix::Hooks& h, mix::Mixer& mixer) noexcept; // tracks using the shared analog filter this block
-    void processAt(Route, int track, float* l, float* r) noexcept; // called at the matching point
-    void processMaster(BlockBuffers& b) noexcept { processAt(Route::Master, -1, b.master.l, b.master.r); }
+    void processAt(Route, int track, float* l, float* r, const float* masterPeaks = nullptr) noexcept;
+    // Only supply peaks measured on this exact block before the analog insert. OUT 1-2 has its own signal.
+    void processMaster(BlockBuffers& b, const float* masterPeaks = nullptr) noexcept
+    {
+        processAt(Route::Master, -1, b.master.l, b.master.r, masterPeaks);
+    }
     // The MASTER point as an insert, for OUT 1-2 in 8CH (OutputRouter::process main12): the same processAt, once a block
     // in place of processMaster.
     mix::BusInsert* masterInsert() noexcept { return &masterHook_; }
@@ -262,6 +266,7 @@ private:
     void fillDriveGain() noexcept; // advance the ramp once, filling this block's gain curve
     void drive(float* l, float* r) noexcept; // the drive gain and its ramp
     void meterOver(const float* l, const float* r) noexcept;
+    void holdOver(float peak) noexcept;
     void applyDip(int path, float* l, float* r) const noexcept;
 
     ExternalLoop loop_;

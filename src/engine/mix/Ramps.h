@@ -12,6 +12,8 @@
 // All real-time safe (no allocation, no libm); the arithmetic is float with one rounding per operation.
 #pragma once
 
+#include "base/Compiler.h"
+
 #include <cstdint>
 
 namespace engine::mix
@@ -98,14 +100,15 @@ public:
     }
     float step() const noexcept { return step_; }
     // After a 4-lane fill of n frames: `acc` is the lane's running value at the end of the block.
-    void finishBlock(float acc, int n) noexcept
+    // Return the remaining frame count so the strip can check all lanes without reloading them.
+    int finishBlock(float acc, int n) noexcept
     {
         if (count_ == 0)
-            return;
+            return 0;
         if (offset_ >= n)
         {
             offset_ -= n;
-            return;
+            return count_;
         }
         const int consumed = n - offset_;
         offset_ = 0;
@@ -113,11 +116,12 @@ public:
         {
             count_ -= consumed;
             cur_ = acc;
-            return;
+            return count_;
         }
         cur_ = target_;
         count_ = 0;
         step_ = 0.0f;
+        return 0;
     }
 
 private:
@@ -213,7 +217,7 @@ private:
         counter_ = kLength - counter_;
         state_ = State::Ramping;
     }
-    void segment(float* out, int pos, int end) noexcept // MuteSmoother.apply over [pos, end)
+    APP_NOINLINE void segment(float* out, int pos, int end) noexcept // MuteSmoother.apply over [pos, end)
     {
         while (pos < end)
         {
@@ -251,9 +255,10 @@ private:
 
     float g_ = 1.0f, step_ = -kInv;
     int counter_ = 0;
+    int pendingFrame_ = 0;
+    // Keep the flags next to TrackRt::result so a settled strip touches one cache line for both.
     State state_ = State::Open;
     bool muted_ = false;
     bool pending_ = false, pendingMuted_ = false;
-    int pendingFrame_ = 0;
 };
 } // namespace engine::mix

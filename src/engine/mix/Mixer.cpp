@@ -6,9 +6,11 @@
 #include <algorithm>
 
 #include "base/simd/F32x4.h"
+#include "base/simd/Stream.h"
 #include "dsp/BlockOps.h"
 #include "dsp/GainLaw.h"
 
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -508,17 +510,16 @@ void Mixer::hardMute(int track) noexcept
     hardCut_ = static_cast<std::uint16_t>(hardCut_ | 1u << track);
 }
 
-bool Mixer::finishLanes(int track, const float* acc) noexcept
+namespace
 {
-    auto& r = rt_[static_cast<std::size_t>(track)].ramps;
-    bool busy = false;
-    for (int k = 0; k < kernels::kLanes; ++k)
-    {
-        r[static_cast<std::size_t>(k)].finishBlock(acc[k], kN);
-        busy = busy || ! r[static_cast<std::size_t>(k)].idle();
-    }
-    return ! busy;
+APP_NOINLINE bool finishLanes(std::array<GainRamp, kernels::kLanes>& ramps, const float* acc) noexcept
+{
+    int remaining = 0;
+    for (auto& ramp : ramps)
+        remaining |= ramp.finishBlock(*acc++, kN);
+    return remaining == 0;
 }
+} // namespace
 
 void Mixer::beginTracks(BlockBuffers& b) noexcept
 {
@@ -559,22 +560,16 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
     // Process the crossfader above even in bypass so its per-track bookkeeping stays current.
     if (pass.metered)
     {
-        auto& tr = rt_[static_cast<std::size_t>(t & (kTracks - 1))];
-        const auto& r = tr.ramps;
-        if (r[kernels::Send].current() == 0.0f && r[kernels::Send].target() == 0.0f &&
-            r[kernels::PanL].current() == 1.0f && r[kernels::PanR].current() == 1.0f &&
-            r[kernels::Fader].current() == 1.0f)
+        const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
+        rt_[ti].result.out = true;
+        if (b.trackFeed.captures(t)) // unity: the block as it is
         {
-            tr.result.out = true;
-            if (b.trackFeed.captures(t)) // unity: the block as it is
-            {
-                const auto& blk = b.track[static_cast<std::size_t>(t & (kTracks - 1))];
-                auto& feed = b.trackFeed.write(t);
-                std::memcpy(feed.l, blk.l, sizeof feed.l);
-                std::memcpy(feed.r, blk.r, sizeof feed.r);
-            }
-            return;
+            const auto& blk = b.track[ti];
+            auto& feed = b.trackFeed.write(t);
+            std::memcpy(feed.l, blk.l, sizeof feed.l);
+            std::memcpy(feed.r, blk.r, sizeof feed.r);
         }
+        return;
     }
     endStrip(t, b, pass);
 }
@@ -584,7 +579,8 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
     const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
     auto& tr = rt_[ti];
     auto& res = tr.result;
-    res = {};
+    // endTracks only reads the meter on output strips. Each of those writes all four values.
+    res.out = res.send = res.rampsIdle = false;
     auto& blk = b.track[ti];
     auto& r = tr.ramps;
     float* muteGain = muteGain_[ti];
@@ -622,14 +618,18 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
         if (busy)
         {
             alignas(16) float acc[kernels::kLanes];
-            kernels::rampFill(lanes, gains_[ti], acc, kN);
-            res.rampsIdle = finishLanes(static_cast<int>(ti), acc);
+            kernels::rampAdvance(lanes, acc, kN);
+            res.rampsIdle = finishLanes(r, acc);
         }
         return false;
     }
     // Capture the dry block after the existing finite check, before inserts, crossfader, mute and fader.
     const bool insert = h.insert[ti] != nullptr;
+    // Only the unity path keeps the guard's peaks. The other strips meter after applying their gains.
     pass.metered = ! sumSquares_ && ! busy && mk == MuteRamp::Kind::Open &&
+                   r[kernels::Send].current() == 0.0f && r[kernels::Send].target() == 0.0f &&
+                   r[kernels::PanL].current() == 1.0f && r[kernels::PanR].current() == 1.0f &&
+                   r[kernels::Fader].current() == 1.0f &&
                    (h.xfader == nullptr || h.xfader->bypassed(ti));
     guardTrack(t, blk.l, blk.r, ! insert && pass.metered ? &res.meter : nullptr);
     if ((b.cueCapture & (1u << ti)) != 0)
@@ -646,8 +646,8 @@ namespace
 {
 // What the plug-ins that listen to a track get of it: the strip up to its fader, as its send taps it, whatever the send
 // level is. `gains` as kernels::StripArgs::gains.
-void feedStrip(base::TrackFeed::Block& out, const StereoBlock& in, const float* gains, bool ramps,
-               const float* mute) noexcept
+APP_NOINLINE void feedStrip(base::TrackFeed::Block& out, const StereoBlock& in, const float* gains, bool ramps,
+                            const float* mute) noexcept
 {
     using base::simd::F32x4;
     const float* panL = gains + kernels::PanL * (ramps ? kN : 1);
@@ -670,12 +670,10 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
     auto& res = tr.result;
     auto& blk = b.track[ti];
     auto& r = tr.ramps;
-    float* gains = gains_[ti];
     float* muteGain = muteGain_[ti];
     const bool busy = pass.busy;
     const MuteRamp::Kind mk = pass.mute;
     const kernels::Ramp4& lanes = pass.lanes;
-    alignas(16) float acc[kernels::kLanes];
 
     kernels::StripArgs a;
     a.sumSquares = sumSquares_;
@@ -688,8 +686,6 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
     if (sendOn)
     {
         auto& tap = sendTap_[ti];
-        std::fill(std::begin(tap.l), std::end(tap.l), -0.0f); // −0 + y = y for every y: the tap is exact
-        std::fill(std::begin(tap.r), std::end(tap.r), -0.0f);
         a.sendL = tap.l;
         a.sendR = tap.r;
         a.sendPostFader = params_[static_cast<std::size_t>(scene_)][ti].sendPostFader;
@@ -697,13 +693,15 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
     }
     if (busy)
     {
+        // One strip consumes its gains before returning. Each worker reuses its own stack space.
+        alignas(16) float gains[kernels::kLanes * kN], acc[kernels::kLanes];
         kernels::rampFill(lanes, gains, acc, kN);
-        res.rampsIdle = finishLanes(static_cast<int>(ti), acc);
+        res.rampsIdle = finishLanes(r, acc);
         a.gains = gains;
         a.rampGains = true;
         if (b.trackFeed.captures(t))
             feedStrip(b.trackFeed.write(t), blk, gains, true, a.mute);
-        res.meter = kernels::strip(a, kN);
+        res.meter = kernels::stripTrack(a, kN);
     }
     else
     {
@@ -719,42 +717,56 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
                 res.meter = kernels::meter(blk.l, blk.r, kN, sumSquares_); // NFR-030: bit-transparent
         }
         else
-            res.meter = kernels::strip(a, kN);
+            res.meter = kernels::stripTrack(a, kN);
     }
     res.out = true;
 }
 
 namespace
 {
-// One channel of `count` consecutive strips routed to the same bus (`src`: the first one's). Keep the partial sum in
-// registers and preserve the original left-to-right additions, including the first addition to the cleared bus.
-APP_NOINLINE void addStrips(float* dst, const float* src, int count) noexcept
+// Sum consecutive strips routed to the same bus. Both channels share the loop, but each sample still sees
+// the original left-to-right additions, including the first addition to the cleared bus.
+APP_NOINLINE void addStrips(StereoBlock& dst, const StereoBlock* src, int count) noexcept
 {
     using base::simd::F32x4;
-    constexpr std::ptrdiff_t kStrideBytes = sizeof(StereoBlock);
-    static_assert(kN % 8 == 0 && kStrideBytes % sizeof(float) == 0);
+    static_assert(kN % 8 == 0);
+    if (count == 1)
+    {
+        dsp::add(dst.l, src->l, kN);
+        dsp::add(dst.r, src->r, kN);
+        return;
+    }
     for (int i = 0; i < kN; i += 8)
     {
-        auto lo = F32x4::load(dst + i), hi = F32x4::load(dst + i + 4);
-        const float* p = src + i;
-        for (int n = count; n > 0; --n)
+        auto l0 = F32x4::load(dst.l + i), l1 = F32x4::load(dst.l + i + 4);
+        auto r0 = F32x4::load(dst.r + i), r1 = F32x4::load(dst.r + i + 4);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        const float *left = src->l + i, *right = src->r + i;
+        // Fold the stride to the next strip into each ARMv7 load. GCC otherwise computes each address apart.
+        const auto loadStrip = [](const float*& p) {
+            base::simd::F32x8 x;
+            __asm__("vld1.32 %h0, [%1], %2" : "=w"(x.v), "+r"(p)
+                    : "r"(sizeof(StereoBlock)), "m"(*reinterpret_cast<const float (*)[8]>(p)));
+            return x;
+        };
+#endif
+        for (int n = 0; n < count; ++n)
         {
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-            // The step to the next strip belongs in the load. GCC does not combine them and spends two more
-            // instructions on every address.
-            float32x4x2_t x;
-            __asm__("vld1.32 %h0, [%1], %2" : "=w"(x), "+r"(p)
-                    : "r"(kStrideBytes), "m"(*reinterpret_cast<const float (*)[8]>(p)));
-            lo = lo + F32x4 {x.val[0]};
-            hi = hi + F32x4 {x.val[1]};
+            const auto l = loadStrip(left), r = loadStrip(right);
 #else
-            lo = lo + F32x4::load(p);
-            hi = hi + F32x4::load(p + 4);
-            p += kStrideBytes / static_cast<std::ptrdiff_t>(sizeof(float));
+            const float *left = src[n].l + i, *right = src[n].r + i;
+            const auto l = base::simd::loadNext(left), r = base::simd::loadNext(right);
 #endif
+            l0 = l0 + l.lo();
+            l1 = l1 + l.hi();
+            r0 = r0 + r.lo();
+            r1 = r1 + r.hi();
         }
-        lo.store(dst + i);
-        hi.store(dst + i + 4);
+        l0.store(dst.l + i);
+        l1.store(dst.l + i + 4);
+        r0.store(dst.r + i);
+        r1.store(dst.r + i + 4);
     }
 }
 } // namespace
@@ -762,6 +774,7 @@ APP_NOINLINE void addStrips(float* dst, const float* src, int count) noexcept
 void Mixer::endTracks(BlockBuffers& b) noexcept
 {
     int summed = 0;
+    std::uint32_t sends = 0;
     for (int t = 0; t < kTracks; ++t)
     {
         const auto ti = static_cast<std::size_t>(t);
@@ -790,8 +803,7 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
                 summed = t + 1;
                 while (summed < kTracks && joins(summed))
                     ++summed;
-                addStrips(bus.l, blk.l, summed - t);
-                addStrips(bus.r, blk.r, summed - t);
+                addStrips(bus, &blk, summed - t);
             }
         }
         else // to or from a direct output: a linear ramp of kMainFadeFrames
@@ -809,15 +821,22 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
             }
         }
         if (res.send)
-        {
-            if (! sendUsed_)
-                b.sendBus.clear();
-            sendUsed_ = true;
-            dsp::add(b.sendBus.l, sendTap_[ti].l, kN);
-            dsp::add(b.sendBus.r, sendTap_[ti].r, kN);
-        }
+            sends |= 1u << t;
         storeMeter(meters_, t, res.meter);
         stripOut_ = static_cast<std::uint16_t>(stripOut_ | 1u << t); // the assign feed is valid
+    }
+    // Each run of taps is independent of main, direct and XY routing. Never read a gap's stale data.
+    if (sends != 0)
+    {
+        sendUsed_ = true;
+        b.sendBus.clear();
+        while (sends != 0)
+        {
+            const int t = std::countr_zero(sends);
+            const int count = std::countr_one(sends >> t);
+            addStrips(b.sendBus, &sendTap_[static_cast<std::size_t>(t)], count);
+            sends &= ~0u << (t + count);
+        }
     }
     // A hard-muted track that is still audible fades back in from the next block.
     for (std::uint32_t cut = hardCut_, t = 0; cut != 0; ++t, cut >>= 1)

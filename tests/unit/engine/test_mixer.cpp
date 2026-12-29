@@ -776,6 +776,48 @@ TEST_CASE("mixer: groups of unity strips add in track order across gaps and send
     }
 }
 
+TEST_CASE("mixer: send taps sum in track order across silent gaps and direct outputs", "[engine][mixer]")
+{
+    mixertest::Rig rig;
+    mixertest::Noise noise;
+    for (int t = 0; t < engine::kTracks; ++t)
+    {
+        auto p = strip(60, 0, 100);
+        p.sendPostFader = (t & 1) != 0;
+        rig.m().setStrip(0, t, p, 0);
+    }
+    rig.m().prepare(44100.0, kN);
+    rig.m().setMainExcluded(0x00ffu);
+    for (const unsigned mask : {0xffffu, 0x5555u, 0xff1eu, 0x8000u, 0u, 0x8001u, 0xffffu})
+    {
+        CAPTURE(mask);
+        rig.b->activeTracks = mask;
+        engine::StereoBlock expected {};
+        for (std::size_t t = 0; t < rig.b->track.size(); ++t)
+        {
+            auto& dry = rig.b->track[t];
+            const float gain = (t & 1u) != 0 ? dsp::GainLaw::gain(60) : 1.0f;
+            for (int i = 0; i < kN; ++i)
+            {
+                dry.l[i] = noise.next();
+                dry.r[i] = noise.next();
+                if ((mask >> t & 1u) != 0)
+                {
+                    expected.l[i] += dry.l[i] * gain * 0.5f;
+                    expected.r[i] += dry.r[i] * gain * 0.5f;
+                }
+            }
+        }
+        rig.m().processTracks(*rig.b, rig.hooks);
+        REQUIRE(rig.m().sendBusUsed() == (mask != 0));
+        if (mask != 0)
+        {
+            CHECK(std::memcmp(expected.l, rig.b->sendBus.l, sizeof expected.l) == 0);
+            CHECK(std::memcmp(expected.r, rig.b->sendBus.r, sizeof expected.r) == 0);
+        }
+    }
+}
+
 TEST_CASE("mixer: each bus adds its strips in track order, whatever run of neighbours shares it", "[engine][mixer]")
 {
     struct Capture final : engine::mix::BusInsert

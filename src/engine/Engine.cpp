@@ -741,16 +741,36 @@ void Engine::accumulateFeed() noexcept
     if (! mixer_.silentMeters())
     {
         peaksSettled_ = false;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        // Two stereo meters at a time. Keep the first operand on ties and unordered comparisons as std::max does.
+        using base::simd::F32x4;
+        static_assert(mix::kMeters % 2 == 0 && sizeof(F32x4) == 2 * sizeof(m.peak[0]));
+        const bool fresh = feedFrames_ == 0;
+        for (int k = 0; k < mix::kMeters; k += 2)
+        {
+            // prepare() and each whole snapshot leave the accumulator at zero.
+            F32x4 a = F32x4::zero(), b;
+            if (! fresh)
+                std::memcpy(&a, &feedAcc_.peak[k], sizeof a);
+            std::memcpy(&b, &m.peak[k], sizeof b);
+            const auto peak = select(greaterThan(b, a), b, a);
+            std::memcpy(&feedAcc_.peak[k], &peak, sizeof peak);
+        }
+#else
         for (int k = 0; k < mix::kMeters; ++k)
             for (int c = 0; c < 2; ++c)
                 feedAcc_.peak[k][c] = std::max(feedAcc_.peak[k][c], m.peak[k][c]);
+#endif
     }
     feedAcc_.clip |= m.clip;
     constexpr auto phones = 2 * static_cast<std::size_t>(OutPort::Phones);
     feedAcc_.phones = outputs_.hasPhones();
     if (feedAcc_.phones && b_->port[phones] != nullptr) // null = silent
-        for (std::size_t c = 0; c < 2; ++c)
-            feedAcc_.phonesPeak[c] = std::max(feedAcc_.phonesPeak[c], dsp::peakAbs(b_->port[phones + c], kBlockFrames));
+    {
+        const auto p = mix::kernels::meter(b_->port[phones], b_->port[phones + 1], kBlockFrames, false);
+        feedAcc_.phonesPeak[0] = std::max(feedAcc_.phonesPeak[0], p.peakL);
+        feedAcc_.phonesPeak[1] = std::max(feedAcc_.phonesPeak[1], p.peakR);
+    }
     const int xy = xyFx_.output();
     if (feedAcc_.xyOutput != xy)
         feedAcc_.xyPeak = {};
@@ -868,14 +888,19 @@ void Engine::publishFeed() noexcept
         drums_.addTo(feedAcc_.genPlayed, feedAcc_.genRolls);
     }
     feedAcc_.genStarts = sequencer_.chanceStarts();
-    std::array<seq::HeldNote, UiFeed::kMaxHeldNotes> held;
-    const int numHeld = sequencer_.heldNotes(feedAcc_.scene, feedAcc_.pattern, held);
-    for (std::size_t i = 0; i < static_cast<std::size_t>(numHeld); ++i)
-        feedAcc_.heldNotes[i] = {held[i].track, held[i].step, held[i].semitones, held[i].pitched,
-                                 held[i].ownTranspose,
-                                 static_cast<float>(std::max(0.0, feedAcc_.heardPpq - held[i].onPpq) /
-                                                    seq::Sequencer::kStepPpq)};
-    feedAcc_.numHeldNotes = static_cast<std::uint8_t>(numHeld);
+    // The roll has no growing notes outside record. Avoid clearing the temporary array on every snapshot.
+    feedAcc_.numHeldNotes = 0;
+    if (sequencer_.armed())
+    {
+        std::array<seq::HeldNote, UiFeed::kMaxHeldNotes> held;
+        const int numHeld = sequencer_.heldNotes(feedAcc_.scene, feedAcc_.pattern, held);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(numHeld); ++i)
+            feedAcc_.heldNotes[i] = {held[i].track, held[i].step, held[i].semitones, held[i].pitched,
+                                     held[i].ownTranspose,
+                                     static_cast<float>(std::max(0.0, feedAcc_.heardPpq - held[i].onPpq) /
+                                                        seq::Sequencer::kStepPpq)};
+        feedAcc_.numHeldNotes = static_cast<std::uint8_t>(numHeld);
+    }
     feedAcc_.xfadePos = xfader_.position();
     feedAcc_.xfadeAuto = xfader_.autoRunning();
     feedAcc_.xfadeEngaged = xfader_.engaged();
@@ -1582,7 +1607,7 @@ void Engine::stepMaster() noexcept
         if (capturedPreFilter_ || signalScope_.reads(mix::MeterSource::DriftNetPre) ||
             (masterMeter_.active() && masterMeter_.source() == mix::MeterSource::DriftNetPre))
             preFilterMaster_ = b.master;
-        afs_.processMaster(b);
+        afs_.processMaster(b, mixer_.masterOutputPeaks());
     }
     masterMeter_.tap(mix::MeterTap::PostFilter, b.master.l, b.master.r, kBlockFrames);
 }

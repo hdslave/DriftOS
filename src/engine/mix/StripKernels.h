@@ -57,10 +57,14 @@ struct alignas(16) Ramp4
 };
 
 StereoMeter strip(const StripArgs& a, int n) noexcept;
+// Parallel strip: leave the main bus alone and overwrite the entire private send tap when present.
+StereoMeter stripTrack(const StripArgs& a, int n) noexcept;
 // main += x (a strip at unity with no ramp, no mute, no send: bit-transparent), with the meters.
 StereoMeter unity(const float* l, const float* r, float* mainL, float* mainR, int n) noexcept;
 // out[k × n + i] = lane k at frame i; accOut[k] = the lane's running value after the block (the next block's `cur`).
 void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept;
+// Same final accumulators as rampFill for a strip that contributes no audio this block.
+void rampAdvance(const Ramp4& s, float* accOut, int n) noexcept;
 // Inspect one engine block without writing healthy samples. Returns the number of repaired channel samples.
 // When requested, also return the peaks of the repaired block in the same pass on healthy input.
 unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks = nullptr) noexcept;

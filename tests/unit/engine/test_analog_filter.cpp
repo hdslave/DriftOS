@@ -1348,6 +1348,37 @@ TEST_CASE("afs.engine: with ACTIVE off DRIVE leaves the master at unity and OVER
     CHECK(afs.over());
 }
 
+TEST_CASE("afs.master: shared peaks follow either channel, hold through silence and respect trim", "[engine][afs]")
+{
+    mixertest::Rig rig;
+    auto& m = rig.m();
+    auto& b = *rig.b;
+    const bool trim = GENERATE(false, true);
+    m.setTrimInMaster(trim);
+    m.setGlobal(engine::mix::GlobalParam::OutputTrim, 0.0f);
+    m.prepare(44100.0, kBlockFrames, engine::mix::MeterDetail::Peaks);
+    auto slot = std::make_unique<engine::afs::AnalogFilterSlot>();
+    slot->prepare(44100.0);
+    const auto block = [&](float left, float right) {
+        m.beginTracks(b);
+        b.mainBus.l[0] = left;
+        b.mainBus.r[kBlockFrames - 1] = right;
+        m.processMaster(b, rig.hooks);
+        slot->beginBlock(false, nullptr, nullptr);
+        slot->processMaster(b, m.masterOutputPeaks());
+        slot->endBlock();
+        return slot->overLevel();
+    };
+    CHECK(block(0.25f, -0.5f) == (trim ? 0.0f : 0.5f));
+    CHECK((m.masterOutputPeaks() == nullptr) == trim);
+    CHECK(block(-2.0f, 0.125f) == (trim ? 0.0f : 2.0f));
+    CHECK(slot->over() == ! trim);
+    CHECK(block(0.0f, 0.0f) == (trim ? 0.0f : 2.0f));
+    for (int i = 0; i < 350; ++i)
+        block(0.0f, 0.0f);
+    CHECK(slot->overLevel() == 0.0f);
+}
+
 TEST_CASE("afs.engine: with ACTIVE on OVER watches the driven filter input", "[engine][afs]")
 {
     const int point = GENERATE(-1, 0); // MASTER, then the LINE IN track

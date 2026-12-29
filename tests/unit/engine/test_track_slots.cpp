@@ -212,6 +212,7 @@ TEST_CASE("tracks: layered samples match independent reads across retriggers and
 
 TEST_CASE("forkjoin.tracks: a helper thread renders bit-identically to one thread", "[engine][forkjoin]")
 {
+    const bool automate = GENERATE(false, true);
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
     Side one(buf), two(buf);
     ForkJoin fj;
@@ -224,11 +225,30 @@ TEST_CASE("forkjoin.tracks: a helper thread renders bit-identically to one threa
     {
         if (block == 100)
             two.slots.setHelperTracks(0b1010'0110'1001'0101u); // an uneven partition
+        // Move every strip at a different frame while both threads are using their ramp buffers.
+        if (automate && block % 2 == 0)
+            for (int t = 0; t < engine::kTracks; ++t)
+            {
+                engine::mix::StripParams p;
+                p.volume = static_cast<std::uint8_t>((block + 7 * t) % 128);
+                p.pan = static_cast<std::int8_t>((block + 3 * t) % 129 - 64);
+                p.send = static_cast<std::uint8_t>((block + 11 * t) % 128);
+                p.sendPostFader = (t & 1) != 0;
+                p.mute = (block / 4 + t) % 9 == 0;
+                const int frame = (block + 5 * t) % engine::kBlockFrames;
+                one.rig->mixer.setStrip(0, t, p, frame);
+                two.rig->mixer.setStrip(0, t, p, frame);
+            }
         one.block(block);
         two.block(block);
         INFO("block " << block);
         REQUIRE(one.b->activeTracks == two.b->activeTracks);
         REQUIRE(same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus));
+        const auto& serial = one.rig->mixer.meters();
+        const auto& parallel = two.rig->mixer.meters();
+        CHECK(same(serial.peak, parallel.peak, sizeof serial.peak));
+        CHECK(same(serial.sumSq, parallel.sumSq, sizeof serial.sumSq));
+        CHECK(serial.clip == parallel.clip);
         REQUIRE(one.rig->mixer.sendBusUsed() == two.rig->mixer.sendBusUsed());
         if (one.rig->mixer.sendBusUsed())
             REQUIRE(same(&one.b->sendBus, &two.b->sendBus, sizeof one.b->sendBus));
