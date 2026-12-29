@@ -442,8 +442,8 @@ TEST_CASE("AUTOMATION: drawn SEND points play across rests", "[app][motion-lanes
     double now = 1000;
     gui::DrawList draw;
     shell.frame(draw, ++now);
-    if (setup != Setup::Recorded)
-        REQUIRE(host.router().command({"motion.addLane", 0, static_cast<int>(Slot::SendAmount)}));
+    // A recorded take opens in CLIPS. ADD PARAMETER deliberately creates a separate lock row underneath it.
+    REQUIRE(host.router().command({"motion.addLane", 0, static_cast<int>(Slot::SendAmount)}));
     draw.clear();
     shell.frame(draw, now += 20);
     host.touch({Touch::Down, 175, 145}, ++now);

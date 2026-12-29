@@ -12,7 +12,7 @@ Popup ids opened: `motion.addParameter` (grouped list of `MotionView::slots` wit
 The graph, point counts and cursor use the playing pattern length, including the BAR MODE limit.
 Pitches, velocity, length and strum belong to sequencer steps. Lane selection, counts and automation clears skip those fields.
 
-The four visible rows combine step locks from `motion` (MotionView.h) with recorded curves from `motion.lanes` (MotionLanesView.h). A rotary push zooms a lockable lane or opens MOTION for a recorded-only lane.
+The grid shows up to four rows. Press the selector to focus a clip or edit a step-lock row. ADD PARAMETER can add a lock row for a control with a recording. The recording takes precedence until switched off.
 
 ## Motion clips in AUTOMATION (`track.motion`) and the M badges
 

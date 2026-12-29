@@ -224,7 +224,7 @@ std::unique_ptr<PopupWidget> makeAddParameter(const PopupSpec& s, ScreenHost& h)
     {
         if (mode2000 && screens::amp2000::inactive(slot.key))
             continue;
-        if (v->lane(slot.slot) || v->isAdded(slot.slot) || v->isRecorded(slot.slot))
+        if (v->lane(slot.slot) || v->isAdded(slot.slot))
             continue;
         std::string_view label = slot.key;
         if (const auto* spec = mode2000 ? screens::amp2000::column(slot.key, nullptr) : nullptr)

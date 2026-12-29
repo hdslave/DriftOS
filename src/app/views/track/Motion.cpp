@@ -191,8 +191,9 @@ struct MotionPart final : gui::screens::ClipSource
 
         if (addedAt != where())
             added = 0, addedHi = 0, addedAt = where();
-        added &= ~(view.lanes | view.recordedSlots); // a lane with a lock or recorded motion is no longer an empty added lane
-        addedHi &= ~(view.lanesHi | view.recordedSlotsHi);
+        // A take and a step-lock row can target the same knob. Only the first lock completes ADD PARAMETER.
+        added &= ~view.lanes;
+        addedHi &= ~view.lanesHi;
         view.added = added;
         view.addedHi = addedHi;
         view.slots = slots;
