@@ -195,6 +195,7 @@ constexpr RowSpec kPadRows[] = {
     {kValue, "MOTION STEP LEDS", "lamps.motionSteps"},
     {kValue, "SLICE PAD COLOR", "lamps.slicePadColour"}, // own: SLICE pads by slice or in the track colour
     {kValue, "PAD TRIG FLASH", "lamps.trigFlash"}, // own: steps and MIDI notes flash a track's pad too
+    {kValue, "SHIFT LATCH", "pads.shiftLatch"},
     {kAction, "AFTERTOUCH SETTING", {}, "utility.aftertouch"},
 };
 constexpr RowSpec kStripRows[] = {
@@ -1490,7 +1491,7 @@ private:
         // A network route too: turning past MULTICAST, or through an address, must not send there.
         return page_ == "utility.outputMap" || row.bind.store == Binding::Store::Interface ||
                row.bind.store == Binding::Store::Pitch || projectStored(row.bind.key) ||
-               startsWith(row.bind.key, "driftnet.");
+               row.bind.key == "pads.shiftLatch" || startsWith(row.bind.key, "driftnet.");
     }
 
     // ---- editing ----

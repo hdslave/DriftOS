@@ -1641,6 +1641,44 @@ TEST_CASE("GATE PLAY: PLAY let go first cuts the cue, STOP let go first lets it 
     r.release(Control::Stop);
 }
 
+TEST_CASE("SHIFT LATCH sends one modifier edge per button press to the shell and engine", "[shift-latch]")
+{
+    Rig r;
+    auto options = r.router.options();
+    CHECK_FALSE(options.shiftLatch);
+    options.shiftLatch = true;
+    r.router.setOptions(options);
+    const auto button = [&](Kind k) { r.ev(k, Control::Shift, k == Kind::Press ? 100 : 0, hal::kSourcePanel); };
+    button(Kind::Press);
+    button(Kind::Press); // repeat while down
+    button(Kind::Release);
+    r.tap(Control::Shift); // keyboard fine adjustment leaves the button latch alone
+    REQUIRE(r.shell.forwarded.size() == 1);
+    CHECK(r.shell.forwarded.back().kind == Kind::Press);
+    runBlocks(*r.engine, 1);
+    CHECK(r.engine->router().padState().shift);
+    r.tap(Control::Scene);
+    REQUIRE(r.shell.showing(Destination::SceneManager));
+    button(Kind::Press);
+    CHECK_FALSE(r.router.shift());
+    button(Kind::Release);
+    CHECK(r.shell.forwarded.back().kind == Kind::Release);
+    CHECK(r.shell.forwarded.back().control == Control::Shift);
+    runBlocks(*r.engine, 1);
+    CHECK_FALSE(r.engine->router().padState().shift);
+
+    button(Kind::Press);
+    button(Kind::Release);
+    r.press(Control::UsbStop);
+    options.shiftLatch = false;
+    r.router.setOptions(options);
+    r.router.frame(r.now += surface::InputRouter::kBootmenuExitHoldMs);
+    CHECK_FALSE(r.router.shift());
+    CHECK(r.shell.bootmenuExits == 0);
+    runBlocks(*r.engine, 1);
+    CHECK_FALSE(r.engine->router().padState().shift);
+}
+
 TEST_CASE("SHIFT chords open screens; SHIFT + SCENE again closes SCENE MANAGER")
 {
     Rig r;
