@@ -104,6 +104,13 @@ void ModuleCard::emptyPlace(DrawList& dl, const UiContext& ctx, RectF r, float r
     outline(dl, p, r, strong ? p.borderStrong : p.border, radius);
 }
 
+void ModuleCard::bypassBadge(DrawList& dl, const tk::Palette& p, RectF badge, bool compact)
+{
+    dl.fill(badge, p.warn, tk::radiusXs);
+    dl.text(badge.x + badge.w / 2, CapMid{badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption, p.onAccent,
+            compact ? std::string_view("BYP") : std::string_view("BYPASS"));
+}
+
 void ModuleCard::cornerTriangle(DrawList& dl, RectF r, std::uint32_t c)
 {
     for (int k = 0; k < 10; ++k) // right angle at (right − 4, bottom − 4), legs 10
@@ -250,9 +257,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         // 6 lpx inside the thumbnail's corner; a tile's spans its thumbnail.
         const float bw = std::min(68.0f, t.w - 12);
         const RectF badge{t.right() - 6 - bw, t.bottom() - 28, bw, 22};
-        dl.fill(badge, p.warn, tk::radiusXs);
-        dl.text(badge.x + bw / 2, CapMid{badge.y + 11}, Align::Centre, TextStyleId::Caption, p.onAccent,
-                tile ? std::string_view("BYP") : std::string_view("BYPASS"));
+        bypassBadge(dl, p, badge, tile);
     }
     if (m.bypassable)
         outline(dl, p, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn, tk::radiusM + 4);

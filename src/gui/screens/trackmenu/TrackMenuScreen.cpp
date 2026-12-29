@@ -1437,7 +1437,16 @@ private:
             }
             // The icon over the name, or at its upper right on a slim row, which has no room for it between.
             const RectF place = slim ? RectF {r.right() - 30, r.y + 3, 24, 24} : RectF {centre - 18, r.y + 34, 36, 36};
-            if (place.x >= left && place.right() <= right)
+            if (sv.bypass)
+            {
+                // Leave the name, grip and step lock visible. A scrolling edge can show a shorter badge.
+                const bool compact = slim || face.w < 76;
+                const float width = compact ? 44.0f : 68.0f;
+                const float x = slim ? r.right() - 6 - width : face.x + (face.w - width) / 2;
+                if (x >= left + 4 && x + width <= right - 4)
+                    ModuleCard::bypassBadge(dl, p, {x, place.y + (place.h - 22) / 2, width, 22}, compact);
+            }
+            else if (place.x >= left && place.right() <= right)
             {
                 const auto icon = sv.icon.empty() ? iconIdFor(sv.effect) : sv.icon;
                 if (const auto* pose = fxPose(slot))

@@ -634,6 +634,45 @@ TEST_CASE("every theme gives STOCK a full graph and encoder strip without rotary
     host.control({.kind = hal::ControlEvent::Kind::Release, .control = hal::Control::Shift}, ++now);
 }
 
+TEST_CASE("TRACK MENU labels bypassed devices on full and slim chains in every theme", "[app][device-rack][chain-badge]")
+{
+    const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::Dark, gui::theme::Skin::Light,
+                               gui::theme::Skin::DriftOS, gui::theme::Skin::Noir);
+    const auto type = GENERATE(model::TrackType::Sample, model::TrackType::Deck);
+    CAPTURE(static_cast<int>(skin), static_cast<int>(type));
+    auto project = std::make_unique<model::Project>();
+    auto& track = project->scenes[0].tracks[0];
+    track.type = type;
+    track.insertFx[0].type = model::EffectType::Chorus;
+    track.insertFx[0].bypass = true;
+    track.insertFx[1].type = model::EffectType::Compressor;
+    edit::CommandBus bus(std::move(project));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    shell.state().skin = skin;
+    REQUIRE(shell.open("track.menu"));
+    gui::DrawList dl;
+    const auto& palette = gui::theme::palette(skin);
+    const bool slim = type == model::TrackType::Deck;
+    const gui::RectF badge = slim ? gui::RectF{248, 556, 44, 22} : gui::RectF{417, 351, 68, 22};
+    const auto check = [&](bool bypass, double now) {
+        dl.clear();
+        shell.frame(dl, now);
+        CHECK(std::ranges::count_if(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Fill && cmd.argb == palette.warn &&
+                   cmd.rect.x == badge.x && cmd.rect.y == badge.y && cmd.rect.w == badge.w && cmd.rect.h == badge.h;
+        }) == (bypass ? 1 : 0));
+        CHECK(std::ranges::count_if(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && cmd.argb == palette.onAccent &&
+                   cmd.rect.x == badge.x + badge.w / 2 && dl.textOf(cmd) == (slim ? "BYP" : "BYPASS");
+        }) == (bypass ? 1 : 0));
+    };
+    shell.frame(dl, 1000);
+    check(true, 1600);
+    REQUIRE(shell.command({"fx.toggleBypass", static_cast<int>(base::FxSlot::Fx1), 0, 0}));
+    check(false, 2200);
+}
+
 TEST_CASE("TRACK MENU's devices move by the grip and bypass with SHIFT or BYPASS mode", "[app][device-rack]")
 {
     using base::FxSlot;

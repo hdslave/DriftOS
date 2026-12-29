@@ -108,6 +108,8 @@ public:
     // no dashes (TRACK MENU's cards, SEQUENCE, MOTION and device chain; the Device Rack's rows). `strong`: the
     // border-strong ink of a device chain's places, beside devices outlined in their colour.
     static void emptyPlace(DrawList&, const UiContext&, RectF r, float radius, bool strong = false);
+    // The same warning label on a bypassed panel and on a device in the chain.
+    static void bypassBadge(DrawList&, const tokens::Palette&, RectF badge, bool compact);
     // The accent corner triangle of a focused item that opens a screen.
     static void cornerTriangle(DrawList&, RectF r, std::uint32_t colour);
 };
