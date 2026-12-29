@@ -38,11 +38,13 @@ inline constexpr float breadcrumbX = pad, breadcrumbMaxW = 560, statusCentreY = 
 inline constexpr float notifyX0 = 320, notifyX1 = 880;
 inline constexpr float indicatorsRight = canvasW - pad, indicatorPitch = 48;
 
-// BACK and PROJECT stay aligned with HOME's pad grid on every page.
+inline constexpr float padGridX = 29; // HOME breadcrumb and NOIR knob strip
+
+// BACK and PROJECT extend to the body margin on every screen.
 inline constexpr float ctlY = 58, ctlH = 78;
 // BAR:BEAT:STEP is no key: its caption and bars stand two panel pixels above the keys' rows, its readout four.
 inline constexpr float positionY = ctlY - 2 * 1.6f, positionReadoutUp = 2 * 1.6f;
-inline constexpr RectF slotA{29, ctlY, 113, ctlH};
+inline constexpr RectF slotA{pad, ctlY, 142 - pad, ctlH};
 inline constexpr RectF slotB{152, ctlY, 236, ctlH}, menuTempo{152, ctlY, 228, ctlH};
 inline constexpr RectF slotC{398, ctlY, 236, ctlH}, menuScene{390, ctlY, 192, ctlH};
 inline constexpr RectF slotD{644, positionY, 161, ctlH}, menuPosition{592, positionY, 151, ctlH};

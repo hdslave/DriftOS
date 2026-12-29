@@ -75,7 +75,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     std::array<int, kMaxSegments> idx{};
     const int n = model_.copySource ? 0 : layout(model_.breadcrumb, ctx.measure, idx);
     dl.fill(layout::statusRow, p.noir ? p.surface2 : p.surface1);
-    const float margin = model_.alignToPads ? layout::slotA.x : layout::breadcrumbX;
+    const float margin = model_.alignToPads ? layout::padGridX : layout::breadcrumbX;
     float x = margin, crumbsEnd = 0;
     if (! p.noir)
     {

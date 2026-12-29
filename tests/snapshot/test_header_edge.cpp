@@ -1,4 +1,4 @@
-// The breadcrumb follows the body edge. BACK and PROJECT stay in HOME's position. The key's touch area is its face in every theme.
+// The breadcrumb follows the body edge. BACK and PROJECT use the wide key on every screen. The key's touch area is its face in every theme.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
@@ -32,7 +32,7 @@ void tap(snapshot::ShellFixture& fx, float x, float y)
 // Where the breadcrumb's first word and the first key's face start in the settled frame (-1: not found).
 struct Edges
 {
-    float crumb = -1, key = -1;
+    float crumb = -1, key = -1, right = -1;
 };
 Edges edges(const gui::DrawList& dl, float keyTop)
 {
@@ -44,7 +44,10 @@ Edges edges(const gui::DrawList& dl, float keyTop)
         // The first key's face: the leftmost fill that starts on the keys' top and is as tall as a key.
         if (c.op == gui::DrawCmd::Op::Fill && c.rect.y == keyTop && c.rect.h > 60 && c.rect.w < 200 &&
             (out.key < 0 || c.rect.x < out.key))
+        {
             out.key = c.rect.x;
+            out.right = c.rect.right();
+        }
     }
     return out;
 }
@@ -116,7 +119,7 @@ TEST_CASE("snapshot.header: the original four themes keep the same readout size 
         }
 }
 
-TEST_CASE("snapshot.header: BACK and PROJECT stay aligned with HOME across screens", "[snapshot]")
+TEST_CASE("snapshot.header: BACK and PROJECT keep the wide face and touch area across screens", "[snapshot]")
 {
     using gui::theme::Skin;
     constexpr float keyMidY = 97;
@@ -132,10 +135,11 @@ TEST_CASE("snapshot.header: BACK and PROJECT stay aligned with HOME across scree
                 REQUIRE(fx.shell->open(stockPlaces));
             const auto e = edges(fx.settle(), 58);
             CHECK(e.crumb == 29);
-            CHECK(e.key == 29);
-            tap(fx, 20, keyMidY); // left of the key: nothing
+            CHECK(e.key == 16);
+            CHECK(e.right == 142);
+            tap(fx, 12, keyMidY); // outside the key
             CHECK(fx.shell->current().id == stockPlaces);
-            tap(fx, 40, keyMidY); // PROJECT
+            tap(fx, 20, keyMidY); // PROJECT in the extended area
             CHECK(fx.shell->current().id == "project");
         }
         for (const std::string_view atMargin : {"utility", "arranger", "xyfx", "sceneManager"})
@@ -146,10 +150,11 @@ TEST_CASE("snapshot.header: BACK and PROJECT stay aligned with HOME across scree
             REQUIRE(fx.shell->open(atMargin));
             const auto e = edges(fx.settle(), 58);
             CHECK(e.crumb == gui::layout::breadcrumbX);
-            CHECK(e.key == gui::layout::slotA.x);
-            tap(fx, 20, keyMidY);
+            CHECK(e.key == 16);
+            CHECK(e.right == 142);
+            tap(fx, 12, keyMidY);
             CHECK(fx.shell->current().id == atMargin);
-            tap(fx, 40, keyMidY); // BACK on UTILITY, PROJECT on the others
+            tap(fx, 20, keyMidY); // BACK on UTILITY, PROJECT on the others
             CHECK(fx.shell->current().id == (atMargin == "utility" ? "home" : "project"));
         }
         // A track screen has the same BACK hit area.
@@ -157,10 +162,12 @@ TEST_CASE("snapshot.header: BACK and PROJECT stay aligned with HOME across scree
         fx.shell->state().skin = skin;
         REQUIRE(fx.shell->open("track.menu"));
         REQUIRE(fx.shell->open("track.playback"));
-        CHECK(edges(fx.settle(), 58).key == gui::layout::slotA.x);
-        tap(fx, 20, keyMidY);
+        const auto e = edges(fx.settle(), 58);
+        CHECK(e.key == 16);
+        CHECK(e.right == 142);
+        tap(fx, 12, keyMidY);
         CHECK(fx.shell->current().id == "track.playback");
-        tap(fx, 40, keyMidY);
+        tap(fx, 20, keyMidY);
         CHECK(fx.shell->current().id == "track.menu");
     }
 }
@@ -179,10 +186,10 @@ TEST_CASE("snapshot.header: the HOME and MIXER keys work on both press and relea
             fx.shell->home();
             if (screen != "home")
                 REQUIRE(fx.shell->open(screen));
-            CHECK(edges(fx.settle(), gui::layout::ctlY).key == 29);
-            tap(fx, 20, 97);
+            CHECK(edges(fx.settle(), gui::layout::ctlY).key == 16);
+            tap(fx, 12, 97);
             CHECK(fx.shell->current().id == screen);
-            tap(fx, 40, 97);
+            tap(fx, 20, 97);
             CHECK(fx.shell->current().id == "project");
         }
     }
@@ -193,6 +200,10 @@ TEST_CASE("snapshot.header: the menu and preset touch regions follow their visib
     using Bar = gui::ContextBar;
     namespace L = gui::layout;
     Bar bar;
+    CHECK(bar.hit(15, 97) == Bar::None);
+    CHECK(bar.hit(16, 97) == Bar::SlotA);
+    CHECK(bar.hit(141, 97) == Bar::SlotA);
+    CHECK(bar.hit(142, 97) == Bar::None);
     CHECK(bar.hit(265, 97) == Bar::Bpm);
     CHECK(bar.hit(266, 97) == Bar::Quantize);
     CHECK(bar.hit(485, 97) == Bar::Scene);
