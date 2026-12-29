@@ -818,6 +818,35 @@ TEST_CASE("mixer: send taps sum in track order across silent gaps and direct out
     }
 }
 
+TEST_CASE("mixer: the last strip drops stale sends and peaks across a silent ramp", "[engine][mixer]")
+{
+    constexpr int last = engine::kTracks - 1;
+    constexpr unsigned active = 1u << last;
+    mixertest::Rig rig;
+    auto& mixer = rig.m();
+    mixer.setStrip(0, last, strip(100, 0, 100), 0);
+    mixer.prepare(44100.0, kN, engine::mix::MeterDetail::Peaks);
+    rig.dc(active, 1.5f);
+    REQUIRE(mixer.sendBusUsed());
+    REQUIRE(mixer.meters().peak[last][0] == 1.5f);
+
+    // Both blocks of the send fade run while the source is silent.
+    mixer.setStrip(0, last, strip(), 0);
+    for (int block = 0; block < 2; ++block)
+    {
+        rig.dc(0u);
+        CHECK_FALSE(mixer.sendBusUsed());
+        CHECK(mixer.meters().peak[last][0] == 0.0f);
+    }
+    rig.dc(active, -0.25f);
+    CHECK_FALSE(mixer.sendBusUsed());
+    CHECK(mixer.meters().peak[last][0] == 0.25f);
+    CHECK(mixer.meters().peak[last][1] == 0.25f);
+    CHECK(mixer.meters().clip == 0);
+    CHECK(rig.b->mainBus.l[0] == -0.25f);
+    CHECK(rig.b->mainBus.r[kN - 1] == -0.25f);
+}
+
 TEST_CASE("mixer: each bus adds its strips in track order, whatever run of neighbours shares it", "[engine][mixer]")
 {
     struct Capture final : engine::mix::BusInsert

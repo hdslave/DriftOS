@@ -828,6 +828,7 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
     // Each run of taps is independent of main, direct and XY routing. Never read a gap's stale data.
     if (sends != 0)
     {
+        static_assert(kTracks < 32); // The last run can shift the mask by kTracks.
         sendUsed_ = true;
         b.sendBus.clear();
         while (sends != 0)

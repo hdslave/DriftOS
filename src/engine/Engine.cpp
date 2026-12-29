@@ -19,6 +19,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstring>
+#include <span>
 #include <utility>
 
 namespace engine
@@ -745,16 +746,19 @@ void Engine::accumulateFeed() noexcept
         // Two stereo meters at a time. Keep the first operand on ties and unordered comparisons as std::max does.
         using base::simd::F32x4;
         static_assert(mix::kMeters % 2 == 0 && sizeof(F32x4) == 2 * sizeof(m.peak[0]));
+        static_assert(sizeof(feedAcc_.peak) == sizeof(m.peak));
+        const auto src = std::as_bytes(std::span {m.peak});
+        const auto dst = std::as_writable_bytes(std::span {feedAcc_.peak});
         const bool fresh = feedFrames_ == 0;
-        for (int k = 0; k < mix::kMeters; k += 2)
+        for (std::size_t offset = 0; offset < src.size(); offset += sizeof(F32x4))
         {
             // prepare() and each whole snapshot leave the accumulator at zero.
             F32x4 a = F32x4::zero(), b;
             if (! fresh)
-                std::memcpy(&a, &feedAcc_.peak[k], sizeof a);
-            std::memcpy(&b, &m.peak[k], sizeof b);
+                std::memcpy(&a, dst.data() + offset, sizeof a);
+            std::memcpy(&b, src.data() + offset, sizeof b);
             const auto peak = select(greaterThan(b, a), b, a);
-            std::memcpy(&feedAcc_.peak[k], &peak, sizeof peak);
+            std::memcpy(dst.data() + offset, &peak, sizeof peak);
         }
 #else
         for (int k = 0; k < mix::kMeters; ++k)
