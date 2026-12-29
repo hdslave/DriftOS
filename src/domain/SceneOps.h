@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -153,6 +154,10 @@ std::unique_ptr<edit::Command> setXfadeGroup(const model::Project&, int scene, i
 std::unique_ptr<edit::Command> recordMotionPoint(const model::Project&, int scene, int pattern, int track,
                                                 std::string_view key, double step, double value, bool turnOn = true,
                                                 std::shared_ptr<const model::pluginmotion::Target> plugin = {});
+// Replace only the selected step of an existing motion take. An empty value clears that step.
+std::unique_ptr<edit::Command> editMotionStep(const model::Project&, int scene, int pattern, int track,
+                                              std::string_view key, int step, std::optional<double> value,
+                                              std::uint64_t gesture = 0);
 // Whether plug-in parameter `key` has a lane on the track in the pattern, or there is room for it: at most
 // base::kPluginLanes play.
 bool roomForPluginLane(const model::Track&, int pattern, std::string_view key) noexcept;

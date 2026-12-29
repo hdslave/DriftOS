@@ -5,6 +5,7 @@
 #include "gui/widgets/ParamColumn.h"
 
 #include <array>
+#include <span>
 #include <string_view>
 
 namespace gui::screens
@@ -16,17 +17,23 @@ struct ClipRow
     int insert = -1, count = 0, outside = 0;
     bool enabled = false, available = false;
     float base = 0;
+    bool recording = false;
+    std::span<const float> curve {}; // recorded take, eight samples per step including the end
     std::array<Point, base::kStepsPerPattern> points {};
 };
 
-struct ClipEditor
+struct ClipSource
 {
     enum Action { Turn, Draw, Toggle, End, Clear, Delete, Details, Undo };
-    virtual ~ClipEditor() = default;
+    virtual ~ClipSource() = default;
     virtual int count() const = 0;
-    virtual int focus(int& step) const = 0;
     virtual ClipRow row(int index) const = 0;
     virtual void edit(int index, int step, Action action, int amount = 0, unsigned stroke = 0) const = 0;
+};
+
+struct ClipEditor : ClipSource
+{
+    virtual int focus(int& step) const = 0;
     virtual bool accepts(std::string_view key) const = 0;
     virtual bool held(std::string_view key, int knob, ParamColumnModel* column, int delta, bool fine) const = 0;
     // How many held steps lock the parameter that knob shows; `clear` takes those points off as one undo step.

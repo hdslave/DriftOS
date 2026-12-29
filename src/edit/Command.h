@@ -28,6 +28,7 @@ enum class CommandKind : std::uint8_t
     SetStepCell,
     SetStepLock,
     SetPluginClip,
+    EditMotionClip,
     Exchange,
     Group,
     SetValue, // edit/SetValue.h: one model value replaced (a field or a small sub-struct)

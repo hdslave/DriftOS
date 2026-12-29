@@ -30,6 +30,7 @@
 #include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/Message.h"
 #include "gui/widgets/MotionBadge.h"
+#include "gui/screens/motion/ClipEditor.h"
 #include "gui/widgets/ParamColumn.h"
 #include "gui/widgets/TrackTile.h"
 #include "model/Project.h"
@@ -207,7 +208,7 @@ TEST_CASE("MOTION: HOME summaries mark a track with a lane in the current patter
     CHECK(st.tracks[2].motion == 1);
 }
 
-TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open MOTION; SHIFT asks, then clears",
+TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open their automation clip; SHIFT asks, then clears",
           "[app][motion-lanes]")
 {
     edit::CommandBus bus;
@@ -232,7 +233,7 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open MOTION; S
     CHECK(columns[2].motion == 0); // PITCH: no lane
     const auto badge = gui::ParamColumn::motionBadge(0, palette);
     tap(host, midX(badge), midY(badge), now);
-    CHECK(shell.current().id == "track.motionLanes");
+    CHECK(shell.current().id == "track.motion");
     const auto view = [&host] { // read again each time: the app fills it at each read
         const auto* v = static_cast<const gui::screens::MotionLanesView*>(host.router().view("motion.lanes"));
         REQUIRE(v != nullptr);
@@ -247,7 +248,7 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open MOTION; S
     shell.frame(draw, ++now);
     const auto tile = gui::TrackTile::motionBadge(gui::layout::trackTile(1), palette, shell.state().tracks[0]);
     tap(host, midX(tile), midY(tile), now);
-    CHECK(shell.current().id == "track.motionLanes");
+    CHECK(shell.current().id == "track.motion");
     CHECK(view().focusLane == -1);
 
     // MIXER: the strip's badge over the meter's foot; SHIFT + tap asks first, CLEAR removes VOLUME's lane.
@@ -1153,10 +1154,10 @@ TEST_CASE("AUTOMATION: four touch rows scroll, draw and zoom on the selected par
     shell.back();
     frame();
     CHECK(shows("2–5 / 5"));
-    tap(host, 1144, 584, now);
-    REQUIRE(shell.current().id == "track.motionLanes");
+    tap(host, 1144, 584, now); // UNDO stays on the same editor
+    REQUIRE(shell.current().id == "track.motion");
     frame();
-    CHECK(shows("NO MOTION ON THIS TRACK IN THIS PATTERN"));
+    CHECK(pattern.lock(1, 0, Slot::Attack) == nullptr);
 }
 
 TEST_CASE("AUTOMATION: a stroke cannot follow a row onto another parameter, track or pattern", "[app][motion-lanes]")
@@ -1248,46 +1249,92 @@ TEST_CASE("AUTOMATION and MOTION read the recorded curves once per frame", "[app
     });
     gui::DrawList draw;
     double now = 1000;
-    for (const auto id : {"track.motion", "track.motionLanes"})
-    {
-        INFO(id);
-        REQUIRE(host.shell().open(id));
-        reads = 0;
-        draw.clear();
-        host.shell().frame(draw, now += 1000);
-        CHECK(reads == 1);
-    }
+    REQUIRE(host.shell().open("track.motion"));
+    reads = 0;
+    host.shell().frame(draw, now += 1000);
+    CHECK(reads == 1);
 }
 
-TEST_CASE("AUTOMATION: the knob and a new point start at the recorded value under the cursor", "[app][motion-lanes]")
+TEST_CASE("AUTOMATION: edit a recorded take as a clip without changing its other substeps or adding locks",
+          "[app][motion-lanes][clip-focus]")
 {
     edit::CommandBus bus;
     auto& scene = doc(bus).scenes[0];
-    scene.tracks[0].motion.push_back(lane("track.volume", 0, {{0, 24, {}}, {2, 64, {}}}));
+    auto& track = scene.tracks[0];
+    track.motionRec = false;
+    track.motion.push_back(lane("track.volume", 0, {{0, 24, {}}, {0.5, 30, {}}, {2, 64, {}}, {2.75, 90, {}}}));
+    track.motion.push_back(lane("track.pan", 0, {{0, -4, {}}, {3, 3, {}}}));
+    track.motion.push_back(lane("track.volume", 1, {{1, 44, {}}}));
+    const auto before = track.motion;
     app::GuiHost host {bus, nullptr, ""};
     auto& shell = host.shell();
     REQUIRE(shell.open("track.motion"));
     gui::DrawList draw;
     double now = 1000;
-    shell.frame(draw, ++now);
-    const auto& volume = shell.strip().model().columns[1];
-    REQUIRE(volume.spec != nullptr);
-    REQUIRE(volume.value == 24.0f);
-    CHECK_FALSE(volume.locked);
+    const auto frame = [&] {
+        draw.clear();
+        shell.frame(draw, now += 300);
+    };
+    const auto shows = [&](std::string_view text) {
+        return std::ranges::any_of(draw.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && draw.textOf(c) == text;
+        });
+    };
+    frame();
+    frame();
+    CHECK(shows("CLIPS"));
+    CHECK(shows("FOCUS"));
+    CHECK(shows("PAN"));
+    tap(host, 682, 180, now); // FOCUS
+    frame();
+    REQUIRE(shows("GRID"));
+    CHECK_FALSE(shows("PAN"));
+    tap(host, 194, 534, now); // step 2 near the bottom of what used to be row four
+    frame();
+    CHECK(shows("STEP 02"));
+    CHECK(track.motion == before);
     using Kind = hal::ControlEvent::Kind;
-    shell.dispatch({Kind::Press, hal::Control::SelectorPush}, ++now); // zoom
-    shell.dispatch({Kind::Turn, hal::Control::Selector, 1}, ++now); // midway between both recorded points
-    draw.clear();
-    shell.frame(draw, ++now);
-    CHECK(volume.value == 44.0f);
-    shell.dispatch({Kind::Press, hal::Control::SelectorPush}, ++now);
-    const auto* point = scene.patterns[0].lock(1, 0, model::LockSlot::Volume);
-    REQUIRE(point != nullptr);
-    CHECK(point->value == 44.0);
-    draw.clear();
-    shell.frame(draw, ++now);
-    CHECK(volume.locked);
+    shell.dispatch({Kind::Turn, hal::Control::Knob2, 1}, ++now);
+    frame();
+    REQUIRE(track.motion[0].points.size() == 5);
+    const auto at = std::ranges::find(track.motion[0].points, 1.0, &model::MotionPoint::position);
+    REQUIRE(at != track.motion[0].points.end());
+    CHECK(at->value > 30);
+    CHECK(at->value < 64);
+    CHECK(scene.patterns[0].locks.empty());
+    CHECK(track.motion[1] == before[1]);
+    CHECK(track.motion[2] == before[2]);
+    REQUIRE(bus.undo());
+    CHECK(track.motion == before);
+    frame();
+
+    // A swipe across two steps is one undo. It replaces the selected intervals only.
+    using Touch = hal::TouchEvent::Kind;
+    host.touch({Touch::Down, 84, 325}, ++now);
+    host.touch({Touch::Move, 122, 173}, ++now);
+    host.touch({Touch::Up, 122, 173}, ++now);
+    frame();
+    REQUIRE(track.motion[0].points.size() == 4);
+    CHECK(std::ranges::count(track.motion[0].points, 0.5, &model::MotionPoint::position) == 0);
+    CHECK(std::ranges::count(track.motion[0].points, 2.75, &model::MotionPoint::position) == 1);
+    CHECK(track.motion[1] == before[1]);
+    REQUIRE(bus.undo());
+    CHECK(track.motion == before);
+    frame();
+    tap(host, 1210, 180, now); // next clip, same step
+    frame();
+    CHECK(shows("STEP 02"));
+    tap(host, 1120, 285, now); // disable PAN while focused
+    frame();
+    CHECK_FALSE(track.motion[1].enabled);
+    CHECK(track.motion[0].enabled);
+    shell.back();
+    frame();
+    CHECK(shell.current().id == "track.motion");
+    CHECK(shows("FOCUS"));
+    CHECK(shows("PAN"));
 }
+
 
 TEST_CASE("AUTOMATION: PLUGIN steps leave only mixer locks in the lane and step counts", "[app][motion-lanes]")
 {

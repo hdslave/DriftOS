@@ -9,6 +9,7 @@
 
 namespace gui::screens
 {
+struct ClipSource;
 struct MotionLaneRow
 {
     int lane = 0;            // its place in the track's lanes (the commands' b)
@@ -30,5 +31,6 @@ struct MotionLanesView
     // A lane the page is asked to select (a badge's tap, motion.open), with the request's number.
     int focusLane = -1;
     std::uint32_t focusRequest = 0;
+    const ClipSource* clips = nullptr; // the same recordings presented as editable automation clips
 };
 } // namespace gui::screens

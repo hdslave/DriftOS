@@ -226,7 +226,7 @@ TEST_CASE("snapshot.fastscroll: MOTION and MOTION LANES go four lanes at a time"
         CHECK(lane() == 8);
         rig.fast(2); // ADD PARAMETER, then the last button
         rig.push();
-        CHECK(rig.id == "motion.recordedLanes");
+        CHECK(rig.id == "edit.undo");
         rig.fast(-2); // back to ADD PARAMETER, then four lanes up
         CHECK(lane() == 6);
         rig.fast(-2);
@@ -259,27 +259,7 @@ TEST_CASE("snapshot.fastscroll: MOTION and MOTION LANES go four lanes at a time"
         REQUIRE(rig.id == "motion.clear");
         CHECK(rig.c == 20);
     }
-    SECTION("MOTION LANES")
-    {
-        rig.open("track.motionLanes");
-        const auto lane = [&]
-        {
-            rig.push();
-            REQUIRE(rig.id == "motion.lanes.toggle");
-            return rig.b - 20;
-        };
-        rig.fast(1);
-        CHECK(lane() == 4);
-        rig.turn(1);
-        CHECK(lane() == 5);
-        rig.fast(9);
-        rig.push();
-        CHECK(rig.id == "motion.lanes.clear"); // CLEAR ALL, the last item
-        CHECK(rig.b == -1);
-        rig.fast(-9); // MOTION RECORD, then the first lane
-        rig.fast(1);
-        CHECK(lane() == 0);
-    }
+
 }
 
 TEST_CASE("snapshot.fastscroll: AUTOMATION skips CLEAR STEP after leaving a lockable lane", "[snapshot][fast-scroll]")

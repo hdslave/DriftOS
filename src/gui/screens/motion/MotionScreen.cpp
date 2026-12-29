@@ -12,7 +12,7 @@
 //   - ADD PARAMETER: popup `motion.addParameter` (the lockable parameters without a lane); CLEAR STEP removes the
 //     cursor step's point, CLEAR PARAMETER the lane, CLEAR ALL (asks, the domain's message) every lane. Commands in
 //     motion/Commands.md; the lanes come from the "motion" view (MotionView.h).
-//   - MOTION (track.motionLanes, MotionLanesScreen.cpp) shows the recorded lanes with ON / OFF and CLEAR.
+//   - Recorded takes and plug-in clips share the grid. The lock editor is reachable from each lock row.
 #include "gui/screens/motion/MotionLanesView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/motion/ClipsPanel.h"
@@ -57,9 +57,9 @@ constexpr int kBeatSteps = 4, kBarSteps = base::kStepsPerBar;
 constexpr float kLaneY = 216, kLaneH = 80, kLaneGap = 0;
 constexpr float kNameX = 32, kPlotX = 264, kPlotR = 1240, kPlotPad = 8;
 constexpr RectF kRecToggle {968, 152, 296, 56};
-constexpr int kButtons = 5, kRecorded = kButtons - 1;
+constexpr int kButtons = 5, kUndo = kButtons - 1;
 constexpr std::string_view kButtonLabels[kButtons] = {"ADD PARAMETER", "CLEAR STEP", "CLEAR PARAMETER", "CLEAR ALL",
-                                                      "MOTION"};
+                                                      "UNDO"};
 constexpr RectF buttonRect(int i) noexcept
 {
     return {16 + 252 * static_cast<float>(i), 552, 240, 64};
@@ -119,7 +119,8 @@ public:
         if (clips_.active())
         {
             Button::draw(dl, ctx, kClipMatrix, {"MATRIX", ButtonStyle::Plain, false, false, false});
-            clips_.build(dl, ctx, playStep_, [&](int i, float y, int first, int width, bool selected) {
+            const bool armed = trackFlag(*host_, "track.motionRec", track_);
+            clips_.build(dl, ctx, playStep_, armed, [&](int i, float y, int first, int width, bool selected) {
                 const auto* rec = recordedOf(i, rows);
                 const auto& l = lane(i);
                 const auto& p = ctx.palette;
@@ -150,6 +151,12 @@ public:
                 if (rec && rec->curve.size() >= start + count)
                     drawRecordedCurve(dl, 310, 770, y + 8, 58, rec->curve.subspan(start, count),
                                       rec->on ? p.accent : p.text3, 3);
+            }, [&](float x, float width, float y, float height, std::span<const float> curve, int first,
+                   int steps, std::uint32_t ink) {
+                const auto start = static_cast<std::size_t>(first * kRecordedBuckets);
+                const auto count = static_cast<std::size_t>(steps * kRecordedBuckets + 1);
+                if (start + count <= curve.size())
+                    drawRecordedCurve(dl, x, width, y, height, curve.subspan(start, count), ink, 3);
             });
             return;
         }
@@ -217,7 +224,7 @@ public:
         for (int i = 0; i < kButtons; ++i)
         {
             const bool disabled =
-                (i == 1 && (sel < 0 || lane(sel).slot < 0)) || (i > 1 && i != kRecorded && laneCount_ == 0);
+                (i == 1 && (sel < 0 || lane(sel).slot < 0)) || (i > 1 && i != kUndo && laneCount_ == 0);
             Button::draw(dl, ctx, buttonRect(i),
                          {kButtonLabels[i], i == 3 ? ButtonStyle::Destructive : ButtonStyle::Plain, disabled, false,
                           focus_ == buttonItem(i)});
@@ -256,6 +263,19 @@ public:
         const int zoom = zoomLane();
         if (clips_.active())
         {
+            if (touch::isTouch(e) && e.value == touch::kDown)
+            {
+                if (ClipsPanel::recordAt(touch::x(e), touch::y(e)))
+                {
+                    activate(kRecItem);
+                    return true;
+                }
+                if (ClipsPanel::addAt(touch::x(e), touch::y(e)))
+                {
+                    addParameter();
+                    return true;
+                }
+            }
             const bool handled = clips_.handle(e, host_->state().shift);
             if (! clips_.active())
             {
@@ -413,6 +433,15 @@ public:
             bound_ = false;
             return false;
         }
+        if (target.empty() && clips_.back())
+            return false;
+        if (target.empty() && zoomSlot_ < 0 && ! clips_.active() && clips_.available())
+        {
+            clips_.show();
+            bound_ = false;
+            stroke_ = {};
+            return false;
+        }
         if (! target.empty() || zoomSlot_ < 0)
             return true;
         zoomSlot_ = -1;
@@ -491,7 +520,8 @@ private:
         std::array<int, kSlots> slotToRecRow {};
         slotToRecRow.fill(-1);
         std::array<bool, kMaxLanes> recAttached {};
-        const int recRows = lv != nullptr ? std::min(static_cast<int>(lv->rows.size()), kMaxLanes) : 0;
+        // An editable take already has its own clip. Never create a second step lock for the same gesture.
+        const int recRows = lv != nullptr && ! lv->clips ? std::min(static_cast<int>(lv->rows.size()), kMaxLanes) : 0;
         for (int r = 0; r < recRows; ++r)
         {
             const int s = lv->rows[static_cast<std::size_t>(r)].lockSlot;
@@ -580,7 +610,11 @@ private:
         }
         matrix_.refresh(h, h.viewAs<ClipEditor>("plugin.clips") && h.viewAs<ClipEditor>("plugin.clips")->count() > 0);
         if (! matrix_.active())
-            clips_.refresh(h, length_, laneCount_);
+        {
+            clips_.refresh(h, length_, laneCount_, lv);
+            if ((fresh | freshHi) != 0 && clips_.active())
+                clips_.locks(); // ADD PARAMETER selected a new lock lane
+        }
         if (matrix_.active() || clips_.active())
             bound_ = false;
         else
@@ -600,7 +634,7 @@ private:
         host_->bindStrip(&strip);
     }
 
-    // MOTION RECORD, the lanes, then the buttons (only ADD PARAMETER and MOTION while there is no lane).
+    // MOTION RECORD, the lanes, then the buttons (only ADD PARAMETER and UNDO while there is no lane).
     bool focusable(int f) const noexcept
     {
         if (f == kRecItem || (f >= 0 && f < laneCount_))
@@ -611,7 +645,7 @@ private:
             const int sel = selectedLane();
             return sel >= 0 && lane(sel).slot >= 0;
         }
-        return b == 0 || b == kRecorded || (b > 1 && b < kButtons && laneCount_ > 0);
+        return b == 0 || b == kUndo || (b > 1 && b < kButtons && laneCount_ > 0);
     }
 
     // One row per click, or a page with SHIFT. A single turn can end on a button after several clicks.
@@ -676,8 +710,8 @@ private:
             if (laneCount_ > 0) // the domain asks "Clear the motion of N parameter(s) on track T, this pattern?"
                 h.command({"motion.confirmClearAll", track_ - 1, laneCount_, 0});
             return;
-        case kRecorded:
-            h.command({"motion.recordedLanes", track_ - 1});
+        case kUndo:
+            h.command({"edit.undo"});
             return;
         default:
             return;
@@ -1027,7 +1061,7 @@ private:
                            std::uint32_t ink, float thick) const
     {
         const auto at = [&](float x01) {
-            const float f = std::clamp(x01, 0.0f, 1.0f) * static_cast<float>(length_ * kRecordedBuckets);
+            const float f = std::clamp(x01, 0.0f, 1.0f) * static_cast<float>(curve.size() - 1);
             const auto idx = std::min(static_cast<std::size_t>(f), curve.size() - 2);
             const float k = std::clamp(f - static_cast<float>(idx), 0.0f, 1.0f);
             const float v = curve[idx] + (curve[idx + 1] - curve[idx]) * k;
@@ -1112,11 +1146,8 @@ std::unique_ptr<Widget> makeMotionBody(const ScreenSpec&, const BodyArgs& a)
 }
 } // namespace
 
-void registerMotionLanes(ScreenRegistry&, BodyRegistry&); // MOTION (MotionLanesScreen.cpp)
-
 void registerMotion(ScreenRegistry& screens, BodyRegistry& bodies)
 {
-    registerMotionLanes(screens, bodies);
     bodies.add("MotionEditor", &makeMotionBody);
     screens.add(ScreenSpec {.id = "track.motion",
                             .title = "AUTOMATION",

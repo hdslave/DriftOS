@@ -92,15 +92,6 @@ TEST_CASE("snapshot.track_motion: four lanes and the wide MOTION RECORD control 
         snapshot::writePpm(snapshot::render(motion),
                            std::string(APP_ARTIFACT_DIR) + "/motion-theme-" + name + "-motion.ppm");
 
-        REQUIRE(fx.shell->open("track.motionLanes"));
-        auto& lanes = fx.settle();
-        CHECK(textFits(lanes, "1–4 / 5", 760, 968));
-        CHECK(fillOf(lanes, 968, 152, 296, 56));
-        CHECK(fillOf(lanes, 984, 160, 264, 4));
-        CHECK(textFits(lanes, "MOTION RECORD: OFF", 968, 968 + 296));
-        snapshot::writePpm(snapshot::render(lanes),
-                           std::string(APP_ARTIFACT_DIR) + "/motion-theme-" + name + "-lanes.ppm");
-
         REQUIRE(fx.shell->open("track.menu"));
         auto& menu = fx.settle();
         CHECK(textFits(menu, "5 PARAMS · 2 STEPS", 164, 392));

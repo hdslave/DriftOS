@@ -276,6 +276,50 @@ auto findMotionPoint(auto& points, double bucket)
     });
 }
 
+// A clip edit is independent of MOTION RECORD arming. Keep all sub-step points outside the edited step.
+class EditMotionClip final : public edit::Command
+{
+public:
+    EditMotionClip(int scene, int track, std::size_t index, model::MotionLane lane, std::uint64_t gesture)
+        : Command(edit::CommandKind::EditMotionClip), scene_(scene), track_(track), index_(index),
+          lane_(std::move(lane)), gesture_(gesture) {}
+    std::string_view label() const override { return "MOTION CLIP"; }
+    void apply(Project& p) override { p.scenes[at(scene_)].tracks[at(track_)].motion[index_] = lane_; }
+    std::unique_ptr<edit::Command> inverse(const Project& p) const override
+    {
+        return std::make_unique<EditMotionClip>(scene_, track_, index_,
+            p.scenes[at(scene_)].tracks[at(track_)].motion[index_], gesture_);
+    }
+    bool merge(edit::Command& newer, bool withinWindow) override
+    {
+        if (! gesture_ || newer.kind() != kind() || (! withinWindow && (gesture_ >> 63) == 0))
+            return false;
+        const auto& other = static_cast<const EditMotionClip&>(newer);
+        return scene_ == other.scene_ && track_ == other.track_ && index_ == other.index_ &&
+               gesture_ == other.gesture_ && lane_.pattern == other.lane_.pattern && lane_.param == other.lane_.param;
+    }
+    bool isNoOp(const Project& p) const override
+    {
+        return p.scenes[at(scene_)].tracks[at(track_)].motion[index_] == lane_;
+    }
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}),
+                                       base::PatternIndex {lane_.pattern}});
+    }
+    std::size_t sizeBytes() const override
+    {
+        return sizeof(*this) + lane_.points.capacity() * sizeof(model::MotionPoint) +
+               lane_.param.capacity() + lane_.device.capacity() + lane_.name.capacity();
+    }
+
+private:
+    int scene_, track_;
+    std::size_t index_;
+    model::MotionLane lane_;
+    std::uint64_t gesture_;
+};
+
 class SetMotionPoint final : public edit::Command
 {
 public:
@@ -1727,6 +1771,48 @@ std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, in
         }
     }
     return std::make_unique<SetMotionPoint>(scene, pattern, track, key, position, std::move(next), enabled, std::move(plugin));
+}
+
+std::unique_ptr<edit::Command> editMotionStep(const Project& p, int scene, int pattern, int track,
+                                              std::string_view key, int step, std::optional<double> value,
+                                              std::uint64_t gesture)
+{
+    if (! sceneOk(scene) || ! patternOk(pattern) || ! trackOk(track) || step < 0 ||
+        step >= p.scenes[at(scene)].patterns[at(pattern)].length || (value && ! std::isfinite(*value)))
+        return {};
+    const auto& lanes = p.scenes[at(scene)].tracks[at(track)].motion;
+    const auto lane = findLane(lanes, pattern, key);
+    if (lane == lanes.end())
+        return {};
+    auto next = *lane;
+    if (value)
+    {
+        if (const auto* spec = params::find(key))
+            *value = spec->clamp(*value);
+        else if (model::pluginmotion::parse(key) && lane->low < lane->high)
+            *value = model::pluginmotion::targetOf(*lane).clamp(*value);
+        else
+            return {};
+    }
+    auto& points = next.points;
+    auto here = [step](const model::MotionPoint& point) { return inSpan(point, step, step + 1); };
+    const auto old = std::ranges::find_if(points, here);
+    if (old == points.end() && ! value)
+        return {};
+    model::MotionPoint point;
+    if (old != points.end())
+        point.unknown = old->unknown;
+    std::erase_if(points, here);
+    if (value)
+    {
+        point.position = step;
+        point.value = *value;
+        points.push_back(std::move(point));
+    }
+    if (points.empty())
+        return setMotionLane(p, scene, pattern, track, key, true);
+    return std::make_unique<EditMotionClip>(scene, track, static_cast<std::size_t>(lane - lanes.begin()),
+                                            std::move(next), gesture);
 }
 
 std::unique_ptr<edit::Command> eraseMotionSpan(const Project& p, int scene, int pattern, int track, std::string_view key,

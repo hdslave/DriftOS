@@ -20,6 +20,7 @@
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/screens/ampenvelope/Mode2000Controls.h"
+#include "gui/screens/motion/ClipEditor.h"
 #include "gui/screens/motion/MotionLanesView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "model/PluginMotion.h"
@@ -73,7 +74,7 @@ void setSlotBit(std::uint64_t& lo, std::uint64_t& hi, int slot) noexcept
     (slot < kWord ? lo : hi) |= std::uint64_t {1} << (slot % kWord);
 }
 
-struct MotionPart
+struct MotionPart final : gui::screens::ClipSource
 {
     explicit MotionPart(Shared& s) : sh(s)
     {
@@ -366,6 +367,7 @@ struct MotionPart
             }
             laneRows.push_back(row);
         }
+        lanesView.clips = this;
         lanesView.track = t;
         lanesView.length = length;
         lanesView.rows = laneRows;
@@ -388,7 +390,115 @@ struct MotionPart
         return lane >= 0 && lane < static_cast<int>(lanes.size()) ? &lanes[static_cast<std::size_t>(lane)] : nullptr;
     }
 
-    bool toggleLane(int t, int lane)
+    // The grid edits the recorded take directly. Its line retains the playback engine's sub-step resolution.
+    int count() const override { return static_cast<int>(laneRows.size()); }
+    gui::screens::ClipRow row(int index) const override
+    {
+        gui::screens::ClipRow r;
+        if (index < 0 || index >= count())
+            return r;
+        const auto& source = laneRows[static_cast<std::size_t>(index)];
+        const auto* lane = laneAt(sh.track(), source.lane);
+        if (! lane || lane->pattern != sh.pattern())
+            return r;
+        r.name = source.name;
+        r.device = "MOTION";
+        r.group = lane->device;
+        r.enabled = source.on;
+        r.recording = source.recording;
+        r.available = ! source.curve.empty();
+        r.curve = source.curve;
+        if (const auto plugin = model::pluginmotion::parse(lane->param))
+            r.insert = plugin->insert;
+        for (const auto& point : lane->points)
+        {
+            if (! (point.position >= 0 && point.position < lanesView.length))
+            {
+                ++r.outside;
+                continue;
+            }
+            const auto step = static_cast<unsigned>(point.position);
+            if (r.available && r.points[step].value < 0)
+            {
+                r.points[step].value = r.curve[step * kBuckets];
+                ++r.count;
+            }
+        }
+        return r;
+    }
+    void edit(int index, int step, Action action, int amount, unsigned stroke) const override
+    {
+        if (index < 0 || index >= count() || step < 0 || step >= lanesView.length)
+            return;
+        const auto& source = laneRows[static_cast<std::size_t>(index)];
+        const auto* lane = laneAt(sh.track(), source.lane);
+        if (! lane || lane->pattern != sh.pattern())
+            return;
+        if (action == Details)
+        {
+            if (sh.ctx.host)
+            {
+                gui::MessageRequest info;
+                info.title = "MOTION CLIP";
+                info.lines.emplace_back(source.name);
+                info.lines.push_back(std::to_string(source.points) + " recorded points");
+                info.lines.emplace_back("Editing a step replaces its recorded points.");
+                info.buttons = {{"CLOSE", gui::ButtonStyle::Plain}};
+                sh.ctx.host->showMessage(std::move(info));
+            }
+            return;
+        }
+        if (action == Delete)
+        {
+            clearLanes(sh.track(), sh.ctx.state()->shift ? -1 : source.lane);
+            return;
+        }
+        if (action == Toggle)
+        {
+            toggleLane(sh.track(), source.lane);
+            return;
+        }
+        if (action != Draw && action != Turn && action != Clear)
+            return;
+        if (source.recording || source.curve.empty())
+            return;
+        std::optional<double> value;
+        if (action != Clear)
+        {
+            const double current = source.curve[static_cast<std::size_t>(step * kBuckets)];
+            const double normal = std::clamp(amount, 0, 1000) / 1000.0;
+            const bool fine = sh.ctx.state()->shift;
+            if (const auto* spec = params::find(lane->param))
+            {
+                const auto* column = sh.project().settings.mode2000 &&
+                    sh.project().scenes[static_cast<unsigned>(sh.scene())].tracks[static_cast<unsigned>(sh.track())].type ==
+                        model::TrackType::Sample ? gui::screens::amp2000::column(lane->param, nullptr) : nullptr;
+                if (column)
+                {
+                    const auto v = static_cast<float>(action == Draw ? normal : current);
+                    value = column->step(column->minValue + (column->maxValue - column->minValue) * v,
+                                         action == Draw ? 0 : amount, fine);
+                }
+                else
+                    value = action == Draw ? spec->fromNormalised(normal)
+                                           : spec->step(spec->fromNormalised(current), amount, fine);
+            }
+            else if (model::pluginmotion::parse(lane->param) && lane->low < lane->high)
+            {
+                const double span = lane->high - lane->low;
+                const double increment = lane->stepped ? 1 : span / (fine ? 1000 : 100);
+                value = action == Draw ? lane->low + span * normal : lane->low + span * current + amount * increment;
+            }
+            else
+                return;
+        }
+        const auto gesture = stroke ? (std::uint64_t{1} << 63) | stroke :
+                             action == Turn ? static_cast<std::uint64_t>(step + 1) : 0;
+        sh.bus().execute(domain::scenes::editMotionStep(sh.project(), sh.scene(), sh.pattern(), sh.track(),
+                                                        lane->param, step, value, gesture));
+    }
+
+    bool toggleLane(int t, int lane) const
     {
         const auto* l = laneAt(t, lane);
         return l != nullptr && sh.bus().execute(domain::scenes::setMotionLane(sh.project(), sh.scene(), l->pattern, t,
@@ -396,7 +506,7 @@ struct MotionPart
     }
 
     // CLEAR (lane >= 0) or CLEAR ALL (lane < 0: the track's every lane in the current pattern), after asking.
-    bool clearLanes(int t, int lane)
+    bool clearLanes(int t, int lane) const
     {
         const int scene = sh.scene();
         std::string key;
@@ -456,7 +566,7 @@ struct MotionPart
             return true;
         if (t != sh.track())
             host->selectTrack(t + 1);
-        return host->open("track.motionLanes");
+        return host->open("track.motion");
     }
 };
 } // namespace
