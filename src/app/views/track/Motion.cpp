@@ -476,8 +476,11 @@ struct MotionPart final : gui::screens::ClipSource
                 if (column)
                 {
                     const auto v = static_cast<float>(action == Draw ? normal : current);
-                    value = column->step(column->minValue + (column->maxValue - column->minValue) * v,
-                                         action == Draw ? 0 : amount, fine);
+                    if (column == &gui::screens::amp2000::kDecayMode && action == Draw)
+                        value = v >= 0.5f ? column->maxValue : column->minValue;
+                    else
+                        value = column->step(column->minValue + (column->maxValue - column->minValue) * v,
+                                             action == Draw ? 0 : amount, fine);
                 }
                 else
                     value = action == Draw ? spec->fromNormalised(normal)
@@ -556,7 +559,7 @@ struct MotionPart final : gui::screens::ClipSource
         return true;
     }
 
-    // An M badge's tap (or MOTION): MOTION on track t with `lane` selected (-1 = the first row).
+    // Open AUTOMATION on the badge's track and recorded clip (-1 = the first take).
     bool openLanes(int t, int lane)
     {
         focusLane = lane;

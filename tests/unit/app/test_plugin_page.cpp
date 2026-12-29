@@ -20,6 +20,7 @@
 #include "base/os/Process.h"
 #include "base/threads/ThreadMap.h"
 #include "domain/PluginState.h"
+#include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/core/Layout.h"
@@ -455,6 +456,34 @@ TEST_CASE("plugin clips: held encoders, SHIFT, editing and undo never edit the p
     CHECK(ui->count() == 2);
     CHECK_FALSE(ui->row(0).enabled);
     CHECK(ui->row(0).points[11].value > 0);
+
+    // A recorded mixer move is the third clip. FOCUS and the next-clip arrow keep the step and target distinct.
+    const auto& track = rig.bus->project().scenes[0].tracks[0];
+    if (! track.motionRec)
+        REQUIRE(rig.bus->execute(std::make_unique<edit::SetParam>(params::ParamId::TrackMotionRec,
+            base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}), 1.0)));
+    REQUIRE(rig.bus->execute(domain::scenes::recordMotionPoint(rig.bus->project(), 0, 0, 0, "track.pan", 0, 5)));
+    const auto originalClips = pat.pluginClips;
+    gui.frame(screen, 300);
+    const auto tap = [&](int x, int y, double ms) {
+        gui.touch({hal::TouchEvent::Kind::Down, x, y}, ms);
+        gui.touch({hal::TouchEvent::Kind::Up, x, y}, ms + 1);
+        gui.frame(screen, ms + 10);
+    };
+    tap(203, 226, 320); // first step, second plug-in clip
+    tap(425, 112, 340); // FOCUS
+    tap(760, 112, 360); // next clip, the PAN recording
+    gui.control({Kind::Turn, Key::Knob2, 1}, 380);
+    gui.frame(screen, 400);
+    REQUIRE(track.motion.size() == 1);
+    REQUIRE(track.motion[0].points.size() == 1);
+    CHECK(track.motion[0].points[0].value > 5);
+    CHECK(pat.pluginClips == originalClips);
+    tap(490, 112, 420); // UNDO
+    REQUIRE(track.motion.size() == 1);
+    REQUIRE(track.motion[0].points.size() == 1);
+    CHECK(track.motion[0].points[0].value == 5);
+    CHECK(pat.pluginClips == originalClips);
 }
 
 TEST_CASE("Touch-n-Turn: plug-in targets keep parameter identity across SHIFT pages", "[midi-map]")

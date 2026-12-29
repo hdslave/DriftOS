@@ -25,7 +25,7 @@ class ClipsPanel
     const ClipEditor* editor_ = nullptr;
     const ClipSource* motion_ = nullptr;
     std::uint32_t request_ = 0;
-    int lastCount_ = 0;
+    int lastCount_ = 0, pluginCount_ = 0;
     static constexpr int kMotionOnly = -3;
     static constexpr float kFocusLeft = 104;
     static constexpr RectF kAdd {16, 568, 188, 64};
@@ -44,7 +44,7 @@ class ClipsPanel
     float left() const { return focus_ ? kFocusLeft : kLeft; }
     float height() const { return focus_ ? kHeight * kRows : kHeight; }
     float cellWidth() const { return (kRight - left()) / static_cast<float>(width()); }
-    int plugins() const { return editor_ ? editor_->count() : 0; }
+    int plugins() const { return pluginCount_; }
     int takes() const { return motion_ ? motion_->count() : 0; }
     int count() const { return plugins() + takes(); }
     bool recorded(int i) const { return i >= plugins() && i < count(); }
@@ -153,6 +153,8 @@ public:
     void refresh(ScreenHost& host, int length, int nativeCount, const MotionLanesView* lanes)
     {
         editor_ = host.viewAs<ClipEditor>("plugin.clips");
+        const int previousPlugins = pluginCount_;
+        pluginCount_ = editor_ ? editor_->count() : 0;
         motion_ = lanes ? lanes->clips : nullptr;
         nativeCount_ = nativeCount;
         openNative_ = -1;
@@ -160,7 +162,7 @@ public:
         const int scope = (state.scene * base::kPatterns + state.pattern) * base::kTracks + state.selectedTrack;
         length_ = std::clamp(length, 1, base::kStepsPerPattern);
         const int clips = count();
-        if (clips != lastCount_)
+        if (clips != lastCount_ || previousPlugins != pluginCount_)
             drawing_ = -1;
         if (scope_ != scope || (! lastCount_ && clips) || ! clips)
         {
