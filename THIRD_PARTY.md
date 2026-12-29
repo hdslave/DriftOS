@@ -50,7 +50,7 @@ Anvil, Cortex Filter, Echelon, Foundry, Late Night FM, Machine, Mist, MoonBass, 
 [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 [Late Night FM](https://github.com/hdslave/LateNightFM/blob/v0.2.4/THIRD_PARTY.md) includes notices for CLAP, the screen interfaces, Inter, Departure Mono and the GCC runtime.
 [Necronomicon](https://github.com/hdslave/hdslave-Necronomicon-Synth/blob/sp16-v0.3.3-sp16.8/THIRD_PARTY.md) includes notices for CLAP, the screen interfaces, Barlow, Departure Mono and the GCC runtime.
-[Psychic](https://github.com/hdslave/hdslave-Psychic-Synth/blob/sp16-v0.3.5-sp16.1/THIRD_PARTY.md) includes notices for CLAP, the screen interfaces, Barlow, Departure Mono and the GCC runtime.
+[Psychic](https://github.com/hdslave/hdslave-Psychic-Synth/blob/sp16-v0.3.5-sp16.2/THIRD_PARTY.md) includes notices for CLAP, the screen interfaces, Barlow, Departure Mono and the GCC runtime.
 [Smooth Drive](https://github.com/hdslave/SmoothDrive/tree/v0.1.2/docs) also includes MIT notices for CLAP, the screen SDK and sp16plugins, and the SIL Open Font License 1.1 for Inter.
 [Spirals](https://github.com/hdslave/hdslave-Spirals/blob/v0.2.1/release-docs/LICENSES.txt) includes notices for CLAP, sp16plugins, the Barlow typeface and the GCC runtime.
 [Cirrus](https://github.com/hdslave/Cirrus/blob/v0.1.0/release-docs/LICENSES.txt) uses the MIT license.
