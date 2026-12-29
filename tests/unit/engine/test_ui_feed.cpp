@@ -145,6 +145,54 @@ TEST_CASE("UI feed: play positions come back after every source was idle", "[eng
     CHECK(r.e->uiFeed().position[0] >= 0.0f);
 }
 
+TEST_CASE("UI feed: adjacent stereo meters retain independent peaks across an interval", "[engine][uifeed]")
+{
+    Rig r(kInterval);
+    r.sample = dsp::allocateSampleBuffer(2048, 2, 44100.0);
+    for (int c = 0; c < 2; ++c)
+    {
+        auto* x = dsp::writableChannel(r.sample, c);
+        std::fill_n(x, 2048, 0.0f);
+        x[(5 + c) * engine::kBlockFrames + 5] = c == 0 ? 0.12f : -0.24f;
+    }
+    for (int t = 0; t < engine::kTracks; ++t)
+    {
+        REQUIRE(r.b->installSample(0, t, r.sample));
+        r.b->setParam(params::ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {t}),
+                       static_cast<float>(40 + 4 * t));
+        engine::notes::LiveNote n;
+        n.track = static_cast<std::uint8_t>(t);
+        n.velocity = 127;
+        r.b->postNote(n);
+    }
+    float expected[engine::mix::kMeters][2] {};
+    auto feed = r.e->uiFeed();
+    r.e->peaksTaken(feed);
+    bool distinct = false;
+    for (int block = 0; block < 4 * kInterval; ++block)
+    {
+        r.block();
+        const auto& m = r.e->mixer().meters();
+        for (int t = 0; t < engine::mix::kMeters; ++t)
+            for (int c = 0; c < 2; ++c)
+                expected[t][c] = std::max(expected[t][c], m.peak[t][c]);
+        const auto next = r.e->uiFeed();
+        if (next.publishes == feed.publishes)
+            continue;
+        for (int t = 0; t < engine::mix::kMeters; ++t)
+            for (int c = 0; c < 2; ++c)
+            {
+                CAPTURE(block, t, c);
+                CHECK(next.peak[t][c] == expected[t][c]);
+                expected[t][c] = 0.0f;
+            }
+        distinct |= next.peak[0][0] > 0.0f && next.peak[0][1] > next.peak[0][0] && next.peak[1][0] > next.peak[0][0];
+        feed = next;
+        r.e->peaksTaken(feed);
+    }
+    CHECK(distinct);
+}
+
 TEST_CASE("UI feed: no peak falls between whole snapshots", "[engine][uifeed]")
 {
     Rig r(kInterval);

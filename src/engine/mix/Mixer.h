@@ -295,7 +295,6 @@ private:
     void retargetMaster(int frame) noexcept;
     void updateGates(int frame) noexcept;
     StripParams effective(int track) const noexcept;
-    bool finishLanes(int track, const float* acc) noexcept; // true = every lane of the track is idle afterwards
 
     // What stripTrack leaves for endTracks (per track: no shared write during the parallel part).
     struct TrackResult
@@ -356,7 +355,6 @@ private:
     std::uint64_t invalidSend_ = 0, invalidMaster_ = 0;
     bool sumSquares_ = true;
     MeterBlock meters_ {};
-    alignas(kCacheLine) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)
     alignas(kCacheLine) float muteGain_[kTracks][kBlockFrames] {};
     std::array<StereoBlock, kTracks> sendTap_ {}; // one writer per track, summed in order after the join
     alignas(16) float mainRamp_[kBlockFrames]{};

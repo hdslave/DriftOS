@@ -228,11 +228,13 @@ void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
         const int start = std::clamp(s.start[k], 0, end);
         float* lane = out + k * n;
         float acc = s.cur[k];
+        // Keep the increment in a register across the stores to this lane.
+        const float step = s.step[k];
         std::fill_n(lane, start, acc);
         for (int i = start; i < end; ++i)
         {
             lane[i] = acc;
-            acc = acc + s.step[k];
+            acc = acc + step;
         }
         std::fill(lane + end, lane + n, s.target[k]);
         accOut[k] = acc;

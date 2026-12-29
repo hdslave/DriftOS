@@ -510,17 +510,16 @@ void Mixer::hardMute(int track) noexcept
     hardCut_ = static_cast<std::uint16_t>(hardCut_ | 1u << track);
 }
 
-bool Mixer::finishLanes(int track, const float* acc) noexcept
+namespace
 {
-    auto& r = rt_[static_cast<std::size_t>(track)].ramps;
-    bool busy = false;
-    for (int k = 0; k < kernels::kLanes; ++k)
-    {
-        r[static_cast<std::size_t>(k)].finishBlock(acc[k], kN);
-        busy = busy || ! r[static_cast<std::size_t>(k)].idle();
-    }
-    return ! busy;
+APP_NOINLINE bool finishLanes(std::array<GainRamp, kernels::kLanes>& ramps, const float* acc) noexcept
+{
+    int remaining = 0;
+    for (auto& ramp : ramps)
+        remaining |= ramp.finishBlock(*acc++, kN);
+    return remaining == 0;
 }
+} // namespace
 
 void Mixer::beginTracks(BlockBuffers& b) noexcept
 {
@@ -580,7 +579,8 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
     const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
     auto& tr = rt_[ti];
     auto& res = tr.result;
-    res = {};
+    // endTracks only reads the meter on output strips. Each of those writes all four values.
+    res.out = res.send = res.rampsIdle = false;
     auto& blk = b.track[ti];
     auto& r = tr.ramps;
     float* muteGain = muteGain_[ti];
@@ -619,7 +619,7 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
         {
             alignas(16) float acc[kernels::kLanes];
             kernels::rampAdvance(lanes, acc, kN);
-            res.rampsIdle = finishLanes(static_cast<int>(ti), acc);
+            res.rampsIdle = finishLanes(r, acc);
         }
         return false;
     }
@@ -646,8 +646,8 @@ namespace
 {
 // What the plug-ins that listen to a track get of it: the strip up to its fader, as its send taps it, whatever the send
 // level is. `gains` as kernels::StripArgs::gains.
-void feedStrip(base::TrackFeed::Block& out, const StereoBlock& in, const float* gains, bool ramps,
-               const float* mute) noexcept
+APP_NOINLINE void feedStrip(base::TrackFeed::Block& out, const StereoBlock& in, const float* gains, bool ramps,
+                            const float* mute) noexcept
 {
     using base::simd::F32x4;
     const float* panL = gains + kernels::PanL * (ramps ? kN : 1);
@@ -670,12 +670,10 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
     auto& res = tr.result;
     auto& blk = b.track[ti];
     auto& r = tr.ramps;
-    float* gains = gains_[ti];
     float* muteGain = muteGain_[ti];
     const bool busy = pass.busy;
     const MuteRamp::Kind mk = pass.mute;
     const kernels::Ramp4& lanes = pass.lanes;
-    alignas(16) float acc[kernels::kLanes];
 
     kernels::StripArgs a;
     a.sumSquares = sumSquares_;
@@ -695,8 +693,10 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
     }
     if (busy)
     {
+        // One strip consumes its gains before returning. Each worker reuses its own stack space.
+        alignas(16) float gains[kernels::kLanes * kN], acc[kernels::kLanes];
         kernels::rampFill(lanes, gains, acc, kN);
-        res.rampsIdle = finishLanes(static_cast<int>(ti), acc);
+        res.rampsIdle = finishLanes(r, acc);
         a.gains = gains;
         a.rampGains = true;
         if (b.trackFeed.captures(t))
