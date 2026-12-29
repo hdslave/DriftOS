@@ -18,6 +18,7 @@
 #include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/plugin/PluginView.h"
 
+#include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
@@ -48,7 +49,8 @@ constexpr RectF kPresets{748, 168, 152, 56}, kSelect{912, 168, 184, 56}, kBypass
 constexpr float kRuleY = 238;
 constexpr RectF cardRect(int col) noexcept
 {
-    return {32.0f + static_cast<float>(col) * 204.0f, 252.0f, 192.0f, 336.0f};
+    constexpr float w = layout::columnW - layout::pad;
+    return {layout::columnCentre(col) - w / 2, 252.0f, w, 336.0f};
 }
 constexpr std::int32_t kTouchDown = 0, kTouchMove = 1, kTouchUp = 2; // sixteen_touch_phase
 

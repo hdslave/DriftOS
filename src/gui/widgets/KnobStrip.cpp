@@ -77,10 +77,10 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         const bool group = model_.groupMask & (1u << n);
         if (p.noir && ! group)
             continue;
-        // Engraved dividers sit between readouts, clear of the outer encoders' wider spacing.
+        // The divider follows the same boundary as columnAt().
         if (! model_.columns[n - 1].spec || ! model_.columns[n].spec)
             continue;
-        const float x = (ParamColumn::readoutCentre(n - 1, p) + ParamColumn::readoutCentre(n, p)) / 2;
+        const float x = L::columnX(n);
         draw::vline(dl, x, L::separatorY0, L::separatorY1 - 12, p.bg);
         draw::vline(dl, x + 1.6f, L::separatorY0, L::separatorY1 - 12, group ? p.borderStrong : p.border);
     }

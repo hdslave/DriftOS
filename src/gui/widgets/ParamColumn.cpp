@@ -31,29 +31,14 @@ void ParamColumn::build(DrawList& dl, const UiContext& ctx) const
     draw(dl, ctx, index_, model_);
 }
 
-namespace
+float ParamColumn::readoutCentre(int index0, const tokens::Palette&) noexcept
 {
-// Most themes spread the readouts towards the outer encoders. NOIR centres each readout in its touch slot.
-constexpr float firstReadout = 92, readoutPitch = 219;
-constexpr float readoutX(int index0) noexcept
-{
-    return firstReadout + readoutPitch * static_cast<float>(index0);
-}
-float readoutHalf(float cx) noexcept
-{
-    return std::min({L::columnW / 2, cx, L::canvasW - cx});
-}
-} // namespace
-
-float ParamColumn::readoutCentre(int index0, const tokens::Palette& p) noexcept
-{
-    return p.noir ? L::columnX(index0) + L::columnW / 2 : readoutX(index0);
+    return L::columnCentre(index0);
 }
 
-RectF ParamColumn::motionBadge(int index0, const tokens::Palette& p) noexcept
+RectF ParamColumn::motionBadge(int index0, const tokens::Palette&) noexcept
 {
-    const float cx = readoutCentre(index0, p);
-    return MotionBadge::at(cx + readoutHalf(cx) - 6, L::columnValueY - MotionBadge::kH / 2);
+    return MotionBadge::at(L::column(index0).right() - 6, L::columnValueY - MotionBadge::kH / 2);
 }
 
 void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const ParamColumnModel& c, noir::Number* number)
@@ -69,7 +54,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const auto& p = ctx.palette;
     const auto& s = *c.spec;
     const float cx = readoutCentre(index0, p);
-    const float halfRoom = readoutHalf(cx);
+    constexpr float halfRoom = L::columnW / 2;
     const bool grey = c.disabled || c.inactive;
     if (c.locked) // 1.5 lpx mod outline inset 4 lpx
         dl.stroke({cx - halfRoom + 4, L::columnTop + 3, 2 * halfRoom - 8, L::columnH - 6}, p.mod, 1.5f, tk::radiusS);

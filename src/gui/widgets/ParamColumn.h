@@ -1,6 +1,6 @@
 // ParamColumn (components/frame.md "ParamColumn"; UID-003, UID-160…166, UID-315, UI-003, UI-203): one of the six
-// knob-strip columns, x = 16 + 208·(n−1), 208 wide, its readout spread toward the first and last encoders
-// (readoutCentre). Lockable captions use the modulation colour. Continuous values have a graduated scale and
+// knob-strip columns, x = 16 + 208·(n−1), 208 wide, with its readout centred in the touch area.
+// Lockable captions use the modulation colour. Continuous values have a graduated scale and
 // round index below the readout. Discrete choices use the readout alone.
 // States: recently touched (accent underline 600 ms), locked (1.5 lpx mod outline, lock glyph, value in mod), disabled,
 // read-only, inactive, sub-readout, FINE while SHIFT is held, empty (nothing drawn, UID-311), MOTION RECORD's M badge
@@ -58,8 +58,7 @@ public:
     static void draw(DrawList&, const UiContext&, int index0, const ParamColumnModel&, noir::Number* = nullptr);
     // Where column index0's M badge is (the right end of its value row): drawn there and tapped there.
     static RectF motionBadge(int index0, const tokens::Palette&) noexcept;
-    // The centre x of column index0's readout, the same in every theme: the six are spread toward the first and last
-    // hardware encoders (92 + 219·index0).
+    // The centre of the same encoder column in every theme.
     static float readoutCentre(int index0, const tokens::Palette&) noexcept;
 
 private:

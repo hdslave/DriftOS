@@ -138,6 +138,12 @@ constexpr float columnX(int n0) noexcept
 {
     return columnX0 + columnW * static_cast<float>(n0);
 }
+// One grid for the encoder touch areas, their readouts and the controls above.
+constexpr float columnCentre(int n0) noexcept
+{
+    return columnX(n0) + columnW / 2;
+}
+static_assert(columnX(6) == canvasW - pad);
 constexpr RectF column(int n0) noexcept
 {
     return {columnX(n0), columnTop, columnW, columnH};

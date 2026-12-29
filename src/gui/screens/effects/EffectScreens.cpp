@@ -159,7 +159,7 @@ constexpr RectF cell(int c0, int span = 1) noexcept
 {
     return {24 + 208 * static_cast<float>(c0), kOptionY, 192 + 208 * static_cast<float>(span - 1), kOptionH};
 }
-// A knob glyph's centre: over its readout on the strip, which spreads the readouts toward the first and last encoders.
+// Each knob glyph sits directly over its readout and touch column.
 float knobCx(int n0, const tk::Palette& p) noexcept
 {
     return ParamColumn::readoutCentre(n0, p);

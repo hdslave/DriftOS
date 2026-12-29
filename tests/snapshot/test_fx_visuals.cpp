@@ -158,7 +158,7 @@ TEST_CASE("fx visuals: LFO-modulated STOCK EQ handle grabs at its live position 
                 return c.rect.x + 2;
         return -1.0f;
     };
-    const auto liveX = 92.0f + 115.2f * (0.65f - 0.5f); // first encoder track
+    const auto liveX = 120.0f + 115.2f * (0.65f - 0.5f); // first encoder track
     CHECK(qTick(before) == Catch::Approx(liveX).margin(1));
 
     // Locate the drawn "1" handle text (which sits at the live modulated position, not base 0.30).

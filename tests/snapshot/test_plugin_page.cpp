@@ -9,6 +9,7 @@
 #include "gui/screens/plugin/PluginFreezeView.h"
 #include "snapshot/Fixture.h"
 
+#include "gui/core/Layout.h"
 #include "gui/popups/PluginSelectView.h"
 #include "gui/screens/midifx/MidiFxView.h"
 #include "gui/screens/plugin/PluginPresets.h"
@@ -270,6 +271,18 @@ TEST_CASE("plugin page: the host's parameter page; the encoders turn the plug-in
         CHECK(fx.drew(t));
     }
     CHECK(fx.image() == nullptr);
+
+    // The host's six cards, including the empty slot, line up with the strip below.
+    int cards = 0;
+    for (const auto& cmd : fx.dl.commands())
+        if (cmd.op == gui::DrawCmd::Op::Fill && cmd.rect.y == 252 && cmd.rect.h == 336)
+        {
+            REQUIRE(cards < base::kKnobs);
+            CHECK(cmd.rect.w == 192);
+            CHECK(cmd.rect.x + cmd.rect.w / 2 == gui::layout::columnCentre(cards));
+            ++cards;
+        }
+    CHECK(cards == base::kKnobs);
 
     // The strip: the plug-in's names and texts, an empty slot as an empty column, the page's name as its tab.
     REQUIRE(fx.column(0).spec != nullptr);
