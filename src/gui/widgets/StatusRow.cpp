@@ -75,7 +75,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     std::array<int, kMaxSegments> idx{};
     const int n = model_.copySource ? 0 : layout(model_.breadcrumb, ctx.measure, idx);
     dl.fill(layout::statusRow, p.noir ? p.surface2 : p.surface1);
-    const float margin = model_.alignToPads ? layout::padSlotA.x : layout::breadcrumbX;
+    const float margin = model_.alignToPads ? layout::slotA.x : layout::breadcrumbX;
     float x = margin, crumbsEnd = 0;
     if (! p.noir)
     {
@@ -105,7 +105,11 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         const float room = layout::breadcrumbX + layout::breadcrumbMaxW - x;
         const auto style = p.noir && ! last ? TextStyleId::Body : kCrumb;
         const float tracking = last ? noir::tracking(ctx, style, text, room, 5.6f) : 0.0f;
-        dl.text(x, CapMid{cy}, Align::Left, style, last ? p.text1 : p.text2, text, tracking);
+        const auto ink = last ? p.text1 : p.noir ? ctx.palette.surface2 : p.text2;
+        dl.text(x, CapMid{cy}, Align::Left, style, ink, text, tracking);
+        // The NOIR title is already black. Deepen just the antialiased edges without shifting the glyphs.
+        if (p.noir)
+            dl.text(x, CapMid{cy}, Align::Left, style, theme::withOpacity(ink, 0.35f), text, tracking);
         x += ctx.measure ? ctx.measure(style, text) : 0;
         crumbsEnd = x + tracking * static_cast<float>(text.size());
         if (last)

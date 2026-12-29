@@ -58,7 +58,7 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
     // On plain strips the label sits directly on the surface.
     constexpr float room = L::tabTopW - 2 * tk::space[4];
     const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, room);
-    const float x0 = p.noir ? L::padSlotA.x : tk::space[4];
+    const float x0 = p.noir ? L::slotA.x : tk::space[4];
     const float mid = tabY + (p.noir ? 6.4f : L::tabH / 2);
     const float tracking = noir::tracking(ctx, style, label, room);
     dl.text(x0, CapMid{mid}, Align::Left, style, plain ? (step ? p.mod : p.text2) : (step ? p.onAccent : p.text1),

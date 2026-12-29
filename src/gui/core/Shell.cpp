@@ -904,7 +904,6 @@ void Shell::updateFrameModels(double nowMs)
     drawnCpuTemp_.set(state_.cpuTemp.view());
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
-    cb.alignToPads = s.alignToPads;
     cb.animateNumbers = state_.skin == theme::Skin::Noir && ! state_.reduceMotion && ! popupOpen();
     cb.evenMenuKeys = state_.skin == theme::Skin::Noir;
     bool projectPage = false;

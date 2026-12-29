@@ -46,8 +46,6 @@ struct ContextBarModel
     bool presetModified = false, presetNone = false;
     std::string_view presetChip{}; // "" = the selected track's chip; else a neutral chip with this text (SEND, MST)
     std::string_view presetKey{};  // a key in the origin badge's place, left of ‹ › ("" = none; PresetOwner::presetKey)
-    // The screen's ScreenSpec::alignToPads: slot A starts at the body's left edge.
-    bool alignToPads = false;
     bool evenMenuKeys = false; // NOIR gives the four menu readouts equal width, including their touch regions.
     bool animateNumbers = false;
 };

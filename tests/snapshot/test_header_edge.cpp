@@ -1,4 +1,4 @@
-// The breadcrumb and first key follow the body edge. The key's touch area is its face in every theme.
+// The breadcrumb follows the body edge. BACK and PROJECT stay in HOME's position. The key's touch area is its face in every theme.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
@@ -116,7 +116,7 @@ TEST_CASE("snapshot.header: the original four themes keep the same readout size 
         }
 }
 
-TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snapshot]")
+TEST_CASE("snapshot.header: BACK and PROJECT stay aligned with HOME across screens", "[snapshot]")
 {
     using gui::theme::Skin;
     constexpr float keyMidY = 97;
@@ -147,16 +147,20 @@ TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snap
             const auto e = edges(fx.settle(), 58);
             CHECK(e.crumb == gui::layout::breadcrumbX);
             CHECK(e.key == gui::layout::slotA.x);
-            tap(fx, 20, keyMidY); // inside the key now: BACK on UTILITY, PROJECT on the others
+            tap(fx, 20, keyMidY);
+            CHECK(fx.shell->current().id == atMargin);
+            tap(fx, 40, keyMidY); // BACK on UTILITY, PROJECT on the others
             CHECK(fx.shell->current().id == (atMargin == "utility" ? "home" : "project"));
         }
-        // A track screen: the key is BACK and reaches the margin too.
+        // A track screen has the same BACK hit area.
         snapshot::ShellFixture fx;
         fx.shell->state().skin = skin;
         REQUIRE(fx.shell->open("track.menu"));
         REQUIRE(fx.shell->open("track.playback"));
         CHECK(edges(fx.settle(), 58).key == gui::layout::slotA.x);
         tap(fx, 20, keyMidY);
+        CHECK(fx.shell->current().id == "track.playback");
+        tap(fx, 40, keyMidY);
         CHECK(fx.shell->current().id == "track.menu");
     }
 }

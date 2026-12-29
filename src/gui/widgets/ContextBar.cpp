@@ -24,7 +24,7 @@ struct HeaderLayout
 
 constexpr HeaderLayout headerLayout(const ContextBarModel& model) noexcept
 {
-    const auto project = model.alignToPads ? L::padSlotA : L::slotA;
+    constexpr auto project = L::slotA;
     if (model.showSources)
     {
         const bool menu = model.kind == ContextBarKind::Menu && ! model.preset;
