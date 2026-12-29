@@ -2380,13 +2380,36 @@ TEST_CASE("surface in the app: saving blocks step edits and undo while transport
     CHECK(steps[0].trig == model::Trig::Off);
 }
 
+TEST_CASE("surface in the app: CHAIN ORDER is LEFT TO RIGHT by default and ORDER HELD from UTILITY", "[chain]")
+{
+    Rig r;
+    auto& values = r.gui.shell().values();
+    CHECK(values.get("seq.chainOrder", 0) == 0);
+    r.frame();
+    auto& perf = r.gui.surface().performer();
+    const auto chain = [&] {
+        r.ev(Kind::Press, Control::Step7);
+        r.tap(Control::Step2);
+        r.ev(Kind::Release, Control::Step7, 0);
+        REQUIRE(perf.hasChain());
+    };
+    r.tap(Control::Pattern);
+    chain();
+    CHECK(perf.pendingPattern() == 1); // it starts on the left key
+    values.set("seq.chainOrder", 0, 1);
+    r.now += 2000;
+    r.frame();
+    chain();
+    CHECK(perf.pendingPattern() == 6); // on the key held first
+}
+
 TEST_CASE("surface in the app: the feed's chain next pattern blinks its key until it plays", "[chain]")
 {
     Rig r;
     r.frame();
     r.tap(Control::Pattern);
     r.ev(Kind::Press, Control::Step2);
-    r.tap(Control::Step5); // chain 2…5
+    r.tap(Control::Step5); // chain 2, 5
     r.ev(Kind::Release, Control::Step2, 0);
     auto& perf = r.gui.surface().performer();
     REQUIRE(perf.hasChain());

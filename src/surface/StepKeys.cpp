@@ -58,7 +58,7 @@ void StepKeys::sceneKey(bool pressed)
     if (pressed)
     {
         presses_.fill({});
-        patternHeld_ = -1;
+        patternsDown_ = 0;
         mode_ = mode_ == KeyMode::Scene || mode_ == KeyMode::ScenePatterns ? KeyMode::Off : KeyMode::Scene;
     }
 }
@@ -76,7 +76,8 @@ void StepKeys::patternKey(bool pressed, bool shift)
     patternUsed_ = false;
     presses_.fill({});
     modeBeforePattern_ = mode_;
-    loopHeld_ = patternHeld_ = -1;
+    loopHeld_ = -1;
+    patternsDown_ = 0;
     if (shift)
         mode_ = mode_ == KeyMode::Length ? KeyMode::TrackLength : KeyMode::Length;
     else
@@ -114,6 +115,39 @@ void StepKeys::scalePad(int pad)
 int StepKeys::entrySlice() const
 {
     return perf_.padMode() == domain::PadMode::Slice ? shell_.lastSlice() : -1;
+}
+
+void StepKeys::patternPressed(int scene, int pattern, bool shift)
+{
+    if (shift && perf_.hasChain() && perf_.chainScene() == scene)
+    {
+        perf_.chainNext(scene, pattern); // SHIFT keeps the chain: that pattern next
+        return;
+    }
+    if (patternsDown_ == 0 || scene != pickedScene_) // no key to join
+    {
+        patternsDown_ = 0;
+        pickedScene_ = scene;
+        pickedCount_ = 0;
+    }
+    const auto first = picked_.begin();
+    auto last = first + pickedCount_;
+    if (pickedCount_ > 1 && ! perf_.hasChain()) // something else ended the chain: only the keys still down go on
+        last = std::remove_if(first, last, [this](int p) { return (patternsDown_ >> p & 1u) == 0; });
+    patternsDown_ = static_cast<std::uint16_t>(patternsDown_ | (1u << pattern));
+    if (std::find(first, last, pattern) != last)
+        return; // already in this chain
+    const auto at = std::find_if(first, last, [&](int p) { return ! chainAsHeld_ && p > pattern; });
+    std::move_backward(at, last, last + 1);
+    *at = static_cast<std::uint8_t>(pattern);
+    pickedCount_ = static_cast<int>(last - first) + 1;
+    if (pickedCount_ == 1)
+    {
+        perf_.clearChain(); // a single pattern ends the chain
+        select(scene, pattern);
+        return;
+    }
+    perf_.setChain(scene, {picked_.data(), static_cast<std::size_t>(pickedCount_)});
 }
 
 bool StepKeys::stepKey(int key, bool pressed, bool shift)
@@ -169,24 +203,9 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
         return false; // the shell sees the step keys too (hold + turn = a lock)
     }
     case KeyMode::Pattern:
-        if (! pressed)
-        {
-            if (patternHeld_ == key - 1)
-                patternHeld_ = -1;
-        }
-        else if (patternHeld_ >= 0 && patternHeld_ != key - 1) // held + pressed: chain the patterns between the two
-            perf_.setChain(scene, std::min(patternHeld_, key - 1), std::max(patternHeld_, key - 1));
-        else
-        {
-            patternHeld_ = key - 1;
-            if (shift && perf_.hasChain() && perf_.chainScene() == scene)
-                perf_.chainNext(scene, key - 1); // SHIFT keeps the chain: that pattern next
-            else
-            {
-                perf_.clearChain(); // a single pattern ends the chain
-                select(scene, key - 1);
-            }
-        }
+        patternsDown_ = static_cast<std::uint16_t>(patternsDown_ & ~(1u << (key - 1))); // (a press: a lost release)
+        if (pressed)
+            patternPressed(scene, key - 1, shift);
         return true;
     case KeyMode::Scene:
         if (pressed)

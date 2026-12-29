@@ -63,6 +63,7 @@ void InputRouter::setOptions(const SurfaceOptions& o)
     }
     options_ = o;
     steps_.setSequenceFollow(o.sequenceFollow);
+    steps_.setChainAsHeld(o.chainAsHeld);
     perf_.setFeel(o.feel);
     perf_.setPressureFeel(o.pressureFeel);
     perf_.setPreCountBars(o.preCountBars);

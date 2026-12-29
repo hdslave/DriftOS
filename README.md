@@ -411,9 +411,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Each pattern remembers the direction of each track. FORWARD and REVERSE loop in one direction. PENDULUM
   turns around after playing each end once. PING-PONG plays each end twice. Use RESET FREE to hear the return
   trip across pattern boundaries. Holding or selecting steps keeps knob 1 on OFFSET.
-- **PATTERN CHAIN** after tristantinus's EMBER16: in PATTERN mode, hold a pattern key and press another. The
-  patterns from the lower key to the higher one play in turn and loop, starting with the lower one: at once when
-  stopped, at PATTERN QUANTIZE while playing. The chain's keys light dim white. SHIFT + a pattern key keeps the
+- **PATTERN CHAIN**, the idea after tristantinus's EMBER16: press PATTERN, then hold down the pattern keys you want.
+  Those patterns play from left to right and loop, starting with the leftmost: at once when stopped, at PATTERN
+  QUANTIZE while playing. Patterns between the keys stay out. A key joins as long as another is still down, so you can
+  also hold one and tap the rest. The chain plays on when you let go. **UTILITY › PLAYBACK › SEQUENCE › CHAIN ORDER**
+  at ORDER HELD plays the patterns in the order you pressed them instead, starting with the first. LEFT TO RIGHT is
+  the default, and a change counts from the next chain. The chain's keys light dim white. SHIFT + a pattern key keeps the
   chain: that pattern plays next, at the end of the current one (at once when stopped), and its key blinks until
   then. One of the chain goes on from there; one outside it plays once, then the chain resumes with the entry after
   the one that was playing. A single pattern key, a switch from SCENE MANAGER or MIDI, another scene or opening a

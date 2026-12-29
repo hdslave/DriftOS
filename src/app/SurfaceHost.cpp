@@ -443,6 +443,7 @@ void SurfaceHost::readSettings()
     o.sliceTrackColour = get("lamps.slicePadColour") == 1; // SLICE PAD COLOR: TRACK COLOR
     o.trigFlash = get("lamps.trigFlash") != 0;             // PAD TRIG FLASH
     o.sequenceFollow = static_cast<base::SequenceFollow>(get(base::BarSelection::kFollowSetting));
+    o.chainAsHeld = get("seq.chainOrder") == 1; // CHAIN ORDER: ORDER HELD
     namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
     o.pressureFeel.sensitivity = std::clamp(get("pads.atSensitivity"), at::kSensitivityMin, at::kSensitivityMax);
     o.pressureFeel.curve = static_cast<domain::VelocityCurve>(

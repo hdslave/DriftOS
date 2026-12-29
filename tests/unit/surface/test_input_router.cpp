@@ -1768,7 +1768,7 @@ TEST_CASE("PATTERN + pad in SLICE or SCALE clears the selected track, not the pa
     CHECK(r.playedTracks().empty());
 }
 
-TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns between play in turn and loop",
+TEST_CASE("PATTERN mode CHAIN: the pattern keys held together play in turn and loop, from left to right",
           "[chain]")
 {
     Rig r;
@@ -1789,11 +1789,18 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
         for (int k = 0; k < 40000 && heard.size() < passes; ++k)
             run(1);
     };
-    auto chainKeys = [&](Control held, Control pressed) {
-        r.press(held);
-        r.press(pressed);
-        r.release(pressed);
-        r.release(held);
+    auto chainKeys = [&](std::initializer_list<Control> keys) { // all held together, let go in the same order
+        for (const auto c : keys)
+            r.press(c);
+        for (const auto c : keys)
+            r.release(c);
+    };
+    auto chainSet = [&] {
+        std::vector<int> set;
+        for (int q = 0; q < 16; ++q)
+            if (r.perf.chained(0, q))
+                set.push_back(q);
+        return set;
     };
     auto shiftKey = [&](Control key) {
         r.press(Control::Shift);
@@ -1804,10 +1811,9 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
 
     SECTION("stopped: the chain selects its first pattern at once and the keys show it; PLAY plays it in turn")
     {
-        chainKeys(Control::Step6, Control::Step3); // 3…6, the higher key held first
+        chainKeys({Control::Step6, Control::Step3, Control::Step5, Control::Step4}); // 3…6, in any order
         REQUIRE(r.perf.hasChain());
-        for (int q = 0; q < 16; ++q)
-            CHECK(r.perf.chained(0, q) == (q >= 2 && q <= 5));
+        CHECK(chainSet() == std::vector<int> {2, 3, 4, 5});
         run(40);
         CHECK(r.perf.currentPattern() == 2);
         CHECK(r.engine->chain().active());
@@ -1831,8 +1837,15 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
         r.perf.play();
         run(100);
         REQUIRE(heard == std::vector<int> {0});
-        chainKeys(Control::Step6, Control::Step3); // the press of 6 queued it; the chain queues 3 instead
+        r.press(Control::Step6); // queues 6
+        CHECK(r.perf.pendingPattern() == 5);
+        r.press(Control::Step3); // the chain queues 3 instead
         CHECK(r.perf.pendingPattern() == 2);
+        r.press(Control::Step5);
+        r.press(Control::Step4);
+        CHECK(r.perf.pendingPattern() == 2);
+        for (const auto c : {Control::Step3, Control::Step4, Control::Step5, Control::Step6})
+            r.release(c);
         surface::LampFrame f;
         r.router.lamps(f, {}, r.now);
         CHECK(f[Control::Step3].mode == surface::LampMode::BlinkSlow); // pending
@@ -1850,7 +1863,7 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
     }
     SECTION("a switch from elsewhere (SCENE MANAGER, MIDI) ends the chain; the keys stop showing it")
     {
-        chainKeys(Control::Step2, Control::Step4); // 2…4
+        chainKeys({Control::Step2, Control::Step3, Control::Step4});
         r.perf.play();
         runUntil(2);
         REQUIRE(heard == std::vector<int> {1, 2});
@@ -1868,7 +1881,7 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
     }
     SECTION("playing, SHIFT + a key of the chain: that pattern next, and the chain goes on from it")
     {
-        chainKeys(Control::Step2, Control::Step5); // 2…5
+        chainKeys({Control::Step2, Control::Step3, Control::Step4, Control::Step5});
         r.perf.play();
         runUntil(1);
         REQUIRE(heard == std::vector<int> {1});
@@ -1889,7 +1902,7 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
     }
     SECTION("playing, SHIFT + a key outside the chain: it plays once, then the chain resumes")
     {
-        chainKeys(Control::Step2, Control::Step5); // 2…5
+        chainKeys({Control::Step2, Control::Step3, Control::Step4, Control::Step5});
         r.perf.play();
         runUntil(1);
         shiftKey(Control::Step10);
@@ -1899,7 +1912,7 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
     }
     SECTION("stopped, SHIFT + a key: selected at once, the chain kept; one outside plays once from PLAY")
     {
-        chainKeys(Control::Step3, Control::Step6); // 3…6
+        chainKeys({Control::Step3, Control::Step4, Control::Step5, Control::Step6});
         run(40);
         shiftKey(Control::Step5);
         run(40);
@@ -1912,6 +1925,182 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
         r.perf.play();
         runUntil(4);
         CHECK(heard == std::vector<int> {11, 5, 2, 3}); // then the entry after 4, where the chain was
+    }
+    SECTION("only the keys held are in it: the patterns between them stay out")
+    {
+        chainKeys({Control::Step9, Control::Step2, Control::Step5});
+        CHECK(chainSet() == std::vector<int> {1, 4, 8});
+        surface::LampFrame f;
+        run(40);
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step5].mode == surface::LampMode::Dim);
+        CHECK(f[Control::Step5].rgb == surface::lampcolour::white);
+        CHECK(f[Control::Step3].mode == surface::LampMode::Off);
+        r.perf.play();
+        runUntil(5);
+        CHECK(heard == std::vector<int> {1, 4, 8, 1, 4});
+    }
+    SECTION("CHAIN ORDER at ORDER HELD: in the order the keys went down")
+    {
+        surface::SurfaceOptions o = r.router.options();
+        o.chainAsHeld = true;
+        r.router.setOptions(o);
+        SECTION("stopped")
+        {
+            chainKeys({Control::Step9, Control::Step5, Control::Step2}); // (9, 2, 5 loops like 2, 5, 9)
+            CHECK(chainSet() == std::vector<int> {1, 4, 8});
+            run(40);
+            CHECK(r.perf.currentPattern() == 8); // the first key held
+            r.perf.play();
+            runUntil(5);
+            CHECK(heard == std::vector<int> {8, 4, 1, 8, 4});
+        }
+        SECTION("playing: the first key's pattern stays queued as the others join")
+        {
+            r.perf.play();
+            run(100);
+            chainKeys({Control::Step9, Control::Step5, Control::Step2});
+            CHECK(r.perf.pendingPattern() == 8);
+            runUntil(6);
+            CHECK(heard == std::vector<int> {0, 8, 4, 1, 8, 4});
+        }
+        SECTION("back at LEFT TO RIGHT the next chain is sorted again")
+        {
+            o.chainAsHeld = false;
+            r.router.setOptions(o);
+            chainKeys({Control::Step9, Control::Step5, Control::Step2});
+            r.perf.play();
+            runUntil(4);
+            CHECK(heard == std::vector<int> {1, 4, 8, 1});
+        }
+    }
+    SECTION("keys join while any one is still held; a key pressed twice joins once; all let go, the next is alone")
+    {
+        r.press(Control::Step1);
+        r.tap(Control::Step3);
+        r.tap(Control::Step3);
+        r.press(Control::Step5);
+        r.release(Control::Step1); // 5 is still held
+        r.tap(Control::Step7);
+        r.release(Control::Step5);
+        CHECK(chainSet() == std::vector<int> {0, 2, 4, 6});
+        r.perf.play();
+        runUntil(5);
+        CHECK(heard == std::vector<int> {0, 2, 4, 6, 0});
+        r.tap(Control::Step3);
+        CHECK_FALSE(r.perf.hasChain());
+        runUntil(6);
+        CHECK(heard.back() == 2);
+        run(3000); // more than a pass: 3 stays
+        CHECK(heard.size() == 6);
+    }
+    SECTION("a chain that grows while it plays goes on from where it is; a key further left moves its start there")
+    {
+        r.press(Control::Step3);
+        r.press(Control::Step5);
+        r.perf.play();
+        runUntil(2);
+        REQUIRE(heard == std::vector<int> {2, 4});
+        r.press(Control::Step8);
+        CHECK(r.perf.pendingPattern() == -1); // no jump back to 3
+        runUntil(4);
+        CHECK(heard == std::vector<int> {2, 4, 7, 2});
+        r.press(Control::Step1);
+        CHECK(r.perf.pendingPattern() == 0);
+        for (const auto c : {Control::Step1, Control::Step3, Control::Step5, Control::Step8})
+            r.release(c);
+        runUntil(9);
+        CHECK(heard == std::vector<int> {2, 4, 7, 2, 0, 2, 4, 7, 0});
+    }
+    SECTION("SHIFT + a key is no part of a chain being held")
+    {
+        chainKeys({Control::Step2, Control::Step4});
+        r.press(Control::Shift);
+        r.press(Control::Step6); // plays next, the chain kept
+        r.release(Control::Shift);
+        r.tap(Control::Step9); // alone: 6 did not count as held
+        r.release(Control::Step6);
+        CHECK_FALSE(r.perf.hasChain());
+        run(40);
+        CHECK(r.perf.currentPattern() == 8);
+    }
+    SECTION("a chain that something else ended while a key is held: the next key chains with that key alone")
+    {
+        r.press(Control::Step3);
+        r.tap(Control::Step5);
+        r.perf.play();
+        runUntil(2);
+        REQUIRE(heard == std::vector<int> {2, 4});
+        engine::bridge::SwitchMsg other;
+        other.pattern = 11;
+        REQUIRE(r.bridge.post(other));
+        runUntil(3);
+        run(40);
+        REQUIRE_FALSE(r.perf.hasChain());
+        SECTION("another key")
+        {
+            r.tap(Control::Step7);
+            CHECK(chainSet() == std::vector<int> {2, 6}); // 5 was let go
+        }
+        SECTION("the same key again")
+        {
+            r.tap(Control::Step5);
+            CHECK(chainSet() == std::vector<int> {2, 4});
+        }
+        r.release(Control::Step3);
+        CHECK(r.perf.pendingPattern() == 2);
+        runUntil(4);
+        CHECK(heard.back() == 2);
+    }
+    SECTION("a key that joins at SHIFT's pattern from outside the chain: the chain starts on its first pattern")
+    {
+        r.press(Control::Step3);
+        r.tap(Control::Step5);
+        run(40);
+        SECTION("stopped")
+        {
+            shiftKey(Control::Step10);
+            run(40);
+            REQUIRE(r.perf.currentPattern() == 9);
+            r.tap(Control::Step8);
+            run(40);
+            CHECK(r.perf.currentPattern() == 2);
+            r.perf.play();
+            runUntil(4);
+            CHECK(heard == std::vector<int> {2, 4, 7, 2});
+        }
+        SECTION("playing")
+        {
+            r.perf.play();
+            runUntil(1);
+            shiftKey(Control::Step10);
+            runUntil(2);
+            REQUIRE(heard == std::vector<int> {2, 9});
+            r.tap(Control::Step8);
+            runUntil(6);
+            CHECK(heard == std::vector<int> {2, 9, 2, 4, 7, 2});
+        }
+        r.release(Control::Step3);
+    }
+    SECTION("all 16 keys, from right to left")
+    {
+        for (int k = 16; k >= 1; --k)
+            r.press(hal::step(k));
+        for (int k = 1; k <= 16; ++k)
+            r.release(hal::step(k));
+        r.perf.play();
+        runUntil(17);
+        CHECK(heard == std::vector<int> {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0});
+    }
+    SECTION("leaving PATTERN mode with a key held forgets it")
+    {
+        r.press(Control::Step2);
+        r.tap(Control::Pattern);
+        r.release(Control::Step2);
+        r.tap(Control::Pattern);
+        REQUIRE(r.router.steps().mode() == surface::KeyMode::Pattern);
+        r.tap(Control::Step6);
+        CHECK_FALSE(r.perf.hasChain());
     }
 }
 
