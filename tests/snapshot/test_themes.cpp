@@ -285,9 +285,9 @@ TEST_CASE("snapshot.theme: DRIFTOS draws HOME on its backdrop with its own inks 
     REQUIRE(wash != nullptr);
     CHECK(wash->width == 800);
     CHECK(wash->height == 75);
-    // The Classic header: PROJECT's key in the stock display's place, the ARRANGER key a note on a staff.
-    CHECK(hasFill(dl, {29, 58, 113, 78}, p.surface2));
-    CHECK(hasRoundedFace(dl, {29, 58, 113, 78}, gui::tokens::radiusM));
+    // PROJECT keeps the full width of the common header key.
+    CHECK(hasFill(dl, L::slotA, p.surface2));
+    CHECK(hasRoundedFace(dl, L::slotA, gui::tokens::radiusM));
     CHECK(hasRoundedFace(dl, pad, gui::tokens::radiusM));
     CHECK(hasRoundedFace(dl, empty, gui::tokens::radiusM));
 
@@ -514,20 +514,22 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws TRACK SETTING with saturated trac
     const auto cmds = dl.commands();
     const auto pad = L::trackTile(1);
     CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
-                      { return d.op == DrawCmd::Op::Fill && same(d.rect, {29, 58, 113, 78}) && d.radius == 2; }));
+                      { return d.op == DrawCmd::Op::Fill && same(d.rect, L::slotA) && d.radius == 2; }));
     CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
                       { return d.op == DrawCmd::Op::Fill && same(d.rect, pad) && d.radius == 2; }));
     // Track 1's number strip in the saturated red, the stock 18 × 17 chip; track 2's colour strip in its orange.
     CHECK(hasFill(dl, {pad.x + 8 * 1.6f, pad.y + 9 * 1.6f, 18 * 1.6f, 17 * 1.6f}, 0xFFF04942u));
     CHECK(hasFillColour(dl, 0xFFF26630u));
-    // The selected pad carries a two-pixel frame, with the lower right cut at an angle.
+    // The two-pixel frame turns diagonally, with a dark gap before the filled corner.
     const auto img = snapshot::render(dl, 800, 480);
     const auto pixel = [&](int x, int y) { return img.px[static_cast<std::size_t>(y * img.w + x)]; };
     const auto ring = p.text1 & 0xffffffu;
     CHECK(pixel(22, 325) == ring);
     CHECK(pixel(187, 370) == ring);
-    CHECK(pixel(186, 392) != ring);
     CHECK(pixel(170, 392) == ring);
+    CHECK(pixel(177, 392) == (p.bg & 0xffffffu));
+    CHECK(pixel(178, 392) == (p.bg & 0xffffffu));
+    CHECK(pixel(186, 392) == ring);
 }
 
 TEST_CASE("snapshot.theme: Classic HOME joins the track tab to the knob strip's top edge", "[snapshot][theme]")
