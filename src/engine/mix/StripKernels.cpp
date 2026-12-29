@@ -30,15 +30,35 @@ struct MeterAcc
             sr = sr + xr * xr;
         }
     }
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    StereoMeter result(bool sumSquares = true) const noexcept
+    {
+        StereoMeter out;
+        base::simd::Peak::stereo(pl, pr, out.peakL, out.peakR);
+        if (sumSquares)
+        {
+            out.sumL = horizontalSum(sl);
+            out.sumR = horizontalSum(sr);
+        }
+        return out;
+    }
+#else
     StereoMeter result() const noexcept
     {
         return {pl.result(), pr.result(), horizontalSum(sl), horizontalSum(sr)};
     }
+#endif
 };
 
 template <bool kRamp, bool kMute, bool kSend, bool kMain, bool kTap = false>
-StereoMeter stripT(const StripArgs& a, int n) noexcept
+StereoMeter stripT(const StripArgs& args, int n) noexcept
 {
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    // ARMv7 GCC otherwise reloads the pointers and flags after every four samples.
+    const StripArgs a = args;
+#else
+    const StripArgs& a = args;
+#endif
     MeterAcc m;
     F32x4 cpl {}, cpr {}, cs {}, cf {};
     if constexpr (! kRamp)
@@ -93,7 +113,11 @@ StereoMeter stripT(const StripArgs& a, int n) noexcept
         }
         m.add(xl, xr, a.sumSquares);
     }
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    return m.result(a.sumSquares);
+#else
     return m.result();
+#endif
 }
 
 template <bool kMain, bool kTap = false> StereoMeter stripMain(const StripArgs& a, int n) noexcept
@@ -190,7 +214,11 @@ StereoMeter meter(const float* l, const float* r, int n, bool sumSquares) noexce
     MeterAcc m;
     for (int i = 0; i < n; i += 4)
         m.add(F32x4::load(l + i), F32x4::load(r + i), sumSquares);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    return m.result(sumSquares);
+#else
     return m.result();
+#endif
 }
 
 namespace

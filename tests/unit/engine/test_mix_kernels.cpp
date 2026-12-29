@@ -4,6 +4,7 @@
 #include "unit/engine/MixerTestUtil.h"
 
 #include "base/simd/F32x4.h"
+#include "base/simd/Peak.h"
 #include "engine/mix/StripKernels.h"
 
 #include <catch_amalgamated.hpp>
@@ -131,14 +132,43 @@ TEST_CASE("mix.kernels: peak magnitudes match the float reduction for exceptiona
         }
 }
 
+TEST_CASE("mix.kernels: stereo peaks preserve independent lane choices in both meter modes", "[mixer][kernels][simd]")
+{
+    using base::simd::F32x4;
+    // Exercise both comparisons of each reduction with unequal channels, including a NaN in either operand.
+    for (const auto bits : {0u, 0x80000000u, 1u, 0x807fffffu, 0xc0200000u, 0x7f800000u, 0xffc12345u})
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            CAPTURE(bits, lane);
+            float left[] {0.25f, -0.5f, 0.75f, -1.0f};
+            float right[] {-0.125f, 0.375f, -0.625f, 0.875f};
+            left[lane] = right[3 - lane] = std::bit_cast<float>(bits);
+            base::simd::Peak l, r;
+            l.add(F32x4::load(left));
+            r.add(F32x4::load(right));
+            for (bool full : {false, true})
+            {
+                const auto m = k::meter(left, right, 4, full);
+                CHECK(std::bit_cast<std::uint32_t>(m.peakL) == std::bit_cast<std::uint32_t>(l.result()));
+                CHECK(std::bit_cast<std::uint32_t>(m.peakR) == std::bit_cast<std::uint32_t>(r.result()));
+                if (! full)
+                {
+                    CHECK(std::bit_cast<std::uint32_t>(m.sumL) == 0u);
+                    CHECK(std::bit_cast<std::uint32_t>(m.sumR) == 0u);
+                }
+            }
+        }
+}
+
 TEST_CASE("mix.kernels: strip and bus variants match the per-frame reference bit for bit", "[mixer][kernels]")
 {
     mixertest::Noise noise;
+    const bool full = GENERATE(false, true);
     for (int variant = 0; variant < 48; ++variant)
     {
         const bool ramp = (variant & 1) != 0, mute = (variant & 2) != 0, send = (variant & 4) != 0;
         const bool post = (variant & 8) != 0, mainBus = variant < 16, tap = variant >= 32;
-        CAPTURE(ramp, mute, send, post, mainBus, tap);
+        CAPTURE(ramp, mute, send, post, mainBus, tap, full);
         auto a = std::make_unique<Buffers>(), b = std::make_unique<Buffers>();
         fill(*a, noise);
         *b = *a;
@@ -154,6 +184,7 @@ TEST_CASE("mix.kernels: strip and bus variants match the per-frame reference bit
             s.mute = mute ? x.mute : nullptr;
             s.gains = x.gains;
             s.rampGains = ramp;
+            s.sumSquares = full;
             return s;
         };
         if (tap && send)
@@ -164,7 +195,9 @@ TEST_CASE("mix.kernels: strip and bus variants match the per-frame reference bit
             a->l[0] = b->l[0] = -0.0f;
             a->r[0] = b->r[0] = 0.0f;
         }
-        const auto ma = refStrip(args(*a), kN);
+        auto ma = refStrip(args(*a), kN);
+        if (! full)
+            ma.sumL = ma.sumR = 0.0f;
         const auto mb = tap ? k::stripTrack(args(*b), kN) : k::strip(args(*b), kN);
         CHECK(same(a->l, b->l));
         CHECK(same(a->r, b->r));
