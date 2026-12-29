@@ -423,6 +423,7 @@ private:
     std::int64_t nextLaneFrame_ = 0;
     int lastScene_ = -1, lastPattern_ = -1;
     bool programPerPattern_ = false, loadingPrograms_ = false;
+    bool padPressurePending_ = false; // includes the final channel reset after the last release
     std::uint32_t programPorts_ = 0;
     std::array<std::int64_t, kMaxPorts> activityAt_ {};
     // ON CHANGE cache: the last value sent per port / channel / controller (−1 = unknown; invalidated on a scene

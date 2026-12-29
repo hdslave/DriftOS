@@ -1228,6 +1228,44 @@ TEST_CASE("live pad aftertouch sends channel or poly pressure and clears on lift
         CHECK(message.bytes.back() == 0);
 }
 
+TEST_CASE("pad channel pressure clears once at stop and resumes after idle blocks", "[pad-aftertouch]")
+{
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.notes[0] = 71;
+    tx.padAftertouchMode = 1;
+    midiTrack(r, 0, tx);
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        CAPTURE(pass);
+        r.play();
+        r.blocks(4);
+        r.clear();
+        engine::notes::LiveNote pad;
+        pad.pad = 0;
+        pad.velocity = 100;
+        REQUIRE(r.e->router().pushLive(pad));
+        r.blocks(1);
+        pad.pressure = true;
+        pad.velocity = 76;
+        REQUIRE(r.e->router().pushLive(pad));
+        r.blocks(1);
+        const auto pressed = r.sent(0xD0);
+        REQUIRE(pressed.size() == 1);
+        CHECK(pressed[0].bytes.back() == 76);
+        r.clear();
+        r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 0.0});
+        r.blocks(4);
+        const auto released = r.sent(0xD0);
+        REQUIRE(released.size() == 1);
+        CHECK(released[0].bytes.back() == 0);
+        pad.pressure = false;
+        pad.velocity = 0;
+        r.e->router().pushLive(pad);
+        r.blocks(1);
+    }
+}
+
 TEST_CASE("AT ATTACK and AT RELEASE ease the pad pressure sent, back to 0 after the lift",
           "[pad-aftertouch][aftertouch]")
 {

@@ -41,6 +41,8 @@ public:
 
     // Any thread; a rest under way ends first. Off: it rests again (a SAVE does while music plays).
     void hurry(bool on = true) noexcept { hurry_.store(on, std::memory_order_relaxed); }
+    // Replaces the rest sleep (scheduler thread only; must outlive the Scope that uses it).
+    void setWait(std::function<void(std::int64_t)> wait) noexcept { wait_ = std::move(wait); }
     std::uint32_t rests() const noexcept { return rests_.load(std::memory_order_relaxed); }
     // The longest piece of work between two rests, waiting for the medium included.
     std::uint32_t longestUs() const noexcept { return longestUs_.load(std::memory_order_relaxed); }
@@ -83,6 +85,7 @@ private:
     static inline thread_local Pace* current_ = nullptr;
     Rate rate_ {};
     std::function<bool()> between_;
+    std::function<void(std::int64_t)> wait_;
     std::int64_t since_ = 0; // when the current piece of work began
     std::size_t bytes_ = 0;  // what it went through so far
     std::uint32_t steps_ = 0;

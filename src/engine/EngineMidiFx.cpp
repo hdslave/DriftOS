@@ -29,11 +29,6 @@ namespace
 {
 namespace mfx = notes::mfx;
 
-bool takesNotes(notes::TrackType t) noexcept
-{
-    return t == notes::TrackType::Midi || t == notes::TrackType::As1 || t == notes::TrackType::Plugin;
-}
-
 std::int8_t semitonesOf(int key) noexcept { return static_cast<std::int8_t>(std::clamp(key, 0, 127) - 60); }
 } // namespace
 
@@ -47,8 +42,8 @@ void Engine::beginTouchArp() noexcept
     const bool armed = ribbon_.arpArmed();
     // USER2 XY FX takes the strip in USER2 (EngineBridge sends it every strip message), so USER2's arp never plays.
     const bool user2Xy = ribbon_.user2Xy() && ribbon_.mode() == mod::Ribbon::Mode::User2;
-    const bool enabled = armed && takesNotes(type) && ! xfader_.stripEnabled() && ! xyFx_.stripEnabled() && ! user2Xy &&
-                         (mixer_.audibleMask() & (1u << t)) != 0 && ! midi_.syncLost();
+    const bool enabled = armed && notes::isNoteTrack(type) && ! xfader_.stripEnabled() && ! xyFx_.stripEnabled() &&
+                         ! user2Xy && (mixer_.audibleMask() & (1u << t)) != 0 && ! midi_.syncLost();
     const bool changed = touchArp_.enabled() && (! enabled || ! touchArp_.matches(scene, t, plugin));
     // Only a phrase the arp plays is cut. On a track it does not play (SAMPLE, muted, the strip taken by XFADER or
     // XY FX) the armed bank's ASSIGN mappings keep the gesture, and a STOP or locate leaves them alone.
@@ -112,15 +107,7 @@ void Engine::stepMidiFxBegin() noexcept
 {
     const auto& tm = b_->timing;
     const int scene = tm.scene;
-    std::uint16_t noteTracks = 0, plugins = 0;
-    for (int t = 0; t < kTracks; ++t)
-    {
-        const auto type = router_.settings(scene, t).type;
-        if (takesNotes(type))
-            noteTracks = static_cast<std::uint16_t>(noteTracks | 1u << t);
-        if (type == notes::TrackType::Plugin)
-            plugins = static_cast<std::uint16_t>(plugins | 1u << t);
-    }
+    const auto [noteTracks, plugins] = router_.midiFxTracks(scene);
     mfx::StageClock c;
     c.sampleRate = ctx_.sampleRate;
     c.bpm = ctx_.bpm;

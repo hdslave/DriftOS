@@ -700,28 +700,12 @@ TEST_CASE("deck streamer: shares StreamScheduler and urgent seeks preempt anothe
     CHECK(probe.prewarms > 0);
 }
 
-TEST_CASE("song feed: prewarmCue fills CueCache from a WAV file and closes reader once synced",
+TEST_CASE("song feed: prewarmCue fills CueCache via cueReader and closes reader once synced",
           "[services][deck][cuecache]")
 {
     const auto bytes = wav(44100);
-    const auto tmp = std::filesystem::temp_directory_path() / "driftos-test-cuecache.wav";
-    {
-        std::ofstream out(tmp, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        REQUIRE(out.good());
-    }
-    struct Cleanup
-    {
-        std::filesystem::path p;
-        ~Cleanup()
-        {
-            std::error_code ec;
-            std::filesystem::remove(p, ec);
-        }
-    } cleanup {tmp};
-
     auto r = reader(bytes);
-    auto feed = std::make_shared<SongFeed>(std::move(r), std::make_shared<dsp::SongWindow>(14), nullptr, tmp);
+    auto feed = std::make_shared<SongFeed>(std::move(r), std::make_shared<dsp::SongWindow>(14));
     std::array<std::int64_t, base::kPads> hot;
     hot.fill(-1);
     hot[0] = 20000;
@@ -749,4 +733,31 @@ TEST_CASE("song feed: prewarmCue fills CueCache from a WAV file and closes reade
     CHECK_FALSE(feed->prewarmCue());
     CHECK(cache.availableFrom(1000) == 0);
     CHECK(cache.availableFrom(20000) == 0);
+}
+
+TEST_CASE("deck song: cueReader reuses an MP3 seek index and keeps cursors independent", "[services][deck][cuecache]")
+{
+    const auto bytes = fixture(compressed_test::mp3);
+    auto live = reader(bytes);
+    auto reference = reader(bytes);
+    auto cue = live->cueReader();
+    REQUIRE(cue);
+    const auto liveAt = live->frames() / 4;
+    const auto cueAt = live->frames() * 3 / 5;
+    std::array<std::int16_t, 256> a {}, b {};
+    REQUIRE(live->seek(liveAt));
+    REQUIRE(cue->seek(cueAt));
+    REQUIRE(live->read(128, a.data()) == 128);
+    REQUIRE(reference->seek(liveAt));
+    REQUIRE(reference->read(128, b.data()) == 128);
+    CHECK(a == b);
+    REQUIRE(cue->read(128, a.data()) == 128);
+    REQUIRE(reference->seek(cueAt));
+    REQUIRE(reference->read(128, b.data()) == 128);
+    CHECK(a == b);
+
+    // An unindexed reader must not build a new seek table on the refill thread.
+    auto unindexed = SongReader::openAgain(std::make_unique<Bytes>(bytes), live->info());
+    REQUIRE(unindexed);
+    CHECK_FALSE(unindexed.value()->cueReader());
 }

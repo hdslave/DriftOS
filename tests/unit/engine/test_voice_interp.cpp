@@ -383,7 +383,7 @@ TEST_CASE("voice.sinc16: stereo matches independent mono bit for bit and agrees 
     voicetest::TestBuffer padded(l, r);
     const float* srcPadded[2] = {padded.channel(0), padded.channel(1)};
     const float* srcRaw[2] = {l.data(), r.data()};
-    for (const double rate : {0.5, 0.77, 1.0, 1.37, 2.25, -0.83, -1.6})
+    for (const double rate : {0.5, 0.77, 1.0, 1.37, 2.25, -0.83, -1.0, -1.6})
     {
         const double pos = rate > 0 ? 64.31 : 950.73;
         const int frames = 97;

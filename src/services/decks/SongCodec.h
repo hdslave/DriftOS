@@ -25,6 +25,8 @@ public:
     SongCodec& operator= (const SongCodec&) = delete;
     // The first time an MP3 is gone through for the places to start from, about one a second (open's thread: seek(0)).
     virtual bool seek(std::int64_t frame) noexcept = 0;
+    // A second decoder on the very same source. Never build a new index on the streaming thread.
+    virtual bool copyMp3Index(const SongCodec&) { return false; }
     // Up to n frames; fewer: the end, or it cannot be read on.
     virtual std::int64_t read(std::int64_t n, std::int16_t* stereo) noexcept = 0;
     virtual bool broken() const noexcept = 0; // the file gave less than it holds: a pulled stick

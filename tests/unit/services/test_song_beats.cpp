@@ -400,3 +400,19 @@ TEST_CASE("song beats: music without one steady beat gets no grid", "[services][
         CHECK_FALSE(listen(Music(0.1)).grid.known());
     }
 }
+
+TEST_CASE("SongBeats: incremental binning matches final grid on a steady long track", "[services][deck][beats]")
+{
+    Music m(96);
+    for (double t = 0.25; t < m.length; t += 0.5)
+    {
+        m.kick(t);
+        if (std::fmod(t - 0.25, 2.0) < 0.01)
+            m.kick(t);
+        if (std::fmod(t - 0.25, 1.0) > 0.4)
+            m.clap(t);
+    }
+    const auto full = listen(m);
+    REQUIRE(full.grid.known());
+    CHECK(full.grid.bpm(kRate) == Catch::Approx(120.0).margin(0.5));
+}

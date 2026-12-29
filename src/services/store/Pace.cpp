@@ -34,7 +34,10 @@ void Pace::check(bool due) noexcept
     current_ = nullptr;
     do
     {
-        base::os::sleepForNs(rate_.restNs);
+        if (wait_)
+            wait_(rate_.restNs);
+        else
+            base::os::sleepForNs(rate_.restNs);
         rests_.fetch_add(1, std::memory_order_relaxed);
     } while (between_ && between_() && ! hurry_.load(std::memory_order_relaxed));
     current_ = this;

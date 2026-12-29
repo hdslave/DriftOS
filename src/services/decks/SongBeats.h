@@ -83,6 +83,7 @@ private:
         alignas(16) std::array<std::array<std::uint32_t, 4>, static_cast<std::size_t>(kBarBins)> sums {}; // of the rises
         std::array<std::uint32_t, static_cast<std::size_t>(kBarBins)> counts {};
         std::uint32_t at = 0, step = 0;
+        std::size_t laid = 0; // columns already folded at this exact fixed-point step
     };
     struct Found
     {

@@ -683,6 +683,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             if (pad->track >= 0 && pad->lifted && pad->pressure > 0 && pad->mode == kPolyPressure)
                 sendPolyPressure(*pad, ports, 0, at); // a press during the last one's RELEASE: its keys let go
             *pad = {played, ports, e.noteId, t, static_cast<std::uint8_t>(ch), s.padAftertouchMode, 0};
+            padPressurePending_ = true;
         }
     }
     endLocks(ending);
@@ -1126,10 +1127,14 @@ void MidiStage::easePadPressure(std::uint32_t ports) noexcept
 {
     const auto& follow = engine_->pressureFollow();
     const bool eases = follow.eases();
+    padPressurePending_ = false;
     for (auto& pad : padOutput_)
     {
+        if (pad.track < 0)
+            continue;
+        padPressurePending_ = true;
         const auto target = static_cast<float>(pad.target);
-        if (pad.track < 0 || (! pad.lifted && pad.level == target))
+        if (! pad.lifted && pad.level == target)
             continue;
         pad.level = eases ? follow.ease(pad.level, target) : target;
         const auto value = static_cast<std::uint8_t>(std::lround(pad.level));
@@ -1238,8 +1243,12 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         }
     }
     recordScalePadHits(ctx, sampleScaleHits); // show sequenced notes even when external MIDI output is disabled
-    easePadPressure(ports);
-    publishPadChannelPressure(ports);
+    if (padPressurePending_)
+    {
+        // A lift, choke or stop may already have cleared the pads. Publish their last zero before sleeping.
+        easePadPressure(ports);
+        publishPadChannelPressure(ports);
+    }
     markSent();
     outSched_.endBlock();
     if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)

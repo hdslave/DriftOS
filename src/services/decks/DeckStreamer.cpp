@@ -1,6 +1,5 @@
 #include "services/decks/DeckStreamer.h"
 
-#include "services/library/AudioFile.h"
 #include "services/store/Pace.h"
 
 #include <algorithm>
@@ -88,25 +87,27 @@ void SongFeed::setCues(std::int64_t mainCue, const std::array<std::int64_t, base
     for (int i = 0; i < base::kPads; ++i)
         desiredCues_[static_cast<std::size_t>(i + 1)] =
             hotCues[static_cast<std::size_t>(i)] >= 0 ? hotCues[static_cast<std::size_t>(i)] : -1;
-    ++cueGen_;
-    cueOpenFailed_ = false;
+    cueGen_.fetch_add(1, std::memory_order_release);
 }
 
 bool SongFeed::prewarmCue() noexcept
 {
+    // Once synchronized, avoid the cue lock and all 17 comparisons per
+    // deck on every read-ahead pass. Only the stream thread marks work done.
+    if (cueGen_.load(std::memory_order_acquire) == cueDoneGen_)
+        return false;
     std::array<std::int64_t, dsp::CueCache::kMaxSlots> desired;
     std::uint32_t gen = 0;
     {
         std::lock_guard lock(cueMutex_);
         desired = desiredCues_;
-        gen = cueGen_;
+        gen = cueGen_.load(std::memory_order_relaxed);
     }
     if (gen != cueSeenGen_)
     {
         cueSeenGen_ = gen;
         cueSlot_ = -1;
         cueFilled_ = 0;
-        cueOpenFailed_ = false;
     }
 
     int slot = -1;
@@ -115,7 +116,7 @@ bool SongFeed::prewarmCue() noexcept
         const auto idx = static_cast<std::size_t>(s);
         if (cachedCues_[idx] == desired[idx])
             continue;
-        if (desired[idx] < 0 || cueFile_.empty() || desired[idx] >= frames())
+        if (desired[idx] < 0 || desired[idx] >= frames())
         {
             cueCache_->clear(s);
             cachedCues_[idx] = desired[idx];
@@ -137,27 +138,25 @@ bool SongFeed::prewarmCue() noexcept
         cueBuf_.shrink_to_fit();
         cueSlot_ = -1;
         cueFilled_ = 0;
+        cueDoneGen_ = gen;
         return false;
     }
 
-    if (cueOpenFailed_)
-        return false;
-
     if (cueReader_ == nullptr)
     {
-        auto src = library::FileSource::open(cueFile_);
-        if (! src)
+        try
         {
-            cueOpenFailed_ = true;
+            cueReader_ = reader_->cueReader();
+        }
+        catch (const std::bad_alloc&)
+        {
+            // The main stream still plays when there is no room for a second decoder.
+        }
+        if (! cueReader_)
+        {
+            cueDoneGen_ = gen; // retry when the cue list changes
             return false;
         }
-        auto opened = SongReader::open(std::unique_ptr<library::ByteSource>(std::move(src).value()));
-        if (! opened)
-        {
-            cueOpenFailed_ = true;
-            return false;
-        }
-        cueReader_ = std::move(opened).value();
     }
 
     const auto idx = static_cast<std::size_t>(slot);
@@ -183,7 +182,7 @@ bool SongFeed::prewarmCue() noexcept
         }
         catch (const std::bad_alloc&)
         {
-            cueOpenFailed_ = true;
+            cueDoneGen_ = gen; // retry when the cue list changes
             cueSlot_ = -1;
             cueFilled_ = 0;
             return false;
