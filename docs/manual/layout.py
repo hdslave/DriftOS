@@ -269,6 +269,7 @@ def plugin_rows():
              "Machine":"Multi-engine synthesizer and kit", "Mist":"Eight-voice Super Saw", "MoonBass":"Kick synth",
              "Mystik":"Hand percussion",
              "Nexus":"Macro oscillator synth", "PRO1":"Mono synth with up to four voices",
+             "Psychic":"Synth with two eight-step sequencers",
              "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
              "Smooth Drive":"Tube and Tape saturation",
              "Zilla":"Vocal harmony and vocoder"}

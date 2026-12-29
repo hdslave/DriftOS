@@ -1121,7 +1121,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-On main, **Plugins/** holds eighteen plug-ins. See **-docs.zip** for guides. The updated 0.0.7 stick has fourteen, without Cirrus, Late Night FM, PRO1 and Smooth Drive. Its manuals are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+On main, **Plugins/** holds nineteen plug-ins. See **-docs.zip** for guides. The updated 0.0.7 stick has fourteen, without Cirrus, Late Night FM, PRO1, Psychic and Smooth Drive. Its manuals are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
