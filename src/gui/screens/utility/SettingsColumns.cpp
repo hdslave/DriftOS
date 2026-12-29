@@ -284,6 +284,7 @@ constexpr Setting kSettings[] = {
     choice("pads.velocityCurve", "PAD CURVE", lCurve, 3),
     integer("pads.threshold", "PAD THRESHOLD", 1, 16, 5, &formatDefault5),
     integer("pads.sensitivity", "PAD SENSITIVITY", 1, 16, 5, &formatDefault5),
+    choice("pads.shiftLatch", "SHIFT LATCH", lOffOn, 0, Kind::Bool),
     choice("pads.modeSelectResponse", "PAD MODE SELECT RESPONSE", lResponse, 0),
     // TRACK MODE (own, surface::PadModes::setSilentTrack / InputRouter): STANDARD, TRACK mode's pads play and select
     // their track; SILENT, they only select it, TRACK + pad selects from any mode, and a temporary mode turned off

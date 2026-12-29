@@ -1039,6 +1039,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   the next one. A hit just after a line plays immediately, within 25 ms or a quarter of the grid interval,
   whichever is shorter. A brief tap keeps its length. The project saves your choice. **QUANTIZE OFF**
   keeps your timing in either mode.
+- **SHIFT LATCH** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to press SHIFT once for shifted controls
+  and again to return to normal. DriftOS remembers the setting and starts each session with Shift inactive.
+  Computer keyboard Shift remains momentary.
 - **TRACK MODE** (UTILITY › PADS & STRIP): STANDARD, the default, keeps TRACK as it always was. At **SHIFT+PAD**,
   SHIFT + pad in TRACK mode selects that pad's track without a sound and the screen stays as it is; in other pad modes
   SHIFT + pad still pauses the track. At **SILENT**:

@@ -220,6 +220,8 @@ An unlit mode bank means ordinary PLAY. If the pads start selecting, silencing o
 
 ### Select quietly during a show
 
+**UTILITY > PADS & STRIP > SHIFT LATCH** defaults to **OFF**, so you hold SHIFT for a shortcut. With it **ON**, press SHIFT once to use shifted controls across multiple actions. Press it again to return to normal. The screen shows **SHIFT ON** or **SHIFT OFF**. DriftOS saves the preference and starts with Shift inactive. Computer keyboard Shift remains momentary.
+
 **UTILITY > PADS & STRIP > TRACK MODE** changes how TRACK works. STANDARD is the initial setting. With SHIFT+PAD, hold SHIFT while selecting a pad in TRACK mode to change focus silently. SILENT makes ordinary TRACK selection quiet too.
 
 In SILENT, hold **TRACK first**, then hit a pad from any mode. You keep your present screen and pad mode where possible. A device's XY pad stays attached to its track, and an instrument page follows only another plug-in track. Press SHIFT first and TRACK second and you will open LIVE SAMPLING instead.

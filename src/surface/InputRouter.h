@@ -49,6 +49,7 @@ struct SurfaceOptions
 {
     domain::PadFeel feel {};
     double modeHoldMs = 0;  // PAD MODE SELECT RESPONSE: 0 IMMEDIATELY, 1000 OVER 1sec
+    bool shiftLatch = false; // SHIFT LATCH: each button press toggles the modifier
     bool silentTrack = false; // TRACK MODE: false STANDARD, true SILENT (surface::PadModes::setSilentTrack)
     bool shiftPick = false;   // TRACK MODE SHIFT+PAD: SHIFT + pad in TRACK mode selects that track, silently
     int preCountBars = 0;   // PRE-COUNT
@@ -128,6 +129,7 @@ public:
     std::function<void()> stripMapHint;
 
     bool shift() const noexcept { return shift_; }
+    bool shiftLatched() const noexcept { return shiftLatched_; }
     const PadModes& pads() const noexcept { return pads_; }
     const StepKeys& steps() const noexcept { return steps_; }
     domain::Performer& performer() noexcept { return perf_; }
@@ -138,6 +140,7 @@ private:
     void followScreen(); // the pad modes the current screen asks for (kSliceMode, kNoTrackMode)
     void checkStripMode(double nowMs);
     void endStripMode();
+    void latchShift(hal::ControlEvent e, double nowMs);
     void finishBack(double nowMs);
     bool chord(const Chord& ch, const hal::ControlEvent& e, double nowMs);
     void knob(const hal::ControlEvent& e, double nowMs);
@@ -151,6 +154,8 @@ private:
     SurfaceOptions options_ {};
     std::array<std::uint16_t, 256> capturedPads_ {}; // presses owned by the foreground editor until release
     std::array<std::uint16_t, 256> shellStepKeys_ {}; // step releases follow the shell's presses from the same source
+    std::bitset<256> shiftDown_; // physical presses by source, independent of the effective modifier
+    bool shiftLatched_ = false;
     bool shift_ = false;
     bool direct_ = false;
     std::optional<std::uint8_t> stripModeSource_;

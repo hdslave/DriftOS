@@ -54,6 +54,13 @@ void InputRouter::trace(const char* fmt, ...) const
 
 void InputRouter::setOptions(const SurfaceOptions& o)
 {
+    if (! o.shiftLatch && options_.shiftLatch)
+    {
+        shiftLatched_ = false;
+        if (shift_ && shiftDown_.none())
+            route({Kind::Release, Control::Shift}, nowMs_);
+        shiftDown_.reset();
+    }
     options_ = o;
     steps_.setSequenceFollow(o.sequenceFollow);
     perf_.setFeel(o.feel);
@@ -224,9 +231,30 @@ void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
     if (hal::isPad(e.control))
         perf_.setDirectPads(direct_ && e.source < hal::kSourceMidi); // the fast path played it already
     const PadStateHold hold(perf_);
-    route(e, nowMs);
+    if (options_.shiftLatch && e.control == Control::Shift && (e.kind == Kind::Press || e.kind == Kind::Release))
+        latchShift(e, nowMs);
+    else
+        route(e, nowMs);
     followScreen();  // the event opened or closed a screen
     updateSilence(); // PATTERN went down / up, a popup opened that takes the pads
+}
+
+void InputRouter::latchShift(hal::ControlEvent e, double nowMs)
+{
+    const bool down = e.kind == Kind::Press;
+    // Desktop SHIFT also wraps fine encoder turns and text input. Keep it momentary over a button latch.
+    if (e.source != hal::kSourceKeyboard && down && ! shiftDown_[e.source])
+        shiftLatched_ = ! shiftLatched_;
+    shiftDown_[e.source] = down;
+    const bool active = shiftLatched_ || shiftDown_[hal::kSourceKeyboard];
+    if (active == shift_)
+        return;
+
+    // Chords, pending BACK, the engine and the shell must all see the same logical edges.
+    e.kind = active ? Kind::Press : Kind::Release;
+    if (! active)
+        e.value = 0;
+    route(e, nowMs);
 }
 
 void InputRouter::finishBack(double nowMs)
