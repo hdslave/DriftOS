@@ -268,10 +268,12 @@ def plugin_rows():
              "Late Night FM":"Eight-voice, four-operator FM synth",
              "Machine":"Multi-engine synthesizer and kit", "Mist":"Eight-voice Super Saw", "MoonBass":"Kick synth",
              "Mystik":"Hand percussion",
+             "Necronomicon":"Subharmonic sequencer synth",
              "Nexus":"Macro oscillator synth", "PRO1":"Mono synth with up to four voices",
              "Psychic":"Synth with two eight-step sequencers",
              "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
              "Smooth Drive":"Tube and Tape saturation",
+             "Spirals":"Frequency-shifting echo",
              "Zilla":"Vocal harmony and vocoder"}
     roster = (ROOT/"tools/bundled-plugins.tsv").read_text().splitlines()
     return [["Plug-in", "Version", "Sound"]] + [

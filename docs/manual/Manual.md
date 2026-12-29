@@ -1121,13 +1121,11 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-On main, **Plugins/** holds nineteen plug-ins. See **-docs.zip** for guides. The updated 0.0.7 stick has fourteen, without Cirrus, Late Night FM, PRO1, Psychic and Smooth Drive. Its manuals are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+On main, **Plugins/** has twenty-one plug-ins. See **-docs.zip** for guides. Updated 0.0.7 has fourteen, without Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, Smooth Drive and Spirals. Its guides are in **driftos-data/driftos-docs/** and **PluginDocs/**.
 
 @bundle
 
-### Save a sound you can reuse
-
-Open **PRESETS** on an instrument or effect. Moving the selector auditions entries as you land on them. **SAVE PRESET** writes a named USER sound in **data/presets/Plugins/** (**Presets/Plugins/** in 0.0.7). Copy the matching plug-in with its presets when moving a library. Saved projects also keep their own plug-in state.
+In **PRESETS**, turn the selector to audition. **SAVE PRESET** writes to **data/presets/Plugins/** (**Presets/Plugins/** in 0.0.7). Copy the plug-in with its presets. Projects save their own settings.
 
 ## Turn Slink's line into notes {slink}
 

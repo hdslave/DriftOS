@@ -1756,9 +1756,11 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs nineteen plug-ins.
+All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs twenty-one plug-ins.
 Cirrus works as a granular effect and as an instrument you can play from the pads.
 Smooth Drive adds Tube or Tape saturation to a stereo track. Drag across the curve to adjust Drive.
+Spirals shifts the frequency of each echo. Smear sounds different in 0.2.1. Keep a copy of projects made with
+Spirals 0.1.x before saving them.
 An update replaces a plug-in only if it matches an unchanged copy from an earlier DriftOS ZIP or release.
 The launcher keeps that copy in `data/bootmenu/replaced/` until the next update. Other plug-ins stay as they are.
 A bundled plug-in that you delete stays deleted. To get it back, put its own ZIP in `updates/`.
@@ -1797,19 +1799,21 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Mist | [0.7.0](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.7.0) | Eight-voice Super Saw with an XY oscillator pad |
 | MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
 | Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
+| Necronomicon | [0.3.3-sp16.8](https://github.com/hdslave/hdslave-Necronomicon-Synth/releases/tag/sp16-v0.3.3-sp16.8) | Subharmonic synth with two four-step sequencers |
 | Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
 | PRO1 | [1.3.0](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.3.0) | Mono synth with up to four voices |
 | Psychic | [0.3.5-sp16.1](https://github.com/hdslave/hdslave-Psychic-Synth/releases/tag/sp16-v0.3.5-sp16.1) | Generative synth with two eight-step sequencers |
 | Reverie | [0.4.4-sp16.36](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.36) | Pad and chord synth |
 | Slink | [0.9.34](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.34) | Acid bass synth and step sequencer |
 | Smooth Drive | [0.1.2](https://github.com/hdslave/SmoothDrive/releases/tag/v0.1.2) | Stereo Tube and Tape saturation |
+| Spirals | [0.2.1](https://github.com/hdslave/hdslave-Spirals/releases/tag/v0.2.1) | Echo with a frequency shifter in the feedback loop |
 | Zilla | [0.4.7](https://github.com/hdslave/Zilla/releases/tag/v0.4.7) | Vocal harmony instrument and vocoder effect |
 
 The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`, which lists the versions. Nothing of
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
 Cirrus, Fonic and Zilla include their own notices.
-[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining fourteen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining sixteen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
 To add a plug-in made for the SP-16, put its ZIP, unopened, in `updates/`. The launcher puts it in `Plugins/` at the next
 start and leaves its manual out. Or copy its `.clap` file into `Plugins/` yourself, with the folder beside it if there is
