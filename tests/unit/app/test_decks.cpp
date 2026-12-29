@@ -7,7 +7,9 @@
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SettingsValues.h"
+#include "app/SurfaceHost.h"
 #include "app/UiRouter.h"
+#include "app/UiSync.h"
 #include "app/XyPad.h"
 #include "app/views/Areas.h"
 
@@ -670,6 +672,51 @@ TEST_CASE("app: cues set on a deck are the project's, and the song has them wher
     REQUIRE(rig.bus.undo()); // the song and its cues are one step
     CHECK(rig.track(0, 5).deck.song.empty());
     CHECK(rig.track(0, 5).deck.hotCues.empty());
+}
+
+TEST_CASE("app: tapping a DECK screen cue plays and records its MIDI note only with REC armed", "[app][deck][deck-seq]")
+{
+    Rig rig("decks-live");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    REQUIRE(rig.ready(2));
+    auto p = std::make_unique<model::Project>(rig.bus.project());
+    p->scenes[0].tracks[2].deck.hotCues = {{4, 3000, {}}, {7, 20000, {}}};
+    rig.bus.replaceProject(std::move(p));
+    REQUIRE(rig.ready(2));
+    app::AppContext context;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    double now = 1000;
+    const auto frame = [&] {
+        rig.run(2);
+        const auto feed = rig.engine.feed();
+        app::fillUiState(host->shell().state(), rig.bus.project(), &feed);
+        host->surface().frame(now += 12, &feed);
+    };
+    const auto tap = [&](hal::Control c) {
+        using Kind = hal::ControlEvent::Kind;
+        host->control({Kind::Press, c, 100}, ++now);
+        frame();
+        host->control({Kind::Release, c, 0}, ++now);
+        frame();
+    };
+    frame();
+    rig.decks->hotCue(0, 2, 4);
+    frame();
+    REQUIRE(rig.status(2).playing);
+    const auto& pattern = rig.bus.project().scenes[0].patterns[0];
+    CHECK(pattern.locks.empty());
+    tap(hal::Control::Rec);
+    tap(hal::Control::Play);
+    REQUIRE(host->surface().performer().recArmed());
+    rig.decks->hotCue(0, 2, 7);
+    frame();
+    frame();
+    CHECK(rig.status(2).position >= 20000);
+    CHECK(std::ranges::count_if(pattern.locks, [](const model::StepLock& l) {
+        return l.track == 2 && l.slot == model::LockSlot::MidiNote && l.value == 43;
+    }) == 1);
 }
 
 TEST_CASE("app: a DECK hot cue on step one starts the loaded song on the downbeat", "[app][deck][deck-seq]")

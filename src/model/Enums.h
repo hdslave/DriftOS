@@ -15,6 +15,9 @@ enum class TrackType : std::uint8_t { Sample, Thru, Midi, As1, Plugin, Deck };
 constexpr bool isExternalMidi(TrackType type) noexcept { return type == TrackType::Midi || type == TrackType::As1; }
 // Whether steps take pitches and chords. A DECK step recalls a hot cue instead.
 constexpr bool playsSteps(TrackType type) noexcept { return type != TrackType::Thru && type != TrackType::Deck; }
+// On a DECK's MIDI input channel, the sixteen drum-pad keys recall its hot cues.
+inline constexpr int kFirstDeckCue = 36;
+constexpr bool isDeckCueKey(int key) noexcept { return key >= kFirstDeckCue && key < kFirstDeckCue + base::kPads; }
 // Pad hits (M p.18, p.38); Toggle is freesp16's E11 (latch on, latch off). Steps always play one shot.
 enum class TriggerMode : std::uint8_t { OneShot, Gate, Toggle };
 enum class MuteMode : std::uint8_t { Sound, Steps };            // freesp16: MUTE silences the sound or the steps

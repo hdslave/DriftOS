@@ -61,6 +61,7 @@ TEST_CASE("recording: DECK cue hits replace cue and timing together, other contr
 {
     auto p = model::newProject();
     p->scenes[0].tracks[2].type = model::TrackType::Deck;
+    p->scenes[0].tracks[2].deck.hotCues = {{0, 2000, {}}};
     auto& pattern = p->scenes[0].patterns[0];
     pattern.cells[2][4].trig = model::Trig::Full;
     pattern.setLock({4, 2, model::LockSlot::Slice, 3.0});
@@ -72,18 +73,61 @@ TEST_CASE("recording: DECK cue hits replace cue and timing together, other contr
     REQUIRE(rec.onEvent(e, 0, 0)); // PLAY
     e.slice = base::kPads;
     REQUIRE(rec.onEvent(e, 0, 0));
+    e.slice = 1; // no cue set
+    REQUIRE(rec.onEvent(e, 0, 0));
     CHECK_FALSE(rec.passOpen());
     CHECK(pattern == before);
     e.slice = 0;
     e.origin = engine::EngineEvent::kOriginMidi;
     REQUIRE(rec.onEvent(e, 0, 0));
     rec.update(false, false);
-    REQUIRE(pattern.lock(4, 2, model::LockSlot::Slice));
-    CHECK(pattern.lock(4, 2, model::LockSlot::Slice)->value == 0);
+    CHECK_FALSE(pattern.lock(4, 2, model::LockSlot::Slice));
+    REQUIRE(pattern.lock(4, 2, model::LockSlot::MidiNote));
+    CHECK(pattern.lock(4, 2, model::LockSlot::MidiNote)->value == 36);
+    REQUIRE(pattern.lock(4, 2, model::LockSlot::MidiVelocity));
+    CHECK(pattern.lock(4, 2, model::LockSlot::MidiVelocity)->value == 90);
     CHECK_FALSE(pattern.lock(4, 2, model::LockSlot::Offset));
     CHECK(pattern.cells[2][4].offset == 7);
     REQUIRE(bus.undo());
     CHECK(pattern == before);
+}
+
+TEST_CASE("recording: rapid DECK pads keep their own starts and velocities across pitch order", "[deck-seq]")
+{
+    auto p = std::make_unique<model::Project>();
+    auto& track = p->scenes[0].tracks[0];
+    track.type = model::TrackType::Deck;
+    track.seq.transpose = 9;
+    track.deck.hotCues = {{0, 9000, {}}, {2, 11000, {}}, {15, 16000, {}}};
+    auto& pat = p->scenes[0].patterns[0];
+    edit::CommandBus bus(std::move(p));
+    domain::Recorder rec(bus);
+    auto pad = hit(0, 0, 100);
+    pad.slice = 15;
+    REQUIRE(rec.onEvent(pad, 0, 0));
+    auto key = hit(0, 0, 60, 12);
+    key.origin = engine::EngineEvent::kOriginMidi;
+    key.slice = 0;
+    REQUIRE(rec.onEvent(key, 0, 0));
+    const auto value = [&](model::LockSlot slot) {
+        const auto* l = pat.lock(0, 0, slot);
+        REQUIRE(l != nullptr);
+        return l->value;
+    };
+    CHECK(value(model::LockSlot::MidiNote) == 36);
+    CHECK(value(model::LockSlot::Note2) == 15);
+    CHECK(value(model::LockSlot::NoteDelay1) == 0.25);
+    CHECK(domain::stepNoteVelocity(pat, track, 0, 0, 0) == 60);
+    CHECK(domain::stepNoteVelocity(pat, track, 0, 0, 1) == 100);
+    key.slice = 2; // same quantized instant, last cue wins
+    REQUIRE(rec.onEvent(key, 0, 0));
+    CHECK(value(model::LockSlot::MidiNote) == 38);
+    CHECK(value(model::LockSlot::Note2) == 13);
+    CHECK(value(model::LockSlot::NoteDelay1) == 0.25);
+    rec.update(false, false);
+    REQUIRE(bus.undo());
+    CHECK(pat.cells[0][0].empty());
+    CHECK(pat.locks.empty());
 }
 
 TEST_CASE("recorded hits and erased steps land in the pattern; a pass is one undo step")

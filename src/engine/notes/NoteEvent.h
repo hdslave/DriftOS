@@ -19,6 +19,7 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "model/Enums.h"
 
 #include <cstdint>
 
@@ -32,10 +33,6 @@ enum class NoteSource : std::uint8_t { Pad, Midi, Sequencer, Retrigger, Repeat, 
 
 // What a live pad does on a DECK track: PLAY pads start and pause it, SLICE pads are its hot cues, SCALE pads its key.
 enum class DeckPad : std::uint8_t { Play, HotCue, ClearHotCue, Key };
-
-// On a DECK's MIDI input channel, the sixteen drum-pad keys recall its hot cues.
-inline constexpr int kFirstDeckCue = 36;
-constexpr bool isDeckCueKey(int key) noexcept { return key >= kFirstDeckCue && key < kFirstDeckCue + base::kPads; }
 
 // A step's locks: a view owned by the sender for the whole block (the sequencer's pattern image, the slice-pad bank).
 // The slots past 63 (the GRAIN knobs) are in the second word, so the senders and readers of slots 0–63 use `mask`
@@ -113,7 +110,7 @@ struct NoteEvent
     std::int8_t transposed = 0;     // of `semitones`, the TRANSPOSE the router added (a step's)
     bool ownTranspose = false;      // the track's plug-in adds TRANSPOSE itself, live notes included: none is in here
 
-    int hotCuePad() const noexcept { return source == NoteSource::Midi ? key - kFirstDeckCue : pad; }
+    int hotCuePad() const noexcept { return source == NoteSource::Midi ? key - model::kFirstDeckCue : pad; }
 };
 
 // A consumer of one track's routed notes (plan §5.3): SampleInstrument, the MIDI-out and AS-1 sinks, a plugin.

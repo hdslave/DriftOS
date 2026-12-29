@@ -562,7 +562,10 @@ int setStepSlice(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, i
                         base::PatternIndex {at.pattern & (base::kPatterns - 1)}, base::TrackIndex {t}, 0};
     const auto& scene = bus.project().scenes[static_cast<std::size_t>(where.scene.value())];
     const auto type = scene.tracks[t].type;
-    const int count = type == model::TrackType::Deck ? base::kPads : type == model::TrackType::Sample ? base::kSlices : 0;
+    const bool deck = type == model::TrackType::Deck;
+    const int count = deck ? base::kPads : type == model::TrackType::Sample ? base::kSlices : 0;
+    const auto slot = deck ? model::LockSlot::MidiNote : model::LockSlot::Slice;
+    const int value = deck ? model::kFirstDeckCue + slice : slice;
     if (slice < 0 || slice >= count)
         return 0;
     const auto& now = patternOf(bus.project(), at);
@@ -574,25 +577,31 @@ int setStepSlice(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, i
             continue;
         where.step = step;
         auto cell = now.cells[t][static_cast<std::size_t>(step)];
-        const auto* old = now.lock(step, t, model::LockSlot::Slice);
-        if (cell.empty())
+        const auto* old = cell.empty() ? nullptr : now.lock(step, t, slot);
+        bool cleared = false;
+        if (cell.empty() || deck)
         {
-            cell = {};
-            old = nullptr;
-            for (const auto& l : now.locks) // left on an unlit step by an older pattern
-                if (l.step == step && l.track == t && l.slot != model::LockSlot::Slice)
+            // A direct cue assignment replaces the whole performance on this step, keeping unrelated automation.
+            for (const auto& l : now.locks)
+                if (l.step == step && l.track == t && l.slot != slot &&
+                    (cell.empty() || stepNoteLock(l.slot) || l.slot == model::LockSlot::Slice))
+                {
                     command->add(std::make_unique<edit::SetStepLock>(where, l.slot, std::nullopt, edit::Coalesce::No));
+                    cleared = true;
+                }
+            if (cell.empty())
+                cell = {};
         }
-        else if (cell.trig == model::Trig::Full && old != nullptr && old->value == slice)
+        if (! cleared && cell.trig == model::Trig::Full && old != nullptr && old->value == value)
             continue;
         if (cell.trig != model::Trig::Full)
         {
             cell.trig = model::Trig::Full;
             command->add(std::make_unique<edit::SetStepCell>(where, cell, edit::Coalesce::No));
         }
-        const edit::SetStepLock::Lock lock {static_cast<double>(slice),
+        const edit::SetStepLock::Lock lock {static_cast<double>(value),
                                             old != nullptr ? old->change : model::LockChange::Revert};
-        command->add(std::make_unique<edit::SetStepLock>(where, model::LockSlot::Slice, lock, edit::Coalesce::No));
+        command->add(std::make_unique<edit::SetStepLock>(where, slot, lock, edit::Coalesce::No));
         ++n;
     }
     return n > 0 && bus.execute(std::move(command)) ? n : 0;
@@ -833,7 +842,10 @@ bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, mo
     const auto& now = patternOf(prj, at);
     const auto t = static_cast<std::size_t>(at.track & (base::kTracks - 1));
     const auto& c = now.cells[t][static_cast<std::size_t>(step)];
-    const bool sounding = c.trig == model::Trig::Full || c.trig == model::Trig::Half;
+    const bool deck = trk.type == model::TrackType::Deck;
+    if (deck && ! model::isDeckCueKey(pitch))
+        return false;
+    const bool sounding = c.trig == model::Trig::Full || (! deck && c.trig == model::Trig::Half);
     std::array<StepNote, base::kMidiNotesPerStep> notes {};
     const int n = sounding ? stepNotes(now, trk.midi, trk.type, at.track, step, notes) : 0;
     for (int k = 0; k < n; ++k)
@@ -846,7 +858,7 @@ bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, mo
         if (! sounding)
         {
             nc = model::StepCell {};
-            nc.trig = entry == model::Trig::Half ? model::Trig::Half : model::Trig::Full;
+            nc.trig = ! deck && entry == model::Trig::Half ? model::Trig::Half : model::Trig::Full;
             nc.velocity = 100;
         }
         next.setLock(model::StepLock {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),

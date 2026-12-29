@@ -184,6 +184,16 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
     e.key = t.key;
     e.channel = t.channel;
     e.port = t.port;
+    if (t.deckCueScene >= 0)
+    {
+        if (scene_ != t.deckCueScene || t.track >= kTracks || settings_[scene_][t.track].type != TrackType::Deck ||
+            ! model::isDeckCueKey(t.key) || ! t.velocity)
+            return true; // a queued touch cannot play into a different scene or instrument
+        e.source = NoteSource::Midi;
+        e.track = t.track;
+        e.deck = DeckPad::HotCue;
+        return push(e);
+    }
     if (t.pad >= 0 && t.pad < base::kPads)
     {
         e.source = NoteSource::Pad;
@@ -399,7 +409,7 @@ bool NoteRouter::pushMidi(int track, int frame, std::uint8_t key, std::uint8_t c
     e.channel = channel;
     e.port = port;
     e.semitones = clampSemis(semitones);
-    if (isDeckCueKey(key) && settings_[scene_][e.track].type == TrackType::Deck)
+    if (model::isDeckCueKey(key) && settings_[scene_][e.track].type == TrackType::Deck)
         e.deck = DeckPad::HotCue;
     e.recordFrames = midiRecordFrames_; // recorded where it was heard (setMidiRecordFrames)
     return pushLiveNote(e, -1);
@@ -878,7 +888,8 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
             strum_.cancel(t, e.kind == NoteKind::AllOff ? kNoNote : e.noteId);
         if (e.kind == NoteKind::Off && e.noteId != kNoNote)
             strum_.cancel(t, e.noteId);
-        if (hit && attacks_ && isNoteTrack(ts.type))
+        if (hit && attacks_ && (isNoteTrack(ts.type) ||
+                                (step && ts.type == TrackType::Deck && hasOwnStarts(e.locks))))
         {
             auto output = e;
             strum_.begin(output, attacks_->attack(e, scene_, ts.type, bpm), rate_);

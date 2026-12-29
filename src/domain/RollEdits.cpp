@@ -503,6 +503,9 @@ bool transposeNotes(edit::CommandBus& bus, TrackPattern where, int semitones, in
 {
     const auto w = whereOf(bus.project(), where);
     const auto notes = notesOn(w, first(model::playedSteps(w.pattern.length, maxSteps)));
+    const bool deck = w.track.type == model::TrackType::Deck;
+    const int low = deck ? model::kFirstDeckCue : 0;
+    const int high = deck ? model::kFirstDeckCue + base::kPads - 1 : 127;
     int up = 127, down = 127;
     const auto root = [&](int step) {
         const auto* own = w.pattern.lock(step, w.t, model::kNoteSlots[0]);
@@ -510,8 +513,8 @@ bool transposeNotes(edit::CommandBus& bus, TrackPattern where, int semitones, in
     };
     for (const auto& n : notes)
     {
-        up = std::min({up, 127 - n.note.pitch, kMaxNote - root(n.from)});
-        down = std::min({down, n.note.pitch, root(n.from)});
+        up = std::min({up, high - n.note.pitch, kMaxNote - root(n.from)});
+        down = std::min({down, n.note.pitch - low, root(n.from)});
     }
     const int by = std::clamp(semitones, -std::max(down, 0), std::max(up, 0));
     if (notes.empty() || by == 0)

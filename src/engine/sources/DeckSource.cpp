@@ -216,13 +216,26 @@ void DeckSource::push(const notes::NoteEvent& e) noexcept
     c.frame = std::min<int>(e.frame, kBlockFrames - 1);
     if (e.source == notes::NoteSource::Sequencer || e.source == notes::NoteSource::Retrigger)
     {
-        // A plain trigger never toggles PLAY. Copy the cue number while the step's locks are valid.
-        float cue = 0.0f;
-        if (! e.locks || ! e.locks->values || ! e.locks->get(static_cast<int>(model::LockSlot::Slice), cue) ||
-            ! (cue >= 0.0f && cue + 0.5f < kHotCues))
+        // The router resolves separately timed notes before their step's locks expire.
+        if (e.notesLater)
             return;
+        int key = e.absoluteNote;
+        if (key < 0)
+        {
+            if (! e.locks || ! e.locks->values)
+                return;
+            float value = 0;
+            if (e.locks->get(static_cast<int>(model::LockSlot::MidiVelocity), value) && value < 0.5f)
+                return;
+            if (e.locks->get(static_cast<int>(model::LockSlot::MidiNote), value))
+                key = static_cast<int>(std::lround(value));
+            else if (e.locks->get(static_cast<int>(model::LockSlot::Slice), value) && value >= 0 && value < kHotCues)
+                key = model::kFirstDeckCue + static_cast<int>(value + 0.5f);
+        }
+        if (! model::isDeckCueKey(key))
+            return; // a plain trigger never toggles PLAY
         c.what = Do::RecallHotCue;
-        c.value = static_cast<int>(cue + 0.5f);
+        c.value = key - model::kFirstDeckCue;
     }
     else if (e.source == notes::NoteSource::Pad || e.source == notes::NoteSource::Midi)
     {

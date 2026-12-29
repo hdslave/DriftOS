@@ -585,7 +585,8 @@ void deckBlocks(bench::State& state, double rate, double tempo, bool sequence = 
     const auto last = kFrames - 2048;
     std::array<float, model::kLockSlotCount> values {};
     engine::notes::LockSet locks;
-    locks.set(static_cast<int>(model::LockSlot::Slice));
+    locks.set(static_cast<int>(model::LockSlot::MidiNote));
+    values[static_cast<int>(model::LockSlot::MidiNote)] = model::kFirstDeckCue;
     locks.values = values.data();
     engine::notes::NoteEvent hit;
     hit.source = engine::notes::NoteSource::Sequencer;

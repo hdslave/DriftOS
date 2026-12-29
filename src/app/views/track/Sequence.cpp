@@ -134,8 +134,10 @@ struct SequencePart
                           std::size_t ti) const
     {
         v.projectGeneration = sh.bus().generation();
-        v.noteTrack = engine::notes::isNoteTrack(track.type);
-        v.drumPadRoot = domain::plugins::isFoundry(track) ? domain::plugins::kFoundryPadRoot : -1;
+        const bool deck = track.type == model::TrackType::Deck;
+        v.noteTrack = deck || engine::notes::isNoteTrack(track.type);
+        v.drumPadRoot = deck ? model::kFirstDeckCue :
+                        domain::plugins::isFoundry(track) ? domain::plugins::kFoundryPadRoot : -1;
         v.length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
         v.maxBars = sh.maxSteps() / base::kStepsPerBar;
         const auto loop = model::trackloop::effectiveLoop(v.length, pat.loops.start[ti], pat.loops.length[ti]);
@@ -293,6 +295,9 @@ struct SequencePart
             }
             if (own)
                 std::ranges::stable_sort(noteBuf.begin() + first, noteBuf.end(), {}, &gui::RollNote::start);
+            if (track.type == model::TrackType::Deck)
+                view.cells[static_cast<std::size_t>(s)].slice =
+                    noteBuf[static_cast<std::size_t>(first)].note - model::kFirstDeckCue;
         }
         view.notes = noteBuf;
     }

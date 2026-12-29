@@ -131,6 +131,8 @@ struct SliceRig
         auto project = std::make_unique<model::Project>(rig.bus.project());
         auto& track = project->scenes[0].tracks[0];
         track.type = type;
+        if (type == model::TrackType::Deck)
+            track.deck.hotCues = {{0, 100, {}}, {2, 200, {}}, {4, 300, {}}, {15, 400, {}}};
         if (type == model::TrackType::Sample)
         {
             project->samples.push_back({"tone", "$Lib/Samples/tone.wav", "tone", {}});
@@ -187,6 +189,11 @@ struct SliceRig
     {
         const auto* l = pattern().lock(step, track, model::LockSlot::Slice);
         return l != nullptr ? static_cast<int>(l->value) : -1;
+    }
+    int cueNote(int step) const
+    {
+        const auto* l = pattern().lock(step, 0, model::LockSlot::MidiNote);
+        return l ? static_cast<int>(l->value) : -1;
     }
     // Steps 1-16 of a track: a letter for the slice a FULL step plays (a = slice 1), x for one without a slice.
     std::string row(int track = 0, int n = 0) const
@@ -867,19 +874,22 @@ TEST_CASE("app: DECK steps take cue numbers from SLICE pads and display them on 
     SliceRig r("step-deck", model::TrackType::Deck);
     r.tap(Control::Pad16);
     r.tap(Control::Step1);
-    CHECK(r.slice(0) == 15);
+    CHECK(r.cueNote(0) == 51);
     REQUIRE(r.gui->shell().open("track.sequence"));
     r.frames(2);
     r.press(Control::Step1);
     r.tap(Control::Pad1);
     r.release(Control::Step1);
-    CHECK(r.slice(0) == 0);
+    CHECK(r.cueNote(0) == 36);
     const auto* v = static_cast<const gui::screens::SequenceView*>(r.gui->router().view("sequence"));
     REQUIRE(v != nullptr);
     CHECK(v->cells[0].slice == 0);
     CHECK(v->sliceCount == 0); // no SAMPLE randomizer
+    REQUIRE(v->notes.size() == 1);
+    CHECK(v->notes[0].note == 36);
+    CHECK(v->drumPadRoot == 36);
     REQUIRE(r.rig.bus.undo());
-    CHECK(r.slice(0) == 15);
+    CHECK(r.cueNote(0) == 51);
 }
 
 TEST_CASE("app: REC records a DECK pad once and skips pads assigned directly to held steps", "[step-slice][deck-seq]")
@@ -889,13 +899,18 @@ TEST_CASE("app: REC records a DECK pad once and skips pads assigned directly to 
     r.record();
     r.tap(Control::Pad3);
     r.frames(4);
-    CHECK(std::ranges::count(r.row(), 'c') == 1);
+    const auto count = [&](int key) {
+        return std::ranges::count_if(r.pattern().locks, [&](const model::StepLock& l) {
+            return l.track == 0 && l.slot == model::LockSlot::MidiNote && l.value == key;
+        });
+    };
+    CHECK(count(38) == 1);
     r.press(Control::Step14);
     r.tap(Control::Pad5);
     r.release(Control::Step14);
     r.frames(4);
-    CHECK(r.slice(13) == 4);
-    CHECK(std::ranges::count(r.row(), 'e') == 1);
+    CHECK(r.cueNote(13) == 40);
+    CHECK(count(40) == 1);
 }
 
 TEST_CASE("app: a slice pad and then a step key put that slice on the step", "[step-slice]")

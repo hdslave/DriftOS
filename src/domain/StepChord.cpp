@@ -211,6 +211,9 @@ bool storeChord(model::Pattern& p, const model::Track& trk, int track, int step,
         return false;
     StepChord chord = wanted;
     const auto notes = std::span(chord.notes).first(static_cast<std::size_t>(chord.count));
+    if (trk.type == model::TrackType::Deck &&
+        ! std::ranges::all_of(notes, model::isDeckCueKey, &ChordNote::pitch))
+        return false;
     // The note that is NOTE already stays it, else the lowest is: the others keep their slots.
     auto root = std::ranges::find(notes, 0, &ChordNote::slot);
     if (root == notes.end() || root->pitch > kMaxNote)
@@ -240,7 +243,9 @@ bool storeChord(model::Pattern& p, const model::Track& trk, int track, int step,
         }
     const auto held = [&](std::size_t i) {
         const auto* own = p.lock(step, track, model::kNoteSlots[i]);
-        return own != nullptr ? static_cast<int>(std::lround(own->value)) : trk.midi.notes[i];
+        if (own)
+            return static_cast<int>(std::lround(own->value));
+        return trk.type == model::TrackType::Deck ? (i == 0 ? -1 : 0) : trk.midi.notes[i];
     };
     const int base = root->pitch;
     if (held(0) != base)

@@ -440,6 +440,34 @@ TEST_CASE("deck: only a full step assigned to a set hot cue launches the song", 
     CHECK_FALSE(song.deck->nextMark(mark));
 }
 
+TEST_CASE("deck: two recorded cue notes on one step jump in time order", "[engine][deck][deck-seq]")
+{
+    Song song(200000, 44100, tone(300), 18);
+    Rig rig;
+    rig.songs = {&song};
+    rig.type(0, 2, model::TrackType::Deck);
+    REQUIRE(song.deck->installInto(*rig.bridge, 0, 2));
+    song.deck->setHotCue(0, 9000);
+    song.deck->setHotCue(15, 16000);
+    model::Pattern pattern;
+    pattern.cells[2][0].trig = model::Trig::Full;
+    pattern.setLock({0, 2, model::LockSlot::MidiNote, 36});
+    pattern.setLock({0, 2, model::LockSlot::Note2, 15});
+    pattern.setLock({0, 2, model::LockSlot::NoteDelay1, 0.25});
+    REQUIRE(rig.bridge->installRaw(engine::bridge::InstallKind::Pattern, 0, 0, engine::seq::buildPattern(pattern),
+                                    &engine::seq::destroyPattern));
+    rig.run(8);
+    rig.e->transport().setTempo(120);
+    rig.bridge->transport(engine::TransportCmd::Play);
+    rig.run(1);
+    REQUIRE(song.deck->state().playing);
+    CHECK(song.deck->state().position == 16000 + kBlockFrames);
+    constexpr int kLater = 1378; // quarter of a sixteenth at 120 BPM
+    constexpr int kBlocks = (kLater + DeckSource::kFadeFrames) / kBlockFrames + 2;
+    rig.run(kBlocks - 1);
+    CHECK(song.deck->state().position == 9000 + kBlocks * kBlockFrames - kLater - DeckSource::kFadeFrames);
+}
+
 TEST_CASE("deck: MIDI recalls the mapped cue at its frame and does not set empty cues", "[engine][deck][deck-seq]")
 {
     Song song(200000, 44100, tone(300));

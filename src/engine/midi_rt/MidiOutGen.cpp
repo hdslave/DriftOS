@@ -696,6 +696,25 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
 
 notes::Attack MidiStage::attack(const notes::NoteEvent& e, int scene, model::TrackType type, double bpm) const noexcept
 {
+    if (type == model::TrackType::Deck)
+    {
+        // A cue number is absolute. Only recorded keys and their own start times participate.
+        notes::Attack a;
+        const int root = lockOr(e, LockSlot::MidiNote, -1);
+        if (! model::isDeckCueKey(root) || lockOr(e, LockSlot::MidiVelocity, -1) == 0)
+            return a;
+        a.keys[0] = root;
+        for (std::size_t i = 1; i < a.keys.size(); ++i)
+        {
+            const int shift = lockOr(e, kNoteLocks[i], 0);
+            if (shift && model::isDeckCueKey(root + shift))
+                a.keys[i] = root + shift;
+        }
+        a.velocity = e.velocity;
+        a.own = ownNotes(e, e.velocity, bpm, sampleRate_);
+        a.own.startOnly(a.keys);
+        return a;
+    }
     const auto& s = track(scene, e.track);
     int ticks = lockOr(e, LockSlot::Strum, s.strum);
     if ((! ticks && ! notes::hasOwnStarts(e.locks)) || e.absoluteNote >= 0 || e.source == notes::NoteSource::Midi)

@@ -57,18 +57,22 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
     const auto* vel = pat.lock(step, static_cast<int>(t), model::LockSlot::MidiVelocity);
     if (type != model::TrackType::Plugin && vel != nullptr && std::lround(vel->value) == 0)
         return 0;
-    const int root = lockPitch(pat, step, static_cast<int>(t), model::LockSlot::MidiNote, midi.notes[0]);
+    const bool deck = type == model::TrackType::Deck;
+    const int root = lockPitch(pat, step, static_cast<int>(t), model::LockSlot::MidiNote, deck ? -1 : midi.notes[0]);
+    if (deck && (c.trig != model::Trig::Full || ! model::isDeckCueKey(root)))
+        return 0;
     const int count =
         oneVoice(pat, midi, type, static_cast<int>(t), step) ? 1 : static_cast<int>(base::kMidiNotesPerStep);
     int n = 0;
     for (int i = 0; i < count; ++i)
     {
         const auto index = static_cast<std::size_t>(i);
-        const int offset = i == 0 ? 0 : lockPitch(pat, step, static_cast<int>(t), kNoteLocks[index], midi.notes[index]);
+        const int offset = i == 0 ? 0 : lockPitch(pat, step, static_cast<int>(t), kNoteLocks[index],
+                                                 deck ? 0 : midi.notes[index]);
         if (i > 0 && offset == 0)
             continue; // NOTE2–8 OFF
         const int pitch = root + offset;
-        if (pitch < 0 || pitch > 127)
+        if (pitch < 0 || pitch > 127 || (deck && ! model::isDeckCueKey(pitch)))
             continue;
         bool dup = false;
         for (int k = 0; k < n; ++k)
@@ -86,6 +90,8 @@ int keptNotes(const model::Pattern& pat, const model::Track& trk, int track, int
 {
     const auto notes = std::span(out).first(
         static_cast<std::size_t>(stepNotes(pat, trk.midi, trk.type, track, step, out)));
+    if (trk.type == model::TrackType::Deck)
+        return static_cast<int>(notes.size());
     const int shift = lockPitch(pat, step, track, model::LockSlot::Pitch, 0);
     for (auto& n : notes)
         n.pitch += shift;
@@ -163,12 +169,17 @@ NoteLocks stepNoteLocks(const model::Track& track, std::span<const int> keys, bo
     std::sort(sorted.begin(), sorted.end());
     lock(kNoteLocks[0], sorted[0]);
     const bool trackChord = pads && n == 1 && track.midiScale.type != model::scales::kDrumMap;
-    lock(model::LockSlot::Strum, trackChord ? std::optional<double> {} : 0.0);
+    lock(model::LockSlot::Strum, trackChord || track.type == model::TrackType::Deck ? std::optional<double> {} : 0.0);
     for (std::size_t i = 1; ! track.usesAs1() && i < kNoteLocks.size(); ++i)
     {
         std::optional<double> offset; // none: the track's own
         if (! trackChord)
-            offset = i < n ? sorted[i] - sorted[0] : 0; // 0 = OFF
+        {
+            if (i < n)
+                offset = sorted[i] - sorted[0];
+            else if (track.type != model::TrackType::Deck)
+                offset = 0; // suppress the track's own chord
+        }
         lock(kNoteLocks[i], offset);
     }
     return out;

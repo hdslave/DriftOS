@@ -738,8 +738,21 @@ void DeckHost::cue(int scene, int track, bool down)
 
 void DeckHost::hotCue(int scene, int track, int i)
 {
-    if (auto* player = playerAt(scene, track); player != nullptr && i >= 0 && i < base::kPads)
-        player->hotCue(i);
+    auto* player = playerAt(scene, track);
+    if (! player || i < 0 || i >= base::kPads)
+        return;
+    const auto& cues = trackAt(bus_.project(), scene, track).deck.hotCues;
+    if (std::ranges::find(cues, i, &model::DeckCue::pad) == cues.end())
+    {
+        player->hotCue(i); // setting a new marker is an edit, not part of the take
+        return;
+    }
+    engine::notes::LiveNote note;
+    note.deckCueScene = static_cast<std::int8_t>(scene);
+    note.track = static_cast<std::uint8_t>(track);
+    note.key = static_cast<std::uint8_t>(model::kFirstDeckCue + i);
+    note.velocity = 100;
+    bridge_.postNote(note);
 }
 
 void DeckHost::clearHotCue(int scene, int track, int i)

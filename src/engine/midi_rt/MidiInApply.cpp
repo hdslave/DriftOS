@@ -686,7 +686,7 @@ void MidiStage::note(const MidiInEvent& e, int frame, bool instrument) noexcept
     {
         if (inChannel_[static_cast<std::size_t>(t)] != ch + 1)
             continue;
-        if (notes::isDeckCueKey(key) && router.settings(router.scene(), t).type == model::TrackType::Deck)
+        if (model::isDeckCueKey(key) && router.settings(router.scene(), t).type == model::TrackType::Deck)
         {
             play(t, 0);
             continue;

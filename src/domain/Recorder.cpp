@@ -185,7 +185,9 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     const edit::StepAt at {s, p, t, step};
     const auto& track = bus_.project().scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
     const bool deck = track.type == model::TrackType::Deck;
-    if (deck && e.kind == Kind::RecordedHit && (e.slice < 0 || e.slice >= base::kPads))
+    if (deck && e.kind == Kind::RecordedHit &&
+        (e.slice < 0 || e.slice >= base::kPads ||
+         std::ranges::find(track.deck.hotCues, e.slice, &model::DeckCue::pad) == track.deck.hotCues.end()))
         return true; // Only a hot cue goes on a DECK step. PLAY, key changes and clearing a cue stay live.
     begin();
     if (e.kind == Kind::ErasedStep)
@@ -207,7 +209,8 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     // A MIDI IN key on a MIDI / AS-1 / PLUGIN track (a PLUGIN track's steps play their NOTE … NOTE8 too): the keys
     // played on a step are its chord.
     const bool plugin = track.type == model::TrackType::Plugin;
-    if (e.origin == engine::EngineEvent::kOriginMidi && (noteOut(track.type) || plugin))
+    // SLICE pads, the DECK screen and external keys all record the same absolute cue notes.
+    if (deck || (e.origin == engine::EngineEvent::kOriginMidi && (noteOut(track.type) || plugin)))
     {
         recordKey(e, s.value(), p.value(), false);
         return true;
@@ -249,8 +252,8 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         // A previous OFF SET lock takes precedence over the new cell, even when the
         // corrected hit landed exactly on a step. Keep the other locks on that step.
         const auto& project = bus_.project();
-        if (deck || (track.type == model::TrackType::Sample && e.origin == engine::EngineEvent::kOriginLive &&
-                     ! project.settings.liveQuantize && project.settings.padQuantize != model::QuantizeUnit::Off))
+        if (track.type == model::TrackType::Sample && e.origin == engine::EngineEvent::kOriginLive &&
+            ! project.settings.liveQuantize && project.settings.padQuantize != model::QuantizeUnit::Off)
         {
             const auto& pat = project.scenes[static_cast<std::size_t>(s.value())]
                                   .patterns[static_cast<std::size_t>(p.value())];
@@ -265,7 +268,7 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         const double v = stepPitchOf(bus_.project(), base::Scope::ofTrack(s, t), e.semitones);
         bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Pitch, edit::SetStepLock::Lock {v}));
     }
-    if (e.slice >= 0 && (deck || track.type == model::TrackType::Sample)) // slice or hot cue
+    if (e.slice >= 0 && track.type == model::TrackType::Sample)
         bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Slice,
                                                          edit::SetStepLock::Lock {static_cast<double>(e.slice)}));
     ++recorded_;
@@ -283,7 +286,9 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     const auto& track = sc.tracks[static_cast<std::size_t>(t.value())];
     const auto type = track.type;
     const bool mono = track.usesAs1();
-    const auto replays = stepKeyOf(track, e.semitones, e.ownTranspose);
+    const bool deck = type == model::TrackType::Deck;
+    const auto replays = deck ? std::optional<int> {model::kFirstDeckCue + e.slice}
+                              : stepKeyOf(track, e.semitones, e.ownTranspose);
     if (! replays)
         return; // a NOTE a step cannot hold (0–119): the key played live, but a step would play another
     const int key = *replays;
@@ -341,6 +346,14 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
         c.line = onStep ? inSteps(track.seq.offset) : 0.0;
     const bool opens = opensLoop(pat, t.value(), step);
     const Key played {key, velocity, 0.0f, mono && c.count > 0 ? c.keys[0].at : c.line + startOf(e, opens), takeOf(e)};
+    if (deck)
+    {
+        // A deck jumps to just one position at a time. The latest tap wins on a shared quantize line.
+        auto keys = std::span(c.keys).first(static_cast<std::size_t>(c.count));
+        auto removed = std::ranges::remove_if(keys, [&](const Key& k) { return k.note == key || k.at == played.at; });
+        c.count -= static_cast<int>(removed.size());
+        std::ranges::fill(removed, Key {});
+    }
     const auto kept = std::span(c.keys).first(static_cast<std::size_t>(c.count));
     if (const auto same = std::ranges::find(kept, key, &Key::note); same != kept.end())
         same->velocity = std::max(same->velocity, velocity);
@@ -380,6 +393,8 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
             l = edit::SetStepLock::Lock {*value};
         bus_.execute(std::make_unique<edit::SetStepLock>(at, slot, l));
     };
+    if (deck && startsStep)
+        lock(model::LockSlot::Slice, std::nullopt);
     std::array<int, base::kMidiNotesPerStep> notes {};
     std::ranges::transform(c.keys, notes.begin(), &Key::note);
     for (const auto& l : stepNoteLocks(track, {notes.data(), static_cast<std::size_t>(c.count)}, pad))
