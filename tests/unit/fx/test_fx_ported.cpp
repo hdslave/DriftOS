@@ -175,6 +175,37 @@ TEST_CASE("fx.imager: MONO BASS takes the low side content out, keeps the high",
     CHECK(db(level(high.l, 2000.0, from, len) / 0.5) == Catch::Approx(0.0).margin(0.5));
 }
 
+TEST_CASE("fx.imager: a steady cascade and live edits match separate bass and air stages", "[fx][imager][automation]")
+{
+    // An anti-phase input isolates the side. At unity width and centre balance
+    // the second instance recovers the first stage's side exactly.
+    auto both = make<fx::StereoImager>({0.5f, 0.0f, 0.6f, 0.4f, 0.5f, 1.0f});
+    auto bass = make<fx::StereoImager>({0.5f, 0.0f, 0.6f, 0.0f, 0.5f, 1.0f});
+    auto air = make<fx::StereoImager>({0.5f, 0.0f, 0.0f, 0.4f, 0.5f, 1.0f});
+    Noise noise;
+    Stereo input(N);
+    constexpr float cutoffs[] = {0.6f, 0.9f, 0.0f}, shelves[] = {0.4f, 0.7f, 0.0f};
+    for (int block = 0; block < 96; ++block)
+    {
+        CAPTURE(block);
+        const float cutoff = cutoffs[(block / 7) % 3];
+        const float shelf = shelves[(block / 5) % 3];
+        both->setParam(2, cutoff);
+        bass->setParam(2, cutoff);
+        both->setParam(3, shelf);
+        air->setParam(3, shelf);
+        for (int i = 0; i < N; ++i)
+        {
+            input.l[i] = noise.next(0.3f);
+            input.r[i] = -input.l[i];
+        }
+        const auto combined = run(*both, input);
+        const auto separate = run(*air, run(*bass, input));
+        REQUIRE(combined.l == separate.l);
+        REQUIRE(combined.r == separate.r);
+    }
+}
+
 TEST_CASE("fx.imager: live MONO BASS and AIR edits start from the previous side signal", "[fx][imager][automation]")
 {
     auto e = make<fx::StereoImager>({0.5f, 0.0f, 0.0f, 0.0f, 0.5f, 1.0f});

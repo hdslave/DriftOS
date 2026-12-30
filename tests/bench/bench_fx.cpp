@@ -48,6 +48,7 @@
 #include "fx/effects/Resonator.h"
 #include "fx/effects/Reverb.h"
 #include "fx/effects/SendDelay.h"
+#include "fx/effects/StereoImager.h"
 #include "fx/effects/TapeEcho.h"
 #include "fx/effects/Transient.h"
 
@@ -826,6 +827,28 @@ BENCH(fx_limiter_driven_four, 32000)
             bench::doNotOptimize(l[3]);
         }
         ++block;
+    });
+}
+
+BENCH(fx_imager_active_side, 8000)
+{
+    ::fx::StereoImager imager;
+    imager.prepare(44100, N);
+    imager.setParam(1, 0.45f);
+    imager.setParam(2, 0.6f);
+    imager.setParam(3, 0.5f);
+    imager.reset();
+    const auto ctx = context();
+    const Signal signal;
+    unsigned block = 0;
+    state.run([&] {
+        const auto index = block++ % Signal::kBlocks;
+        alignas(16) float l[N], r[N];
+        std::memcpy(l, signal.l[index], sizeof l);
+        std::memcpy(r, signal.r[index], sizeof r);
+        imager.setParam(0, (block & 8u) ? 0.75f : 0.5f);
+        imager.process(l, r, ctx);
+        bench::doNotOptimize(l[3]);
     });
 }
 
