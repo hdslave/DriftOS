@@ -12,7 +12,8 @@
 //              routing to the PortManager, a port re-attached when its IN switch or CLOCK OFFSET changed). Undo,
 //              project open and the UTILITY screens all land here the same way.
 //   sync       SYNC SOURCE: INTERNAL | MIDI CLOCK on SYNC PORT p (1 = DIN, 2 = USB, ≥ 3 a further port) | PRO DJ
-//              LINK (the listener runs only then; MASTER PLAYER and SYNC SETTING follow pdjl.master / pdjl.syncMode) |
+//              LINK (the listener runs only then, and on the unit app/LinkAddress sees to the wired port's address
+//              meanwhile; MASTER PLAYER and SYNC SETTING follow pdjl.master / pdjl.syncMode) |
 //              AUDIO IN (v2, midi.syncSource 3: the beat tracker's thread runs only then; AUDIO IN OFFSET follows
 //              sync.audioOffset; app/AudioBeatSync). AUDIO IN SOURCE (sync.audioSource) is the input the engine's
 //              input tap takes, for the AUDIO IN sync and AUDIO INPUT BPM alike, whatever the SYNC SOURCE.
@@ -54,6 +55,7 @@ class Network;
 
 namespace app
 {
+class LinkAddress;
 class LinkSync;
 class EngineHost;
 class SettingsValues;
@@ -65,10 +67,11 @@ public:
     static constexpr double kRescanMs = 2000.0;
 
     // `bus`: the document's (the project's MIDI settings); null = the project's defaults. `network`: the platform's,
-    // for ABLETON LINK's routes and USB driver report (null = the system's interfaces).
+    // for ABLETON LINK's routes and USB driver report (null = the system's interfaces). `wiredPort`: eth0 is the
+    // unit's own, so PRO DJ LINK may give it an address.
     MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
              SettingsValues& settings, const edit::CommandBus* bus, hal::Network* network = nullptr,
-             base::os::Event* ccWake = nullptr);
+             base::os::Event* ccWake = nullptr, bool wiredPort = false);
     ~MidiHost();
     MidiHost(const MidiHost&) = delete;
     MidiHost& operator= (const MidiHost&) = delete;
@@ -148,6 +151,7 @@ private:
     hal::Network* network_;
     std::unique_ptr<midi::PortManager> ports_;
     std::unique_ptr<pdjl::ProDjLinkListener> pdjl_;
+    std::unique_ptr<LinkAddress> linkAddress_; // null = the port is the system's
     std::unique_ptr<AudioBeatSync> audio_;
     std::unique_ptr<LinkSync> link_;
     std::array<std::optional<Slot>, kSlots> slots_ {};
