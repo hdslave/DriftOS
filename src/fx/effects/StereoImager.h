@@ -61,6 +61,7 @@ private:
         dsp::BiquadCoefs target{};
         bool moving = false;
         void set(const dsp::BiquadCoefs& c, bool snap) noexcept;
+        float tick(float x) noexcept;
         void run(float* x, int n) noexcept;
     };
     void targets(bool snap) noexcept;
