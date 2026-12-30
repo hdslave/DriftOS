@@ -758,7 +758,7 @@ void VintagePitch::findEvents(Events& events) noexcept
         frameAt += frame;
         frameTime += 2 * frame;
         ticks += t.secondBits() < kOne;
-        t = t + select(lt(t, one), inv, zero);
+        t = select(lt(t, one), t + inv, t);
         for (; t.secondBits() < kOne; t = t + nextTick)
             events.tickTime[ticks++] = t.second();
         events.ticksUntil[i] = ticks;
