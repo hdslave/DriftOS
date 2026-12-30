@@ -4,11 +4,13 @@
 //   PATTERN          toggles PATTERN mode: the step keys show the current scene's 16 patterns in the scene colour
 //                    (content dim, empty off, current full, pending blinking 2 Hz, SCN-022); a key selects that
 //                    pattern — queued to PATTERN QUANTIZE while playing (SCN-020), the current one again cancels
-//                    (SCN-021). CHAIN (after tristantinus's SP-16 APP): holding a pattern key and pressing another
-//                    chains the patterns from the lower to the higher key — they play in turn and loop, starting on the
-//                    lower one (queued like a selection); the keys of the chain light dim white. A single pattern key
-//                    ends the chain; SHIFT + a pattern key keeps it: that pattern plays next (blinking until then) —
-//                    one of the chain goes on from there, one outside it plays once, then the chain resumes.
+//                    (SCN-021). CHAIN (the idea after tristantinus's SP-16 APP): hold a pattern key and press more.
+//                    Each key pressed while another is down joins the chain, and only those keys: they play in turn and
+//                    loop, from the left key to the right one, or in the order they went down (CHAIN ORDER,
+//                    setChainAsHeld). The chain starts on its first pattern, queued like a selection, grows without
+//                    starting over, and plays on when the keys are let go; its keys light dim white. A single pattern
+//                    key ends the chain; SHIFT + a pattern key keeps it: that pattern plays next (blinking until then)
+//                    — one of the chain goes on from there, one outside it plays once, then the chain resumes.
 //                    PATTERN held + a pad clears that track's triggers (A p.23, a KeyChords row): the
 //                    release then restores the mode the press found.
 //   SCENE            toggles SCENE mode: the keys show the 16 scenes; a scene key shows that scene's patterns, a
@@ -77,6 +79,7 @@ public:
     bool patternHeld() const noexcept { return patternDown_; }
     int shownBar() const noexcept; // 1–8, within the current pattern
     void setSequenceFollow(base::SequenceFollow mode) noexcept { sequenceFollow_ = mode; }
+    void setChainAsHeld(bool on) noexcept { chainAsHeld_ = on; } // CHAIN ORDER: ORDER HELD (off: LEFT TO RIGHT)
     void syncBars() noexcept;
     void setPlayStep(int step) noexcept;
     int shownScene() const noexcept;
@@ -96,6 +99,7 @@ private:
 
     int entrySlice() const; // for a new step: the slice played last in SLICE mode, else -1
     void select(int scene, int pattern);
+    void patternPressed(int scene, int pattern, bool shift);
     int bars() const noexcept;
 
     domain::Performer& perf_;
@@ -107,6 +111,9 @@ private:
     bool patternDown_ = false, patternUsed_ = false;
     std::array<StepPress, kKeys> presses_ {};
     int loopHeld_ = -1; // TRACK LENGTH: the pattern step whose key is held (−1 none)
-    int patternHeld_ = -1; // PATTERN: the pattern whose key is held (−1 none)
+    bool chainAsHeld_ = false;
+    std::uint16_t patternsDown_ = 0;               // PATTERN: the keys held (bit = pattern); SHIFT's are not counted
+    std::array<std::uint8_t, kKeys> picked_ {};    // the patterns that joined since the first went down, in play order
+    int pickedCount_ = 0, pickedScene_ = 0;
 };
 } // namespace surface

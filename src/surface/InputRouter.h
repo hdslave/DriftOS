@@ -58,6 +58,7 @@ struct SurfaceOptions
     // MUTE LED BRIGHTNESS: a muted pad's lamp level (surface::mutedPadLevel), 0 = off.
     std::uint8_t mutedPadLevel = 0;
     base::SequenceFollow sequenceFollow = base::SequenceFollow::Auto;
+    bool chainAsHeld = false; // CHAIN ORDER: false LEFT TO RIGHT, true ORDER HELD (surface::StepKeys)
     PadPalette padPalette = PadPalette::Stock; // PAD PALETTE: the LED colours of the pads and step keys
     bool motionStepLeds = false; // MOTION STEP LEDS: dim white for motion on steps without a note
     bool sliceTrackColour = true; // SLICE PAD COLOR: TRACK COLOR (a slice's own PAD COLOR still shows), false PER SLICE

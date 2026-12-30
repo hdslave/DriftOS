@@ -66,6 +66,8 @@ public:
     int index() const noexcept { return index_; } // the entry now playing, −1 = not entered yet
     std::uint32_t advances() const noexcept { return advances_; } // pattern ends handled (diagnostics, tests)
     const ChainPlan* plan() const noexcept { return plan_; }     // the plan last installed
+    // Plans installed so far: tells a new plan from the last one. The address cannot: a freed plan's is used again.
+    std::uint32_t installs() const noexcept { return installs_; }
     void end() noexcept { active_ = false; } // FOLLOW ACTIONS: a follow action took over (until a new plan arrives)
 
 private:
@@ -85,6 +87,6 @@ private:
     int resume_ = -1;  // the entry to resume at after a pattern from outside the chain, −1 none
     int detour_ = -1;  // that pattern from outside while it plays (what watch expects), −1 none
     bool active_ = false, suspended_ = false;
-    std::uint32_t advances_ = 0;
+    std::uint32_t advances_ = 0, installs_ = 0;
 };
 } // namespace engine::seq

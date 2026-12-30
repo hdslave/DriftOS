@@ -29,6 +29,7 @@ void ChainPlayer::reset() noexcept
 void ChainPlayer::install(const ChainPlan* plan, const ScenePatternSwitcher& switcher) noexcept
 {
     plan_ = plan;
+    ++installs_;
     index_ = waiting_ = next_ = resume_ = detour_ = -1;
     active_ = plan != nullptr && plan->length > 0 && plan->scene == switcher.state().scene;
     if (! active_)

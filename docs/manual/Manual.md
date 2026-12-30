@@ -470,13 +470,13 @@ Use SCENE MANAGER when you need to move a larger piece of music. Make a second p
 
 ## Chains and follow actions {chain}
 
-A chain loops neighbouring patterns. A follow action tells DriftOS what to do after a chosen number of passes.
+A chain loops the patterns you hold. A follow action tells DriftOS what to do after a chosen number of passes.
 
 In **UTILITY > PLAYBACK > SEQUENCE**, set PATTERN SWITCH to RESTART from the beginning or CONTINUE in phase. SCENE BPM decides what a scene with its own tempo does when you switch to it. APPLY takes that tempo and is the default. ASK lets you choose USE, KEEP or CANCEL before the switch, whether you pick the scene on screen or with the step keys. IGNORE keeps the current tempo. Songs use the tempo of their rows.
 
 ### Conduct from the step keys
 
-Press PATTERN. Hold key 1 and press 3. Patterns 1 through 3 loop from the lower number, marked in dim white. While stopped the choice is immediate. During playback **UTILITY > PLAYBACK > PATTERN QUANTIZE** sets the switch boundary.
+Press PATTERN. Hold keys 1, 3 and 4 together. Those patterns loop from left to right, marked in dim white, and play on when you let go. For the order you pressed them, set **CHAIN ORDER** under **UTILITY > PLAYBACK > SEQUENCE** to ORDER HELD. While stopped the choice is immediate. During playback PATTERN QUANTIZE sets the switch boundary.
 
 While the chain runs, SHIFT + a pattern key schedules that pattern next. A member continues the chain from there. An outside choice visits once and returns to the next member. A plain pattern choice ends the chain. Press PATTERN to return the row to ordinary use. For a scene change, press SCENE, choose the scene number, then the pattern number.
 
@@ -1623,7 +1623,7 @@ Open the gear on HOME. Read **INFORMATION** for build and disk space before repo
 
 ![Start with the group that matches the setting you want to change.](images/utility.png)
 
-| PLAYBACK | Switch quantize, bars and follow, pad starts, restart or continue, scene tempo policy, song end, FX LFO restart, mute memory, motion policy, metronome and STOP. |
+| PLAYBACK | Switch quantize, bars and follow, pad starts, restart or continue, chain order, scene tempo policy, song end, FX LFO restart, mute memory, motion policy, metronome and STOP. |
 | SYNC | Internal, MIDI Clock, Pro DJ Link, Audio In or Ableton Link. The chosen source exposes more options. See [[sync]]. |
 | MIDI | Project input and output groups, maps and programs. Machine ports, controllers, merge and thru, clock loss and offset. |
 | PADS & STRIP | Velocity response, sensitivity, mode select timing, lamps, slice colours, aftertouch and strip settings. |
