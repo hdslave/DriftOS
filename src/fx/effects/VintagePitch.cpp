@@ -316,6 +316,18 @@ struct Playback
         APP_FX_NOFUSE
         using V = V2<true>;
         const V one = V::dup(1.0f);
+        // counts() ends this run before the next splice fade starts. REFA stays at zero,
+        // but its words must still reach tap B exactly one echo window later.
+        if (count == Crossfade::kIdle)
+        {
+            const V gain = V::dup(gainB);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto word = std::exchange(b[i], a[i]);
+                (converted<true>(tableB, word) * gain - one).storePair(out + 2 * i);
+            }
+            return;
+        }
 #if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && defined(__thumb2__) && ! defined(__ARM_FEATURE_FMA)
         static_assert(kXfadeSteps == 1 << 7 && Crossfade::atCount(4) == 1);
         if (int fours = n & ~3; fours > 0)
@@ -734,17 +746,19 @@ void VintagePitch::findEvents(Events& events) noexcept
         i = base::kBlockFrames;
     }
 #endif
-    const V nextFrame = V::make(invIncRef_, 0.0f);
+    // As in the two-clock loop above, write the candidate events and advance
+    // only the cursors that fired. At most one A/D frame per sample fits here.
     for (; i < base::kBlockFrames; ++i)
     {
         V t = (one - phase) * inv;
-        if (t.firstBits() < kOne)
-        {
-            *frameAt++ = x_ + 2 * i;
-            V::dup(t.first()).storePair(frameTime);
-            frameTime += 2;
-            t = t + nextFrame;
-        }
+        *frameAt = x_ + 2 * i;
+        V::dup(t.first()).storePair(frameTime);
+        events.tickTime[ticks] = t.second();
+        const int frame = t.firstBits() < kOne;
+        frameAt += frame;
+        frameTime += 2 * frame;
+        ticks += t.secondBits() < kOne;
+        t = t + select(lt(t, one), inv, zero);
         for (; t.secondBits() < kOne; t = t + nextTick)
             events.tickTime[ticks++] = t.second();
         events.ticksUntil[i] = ticks;
@@ -852,15 +866,24 @@ template <bool Vec> void VintagePitch::run(float* left, float* right) noexcept
     const F32x4 trim = F32x4::splat(kTrim);
     if (fbCur_ != 0.0f || fbTarget_ != 0.0f)
     {
-        const F32x4 from = F32x4::splat(fbCur_), step = F32x4::splat((fbTarget_ - fbCur_) * (1.0f / n));
-        F32x4 count = F32x4::set(1.0f, 2.0f, 3.0f, 4.0f);
-        for (int i = 0; i < n; i += 4, count = count + F32x4::splat(4.0f))
-        {
-            const F32x4 gain = from + step * count;
+        const auto feed = [&](int i, F32x4 gain) {
             F32x4 l, r;
             base::simd::loadPairs(fb_ + 2 * i, l, r);
             base::simd::storePairs(x + 2 * i, base::simd::addProduct(F32x4::load(left + i) * trim, l, gain),
                                    base::simd::addProduct(F32x4::load(right + i) * trim, r, gain));
+        };
+        const F32x4 from = F32x4::splat(fbCur_);
+        if (fbCur_ == fbTarget_)
+        {
+            for (int i = 0; i < n; i += 4)
+                feed(i, from);
+        }
+        else
+        {
+            const F32x4 step = F32x4::splat((fbTarget_ - fbCur_) * (1.0f / n));
+            F32x4 count = F32x4::set(1.0f, 2.0f, 3.0f, 4.0f);
+            for (int i = 0; i < n; i += 4, count = count + F32x4::splat(4.0f))
+                feed(i, from + step * count);
         }
     }
     else

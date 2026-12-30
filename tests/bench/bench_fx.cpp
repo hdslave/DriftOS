@@ -51,6 +51,7 @@
 #include "fx/effects/StereoImager.h"
 #include "fx/effects/TapeEcho.h"
 #include "fx/effects/Transient.h"
+#include "fx/effects/VintagePitch.h"
 
 #include <algorithm>
 #include <array>
@@ -673,6 +674,32 @@ BENCH(fx_reversereverb_sweep, 12000)
         std::memcpy(r, input.r, sizeof r);
         effect->process(l, r, ctx);
         bench::doNotOptimize(l[0]);
+    });
+}
+
+// Time adjacent blocks together, with tap changes spaced far enough apart for the fade to finish.
+BENCH(fx_vpitch_feedback_pairs, 80000)
+{
+    auto effect = std::make_unique<::fx::VintagePitch>();
+    effect->prepare(44100.0, N);
+    effect->setParam(0, 0.75f);
+    effect->setParam(3, 0.9f);
+    effect->reset();
+    Signal input;
+    const auto ctx = context();
+    alignas(16) float l[N], r[N];
+    unsigned block = 0;
+    state.run([&] {
+        if (block % 96 == 0)
+            effect->setParam(2, block % 192 == 0 ? 0.15f : 0.45f);
+        for (int i = 0; i < 2; ++i)
+        {
+            const unsigned b = block++ % Signal::kBlocks;
+            std::memcpy(l, input.l[b], sizeof l);
+            std::memcpy(r, input.r[b], sizeof r);
+            effect->process(l, r, ctx);
+            bench::doNotOptimize(l[5]);
+        }
     });
 }
 

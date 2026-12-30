@@ -496,3 +496,35 @@ TEST_CASE("fx.vpitch: partial clock groups preserve jitter and delayed echoes th
         }
     }
 }
+
+TEST_CASE("fx.vpitch: stored echo survives idle clocks, deferred splices and feedback reversals", "[fx][vpitch][simd][automation]")
+{
+    auto ref = make(0, 0, 0, 75, 68);
+    auto simd = make(0, 0, 0, 75, 68);
+    Noise noise;
+    alignas(16) float l[N], r[N], vl[N], vr[N];
+    for (int block = 0; block < 384; ++block)
+    {
+        // Leave several echo windows at unison, then move DELAY again during the first fade.
+        for (auto* effect : {ref.get(), simd.get()})
+        {
+            if (block == 96 || block == 100)
+                effect->setParam(2, block == 96 ? 0.125f : 0.25f);
+            if (block == 100 || block == 192 || block == 224)
+                effect->setParam(3, fbV(block == 100 ? -90 : block == 192 ? 0 : 80));
+        }
+        for (int i = 0; i < N; ++i)
+        {
+            l[i] = vl[i] = block < 240 ? noise.next(0.8f) : 0.0f;
+            r[i] = vr[i] = block < 240 ? noise.next(0.2f) : 0.0f;
+        }
+        ref->processScalar(l, r);
+        simd->processVector(vl, vr);
+        CAPTURE(block);
+        REQUIRE(std::memcmp(l, vl, sizeof l) == 0);
+        REQUIRE(std::memcmp(r, vr, sizeof r) == 0);
+        REQUIRE(ref->splices() == simd->splices());
+        REQUIRE(ref->limitHits() == simd->limitHits());
+    }
+    CHECK(simd->splices() >= 2);
+}
