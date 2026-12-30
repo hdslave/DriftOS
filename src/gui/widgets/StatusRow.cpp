@@ -183,9 +183,11 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
                                                          : "MUTE";
     const float badgeW = badge.empty() ? 0.0f : labelW(badge) + 2 * static_cast<float>(tk::space[4]);
     const float stripPad = static_cast<float>(tk::space[3]), stripGap = static_cast<float>(tk::space[2]);
-    float stripW = model_.stripOwners.empty() ? 0.0f : width("STRIP");
-    for (const auto owner : model_.stripOwners)
-        stripW += stripGap + width(owner) + 2 * stripPad;
+    const auto takerW = [&](std::string_view owner) { return stripGap + width(owner) + 2 * stripPad; };
+    auto takers = model_.stripOwners;
+    float stripW = takers.empty() ? 0.0f : width("STRIP");
+    for (const auto owner : takers)
+        stripW += takerW(owner);
     // The readouts, right to left, each in a field as wide as its longest value, so none moves when a number changes.
     struct Readout
     {
@@ -197,21 +199,31 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
                                      {"RAM", model_.ram, "100%", model_.ramHigh},
                                      {"DSP", model_.dsp, "100%", model_.dspHigh}}};
     // Each thing takes its width and the space to the next one; the leftmost has no next one, only the page's name.
-    const float badgeRoom = badge.empty() ? 0.0f : badgeW + kApart, stripRoom = stripW > 0 ? stripW + kApart : 0.0f;
-    float room = ix + kApart - badgeRoom - stripRoom - (crumbsEnd + kGap);
+    float room = ix + kApart - (crumbsEnd + kGap) - (badge.empty() ? 0.0f : badgeW + kApart) -
+                 (takers.empty() ? 0.0f : stripW + kApart);
     for (auto& r : readouts)
         if (! r.value.empty())
         {
             r.w = width(r.widest) + kReadoutGap + width(r.label) + kApart;
             room -= r.w;
         }
-    // The page's name and the badges come first: without room for all, RAM goes, then CPU, and DSP last.
+    const auto detail = view == View::Mute ? model_.muteMode : std::string_view{};
+    const float detailW = labelW(detail) + static_cast<float>(tk::space[3]);
+    const bool detailed = ! detail.empty() && room >= detailW;
+    // The page's name and the badge come first. Without room for all, the badge's detail goes, then RAM, CPU and DSP,
+    // then the takers that wait for the strip, and last the one that has it.
     for (const std::size_t i : {std::size_t{1}, std::size_t{0}, std::size_t{2}})
         if (room < 0)
         {
             room += readouts[i].w;
             readouts[i].value = {};
         }
+    for (; room < 0 && ! takers.empty(); takers = takers.first(takers.size() - 1))
+    {
+        const float w = takers.size() > 1 ? takerW(takers.back()) : stripW + kApart; // STRIP goes with the last one
+        room += w;
+        stripW -= w;
+    }
     for (const auto& r : readouts)
     {
         if (r.value.empty())
@@ -224,12 +236,9 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     // MUTE / SOLO: a filled badge, right-aligned before the indicators, the MUTE MODE detail after it.
     if (! badge.empty())
     {
-        const auto detail = view == View::Mute ? model_.muteMode : std::string_view{};
         const float h = 30;
         float right = ix;
-        // With every readout on, a take's chip can leave no room for the detail: the page's name comes first.
-        if (const float detailW = labelW(detail) + static_cast<float>(tk::space[3]);
-            ! detail.empty() && right - detailW - badgeW - stripRoom >= crumbsEnd + kGap)
+        if (detailed)
         {
             dl.text(right, CapMid{cy}, Align::Right, TextStyleId::Label, p.text1, detail);
             right -= detailW;
@@ -239,14 +248,14 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         ix = right - badgeW - kApart;
     }
     // STRIP: the touch strip's takers, left to right in the engine's order (the first has it: filled).
-    if (! model_.stripOwners.empty())
+    if (! takers.empty())
     {
         const float h = 24;
         float sx = ix - stripW;
         dl.text(sx, cy, Align::Left, TextStyleId::Caption, p.accent, "STRIP");
         sx += width("STRIP");
         bool first = true;
-        for (const auto owner : model_.stripOwners)
+        for (const auto owner : takers)
         {
             sx += stripGap;
             const RectF chip{sx, cy - h / 2, width(owner) + 2 * stripPad, h};
