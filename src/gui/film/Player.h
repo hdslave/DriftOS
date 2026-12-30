@@ -6,7 +6,7 @@
 // The film shows the user's own Home through its splash: the UI thread draws Home into memory and hands it over
 // (setHome) well before that, as wantsHome() asks.
 //
-// Whatever goes wrong (no film, a bad one, a pulled stick, a machine too slow) ends the film, and Home is there.
+// If the film cannot be buffered or played, Home is there. Once buffered it needs no more reads from the stick.
 #pragma once
 
 #include "base/os/Thread.h"
@@ -85,6 +85,8 @@ public:
     };
     // Once a frame of the screen. The film's clock starts with the first picture shown.
     Show frame(double nowMs);
+    // Called once after presenting the first frame to a launcher. Renderer setup is outside the fade.
+    void firstPresented(double nowMs) noexcept;
     const Image& image() const noexcept { return image_; }
     // Its number, the repeats counted in; −1 before the first.
     int onScreen() const noexcept { return front_ == nullptr ? -1 : front_->number; }
@@ -147,12 +149,13 @@ private:
 
     std::string path_;
     const bool sixteenBit_;
-    std::optional<Film> film_; // the pictures' reader; the views' thread has its own
+    std::optional<Film> film_; // one compressed copy for both workers
     int repeats_ = 0;
 
     std::mutex mutex_;
     // Room for a frame or a view, a view that is ready, a picture to mix or its last band, Home, its time, or the end.
     std::condition_variable work_;
+    bool buffered_ = false;
     std::array<Frame, kAhead + 2> frames_;
     std::array<View, kViewsAhead> views_; // in order, so none needs a number
     std::deque<Frame*> freeFrames_, readyFrames_;
@@ -169,7 +172,9 @@ private:
     // UI thread
     Frame* front_ = nullptr;
     Image image_;
-    int seen_ = 0;
+    int seen_ = 0, filmSeen_ = 0;
+    int missed_ = 0;
+    double lastShownMs_ = 0, longestGapMs_ = 0;
     bool homeGiven_ = false;
     std::optional<double> firstAskedMs_;
     double askedMs_ = 0, pausedMs_ = 0;

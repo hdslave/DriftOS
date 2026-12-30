@@ -550,6 +550,12 @@ void GuiHost::playFilm(std::unique_ptr<gui::film::Player> film)
     surface_->holdPads(filmShowing_);
 }
 
+void GuiHost::filmPresented(double nowMs)
+{
+    if (filmShowing_)
+        film_->firstPresented(nowMs);
+}
+
 void GuiHost::endFilm(double nowMs)
 {
     if (! filmShowing_)

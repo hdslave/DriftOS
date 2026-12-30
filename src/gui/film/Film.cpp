@@ -1,8 +1,10 @@
 #include "gui/film/Film.h"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <new>
 
 namespace gui::film
 {
@@ -77,9 +79,47 @@ base::Result<Film> Film::open(const std::string& path)
 
 bool Film::read(const Part& part, std::vector<std::uint8_t>& to)
 {
+    if (! file_)
+        return false;
     to.resize(part.size);
     return std::fseek(file_.get(), static_cast<long>(part.offset), SEEK_SET) == 0 &&
            std::fread(to.data(), 1, to.size(), file_.get()) == to.size();
+}
+
+bool Film::preload(const std::atomic<bool>& stop)
+{
+    // The table was validated at open. Read exactly what it names, even if the file has trailing data.
+    constexpr std::size_t kLimit = 12 * 1024 * 1024;
+    constexpr std::size_t kChunk = 128 * 1024;
+    const auto& last = views_.empty() ? pictures_.back() : views_.back();
+    const auto start = pictures_.front().offset;
+    const std::size_t size = last.offset + last.size - start;
+    if (! file_ || size > kLimit || stop.load() || std::fseek(file_.get(), static_cast<long>(start), SEEK_SET) != 0)
+        return false;
+    std::unique_ptr<std::uint8_t[]> data(new (std::nothrow) std::uint8_t[size]);
+    if (! data)
+        return false;
+    for (std::size_t pos = 0; pos < size; pos += kChunk)
+    {
+        const auto n = std::min(kChunk, size - pos);
+        if (stop.load() || std::fread(data.get() + pos, 1, n, file_.get()) != n)
+            return false;
+    }
+    file_.reset();
+    data_ = std::move(data);
+    return true;
+}
+
+std::span<const std::uint8_t> Film::pictureData(int picture) const noexcept
+{
+    const auto& part = pictures_[static_cast<std::size_t>(picture)];
+    return {data_.get() + (part.offset - pictures_.front().offset), part.size};
+}
+
+std::span<const std::uint8_t> Film::viewData(int picture) const noexcept
+{
+    const auto& part = views_[static_cast<std::size_t>(picture - firstView_)];
+    return {data_.get() + (part.offset - pictures_.front().offset), part.size};
 }
 
 bool Film::readPicture(int picture, std::vector<std::uint8_t>& to)

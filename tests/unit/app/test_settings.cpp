@@ -35,6 +35,11 @@ TEST_CASE("the SP-16 skips the boot film even with an old launch setting", "[app
     CHECK(app::previewBootFilm(settings, false));
     settings["gui"] = "0";
     CHECK_FALSE(app::previewBootFilm(settings, false));
+    settings["boot_film"] = "preview";
+    CHECK_FALSE(app::previewBootFilm(settings, true));
+    settings["gui"] = "1";
+    CHECK(app::previewBootFilm(settings, true));
+    CHECK_FALSE(app::previewBootFilm(settings, false));
 }
 
 TEST_CASE("config text merges under the command line")
