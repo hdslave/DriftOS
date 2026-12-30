@@ -20,6 +20,10 @@
 #include <thread>
 #include <vector>
 
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
+
 using namespace gui::film;
 
 namespace
@@ -456,6 +460,33 @@ TEST_CASE("film: the player keeps its own time, shows HOME in the splash and end
     CHECK(same > 800 * 480 * 9 / 10);
     CHECK(player.frame(9000.0) == Player::Show::Over);
 }
+
+#if defined(__linux__)
+TEST_CASE("film: both of its threads run as the film's, not as the workers that load samples", "[film][player]")
+{
+    base::threads::ThreadMap map;
+    map[base::threads::Role::Worker].priority = 10;
+    map[base::threads::Role::Film].priority = 3;
+    Player player(kBoot, map, {});
+    int film = -1, view = -1;
+    for (int i = 0; i < 5000 && (film != 3 || view != 3); ++i) // a thread takes its name, then its priority
+    {
+        for (const auto& task : std::filesystem::directory_iterator("/proc/self/task"))
+        {
+            std::string name;
+            std::ifstream(task.path() / "comm") >> name;
+            const auto id = static_cast<id_t>(std::stoul(task.path().filename().string()));
+            if (name == "film")
+                film = ::getpriority(PRIO_PROCESS, id);
+            if (name == "film-view")
+                view = ::getpriority(PRIO_PROCESS, id);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(film == 3);
+    CHECK(view == 3);
+}
+#endif
 
 TEST_CASE("film: the player's two threads together make each picture as one Mixer does", "[film][player]")
 {

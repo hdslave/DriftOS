@@ -43,7 +43,7 @@ Player::Player(std::string path, const base::threads::ThreadMap& map, Options op
     {
         running_.fetch_add(1, std::memory_order_acq_rel);
         auto thread = base::threads::spawn(
-            map, base::threads::Role::Worker, [this, body = kJobs[i].body] { run(body); }, kJobs[i].name);
+            map, base::threads::Role::Film, [this, body = kJobs[i].body] { run(body); }, kJobs[i].name);
         if (! thread)
         {
             running_.fetch_sub(1, std::memory_order_acq_rel);

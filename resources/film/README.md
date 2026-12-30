@@ -17,6 +17,9 @@ The stick ZIP and Linux AppDir omit the film. The launcher's VHS transition is s
   or the player misses its startup deadline, the sampler goes to HOME. The end log counts the film's own pictures
   separately from the extra static, so a slow interface scan under the launcher can be distinguished from lost motion.
   Check the fade, first control, POWER, live HOME and playback while resuming a project on the unit.
+- The film's two threads have a role of their own, `film`: on the SP-16 they run ahead of the workers that load a
+  project's samples at the same moment, and behind the interface. `thread_map=film:0+2@10` puts them back level with the
+  workers, for a comparison without a new build.
 
 | Pictures | Rate | Size | Encoding |
 | --- | --- | --- | --- |
