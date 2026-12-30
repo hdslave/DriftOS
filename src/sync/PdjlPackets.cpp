@@ -89,4 +89,25 @@ Packet parse(std::span<const std::byte> datagram, std::uint16_t port) noexcept
         p.beatInBar = 0;
     return p;
 }
+
+std::array<std::byte, 54> keepAlive(Announce as, int device, int peers, const std::array<std::uint8_t, 6>& mac,
+                                    const std::array<std::uint8_t, 4>& ip) noexcept
+{
+    constexpr std::string_view kName = "DriftOS";
+    using Byte = std::byte;
+    std::array<Byte, 54> a {};
+    std::memcpy(a.data(), kMagic.data(), kMagic.size());
+    a[10] = Byte {kKindKeepAlive};
+    std::memcpy(a.data() + 12, kName.data(), kName.size());
+    a[32] = Byte {1};
+    a[33] = Byte {2};
+    a[35] = Byte {54};
+    a[36] = static_cast<Byte>(device);
+    a[37] = a[52] = static_cast<Byte>(as);
+    std::memcpy(a.data() + 38, mac.data(), mac.size());
+    std::memcpy(a.data() + 44, ip.data(), ip.size());
+    a[48] = static_cast<Byte>(peers);
+    a[53] = Byte {as == Announce::Player ? std::uint8_t {0x64} : std::uint8_t {0}};
+    return a;
+}
 } // namespace pdjl
