@@ -195,3 +195,71 @@ TEST_CASE("fx.limiter: individual and simultaneous edits match a full refresh", 
         }
     }
 }
+
+TEST_CASE("fx.limiter: driven blocks follow the scalar envelope across look-ahead wraps", "[fx][limiter][automation]")
+{
+    // Delays shorter than a block, exactly one block, all four vector offsets and a multi-block delay.
+    for (double fs : {32000.0, 43000.0, 44000.0, 44500.0, 45500.0, 46000.0, 48000.0, 96000.0})
+    {
+        Limiter lim;
+        lim.prepare(fs, N);
+        set(lim, 0, -6.0, 5);
+        lim.reset();
+        const int delay = lim.latencySamples();
+        const float release = static_cast<float>(std::exp(-1.0 / (0.005 * fs)));
+        const auto ctx = fxtest::context(fs);
+        Noise noise;
+        float g = 1.0f, target = 1.0f;
+        int hold = 0;
+        std::vector<float> x(delay, 0.0f), y(delay, 0.0f);
+        for (int block = 0; block < 72; ++block)
+        {
+            CAPTURE(fs, block);
+            if (block == 33)
+            {
+                lim.setOption(fx::kClearState, 1);
+                x.assign(delay, 0.0f);
+                y.assign(delay, 0.0f);
+                hold = 0;
+                g = target = 1.0f;
+            }
+            lim.setParam(1, (block / 7) % 2 ? 1.0f : 0.5f);
+            float l[N], r[N], expectedL[N], expectedR[N];
+            const auto start = x.size() - delay;
+            for (int i = 0; i < N; ++i)
+            {
+                x.push_back(l[i] = noise.next(block % 5 ? 2.0f : 0.1f));
+                y.push_back(r[i] = i == N - 1 ? 2.25f : noise.next(0.8f));
+            }
+            lim.process(l, r, ctx);
+            const float ceiling = lim.ceiling();
+            for (int i = 0; i < N; ++i)
+            {
+                const auto k = start + i;
+                const float peak = std::max(std::fabs(x[k + delay]), std::fabs(y[k + delay]));
+                const float need = peak > ceiling ? ceiling / peak : 1.0f;
+                if (need < target)
+                {
+                    target = need;
+                    hold = delay;
+                }
+                else if (hold > 0)
+                    --hold;
+                else
+                    target = need;
+                if (target < g)
+                    g -= (g - target) * (1.0f / static_cast<float>(std::max(1, hold)));
+                else
+                {
+                    const float next = target + (g - target) * release;
+                    g = next == g ? target : next;
+                }
+                expectedL[i] = std::clamp(x[k] * g, -ceiling, ceiling);
+                expectedR[i] = std::clamp(y[k] * g, -ceiling, ceiling);
+            }
+            REQUIRE(lim.gain() == g);
+            REQUIRE(std::equal(l, l + N, expectedL));
+            REQUIRE(std::equal(r, r + N, expectedR));
+        }
+    }
+}
