@@ -651,6 +651,7 @@ void wetReverb(bench::State& state, std::string_view id)
 }
 
 BENCH(fx_reverb_wet_send, 40000) { wetReverb(state, "reverb"); }
+BENCH(fx_platereverb_wet_send, 19000) { wetReverb(state, "platereverb"); }
 BENCH(fx_reversereverb_wet_send, 12000) { wetReverb(state, "reversereverb"); }
 
 // Repeated TIME edits keep both tap positions running while SHAPE and TONE are automated.
