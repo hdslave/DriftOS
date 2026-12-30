@@ -30,7 +30,7 @@ void FollowPlayer::restart() noexcept
     scene_ = pattern_ = -1;
     plays_ = scenePlays_ = chainCycles_ = 0;
     sceneBars_ = 0.0;
-    chainSeen_ = nullptr;
+    chainSeen_ = 0;
     trackPlays_.fill(0);
     src_.fill(-1);
 }
@@ -98,10 +98,10 @@ bool FollowPlayer::onPassEnd(ScenePatternSwitcher& sw, ChainPlayer& chain, Seque
     sceneBars_ += passBars;
     const ChainPlan* plan = chain.active() ? chain.plan() : nullptr;
     const bool inChain = plan != nullptr && plan->scene == scene && plan->length > 0;
-    if (plan != chainSeen_)
+    if (const auto seen = plan != nullptr ? chain.installs() : 0u; seen != chainSeen_)
     {
         chainCycles_ = 0;
-        chainSeen_ = plan;
+        chainSeen_ = seen;
     }
     if (st.pendingScene >= 0 || st.pendingPattern >= 0 || ! sw.switchable())
         return false; // the user's request goes first; switching is blocked

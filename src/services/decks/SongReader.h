@@ -36,6 +36,9 @@ public:
     // (SongListener): nothing is counted and no seek table is built, so this is quick, and a seek in an MP3 is not.
     static base::Result<std::unique_ptr<SongReader>> openAgain(std::unique_ptr<library::ByteSource> source,
                                                                const library::AudioFileInfo& info);
+    // A separate cursor on the same random-access source, driven serially with this one.
+    // Cue preparation must never probe or re-index an entire file on the shared refill thread.
+    std::unique_ptr<SongReader> cueReader() const;
     ~SongReader();
     SongReader(const SongReader&) = delete;
     SongReader& operator= (const SongReader&) = delete;
@@ -56,7 +59,7 @@ public:
 private:
     SongReader() = default;
     static constexpr std::int64_t kPieceFrames = 1024;
-    static base::Result<std::unique_ptr<SongReader>> make(std::unique_ptr<library::ByteSource> source,
+    static base::Result<std::unique_ptr<SongReader>> make(std::shared_ptr<library::ByteSource> source,
                                                           const library::AudioFileInfo& info, bool seeks);
 
     // n is at most kPieceFrames.
@@ -64,7 +67,7 @@ private:
     std::int64_t readPlain(std::int64_t n, std::int16_t* stereo) noexcept;
     std::int64_t readConverted(std::int64_t n, std::int16_t* stereo) noexcept;
 
-    std::unique_ptr<library::ByteSource> source_;
+    std::shared_ptr<library::ByteSource> source_;
     std::unique_ptr<SongCodec> codec_;                      // over source_: MP3 and FLAC of one or two channels …
     std::unique_ptr<library::CompressedAudio> compressed_; // … or of more
     bool plain_ = false;                                   // the file's bytes are 16-bit frames as they are

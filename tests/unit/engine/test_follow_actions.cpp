@@ -250,6 +250,26 @@ TEST_CASE("follow: a chain counts as one and the action ends it", "[follow][chai
     CHECK_FALSE(r.chain.active());
 }
 
+TEST_CASE("follow: a new chain counts its cycles from 1, at the last one's address too", "[follow][chain]")
+{
+    FollowRig r;
+    r.patternsWithSteps(4, {rule(FollowAction::Next, 2)}); // after two cycles of the chain
+    es::ChainPlan plan {};
+    const es::ChainPlan none {};
+    plan.length = 2;
+    plan.patterns[1] = 1;
+    r.plan = &plan;
+    r.clock.play();
+    r.runTo(9.0); // one cycle done
+    r.plan = &none;
+    r.stepFollow();
+    plan.length = 3; // the allocator gave the new plan the freed one's address
+    plan.patterns[2] = 2;
+    r.plan = &plan;
+    r.runTo(32.5);
+    CHECK(r.patterns() == std::vector<int> {0, 1, 0, 1, 2, 0, 1, 2, 3});
+}
+
 TEST_CASE("follow: song mode and a waiting user request go first", "[follow]")
 {
     SECTION("song mode")

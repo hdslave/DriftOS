@@ -566,23 +566,34 @@ void Performer::requestPattern(int scene, int pattern)
     }
 }
 
-void Performer::setChain(int scene, int first, int last)
+void Performer::setChain(int scene, std::span<const std::uint8_t> patterns)
 {
+    if (patterns.empty())
+    {
+        clearChain();
+        return;
+    }
     scene = wrap(scene, base::kScenes);
-    first = std::clamp(first, 0, base::kPatterns - 1);
-    last = std::clamp(last, first, base::kPatterns - 1);
-    requestPattern(scene, first); // the chain starts on its first pattern (the engine waits for this switch)
     auto plan = std::make_unique<engine::seq::ChainPlan>();
     plan->scene = static_cast<std::uint8_t>(scene);
-    plan->length = static_cast<std::uint8_t>(last - first + 1);
-    for (int i = 0; i < plan->length; ++i)
-        plan->patterns[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(first + i);
+    std::uint16_t set = 0;
+    for (const int p : patterns.first(std::min(patterns.size(), plan->patterns.size())))
+    {
+        const int pattern = wrap(p, base::kPatterns);
+        plan->patterns[plan->length++] = static_cast<std::uint8_t>(pattern);
+        set = static_cast<std::uint16_t>(set | (1u << pattern));
+    }
+    // The chain starts on its first pattern (the engine waits for this switch). One that already starts there and is at
+    // one of these patterns has only grown: it plays on from that one.
+    const int first = plan->patterns[0], at = pendingPattern_ >= 0 ? pendingPattern_ : currentPattern();
+    if (chainScene_ != scene || chainFirst_ != first || (set >> at & 1u) == 0)
+        requestPattern(scene, first);
     if (bridge_ != nullptr)
         bridge_->install(engine::bridge::InstallKind::Chain, 0, 0, std::move(plan));
     postedAt_ = feedBlocks_;
     chainScene_ = scene;
     chainFirst_ = first;
-    chainLast_ = last;
+    chainSet_ = set;
     chainNext_ = -1;
 }
 
@@ -606,7 +617,8 @@ void Performer::clearChain()
     if (bridge_ != nullptr)
         bridge_->install(engine::bridge::InstallKind::Chain, 0, 0, std::make_unique<engine::seq::ChainPlan>());
     postedAt_ = feedBlocks_;
-    chainScene_ = chainFirst_ = chainLast_ = chainNext_ = -1;
+    chainScene_ = chainFirst_ = chainNext_ = -1;
+    chainSet_ = 0;
 }
 
 void Performer::observeChain(bool active, int next) noexcept
@@ -614,7 +626,10 @@ void Performer::observeChain(bool active, int next) noexcept
     if (feedBlocks_ == 0 || feedBlocks_ < postedAt_ + kSettleBlocks)
         return; // our own plan may not be in the feed yet
     if (! active)
-        chainScene_ = chainFirst_ = chainLast_ = -1;
+    {
+        chainScene_ = chainFirst_ = -1;
+        chainSet_ = 0;
+    }
     chainNext_ = active && next >= 0 ? wrap(next, base::kPatterns) : -1;
 }
 

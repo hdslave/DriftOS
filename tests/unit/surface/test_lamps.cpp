@@ -13,7 +13,9 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <cmath>
 #include <map>
+#include <set>
 
 using hal::Control;
 using namespace surface;
@@ -85,6 +87,88 @@ TEST_CASE("resolve: steady levels, blinks, a flash easing back, the brightness p
     CHECK(later.rgb == 0x0000FF);
     CHECK(resolve({LampMode::On, 0xFF0000}, 0, LampBrightness::Dimmed1).level == 128);
     CHECK(resolve({LampMode::Faint, 0xFF0000}, 0, LampBrightness::Dimmed3).level >= 1); // faint never goes dark
+}
+
+// PAD PALETTE: a colour with a dim light of its own (stock's) shows it on a dim pad, and every other level of the
+// ladder stays in order around it.
+TEST_CASE("resolve: a colour's own dim light", "[lamps][colour]")
+{
+    const auto red = ledColour(0);
+    REQUIRE(red.dim != 0);
+    const auto light = [&](LampMode mode, std::uint8_t level = 255, double ms = 0,
+                           LampBrightness b = LampBrightness::Normal) {
+        LampState s {mode, red.rgb, 0, level};
+        s.dimRgb = red.dim;
+        return resolve(s, ms, b);
+    };
+    const auto redLight = [](const LampOutput& o) { return static_cast<double>(o.rgb >> 16 & 0xFF) * o.level / 255.0; };
+    CHECK(light(LampMode::On).rgb == red.rgb);
+    CHECK(light(LampMode::On).level == 255);
+    CHECK(light(LampMode::Dim).rgb == red.dim); // the dim light itself, not the full colour turned down
+    CHECK(light(LampMode::Dim).level == 255);
+    CHECK(light(LampMode::Off).level == 0);
+    double last = 0;
+    for (const auto o : {light(LampMode::Faint), light(LampMode::Level, 12), light(LampMode::Level, 24),
+                         light(LampMode::Level, 48), light(LampMode::Dim), light(LampMode::Level, kPulseSelectedLevel),
+                         light(LampMode::On)})
+    {
+        CHECK(redLight(o) > last);
+        last = redLight(o);
+    }
+    // FAINT and MUTE LED BRIGHTNESS: within a panel step of a palette that only turns the full colour down.
+    for (const int level : {int {kFaintLevel}, 12, 24, 48})
+        CHECK(std::abs(redLight(light(LampMode::Level, static_cast<std::uint8_t>(level))) - level) < 255.0 / 74);
+    // A soloed pad breathes from the dim light to the full colour.
+    CHECK(light(LampMode::Pulse, kDimLevel, 0).rgb == red.dim);
+    CHECK(light(LampMode::Pulse, kDimLevel, 0.5 * kPulseMs).rgb == red.rgb);
+    // A hit: white, then back to the dim light.
+    LampState hit {LampMode::Flash, red.rgb, 1000, 255, LampMode::Dim, red.dim};
+    CHECK(resolve(hit, 1000).rgb == lampcolour::white);
+    CHECK(resolve(hit, 1000).level == 255);
+    CHECK(resolve(hit, 1000 + kFlashMs).rgb == red.dim);
+    CHECK(resolve(hit, 1000 + kFlashMs).level == 255);
+    // PAD/BUTTON BRIGHTNESS scales it like any lamp, and FAINT never goes dark.
+    CHECK(light(LampMode::Dim, 255, 0, LampBrightness::Dimmed1).rgb == red.dim);
+    CHECK(light(LampMode::Dim, 255, 0, LampBrightness::Dimmed1).level == 128);
+    CHECK(light(LampMode::Faint, 255, 0, LampBrightness::Dimmed3).level >= 1);
+}
+
+TEST_CASE("PAD PALETTE: STOCK by default, SOFT dims by level, AMBER shows every colour alike", "[lamps][colour]")
+{
+    std::set<std::uint32_t> stock, dim, soft;
+    for (int n = 0; n < base::kTrackColours; ++n)
+    {
+        CAPTURE(n);
+        CHECK(ledColour(n).rgb == base::kStockLedColours[static_cast<std::size_t>(n)]);
+        CHECK(ledColour(n).dim == base::kStockLedDimColours[static_cast<std::size_t>(n)]);
+        CHECK(ledColour(n, PadPalette::Soft).rgb == base::kSoftLedColours[static_cast<std::size_t>(n)]);
+        CHECK(ledColour(n, PadPalette::Soft).dim == 0);
+        CHECK(ledColour(n, PadPalette::Amber).rgb == ledColour(3).rgb);
+        CHECK(ledColour(n, PadPalette::Amber).dim == ledColour(3).dim);
+        stock.insert(ledColour(n).rgb);
+        dim.insert(ledColour(n).dim);
+        soft.insert(ledColour(n, PadPalette::Soft).rgb);
+    }
+    CHECK(stock.size() == 16);
+    CHECK(dim.size() == 16);
+    CHECK(soft.size() == 16);
+
+    Rig r;
+    r.perf.toggleStep(0, 0, 0, 2);
+    const auto same = [](const LampState& s, LedColour c) { return s.rgb == c.rgb && s.dimRgb == c.dim; };
+    for (const auto palette : {PadPalette::Stock, PadPalette::Soft, PadPalette::Amber})
+    {
+        CAPTURE(static_cast<int>(palette));
+        auto o = r.router.options();
+        o.padPalette = palette;
+        r.router.setOptions(o);
+        const auto f = r.frame();
+        CHECK(same(f[Control::Pad1], ledColour(0, palette))); // selected
+        CHECK(same(f[Control::Pad2], ledColour(1, palette))); // dim
+        CHECK(same(f[Control::Step3], ledColour(0, palette))); // the step keys follow the pads
+        CHECK(f[Control::Stop].rgb == lampcolour::white);     // the signal colours stay
+        CHECK(f[Control::Stop].dimRgb == 0);
+    }
 }
 
 TEST_CASE("the pad ladder: muted off, solo-silenced faint, selected on, others dim, soloed breathes, a hit flashes")
@@ -225,7 +309,7 @@ TEST_CASE("lamp frame: pads by track, mode keys one-hot, REC / PLAY, the step en
     CHECK(f[Control::Pad2].mode == LampMode::Off); // muted (A p.83): off
     CHECK(f[Control::Pad3].mode == LampMode::Dim); // empty: lit like the others
     CHECK(f[Control::Pad4].mode == LampMode::Off); // empty and muted: the mute shows
-    CHECK(f[Control::Pad1].rgb == ledColour(0));
+    CHECK(f[Control::Pad1].rgb == ledColour(0).rgb);
     // MUTE LED BRIGHTNESS (SurfaceOptions::mutedPadLevel): the muted pads at its level, the others as before.
     auto o = r.router.options();
     o.mutedPadLevel = mutedPadLevel(3); // MEDIUM
@@ -233,7 +317,7 @@ TEST_CASE("lamp frame: pads by track, mode keys one-hot, REC / PLAY, the step en
     f = r.frame();
     CHECK(f[Control::Pad2].mode == LampMode::Level);
     CHECK(f[Control::Pad2].level == mutedPadLevel(3));
-    CHECK(f[Control::Pad2].rgb == ledColour(1));
+    CHECK(f[Control::Pad2].rgb == ledColour(1).rgb);
     CHECK(f[Control::Pad4].mode == LampMode::Level);
     CHECK(f[Control::Pad1].mode == LampMode::On);
     CHECK(f[Control::Pad3].mode == LampMode::Dim);
@@ -484,7 +568,7 @@ TEST_CASE("lamp frame: PAD TRIG FLASH flashes a triggered track's pad", "[trig-f
     CHECK(f[Control::Pad3].mode == LampMode::Flash);
     CHECK(f[Control::Pad3].settle == LampMode::Dim);
     CHECK(resolve(f[Control::Pad3], 100.0).rgb == lampcolour::white);
-    CHECK(resolve(f[Control::Pad3], 100.0 + kFlashMs).rgb == ledColour(2)); // back to its own colour
+    CHECK(resolve(f[Control::Pad3], 100.0 + kFlashMs).rgb == ledColour(2).dim); // back to its own dim light
     CHECK(f[Control::Pad2].mode == LampMode::Off); // muted
     CHECK(f[Control::Pad4].mode == LampMode::Dim); // empty: plays nothing, no flash
     CHECK(f[Control::Pad5].mode == LampMode::Dim); // not triggered
@@ -503,9 +587,9 @@ TEST_CASE("lamp frame: PAD TRIG FLASH flashes a triggered track's pad", "[trig-f
     feed.sliceColoursPicked = 0b101; // given a PAD COLOR
     f = lamps(true);
     CHECK(f[Control::Pad1].mode == LampMode::Dim);
-    CHECK(f[Control::Pad1].rgb == ledColour(7));
+    CHECK(f[Control::Pad1].rgb == ledColour(7).rgb);
     CHECK(f[Control::Pad3].mode == LampMode::Dim);
-    CHECK(f[Control::Pad3].rgb == ledColour(3));
+    CHECK(f[Control::Pad3].rgb == ledColour(3).rgb);
 }
 
 TEST_CASE("apply stages every lamp control on the panel and commits once")

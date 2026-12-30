@@ -411,9 +411,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Each pattern remembers the direction of each track. FORWARD and REVERSE loop in one direction. PENDULUM
   turns around after playing each end once. PING-PONG plays each end twice. Use RESET FREE to hear the return
   trip across pattern boundaries. Holding or selecting steps keeps knob 1 on OFFSET.
-- **PATTERN CHAIN** after tristantinus's EMBER16: in PATTERN mode, hold a pattern key and press another. The
-  patterns from the lower key to the higher one play in turn and loop, starting with the lower one: at once when
-  stopped, at PATTERN QUANTIZE while playing. The chain's keys light dim white. SHIFT + a pattern key keeps the
+- **PATTERN CHAIN**, the idea after tristantinus's EMBER16: press PATTERN, then hold down the pattern keys you want.
+  Those patterns play from left to right and loop, starting with the leftmost: at once when stopped, at PATTERN
+  QUANTIZE while playing. Patterns between the keys stay out. A key joins as long as another is still down, so you can
+  also hold one and tap the rest. The chain plays on when you let go. **UTILITY › PLAYBACK › SEQUENCE › CHAIN ORDER**
+  at ORDER HELD plays the patterns in the order you pressed them instead, starting with the first. LEFT TO RIGHT is
+  the default, and a change counts from the next chain. The chain's keys light dim white. SHIFT + a pattern key keeps the
   chain: that pattern plays next, at the end of the current one (at once when stopped), and its key blinks until
   then. One of the chain goes on from there; one outside it plays once, then the chain resumes with the entry after
   the one that was playing. A single pattern key, a switch from SCENE MANAGER or MIDI, another scene or opening a
@@ -1021,11 +1024,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   PLAY first cuts voices, ordinary effect tails, REPEAT and plug-in notes and returns to step 1. XY FX stays active
   while HOLD is latched or a finger is on the XY pad or touch strip in XY mode. A second STOP still clears held XY FX.
   To keep a held effect between cues, keep STOP held and tap PLAY again.
-- **Pad colors** match the LEDs in CLASSIC, DRIFTOS, DARK and LIGHT. NOIR shows the assigned hue
-  on the selected swatch in TRACK SETTING and leaves the LEDs unchanged. SP-16
-  CLASSIC's track strips and the LED colors are made from the shared palette by `tools/gen/gen_track_palette.py`,
-  and the LEDs show CLASSIC's strip colors as light. Before, ORANGE to VIOLET lit 20° to 45° toward the next color
-  on the pads.
+- **Pad colors** on the LEDs are the stock unit's, for the selected pad and for the dimmer ones (measured on the stock
+  firmware for tristantinus's EMBER16). 0.0.7 used paler colors made from the screen's.
+- **PAD PALETTE** (UTILITY › PADS & STRIP) changes how the pads and step keys light: STOCK, the default, SOFT for the
+  paler colors of 0.0.7, or AMBER for every pad in one color, where the selected pad is the bright one. It is kept on
+  the machine and changes neither the project's PAD COLORs nor the screen, which shows them in the theme's own colors:
+  the same hue in CLASSIC, DRIFTOS, DARK and LIGHT, and in NOIR only on the selected swatch in TRACK SETTING.
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.

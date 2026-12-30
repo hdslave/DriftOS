@@ -1,6 +1,6 @@
 // Lamp and colour rules of the panel (plan §12.3; ported from v1 io/controllers/LampRules, spec 03-ui/control-surface.md
 // Part 3, UI-150…161): the lamp states (off, on, dim, faint, blink 2 Hz / 6 Hz, flash, pulse), the fixed signal colours,
-// the LED palette of the track colours, the brightness preference, and the per-group rules that turn transport, mode
+// the LED palettes of the track colours, the brightness preference, and the per-group rules that turn transport, mode
 // and sequence facts into lamp states. surface/LampModel fills a LampFrame with these rules once per UI frame; apply()
 // resolves every lamp at `nowMs` and stages it on the hal::Panel.
 //
@@ -45,6 +45,7 @@ struct LampState
     double sinceMs = 0;             // flash start; blink phase origin
     std::uint8_t level = 255;       // Level: the level; Pulse: the lowest level; Flash: the level it settles at
     LampMode settle = LampMode::On; // Flash: the state it fades back to; BlinkSlow: Dim = dim between blinks
+    std::uint32_t dimRgb = 0;       // the colour's own dim light (LedColour::dim); 0 = rgb at kDimLevel
     bool operator== (const LampState&) const noexcept = default;
 };
 
@@ -61,19 +62,37 @@ namespace lampcolour // UI-160 fixed signal colours (own values; the reference's
 inline constexpr std::uint32_t white = 0xFFFFFF, blue = 0x2050FF, red = 0xFF1E28, green = 0x28F03C, amber = 0xFFB020;
 }
 
-// The RGB LEDs of the 16 PAD COLORs (base/TrackPalette.h, generated): each the hue every theme shows that colour in,
-// fully saturated (SP-16 CLASSIC's strip decoded to linear light, as the panel drives its LEDs); the screen's pastel
-// track colours would wash out to near-white on the LEDs.
-inline constexpr const auto& kLedColours = base::kTrackLedColours;
-constexpr std::uint32_t ledColour(int colourIndex) noexcept
+// PAD PALETTE (`lamps.padPalette`): how the pads' and step keys' RGB LEDs show the 16 PAD COLORs (base/TrackPalette.h,
+// generated). The screen's colours are the theme's own and do not change with it.
+//   Stock   the stock unit's colours, the default
+//   Soft    SP-16 CLASSIC's strips as light: paler
+//   Amber   every pad in stock's amber, so only the light level tells pads apart; not white, which marks hits, the
+//           playhead and the ends of a track's loop
+enum class PadPalette : std::uint8_t { Stock, Soft, Amber };
+inline constexpr int kPadPalettes = 3;
+
+struct LedColour
 {
-    return kLedColours[static_cast<std::size_t>(colourIndex) % kLedColours.size()];
+    std::uint32_t rgb = 0; // fully on, 0xRRGGBB
+    std::uint32_t dim = 0; // the light of a dim pad, as the panel is driven at full level; 0 = rgb at kDimLevel
+};
+constexpr LedColour ledColour(int colourIndex, PadPalette palette = PadPalette::Stock) noexcept
+{
+    constexpr std::size_t kAmber = 3; // PAD COLOR AMBER
+    const auto n = palette == PadPalette::Amber ? kAmber
+                                                : static_cast<std::size_t>(colourIndex) % base::kStockLedColours.size();
+    if (palette == PadPalette::Soft)
+        return {base::kSoftLedColours[n], 0};
+    return {base::kStockLedColours[n], base::kStockLedDimColours[n]};
 }
 
 inline constexpr double kBlinkSlowHz = 2.0, kBlinkFastHz = 6.0; // UI-150
 inline constexpr double kFlashMs = 1000.0;                      // UI-151: back to the base colour in about 1 s
 inline constexpr double kPulseMs = 1500.0;                      // a soloed pad's breath (own)
-inline constexpr std::uint8_t kDimLevel = 90;                   // "dim" ≈ 35 % (own)
+// "dim" ≈ 35 % (own). A colour with a dim light of its own (LampState::dimRgb) shows that light at this level and goes
+// from it to the full colour above. Below, that light counts as kOwnDimLevel (stock's strongest dim channel is mostly
+// 22 of 74 steps), so FAINT and MUTE LED BRIGHTNESS are as bright in one palette as in another.
+inline constexpr std::uint8_t kDimLevel = 90, kOwnDimLevel = 76;
 inline constexpr std::uint8_t kFaintLevel = 6;                  // the smallest light that still shows (v1 feedback)
 inline constexpr std::uint8_t kPulseSelectedLevel = 170;        // a selected soloed pad breathes near full (own)
 // MUTE LED BRIGHTNESS (`lamps.mutedBrightness`, own): a muted pad's level for OFF (the default), FAINT, LOW, MEDIUM and
@@ -136,6 +155,7 @@ struct PadLamp
     bool soloed = false;
     bool anySolo = false;
     std::uint8_t mutedLevel = 0; // a muted pad's level (mutedPadLevel of MUTE LED BRIGHTNESS); 0 = off
+    std::uint32_t dimRgb = 0;    // LedColour::dim of the pad's colour
 };
 LampState padLamp(LampPadMode, const PadLamp&) noexcept;
 
@@ -161,17 +181,17 @@ private:
 // lights key k + 1 dim white (PARAM, locks or recorded movement when MOTION STEP LEDS is ON).
 // playStep = 1…16 within the shown bar while playing, else 0. The playhead always wins (bright white).
 void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint16_t locked, std::uint16_t motion,
-                       std::uint32_t trackRgb, int playStep, LampFrame&) noexcept;
+                       LedColour track, int playStep, LampFrame&) noexcept;
 // UI-154/161: PATTERN mode (the current scene's patterns) and SCENE mode (scenes): one state per key (Chained: a
 // pattern of the pattern chain, dim white).
 enum class SlotState : std::uint8_t { Empty, Recorded, Current, Pending, Chained };
-void slotStepLamps(std::span<const SlotState, 16> slots, std::span<const std::uint32_t, 16> rgb,
+void slotStepLamps(std::span<const SlotState, 16> slots, std::span<const LedColour, 16> colours,
                    LampFrame&) noexcept;
 // UI-154 pattern-length mode: every step key white, BAR keys 1…bars blue.
 void lengthModeLamps(LampFrame&) noexcept;
 // POLYMETER's TRACK LENGTH mode: the shown bar's steps inside the selected track's loop in the track colour, its first
 // and last step white (bit k = step key k + 1), the others off.
-void trackLengthLamps(std::uint16_t inLoop, std::uint16_t ends, std::uint32_t trackRgb, LampFrame&) noexcept;
+void trackLengthLamps(std::uint16_t inLoop, std::uint16_t ends, LedColour track, LampFrame&) noexcept;
 // UI-155: BAR keys lit inside the pattern length, the shown bar brighter; the position lamp shows the playing bar and
 // pulses on the beat (beatPhase 0…1, on for the first half).
 void barLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame&) noexcept;

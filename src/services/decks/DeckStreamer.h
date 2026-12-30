@@ -49,11 +49,9 @@ public:
     static constexpr std::int64_t kCuePreTaps = 8; // covers DeckSource's kTapsBefore (7) with 1 frame spare
 
     // `whole`: reads the same song once more, for its picture and beats (null: only what the window decodes).
-    // `cueFile`: optional path used lazily by prewarmCue() to fill dsp::CueCache (closed once all slots match).
     SongFeed(std::unique_ptr<SongReader> reader, std::shared_ptr<dsp::SongWindow> window,
-             std::unique_ptr<SongListener> whole = {}, std::filesystem::path cueFile = {})
+             std::unique_ptr<SongListener> whole = {})
         : reader_(std::move(reader)), window_(std::move(window)), whole_(std::move(whole)),
-          cueFile_(std::move(cueFile)),
           peaks_(reader_->frames(), SongScan::framesPerColumn(reader_->frames(), reader_->sampleRate())),
           grid_(std::make_shared<dsp::SongGrid>()),
           beats_(*grid_, peaks_.count(), peaks_.framesPerColumn(), reader_->sampleRate()),
@@ -110,21 +108,20 @@ private:
     std::unique_ptr<SongReader> reader_; // the streamer's thread, once added
     std::shared_ptr<dsp::SongWindow> window_;
     std::unique_ptr<SongListener> whole_; // null once it is through
-    std::filesystem::path cueFile_;
     std::shared_ptr<dsp::CueCache> cueCache_ = std::make_shared<dsp::CueCache>();
     std::mutex cueMutex_;
     std::array<std::int64_t, dsp::CueCache::kMaxSlots> desiredCues_ {};
-    std::uint32_t cueGen_ = 0;
+    std::atomic<std::uint32_t> cueGen_ {0};
     // StreamScheduler thread only:
     std::array<std::int64_t, dsp::CueCache::kMaxSlots> cachedCues_ {};
     std::uint32_t cueSeenGen_ = 0;
+    std::uint32_t cueDoneGen_ = 0;
     std::unique_ptr<SongReader> cueReader_;
     std::vector<std::int16_t> cueBuf_;
     int cueSlot_ = -1;
     std::int64_t cueStart_ = 0;
     int cueTarget_ = 0;
     int cueFilled_ = 0;
-    bool cueOpenFailed_ = false;
     dsp::SongPeaks peaks_;
     const std::shared_ptr<dsp::SongGrid> grid_;
     SongBeats beats_;

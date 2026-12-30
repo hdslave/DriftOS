@@ -219,6 +219,41 @@ TEST_CASE("MIDI step velocity OFF silences the locked note before MIDI FX", "[mi
     CHECK(std::abs(static_cast<double>(on[2].frame - f.start) - 3.0 * kSps) <= 1.0);
 }
 
+TEST_CASE("note router: MIDI FX track masks follow edits and swaps across scenes", "[midifx][midi]")
+{
+    engine::notes::NoteRouter router;
+    router.prepare();
+    const auto type = [&](int scene, int track, model::TrackType value) {
+        router.setTrackParam(scene, track, engine::notes::TrackField::Type, static_cast<float>(value));
+    };
+    const auto check = [&](int scene) {
+        const auto mask = router.midiFxTracks(scene);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            CAPTURE(scene, t);
+            const auto current = router.settings(scene, t).type;
+            CHECK(((mask.notes >> t) & 1u) == engine::notes::isNoteTrack(current));
+            CHECK(((mask.plugins >> t) & 1u) == (current == model::TrackType::Plugin));
+        }
+    };
+    check(0);
+    type(0, 1, model::TrackType::Deck);
+    type(1, 0, model::TrackType::Plugin);
+    type(1, 1, model::TrackType::Midi);
+    type(1, base::kTracks - 1, model::TrackType::As1);
+    check(0);
+    check(1);
+    router.exchangeTracks(1, 0, 2, false);
+    check(1);
+    router.setScene(1);
+    router.exchangeTracks(1, 2, 1, true);
+    check(1);
+    type(1, 1, model::TrackType::Thru);
+    type(1, 2, model::TrackType::Deck);
+    check(1);
+    check(0);
+}
+
 TEST_CASE("MIDI FX out: a MIDI track without MIDI FX keeps the direct path", "[midifx][midi]")
 {
     Fx f;

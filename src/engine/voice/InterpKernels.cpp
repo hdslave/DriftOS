@@ -757,8 +757,28 @@ template <bool Bends>
 APP_HOT APP_NOINLINE void sincStereo(const float (*table)[kSincTaps], const float* left, const float* right, Fixed pos,
                                      Fixed step, [[maybe_unused]] Fixed bend, float* l, float* r, int frames) noexcept
 {
-    left -= kSincTaps / 2 - 1;
-    right -= kSincTaps / 2 - 1;
+    constexpr int before = kSincTaps / 2 - 1;
+    // After a tempo glide or a loop wrap the position can still be fractional
+    // at normal speed. Every frame then uses exactly the same 16 weights.
+    if constexpr (! Bends)
+    {
+        if (step == kOne || step == -kOne)
+        {
+            const auto low = static_cast<std::uint32_t>(pos);
+            base::simd::F32x4 w[kSincQuads];
+            sincWeights(table[low >> 24], table[(low >> 24) + 1], sincFraction(low), w);
+            auto at = static_cast<std::ptrdiff_t>(indexOf(pos)) - before;
+            const int stride = step > 0 ? 1 : -1;
+            for (int i = 0; i < frames; ++i, at += stride)
+            {
+                base::simd::storeSum(l + i, sincSums(left + at, w));
+                base::simd::storeSum(r + i, sincSums(right + at, w));
+            }
+            return;
+        }
+    }
+    // Offset the fixed-point position, keeping the base pointers inside the source.
+    pos -= before * kOne;
     const float* const end = l + frames;
     while (l != end)
     {

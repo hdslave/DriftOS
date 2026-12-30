@@ -137,8 +137,15 @@ void SongBeats::add(const Levels& column) noexcept
         (F32x4::load(repeats_.data() + lag) + all * F32x4::load(past + lag)).store(repeats_.data() + lag);
     if (columns_.size() >= next_)
     {
-        next_ = columns_.size() * 4 / 3;
-        answer();
+        // Keep quick updates through the intro. With an established pulse, revisit the
+        // longer history less often. The final scan still sees every column.
+        const bool established = latest_ > 0 && static_cast<double>(columns_.size()) >= 60.0 * perSecond_;
+        next_ = columns_.size() + columns_.size() / (established ? 2 : 3);
+        // finish() gives the final estimate. Avoid a second, nearly identical scan just before it.
+        if (next_ < most_ && most_ - next_ < next_ / 12)
+            next_ = most_;
+        if (columns_.size() != most_)
+            answer();
     }
 }
 
@@ -360,23 +367,34 @@ void SongBeats::lay() noexcept
 {
     // Where in its bar a column lies, as a fraction of 32 bits: it starts over by itself. All bars go in one pass over
     // the song: that is more than half a megabyte to read.
+    std::size_t earliest = columns_.size();
     for (int k = 0; k < tried_; ++k)
     {
         auto& b = bars_[index(k)];
+        const auto step = static_cast<std::uint32_t>(std::llround(4294967296.0 / (dsp::BeatGrid::kBar * b.beat)));
+        // Integer binning is repeatable. Reuse only the prefix accumulated with the identical step.
+        if (b.step == step)
+        {
+            earliest = std::min(earliest, b.laid);
+            continue;
+        }
+        earliest = b.laid = 0;
         for (auto& s : b.sums)
             s.fill(0);
         b.counts.fill(0);
-        b.step = static_cast<std::uint32_t>(std::llround(4294967296.0 / (dsp::BeatGrid::kBar * b.beat)));
+        b.step = step;
         b.at = 0;
     }
-    for (std::size_t from = 0; from < columns_.size(); from += 256)
+    for (std::size_t from = earliest; from < columns_.size(); from += 256)
     {
         const auto to = std::min(columns_.size(), from + 256);
         for (int k = 0; k < tried_; ++k)
         {
             auto& b = bars_[index(k)];
+            if (to <= b.laid)
+                continue;
             auto at = b.at;
-            for (auto i = from; i < to; ++i, at += b.step)
+            for (auto i = b.laid; i < to; ++i, at += b.step)
             {
                 const auto bin = static_cast<std::size_t>((at >> 16) * static_cast<std::uint32_t>(kBarBins) >> 16);
                 auto squares = Squares::load(b.sums[bin].data());
@@ -385,6 +403,7 @@ void SongBeats::lay() noexcept
                 ++b.counts[bin];
             }
             b.at = at;
+            b.laid = to;
             store::Pace::point();
         }
     }

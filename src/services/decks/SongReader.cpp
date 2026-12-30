@@ -60,7 +60,19 @@ Result<std::unique_ptr<SongReader>> SongReader::openAgain(std::unique_ptr<lib::B
     return make(std::move(source), info, false);
 }
 
-Result<std::unique_ptr<SongReader>> SongReader::make(std::unique_ptr<lib::ByteSource> source,
+std::unique_ptr<SongReader> SongReader::cueReader() const
+{
+    auto opened = make(source_, info_, false);
+    if (! opened)
+        return {};
+    auto cursor = std::move(opened).value();
+    if (info_.container == lib::AudioContainer::Mp3 &&
+        (! codec_ || ! cursor->codec_ || ! cursor->codec_->copyMp3Index(*codec_)))
+        return {}; // optional optimisation: leave the playback reader alone
+    return cursor;
+}
+
+Result<std::unique_ptr<SongReader>> SongReader::make(std::shared_ptr<lib::ByteSource> source,
                                                      const lib::AudioFileInfo& info, bool seeks)
 {
     using R = Result<std::unique_ptr<SongReader>>;

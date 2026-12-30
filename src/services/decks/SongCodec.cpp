@@ -100,6 +100,14 @@ public:
             return false;
         return drmp3_seek_to_pcm_frame(&stream_, static_cast<drmp3_uint64>(frame)) != 0;
     }
+    bool copyMp3Index(const SongCodec& primary) override
+    {
+        const auto* from = dynamic_cast<const Mp3*>(&primary);
+        if (! from || ! from->indexed_ || from->places_.size() > places_.capacity())
+            return false;
+        places_ = from->places_; // bounded by kMostPlaces, independent of the primary decoder's lifetime
+        return bindIndex();
+    }
     std::int64_t read(std::int64_t n, std::int16_t* stereo) noexcept override
     {
         if (channels() == 2)
@@ -148,9 +156,13 @@ private:
         }
         if (cursor_.broken || ! drmp3_seek_to_start_of_stream(&stream_))
             return false;
-        indexed_ = true;
-        return places_.empty() ||
-               drmp3_bind_seek_table(&stream_, static_cast<drmp3_uint32>(places_.size()), places_.data()) != 0;
+        return bindIndex();
+    }
+    bool bindIndex() noexcept
+    {
+        indexed_ = places_.empty() ||
+                   drmp3_bind_seek_table(&stream_, static_cast<drmp3_uint32>(places_.size()), places_.data()) != 0;
+        return indexed_;
     }
 
     StreamCursor cursor_;

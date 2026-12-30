@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """The sixteen PAD COLORs' shared palette: src/base/TrackPalette.h.
 
-Every theme and the pads' RGB LEDs show PAD COLOR n as the same hue: resources/design/tokens.json
-color.track.n.hue (OKLCH, degrees), the hue DARK and LIGHT's track tokens and DRIFTOS's inks already use. Each skin
-keeps its own lightness and chroma; this script makes the two tables whose hue it owns:
+Every theme shows PAD COLOR n as the same hue: resources/design/tokens.json color.track.n.hue (OKLCH, degrees), the
+hue DARK and LIGHT's track tokens and DRIFTOS's inks already use. Each skin keeps its own lightness and chroma; this
+script makes the two tables whose hue it owns, and writes the stock unit's LED colours beside them:
 
   SP-16 CLASSIC  saturated strips: each colour keeps the lightness and chroma of the strips it replaces (CLASSIC_LC),
                  at the shared hue (chroma lowered only where sRGB cannot show it).
-  LEDs           the CLASSIC colour as light: the panel drives its LEDs linearly (PWM duty, platform/imx6 PanelCodec),
-                 so the screen's sRGB is decoded to linear light, then scaled so the strongest channel is full on. A
-                 lit LED then has the screen colour's hue and saturation; the lamp level sets its brightness. A channel
-                 the panel would round to 0 at full scale (74 steps, imx6/io/PanelMap.h kRgbFullScale) is left off, so
-                 the lamp code's "a lit channel stays lit" never tints a colour with it.
+  SOFT LEDs      the CLASSIC colour as light: the panel drives its LEDs linearly (PWM duty, platform/imx6 PanelCodec),
+                 so the screen's sRGB is decoded to linear light, then scaled so the strongest channel is full on. The
+                 lamp level sets the brightness. A channel the panel would round to 0 at full scale (74 steps,
+                 imx6/io/PanelMap.h kRgbFullScale) is left off.
+  STOCK LEDs     the colours the stock unit drives its pads with, at full and dim (STOCK_FULL, STOCK_DIM), in the
+                 panel's own 74 steps. They are measured, not made from the screen's hues.
 
-Assumes the LEDs' red, green and blue are close to sRGB's primaries and that equal drive gives white. Neither has been
-measured on an SP-16; LED_GAIN is where a measured white balance would go.
+SOFT assumes that the LEDs' red, green and blue are close to sRGB's primaries and that equal drive gives white. Neither
+has been measured, and on an SP-16 these colours look paler than stock's. LED_GAIN is where a white balance would go.
 
   python3 tools/gen/gen_track_palette.py           write src/base/TrackPalette.h
   python3 tools/gen/gen_track_palette.py --check   exit 1 if the file is not what this script writes
@@ -42,6 +43,14 @@ CLASSIC_LC = [(0.643, 0.205), (0.679, 0.185), (0.723, 0.169), (0.791, 0.157), (0
 
 LED_GAIN = (1.0, 1.0, 1.0)  # red, green, blue: unmeasured
 PANEL_FULL_SCALE = 74
+
+# The stock unit's pads at PAD/BUTTON BRIGHTNESS NORMAL, panel steps 0..74 (red, green, blue): the selected pad, and the
+# others. Measured for EMBER16 (github.com/spember16/ember16, juce/app/PadCore.h kLampBright and kLampNormal,
+# AGPL-3.0; see THIRD_PARTY.md). The dim colours are a table of their own, not the full ones scaled.
+STOCK_FULL = [(69, 6, 0), (74, 21, 0), (74, 36, 0), (74, 53, 0), (74, 74, 0), (67, 74, 6), (40, 74, 0), (22, 74, 0),
+              (11, 74, 18), (7, 43, 47), (3, 23, 74), (12, 9, 74), (32, 0, 74), (48, 0, 74), (72, 0, 74), (74, 8, 26)]
+STOCK_DIM = [(22, 1, 0), (22, 6, 0), (22, 10, 0), (22, 15, 0), (22, 22, 0), (25, 28, 0), (11, 22, 0), (6, 22, 0),
+             (0, 32, 3), (2, 17, 19), (0, 7, 25), (2, 3, 27), (9, 0, 22), (14, 0, 22), (21, 0, 22), (29, 0, 7)]
 
 
 def decode(c):
@@ -82,6 +91,12 @@ def led(srgb):
     return (ch[0] << 16) | (ch[1] << 8) | ch[2]
 
 
+def panel(steps):
+    """Panel steps as 0xRRGGBB. The panel's rounding gives the same steps back at full level."""
+    r, g, b = (round(v * 255 / PANEL_FULL_SCALE) for v in steps)
+    return (r << 16) | (g << 8) | b
+
+
 def table(name, values, fmt, per_line=8, comment=""):
     rows = []
     for i in range(0, len(values), per_line):
@@ -99,21 +114,28 @@ def generate():
                       "// OKLCH hue of PAD COLOR n+1, degrees (tokens.json color.track.n.hue).\n")
     classic_table = table(("std::uint32_t", "kClassicTrackColours"), strips, lambda v: "0x%06x" % v, 8,
                           "// SP-16 CLASSIC's strips, 0xRRGGBB.\n")
-    led_table = table(("std::uint32_t", "kTrackLedColours"), leds, lambda v: "0x%06X" % v, 8,
-                      "// The RGB LED drive of PAD COLOR n+1, 0xRRGGBB.\n")
-    return HEADER + "\n".join([hue_table, classic_table, led_table]) + "} // namespace base\n"
+    full, dim = [panel(c) for c in STOCK_FULL], [panel(c) for c in STOCK_DIM]
+    stock_full = table(("std::uint32_t", "kStockLedColours"), full, lambda v: "0x%06X" % v, 8,
+                       "// PAD PALETTE STOCK: the LED drive of PAD COLOR n+1 on the stock unit, 0xRRGGBB.\n")
+    stock_dim = table(("std::uint32_t", "kStockLedDimColours"), dim, lambda v: "0x%06X" % v, 8,
+                      "// The same colours on a pad that is not selected: the drive itself, already dim.\n")
+    soft_table = table(("std::uint32_t", "kSoftLedColours"), leds, lambda v: "0x%06X" % v, 8,
+                       "// PAD PALETTE SOFT: CLASSIC's strips as light, 0xRRGGBB.\n")
+    return HEADER + "\n".join([hue_table, classic_table, stock_full, stock_dim, soft_table]) + "} // namespace base\n"
 
 
 HEADER = """// GENERATED by tools/gen/gen_track_palette.py from resources/design/tokens.json; do not edit.
 // Run it again after changing a track hue there (CI's lint job runs it with --check).
 //
 // The sixteen PAD COLORs (RED ... ROSE, gui/core/Columns.cpp kColourNames) as one palette (requested: "make sure
-// all match in all themes"): colour n is the same OKLCH hue in every theme and on the pads' LEDs. DARK and LIGHT
-// use the track tokens (gui/ThemeTokens.h) and DRIFTOS its pastel inks (gui/theme/Theme.h), both at these hues;
-// SP-16 CLASSIC's saturated strips and the LED drive values are made here. The LEDs show CLASSIC's colour as light:
-// its sRGB decoded to linear (the panel drives its LEDs linearly), scaled to full on, so a pad and CLASSIC's strip
-// share hue and saturation. Assumes LED primaries near sRGB's and a neutral white at equal drive; neither has been
-// measured on an SP-16.
+// all match in all themes"): colour n is the same OKLCH hue in every theme. DARK and LIGHT use the track tokens
+// (gui/ThemeTokens.h) and DRIFTOS its pastel inks (gui/theme/Theme.h), both at these hues; SP-16 CLASSIC's saturated
+// strips are made here.
+//
+// The pads' LEDs have tables of their own (surface/LampRules.h, UTILITY's PAD PALETTE). STOCK, the default, is what the
+// stock unit drives them with, measured for EMBER16 (THIRD_PARTY.md). SOFT shows CLASSIC's strips as light: their sRGB
+// decoded to linear, scaled to full on. It assumes LED primaries near sRGB's and a neutral white at equal drive, which
+// has not been measured, and looks paler on the unit.
 #pragma once
 
 #include <array>
@@ -129,10 +151,12 @@ inline constexpr int kTrackColours = 16; // lint-ok: PAD COLOR's palette size (m
 def markdown():
     tokens = json.loads(TOKENS.read_text())
     hues = [int(tokens["color"]["track"][str(n)]["hue"]) for n in range(1, 17)]
-    lines = ["| # | PAD COLOR | Hue | SP-16 CLASSIC | LED |", "| --- | --- | --- | --- | --- |"]
+    lines = ["| # | PAD COLOR | Hue | SP-16 CLASSIC | STOCK LED | dim | SOFT LED |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
     for n, (name, (L, C), h) in enumerate(zip(NAMES, CLASSIC_LC, hues), 1):
         c = classic(L, C, h)
-        lines.append(f"| {n} | {name} | {h} | #{c:06x} | #{led(c):06X} |")
+        full, dim = panel(STOCK_FULL[n - 1]), panel(STOCK_DIM[n - 1])
+        lines.append(f"| {n} | {name} | {h} | #{c:06x} | #{full:06X} | #{dim:06X} | #{led(c):06X} |")
     return "\n".join(lines) + "\n"
 
 

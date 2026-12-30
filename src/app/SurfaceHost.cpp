@@ -440,9 +440,11 @@ void SurfaceHost::readSettings()
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
     o.motionStepLeds = get("lamps.motionSteps") != 0;
+    o.padPalette = static_cast<surface::PadPalette>(std::clamp(get("lamps.padPalette"), 0, surface::kPadPalettes - 1));
     o.sliceTrackColour = get("lamps.slicePadColour") == 1; // SLICE PAD COLOR: TRACK COLOR
     o.trigFlash = get("lamps.trigFlash") != 0;             // PAD TRIG FLASH
     o.sequenceFollow = static_cast<base::SequenceFollow>(get(base::BarSelection::kFollowSetting));
+    o.chainAsHeld = get("seq.chainOrder") == 1; // CHAIN ORDER: ORDER HELD
     namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
     o.pressureFeel.sensitivity = std::clamp(get("pads.atSensitivity"), at::kSensitivityMin, at::kSensitivityMax);
     o.pressureFeel.curve = static_cast<domain::VelocityCurve>(

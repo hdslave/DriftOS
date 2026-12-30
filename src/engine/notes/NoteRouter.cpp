@@ -525,7 +525,17 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
         setChoke(s, t, static_cast<int>(value + 0.5f));
         return;
     }
-    if (! applyTrackParam(ts, field, value) || s != scene_)
+    if (! applyTrackParam(ts, field, value))
+        return;
+    if (field == TrackField::Type)
+    {
+        auto& mask = midiFxTracks_[s];
+        const unsigned bit = 1u << t;
+        mask.notes = static_cast<std::uint16_t>(isNoteTrack(ts.type) ? mask.notes | bit : mask.notes & ~bit);
+        mask.plugins =
+            static_cast<std::uint16_t>(ts.type == TrackType::Plugin ? mask.plugins | bit : mask.plugins & ~bit);
+    }
+    if (s != scene_)
         return;
     if (field == TrackField::TriggerMode && ts.triggerMode != TriggerMode::Toggle)
         releaseLatch(t, 0);
@@ -595,6 +605,9 @@ void NoteRouter::exchangeTracks(int scene, int a, int b, bool live) noexcept
         strum_.cancel(b);
     }
     std::swap(settings_[s][a], settings_[s][b]);
+    auto& mask = midiFxTracks_[s];
+    mask.notes = exchangeBits(mask.notes, a, b);
+    mask.plugins = exchangeBits(mask.plugins, a, b);
     for (auto& g : groups_[static_cast<std::size_t>(s)])
         g = exchangeBits(g, a, b);
     if (! live)

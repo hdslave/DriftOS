@@ -103,6 +103,7 @@ constexpr std::string_view kMonitor[] = {"Master + Headphones", "Master", "Headp
 constexpr std::string_view kPreCount[] = {"OFF", "1 BAR", "2 BARS"};                            // SEQ-044
 constexpr std::string_view kBrightness[] = {"NORMAL", "DIMMED 1", "DIMMED 2", "DIMMED 3"};      // UI-159
 constexpr std::string_view kMutedBrightness[] = {"OFF", "FAINT", "LOW", "MEDIUM", "HIGH"};      // own: mutedPadLevel
+constexpr std::string_view kPadPalette[] = {"STOCK", "SOFT", "AMBER"};                       // own: surface::PadPalette
 constexpr std::string_view kSlicePadColour[] = {"PER SLICE", "TRACK COLOR"};                   // own: LampModel
 constexpr std::string_view kBpmPolicy[] = {"APPLY", "ASK", "IGNORE"};                           // SCN-005
 constexpr std::string_view kAutosave[] = {"OFF", "1 min", "5 min"};                             // PRJ-030
@@ -122,6 +123,7 @@ constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::Wave
 constexpr std::string_view kRecOffLane[] = {"TURN ON", "LEAVE OFF"}; // domain::Recorder::setOffLaneTurnsOn
 constexpr std::string_view kSequenceFollow[] = {"AUTO", "OFF", "ON"}; // base::SequenceFollow
 constexpr std::string_view kBarMode[] = {"4 BARS", "8 BARS"}; // model::BarMode
+constexpr std::string_view kChainOrder[] = {"LEFT TO RIGHT", "ORDER HELD"}; // surface::StepKeys::setChainAsHeld
 constexpr std::string_view kNoteStart[] = {"STEP", "ROLL"}; // the SEQUENCE screen's own two views
 constexpr std::string_view kTouchResponse[] = {"ON TOUCH", "ON RELEASE"}; // gui::UiContext::touchOnRelease
 constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHONES"}; // Engine::setPreviewPhonesOnly
@@ -143,6 +145,7 @@ APP_LABELS(lMonitor, kMonitor)
 APP_LABELS(lPreCount, kPreCount)
 APP_LABELS(lBrightness, kBrightness)
 APP_LABELS(lMutedBrightness, kMutedBrightness)
+APP_LABELS(lPadPalette, kPadPalette)
 APP_LABELS(lSlicePadColour, kSlicePadColour)
 APP_LABELS(lBpmPolicy, kBpmPolicy)
 APP_LABELS(lAutosave, kAutosave)
@@ -182,6 +185,7 @@ APP_LABELS(lWaveStyle, kWaveStyle)
 APP_LABELS(lRecOffLane, kRecOffLane)
 APP_LABELS(lBarMode, kBarMode)
 APP_LABELS(lSequenceFollow, kSequenceFollow)
+APP_LABELS(lChainOrder, kChainOrder)
 APP_LABELS(lNoteStart, kNoteStart)
 APP_LABELS(lTouchResponse, kTouchResponse)
 APP_LABELS(lPreviewMonitor, kPreviewMonitor)
@@ -308,6 +312,9 @@ constexpr Setting kSettings[] = {
     // like every lamp (surface::mutedPadLevel; app/SurfaceHost).
     choice("lamps.mutedBrightness", "MUTE LED BRIGHTNESS", lMutedBrightness, 0),
     choice("lamps.motionSteps", "MOTION STEP LEDS", lOffOn, 0, Kind::Bool),
+    // PAD PALETTE (own): the light of the PAD COLORs on the pads and step keys, as on the stock unit (STOCK, the
+    // default), paler (SOFT) or all one color (AMBER). The screen keeps its theme's (surface::ledColour).
+    choice("lamps.padPalette", "PAD PALETTE", lPadPalette, 0),
     // SLICE PAD COLOR (own): in SLICE pad mode each pad lights in the track's colour (TRACK COLOR, the default: as
     // stock, and a palette of sixteen would look like TRACK mode's pads) or in its slice's (PER SLICE). A slice given a
     // PAD COLOR of its own shows it either way (surface::LampModel; app/SurfaceHost).
@@ -371,6 +378,9 @@ constexpr Setting kSettings[] = {
     // stock, every pattern plays and shows at most its first 64 steps (a longer LENGTH is kept for 8 BARS).
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
+    // CHAIN ORDER (surface::StepKeys): how the pattern keys held together play, from the left key to the right one or
+    // in the order they went down.
+    choice("seq.chainOrder", "CHAIN ORDER", lChainOrder, 0),
     // The view SEQUENCE opens in on a MIDI, AS-1 or PLUGIN track. A drum plug-in's track opens in ROLL either way.
     choice("seq.noteStart", "NOTE TRACKS OPEN IN", lNoteStart, 0),
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)

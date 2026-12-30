@@ -68,7 +68,7 @@ bool StreamScheduler::step(std::int64_t nowMs, bool& immediate)
 {
     immediate = false;
     std::lock_guard pass(passMutex_);
-    std::vector<Client*> clients;
+    auto& clients = passClients_;
     {
         std::lock_guard lock(clientsMutex_);
         clients = clients_;
@@ -101,6 +101,26 @@ bool StreamScheduler::step(std::int64_t nowMs, bool& immediate)
     const bool busy = audioLoad_.load(std::memory_order_relaxed) >= kBusyLoad;
     store::Pace aheadPace(busy ? config_.busyAheadRate : config_.aheadRate);
     store::Pace bgPace(busy ? config_.busyBackgroundRate : config_.backgroundRate);
+
+    // A seek can arrive just before or during a rest, even inside a decoder.
+    // Take the wake mark before checking priority. Routine touches must not
+    // cancel the budget, so finish the remaining wait on a nonurgent wake.
+    const auto wait = [&](std::int64_t ns) {
+        if (ns <= 0)
+            return;
+        const auto until = base::os::monotonicNs() + ns;
+        while (ns > 0)
+        {
+            const auto mark = wake_->mark();
+            if (quit_.load(std::memory_order_acquire) || anyUrgent())
+                return;
+            wake_->sleep(mark, ns);
+            ns = until - base::os::monotonicNs();
+        }
+    };
+    // The callable lives for this pass. Both references fit without a heap allocation.
+    aheadPace.setWait(std::cref(wait));
+    bgPace.setWait(std::cref(wait));
 
     bool didWork = false;
     // Tier 1: urgent playback requests across all clients (round-robin, unthrottled).
@@ -213,6 +233,8 @@ bool StreamScheduler::step(std::int64_t nowMs, bool& immediate)
     }
 
     const bool rested = aheadPace.rests() > 0 || bgPace.rests() > 0;
+    // A paced chunk may have been interrupted just as it finished.
+    urgentNow = urgentNow || (rested && anyUrgent());
     immediate = urgentNow || rested;
     bool pending = urgentNow || didWork;
     for (std::size_t k = 0; k < n; ++k)

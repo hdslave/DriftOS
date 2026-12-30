@@ -111,7 +111,7 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
             whole = decks::SongListener::open(std::move(again).value(), reader.value()->info());
         out.feed = std::make_shared<decks::SongFeed>(
             std::move(reader).value(), std::make_shared<dsp::SongWindow>(dsp::SongWindow::kDefaultBits, wake),
-            std::move(whole), file);
+            std::move(whole));
         auto& feed = *out.feed;
         if (auto known = songs != nullptr ? songs->read(out.id) : std::nullopt; known && known->frames == feed.frames())
         {

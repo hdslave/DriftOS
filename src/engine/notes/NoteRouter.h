@@ -222,6 +222,12 @@ public:
     {
         return settings_[scene & (kScenes - 1)][track & (kTracks - 1)];
     }
+    // MIDI FX needs only the two type masks, including the lanes of a scene about to take over.
+    struct MidiFxTracks
+    {
+        std::uint16_t notes = 0, plugins = 0;
+    };
+    MidiFxTracks midiFxTracks(int scene) const noexcept { return midiFxTracks_[scene & (kScenes - 1)]; }
     const PadState& padState() const noexcept { return pads_; }
     // The current scene's tracks whose pads sound until they are lifted: TRIGGER MODE GATE or TOGGLE. Note tracks
     // are left out, because their LENGTH ends a note.
@@ -282,11 +288,19 @@ private:
     voice::SlicePadLocks* slicePads_ = nullptr;
     int scene_ = 0;
     std::int32_t nextId_ = 0;
-    TrackSettings settings_[kScenes][kTracks];
-    std::array<std::array<std::uint16_t, kChokeGroups>, kScenes> groups_ {}; // bit t = track t is in group g+1
+    // Keep the state read every block together, ahead of the large scene and event arrays.
     PadState pads_ {};
     bool suppressPadPresses_ = false;
     bool padsToStep_ = false;
+    bool changedPreview_ = false;
+    bool retryMidiOffs_ = false;
+    int numEvents_ = 0, numApplied_ = 0;
+    std::size_t performanceCount_ = 0;
+    std::uint16_t duckMask_ = 0;
+    std::uint32_t mixerLocked_ = 0; // bit t = the last note of track t locked a mixer slot (its revert is due)
+    MidiFxTracks midiFxTracks_[kScenes] {}; // tracks start as samples
+    TrackSettings settings_[kScenes][kTracks];
+    std::array<std::array<std::uint16_t, kChokeGroups>, kScenes> groups_ {}; // bit t = track t is in group g+1
     struct HeldPad
     {
         std::int8_t track = -1; // −1: the pad has not started a note
@@ -299,12 +313,10 @@ private:
     std::array<HeldMidi, kMaxHeldMidi> heldMidi_ {};
     static_assert(kMaxHeldMidi <= 64);
     std::uint64_t pressuredMidi_ = 0; // bit per held MIDI note with nonzero pressure
-    bool retryMidiOffs_ = false;
     std::int32_t midiRecordFrames_ = 0; // setMidiRecordFrames
     std::array<std::int32_t, kTracks> latch_ {}; // TOGGLE: the latched note per track
     void collectPreview(double bpm) noexcept;
     Preview preview_{};
-    bool changedPreview_ = false;
     NoteEvent previewOff_{};
     int previewFrames_ = 0;
     std::array<float, model::kLockSlotCount> previewValues_{};
@@ -315,14 +327,10 @@ private:
     // A 5 ms, eight-note sweep at 44.1 kHz has 31.5 frames between attacks.
     // Three delayed keys can land in a 64-frame block alongside the original events.
     std::array<NoteEvent, kMaxEvents + 3 * Strum::kGroups> performance_{};
-    std::size_t performanceCount_ = 0;
     std::array<NoteEvent, kMaxEvents> events_, applied_;
-    int numEvents_ = 0, numApplied_ = 0;
     std::uint64_t dropped_ = 0;
     std::array<std::uint16_t, kTracks> hits_ {};
     std::array<std::int8_t, kTracks> chokedAt_ {}, startedAt_ {}; // this block's choke / On frame per track (−1 none)
     std::array<std::int8_t, kTracks> duckFrame_ {};
-    std::uint16_t duckMask_ = 0;
-    std::uint32_t mixerLocked_ = 0; // bit t = the last note of track t locked a mixer slot (its revert is due)
 };
 } // namespace engine::notes

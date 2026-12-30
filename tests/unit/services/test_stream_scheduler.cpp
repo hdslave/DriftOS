@@ -146,3 +146,58 @@ TEST_CASE("StreamScheduler: audio load feedback and clean client removal on live
     CHECK(served.load() == 1);
     sched.removeClient(&client);
 }
+
+TEST_CASE("StreamScheduler: urgent playback interrupts an in-flight paced rest", "[services][stream]")
+{
+    using namespace std::chrono_literals;
+    struct Probe final : StreamScheduler::Client
+    {
+        bool background = false;
+        std::atomic<bool> entered {false}, returned {false}, seek {false}, served {false};
+        bool hasUrgent() const noexcept override { return seek.load(); }
+        bool serveUrgent(std::int64_t) noexcept override
+        {
+            seek = false;
+            served = true;
+            return true;
+        }
+        bool work(bool scan) noexcept
+        {
+            if (background != scan || entered.exchange(true))
+                return false;
+            services::store::Pace::rest();
+            returned = true;
+            return true;
+        }
+        bool serveAhead(std::int64_t) noexcept override { return work(false); }
+        bool servePrewarm(std::int64_t) noexcept override { return false; }
+        bool serveBackground(std::int64_t) noexcept override { return work(true); }
+    };
+    const auto until = [](auto ready) {
+        const auto deadline = std::chrono::steady_clock::now() + 1s;
+        while (! ready() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(1ms);
+        return ready();
+    };
+    for (bool background : {false, true})
+    {
+        CAPTURE(background);
+        Probe probe;
+        probe.background = background;
+        StreamScheduler::Config cfg;
+        // Exaggerate a busy rest. An uninterrupted worker would miss the test deadline.
+        cfg.busyAheadRate.restNs = cfg.busyBackgroundRate.restNs = 2'000'000'000;
+        StreamScheduler scheduler(base::threads::ThreadMap {}, cfg);
+        scheduler.setAudioLoad(0.85f);
+        scheduler.addClient(&probe);
+        const auto asleep = [&] { return probe.entered.load() && scheduler.wakeWord()->asleep.load() != 0; };
+        CHECK(until(asleep));
+        scheduler.wake(); // a routine touch must not release the budget
+        std::this_thread::sleep_for(5ms);
+        CHECK_FALSE(probe.returned.load());
+        probe.seek = true;
+        scheduler.wake();
+        CHECK(until([&] { return probe.served.load(); }));
+        scheduler.removeClient(&probe);
+    }
+}

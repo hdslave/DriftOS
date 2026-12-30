@@ -410,8 +410,8 @@ TEST_CASE("app: SLICE mode lights the pads in the track's colour, a slice with i
             out.push_back(lamps.lit[static_cast<hal::Control>(static_cast<int>(hal::Control::Pad1) + pad)]);
         return out;
     };
-    const auto colour = [](int index) {
-        const auto rgb = surface::ledColour(index);
+    const auto colour = [](int index) { // every slice's pad is a dim one
+        const auto rgb = surface::ledColour(index).dim;
         return hal::Rgb {static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
                          static_cast<std::uint8_t>(rgb)};
     };

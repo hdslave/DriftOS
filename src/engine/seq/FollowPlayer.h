@@ -94,7 +94,7 @@ private:
     int scene_ = -1, pattern_ = -1;       // the pattern whose passes are counted (−1 = none yet)
     long long plays_ = 0, scenePlays_ = 0, chainCycles_ = 0;
     double sceneBars_ = 0.0;
-    const ChainPlan* chainSeen_ = nullptr;
+    std::uint32_t chainSeen_ = 0; // the chain whose cycles are counted (ChainPlayer::installs, 0 = none)
     std::array<long long, kTracks> trackPlays_ {};
     std::array<std::int8_t, kTracks> src_ {}; // each track's source pattern (−1 = its own); see restart()
     std::uint32_t actions_ = 0;

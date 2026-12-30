@@ -2,12 +2,14 @@
 // Run it again after changing a track hue there (CI's lint job runs it with --check).
 //
 // The sixteen PAD COLORs (RED ... ROSE, gui/core/Columns.cpp kColourNames) as one palette (requested: "make sure
-// all match in all themes"): colour n is the same OKLCH hue in every theme and on the pads' LEDs. DARK and LIGHT
-// use the track tokens (gui/ThemeTokens.h) and DRIFTOS its pastel inks (gui/theme/Theme.h), both at these hues;
-// SP-16 CLASSIC's saturated strips and the LED drive values are made here. The LEDs show CLASSIC's colour as light:
-// its sRGB decoded to linear (the panel drives its LEDs linearly), scaled to full on, so a pad and CLASSIC's strip
-// share hue and saturation. Assumes LED primaries near sRGB's and a neutral white at equal drive; neither has been
-// measured on an SP-16.
+// all match in all themes"): colour n is the same OKLCH hue in every theme. DARK and LIGHT use the track tokens
+// (gui/ThemeTokens.h) and DRIFTOS its pastel inks (gui/theme/Theme.h), both at these hues; SP-16 CLASSIC's saturated
+// strips are made here.
+//
+// The pads' LEDs have tables of their own (surface/LampRules.h, UTILITY's PAD PALETTE). STOCK, the default, is what the
+// stock unit drives them with, measured for EMBER16 (THIRD_PARTY.md). SOFT shows CLASSIC's strips as light: their sRGB
+// decoded to linear, scaled to full on. It assumes LED primaries near sRGB's and a neutral white at equal drive, which
+// has not been measured, and looks paler on the unit.
 #pragma once
 
 #include <array>
@@ -28,8 +30,20 @@ inline constexpr std::array<std::uint32_t, kTrackColours> kClassicTrackColours =
     0x01daab, 0x22ced6, 0x2e9fee, 0x647bef, 0x9166ec, 0xcf51ea, 0xee4cb5, 0xf43e70,
 };
 
-// The RGB LED drive of PAD COLOR n+1, 0xRRGGBB.
-inline constexpr std::array<std::uint32_t, kTrackColours> kTrackLedColours = {
+// PAD PALETTE STOCK: the LED drive of PAD COLOR n+1 on the stock unit, 0xRRGGBB.
+inline constexpr std::array<std::uint32_t, kTrackColours> kStockLedColours = {
+    0xEE1500, 0xFF4800, 0xFF7C00, 0xFFB700, 0xFFFF00, 0xE7FF15, 0x8AFF00, 0x4CFF00,
+    0x26FF3E, 0x1894A2, 0x0A4FFF, 0x291FFF, 0x6E00FF, 0xA500FF, 0xF800FF, 0xFF1C5A,
+};
+
+// The same colours on a pad that is not selected: the drive itself, already dim.
+inline constexpr std::array<std::uint32_t, kTrackColours> kStockLedDimColours = {
+    0x4C0300, 0x4C1500, 0x4C2200, 0x4C3400, 0x4C4C00, 0x566000, 0x264C00, 0x154C00,
+    0x006E0A, 0x073B41, 0x001856, 0x070A5D, 0x1F004C, 0x30004C, 0x48004C, 0x640018,
+};
+
+// PAD PALETTE SOFT: CLASSIC's strips as light, 0xRRGGBB.
+inline constexpr std::array<std::uint32_t, kTrackColours> kSoftLedColours = {
     0xFF1310, 0xFF2608, 0xFF4104, 0xFF6708, 0xFF9310, 0xFFC90D, 0x93FF0E, 0x0BFF38,
     0x00FF94, 0x06EAFF, 0x0867FF, 0x263BFF, 0x5628FF, 0xC11AFF, 0xFF168A, 0xFF0E2E,
 };
