@@ -33,6 +33,12 @@ Result<std::uint64_t> readThrough(const std::string& path, std::size_t chunkByte
 // Makes a file's data durable (fdatasync) / a directory's entries durable (fsync of the directory).
 Result<void> syncFile(const std::string& path);
 Result<void> syncDirectory(const std::string& path);
+// Makes `path` and the folders above it that are not there, and makes their entries durable.
+Result<void> makeDirectories(const std::string& path);
+// After a rename of a file or a folder and before the sync of its directory: on FAT its new entry does not say yet where
+// its data is, and a sync of the directory writes the entry like that. After a power cut it would name nothing, and the old
+// name would be gone. This completes the entry. Nothing to do on other file systems.
+Result<void> syncRenamed(const std::string& path);
 // Atomically replaces `to` with `from` (same file system). The caller syncs `from` first and the directory after.
 Result<void> replaceFile(const std::string& from, const std::string& to);
 // Identity of the mounted filesystem containing an existing path.
@@ -138,6 +144,9 @@ public:
     OutputFile& operator= (OutputFile&& other) noexcept;
 
     static Result<OutputFile> create(const std::string& path);
+    // Fails when the disk has something by this name. FAT finds a file by its short name too ("SONG~1.WAV"), so a name that
+    // no list shows can be taken.
+    static Result<OutputFile> createNew(const std::string& path);
     Result<void> write(std::int64_t offset, std::span<const std::byte> bytes);
     Result<void> read(std::int64_t offset, std::span<std::byte> into) const; // all of it, or an error
     Result<void> truncate(std::int64_t size);
@@ -149,6 +158,7 @@ public:
     void dropCache(std::int64_t offset = 0, std::int64_t bytes = 0) const noexcept;
 
 private:
+    static Result<OutputFile> open(const std::string& path, int flags);
     int fd_ = -1;
     std::string path_; // for the errors
     std::int64_t begun_ = 0; // up to here the medium was told to take it

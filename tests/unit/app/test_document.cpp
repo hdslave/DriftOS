@@ -475,9 +475,7 @@ TEST_CASE("document: a recording frozen since the last SAVE and restored without
     {
         const auto copy = d.autosaveCopy();
         REQUIRE(fs::is_regular_file(copy / "frozen" / (id + ".wav")));
-        REQUIRE_FALSE(d.create(d.bundle()));
-        CHECK(d.autosaveCopy() == copy); // failed creation leaves the restored document intact
-        REQUIRE(d.create(dir / "Projects" / "Fresh.sixteen"));
+        d.newProject();
         CHECK(d.autosaveCopy() != copy);
         CHECK_FALSE(d.bus().project().scenes[0].tracks[0].isFrozen());
     }
@@ -769,7 +767,7 @@ TEST_CASE("document: a failed SAVE or SAVE AS keeps pending recovery edits", "[a
     CHECK(restored.value().project->settings.tempo == 149);
 }
 
-TEST_CASE("document: a failed save or create keeps the open project's contents and checkpoint", "[app][document]")
+TEST_CASE("document: a failed save keeps the open project's contents and checkpoint", "[app][document]")
 {
     app::Document d(config(scratch("failed-save-checkpoint"), false));
     d.start(0);
@@ -780,16 +778,35 @@ TEST_CASE("document: a failed save or create keeps the open project's contents a
     CHECK_FALSE(d.saveAs(unwritable));
     CHECK_FALSE(d.bus().dirty());
     setTempo(d, 149);
-    CHECK_FALSE(d.create(unwritable));
     CHECK(d.bundle() == old);
-    CHECK(d.bus().project().settings.tempo == 149);
     REQUIRE(d.bus().undo());
     CHECK_FALSE(d.bus().dirty());
-    const auto dest = d.projectsDir() / "New.sixteen";
-    REQUIRE(d.create(dest));
-    CHECK(d.bundle() == dest);
+    d.newProject();
+    CHECK(d.bundle().empty());
+    CHECK(d.untitled());
     CHECK_FALSE(d.bus().dirty());
     CHECK_FALSE(d.bus().canUndo());
+}
+
+TEST_CASE("document: the start after CREATE NEW does not go back to the project before", "[app][document]")
+{
+    const auto dir = scratch("create-then-start");
+    const bool leaves = GENERATE(true, false); // else the power goes
+    CAPTURE(leaves);
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        setTempo(d, 101);
+        REQUIRE(d.saveAs(d.projectsDir() / "Before.sixteen"));
+        d.newProject();
+        if (leaves)
+            d.shutdown();
+    }
+    app::Document d(config(dir));
+    d.start(0);
+    CHECK(d.untitled());
+    CHECK(d.startNotice().empty());
+    CHECK(tempo(d) == model::newProject()->settings.tempo);
 }
 
 TEST_CASE("document: CREATE NEW forgets the restored copy and the unread scenes of the project open before",
@@ -814,7 +831,7 @@ TEST_CASE("document: CREATE NEW forgets the restored copy and the unread scenes 
         d.start(0);
         const auto copy = d.autosaveCopy();
         REQUIRE(tempo(d) == 140);
-        REQUIRE(d.create(d.projectsDir() / "Fresh.sixteen"));
+        d.newProject();
         CHECK(d.autosaveCopy() != copy);
     }
     SECTION("a scene chunk the open project was not read from: the new project's recordings go when unfrozen")
@@ -826,7 +843,8 @@ TEST_CASE("document: CREATE NEW forgets the restored copy and the unread scenes 
         app::Document d(config(dir, false));
         d.start(0);
         REQUIRE(d.open(damaged).ok());
-        REQUIRE(d.create(d.projectsDir() / "Fresh.sixteen"));
+        d.newProject();
+        REQUIRE(d.saveAs(d.projectsDir() / "Fresh.sixteen"));
         auto audio = services::store::freeze::create(std::vector<std::byte>(4096, std::byte {5}));
         REQUIRE(audio);
         const auto wav = d.bundle() / "frozen" / (audio.value().id + ".wav");

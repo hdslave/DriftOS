@@ -35,12 +35,20 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
 
 namespace services::library
 {
+// Where a save has put samples: (sample id, its model path before) → the model path of the copy. Two samples can have one
+// path: the file was recorded over, or another stick has a file of that name.
+using SavedPaths = std::map<std::pair<std::string, std::string>, std::string>;
+
+// The content id in a sample's id, without the number of a copy (TrackSamples::refFor). "": the id says nothing about it.
+std::string contentOf(std::string_view sampleId);
+
 class TrackSamples
 {
 public:
@@ -62,7 +70,8 @@ public:
     // file and rate is left alone. An unknown sample id or unresolvable path reports kNotFound.
     void sync(const model::Project&, base::SceneIndex, base::TrackIndex, double engineRate, Done done = {});
     void syncAll(const model::Project&, double engineRate, Done done = {});
-    // Syncs again every slot whose last load failed (new roots: a volume came back); the number tried.
+    // Syncs again every slot whose last load failed (new roots: a volume came back) or found another recording, when
+    // there is another file now; the number tried.
     int retryFailed(const model::Project&, double engineRate, Done done = {});
     // A bundle save completed. Retry failed reads, including reads that report failure after the save.
     void retryBundleLoads(const model::Project&, double engineRate);
@@ -76,6 +85,9 @@ public:
     void clearAll();
     // A verified move of the same audio and tempo file. Keep installed voices and buffers in place.
     void moved(const std::filesystem::path& source, const std::filesystem::path& target);
+    // A save has written the project with its samples: those of `paths` are there now, and $Bundle is the bundle of
+    // `roots`. The slots keep what they hold, which is the same audio.
+    void saved(SampleRoots roots, const model::Project&, const SavedPaths& paths);
     // Moves every slot holding `oldBuffer` to `newBuffer` (wire SamplePool::onReplaced here).
     void replace(const dsp::SampleBuffer* oldBuffer, const dsp::SampleBuffer* newBuffer);
 
@@ -92,6 +104,14 @@ public:
         return loading(s, t) ? slot(s, t).pending : slot(s, t).path;
     }
     const std::string& error(base::SceneIndex s, base::TrackIndex t) const noexcept { return slot(s, t).error; }
+    // The slot holds another recording than the project's, by its name (onDifferent).
+    bool different(base::SceneIndex s, base::TrackIndex t) const noexcept { return slot(s, t).different; }
+    // The buffer is this sample's, as far as its id can tell: not that of another one with the same path.
+    bool holds(base::SceneIndex s, base::TrackIndex t, std::string_view sampleId) const
+    {
+        const auto wanted = contentOf(sampleId);
+        return wanted.empty() || slot(s, t).content.empty() || slot(s, t).content == wanted;
+    }
 
     // The file behind the buffer current() returns ({} = none): where the model path led when it was loaded.
     std::filesystem::path file(base::SceneIndex s, base::TrackIndex t) const
@@ -100,15 +120,18 @@ public:
     }
     // The pool entry for a file just loaded with loadFile: id = LoadInfo::contentId, path = its alias under the roots
     // (absolute outside them), name = the file name without extension.
-    // Identical audio can have different stock tempo files. Keep the two paths distinct in the project.
+    // Identical audio can have different stock tempo files. Keep the two paths distinct in the project. A file that a save
+    // has copied into the project (placeBefore) is the project's sample still.
     model::SampleRef refFor(const std::filesystem::path& file, const LoadInfo& info,
                             const model::Project* project = nullptr) const;
 
     std::function<void(base::SceneIndex, base::TrackIndex, const dsp::SampleBuffer*)> onInstalled;
-    // True: compare the file at this model path with the content id that the project has of the sample. It costs a read
-    // of the file. One that differs is loaded all the same (the player may have changed it) and named to onDifferent.
-    std::function<bool(const std::string& modelPath)> verify;
+    // True: compare the sample's file with the content id that the project has of it. It costs a read of the file. One
+    // that differs is loaded all the same (the player may have changed it) and named to onDifferent.
+    std::function<bool(const model::SampleRef&)> verify;
     std::function<void(const std::string& name)> onDifferent;
+    // Where a sample of the open project was before a save put it into the project's folder (edit::CommandBus::adoptedFrom).
+    std::function<const std::string*(const model::SampleRef&)> placeBefore;
 
 private:
     struct Slot
@@ -117,9 +140,12 @@ private:
         std::filesystem::path file; // resolved under the roots at the time of the load
         double rate = 0;     // engine rate of `buffer`
         SampleHandle buffer; // the document's reference
+        std::string content; // its content id: the file's for a loadFile, else the project's own; "" = not known
         SidecarTempo tempo;  // belongs to the installed file, even while another load is pending
         std::string pending; // model path of the load in flight
+        std::string pendingContent;
         std::string replaces; // a loadFile in flight: the model path the slot held or loaded when it started
+        bool different = false; // `buffer` is of another file than the project's (verify)
         bool fileLoad = false; // the load in flight is a loadFile's (decoded before the model names its file)
         std::filesystem::path pendingFile;
         double pendingRate = 0;
@@ -127,6 +153,7 @@ private:
         std::uint64_t generation = 0;
         std::string error;
     };
+    bool replaced(const Slot&) const;
     static constexpr int kSlots = base::kScenes * base::kTracks;
     static int index(base::SceneIndex s, base::TrackIndex t) noexcept
     {
@@ -146,8 +173,9 @@ private:
     {
         return sl.request != 0 && sl.fileLoad && wanted == sl.replaces;
     }
+    // `content`: the project's content id of the sample. `compare`: the file must have it (verify).
     void start(base::SceneIndex, base::TrackIndex, std::string modelPath, std::filesystem::path file,
-               double engineRate, bool needContentId, Done done, std::string expected = {});
+               double engineRate, bool needContentId, Done done, std::string content = {}, bool compare = false);
     void fail(base::SceneIndex, base::TrackIndex, const base::Error&, const LoadInfo&, const Done&);
     void install(base::SceneIndex, base::TrackIndex, SampleHandle);
 

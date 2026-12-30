@@ -210,6 +210,8 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
         if (cancelled(options))
             return Result<DecodedAudio>::failure(kCancelled);
         const std::int64_t gotFrames = reader.next();
+        if (stream.broken())
+            return Result<DecodedAudio>::failure(kCannotRead, "it ended early");
         if (gotFrames <= 0)
         {
             report.truncated = true; // the rest stays silent (the buffer is zero-filled)

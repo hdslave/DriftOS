@@ -172,6 +172,7 @@ struct DialogRequest
     std::vector<MessageButton> buttons; // ≤ 3 at the fixed slots: CANCEL, primary, secondary (project.md)
     int primary = 1, cancel = 0;
     bool allowEmpty = false; // the primary button also on an empty field (TRACK NAME: empty = the sample's name)
+    std::string done {};     // the keyboard's key, where the primary button's label is too long for it
     std::function<std::string(std::string_view)> validate; // non-empty = error text (rec), primary disabled
     std::function<void(int button, std::string_view text)> onResult;
 };

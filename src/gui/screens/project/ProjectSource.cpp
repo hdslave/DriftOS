@@ -26,7 +26,7 @@ public:
     {
         return utf8.empty() ? std::string("Enter a name") : std::string();
     }
-    void create(const std::string&, std::function<void(bool, std::string)> done) override { done(false, kWhy); }
+    std::string createNew() override { return kWhy; }
     void open(const ProjectEntry&, std::function<void(float)>,
               std::function<void(bool, std::string, std::vector<std::string>)> done) override
     {

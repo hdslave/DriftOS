@@ -380,7 +380,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "RAM USAGE", "CPU TEMP",
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"}},
         {"utility.system",
-         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "SONG DATA", "KEYBOARD MAP", "DEBUG"}},
+         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "COPY SAMPLES INTO PROJECT", "DATE & TIME", "LIBRARY LOCATIONS", "SONG DATA",
+          "KEYBOARD MAP", "DEBUG"}},
         {"utility.debug", {"EFFECTS REST BELOW"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
     };
@@ -909,8 +910,8 @@ TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by 
     view.backlight = view.standby = view.temperature = true;
     view.files = true;
     CHECK(u::rowLabels("utility.system", values, &view) ==
-          std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "SONG DATA", "FILES",
-                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP", "DEBUG"});
+          std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "COPY SAMPLES INTO PROJECT", "DATE & TIME",
+                                    "LIBRARY LOCATIONS", "SONG DATA", "FILES", "TRASH AUTO-EMPTY", "KEYBOARD MAP", "DEBUG"});
     const auto* s = u::findSetting("files.trashAutoEmpty");
     REQUIRE(s != nullptr);
     CHECK(s->defaultValue == 0.0f);

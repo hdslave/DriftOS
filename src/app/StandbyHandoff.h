@@ -53,6 +53,7 @@ public:
     // changes, kMostMs at most. Switched back on meanwhile (`powerOn`), it is forgotten.
     Request takeRequest(bool busy = false, bool powerOn = false, std::uint64_t diskActivity = 0, double nowMs = 0) noexcept;
     bool requested() const noexcept { return requested_; }
+    bool byPower() const noexcept { return requested_ && byKey_; }
     bool waiting() const noexcept { return waiting_; }
 
     // Runs `persist`, then creates the receipt. Ok: quit; ready() exits with kExitCode, alone() asks the panel itself.

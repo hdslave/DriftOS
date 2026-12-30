@@ -6,11 +6,13 @@
 //   - Rotary turn moves the focus, push runs the row; a tap focuses and a tap on the focused row runs it (UI-341).
 //     Default focus: the last row used in this session.
 //   - Name entry is the shell's Dialog (864 × 320 + SoftwareKeyboard over the strip, UID-854) with a live
-//     validateProjectName (PRJ-004; primary + DONE disabled while invalid, UID-855): SAVE (first save), SAVE AS
-//     (CANCEL · SAVE · SAVE TO USB), CREATE NEW (warns first when dirty, UID-856), SAVE AS PACKAGE, RENAME.
+//     validateProjectName (PRJ-004; primary + DONE disabled while invalid, UID-855): SAVE (first save) and SAVE AS
+//     (CANCEL · SAVE TO USB · SAVE TO INTERNAL with UTILITY's SAVE TO as the primary, or CANCEL · SAVE · SAVE TO USB
+//     where there is no such choice), SAVE AS PACKAGE (which player it is for comes first), RENAME.
+//   - CREATE NEW opens an untitled project at once (it asks first when dirty, UID-856). The first SAVE names it.
 //   - CREATE NEW, OPEN and IMPORT SCENE are refused before their question while a take is in the way (blocked()).
-//   - SAVE of a saved project asks OVERWRITE?, then a blocking Progress and a Toast; the list stays (UID-857). SAVE AS
-//     onto an existing name asks REPLACE (destructive).
+//   - SAVE of a saved project asks nothing: a blocking Progress and a Toast; the list stays (UID-857). SAVE AS onto an
+//     existing name asks REPLACE (destructive).
 //   - OPEN PROJECT / DELETE PROJECT: a table NAME · TIME · SIZE · SCENES · LOCATION (USB badge for external projects, the
 //     open project in accent with `✓ open`; tap a column heading to sort or reverse, UID-853); push asks first (OPEN:
 //     "Open …?" + unsaved warning; DELETE: destructive, the open project disabled); SHIFT + push opens the project
@@ -63,6 +65,7 @@ constexpr const char* kHint = "1\xE2\x80\x93"
 struct Memory
 {
     int lastRow = 0;
+    bool stockPackage = false; // SAVE AS PACKAGE was last for the stock SP-16
     ProjectSort sort = ProjectSort::Sequence;
     bool reverse = false;
 };
@@ -114,7 +117,8 @@ void panelTitle(DrawList& dl, const UiContext& ctx, std::string_view title, std:
 
 // The name dialog of project.md "SAVE AS and name dialogs".
 void nameDialog(ScreenHost& shell, std::string title, std::string prompt, std::string text,
-                std::vector<MessageButton> buttons, std::function<void(int, std::string)> onResult)
+                std::vector<MessageButton> buttons, std::function<void(int, std::string)> onResult, int primary = 1,
+                std::string done = {})
 {
     DialogRequest r;
     r.title = std::move(title);
@@ -122,8 +126,9 @@ void nameDialog(ScreenHost& shell, std::string title, std::string prompt, std::s
     r.text = std::move(text);
     r.hint = kHint;
     r.buttons = std::move(buttons);
-    r.primary = 1;
+    r.primary = primary;
     r.cancel = 0;
+    r.done = std::move(done);
     r.validate = [h = &shell](std::string_view t) -> std::string { return projectSource(h).validateName(t); };
     r.onResult = [onResult = std::move(onResult)](int button, std::string_view t) { onResult(button, std::string(t)); };
     shell.showDialog(std::move(r));
@@ -228,8 +233,8 @@ void withPlace(ScreenHost& shell, std::string_view title, SaveTarget target, std
             });
 }
 
-// SAVE TO USB: no stick says why, one stick saves there, several ask which one first.
-void saveToUsb(ScreenHost& shell, const std::string& name, bool package = false)
+// SAVE TO USB: no stick says why, one stick goes on there, several ask which one first.
+void toUsb(ScreenHost& shell, const std::string& name, std::function<void()> go)
 {
     auto& src = projectSource(&shell);
     if (auto why = src.validateName(name); ! why.empty())
@@ -238,12 +243,9 @@ void saveToUsb(ScreenHost& shell, const std::string& name, bool package = false)
     auto places = std::make_shared<std::vector<std::string>>(src.usbTargets(why));
     if (places->empty())
         return error(shell, why);
-    const auto choose = [&shell, name, package](int index) {
+    const auto choose = [&shell, go = std::move(go)](int index) {
         projectSource(&shell).chooseUsbTarget(index);
-        if (package)
-            savePackageChecked(shell, name, true);
-        else
-            saveChecked(shell, SaveTarget::SaveTo, name);
+        go();
     };
     if (places->size() == 1)
         return choose(0);
@@ -256,18 +258,189 @@ void saveToUsb(ScreenHost& shell, const std::string& name, bool package = false)
     shell.showList(std::move(r));
 }
 
-void saveAs(ScreenHost& shell, std::string proposal)
+// Asks for a name and a place, then goes on with both. `target`: what the place that SAVE TO points to is called.
+using SaveThere = std::function<void(SaveTarget, const std::string& name)>;
+void askNameAndPlace(ScreenHost& shell, const char* title, const char* prompt, SaveTarget target, std::string proposal,
+                     const SaveThere& go)
 {
-    nameDialog(shell, "SAVE AS", "Save current PROJECT as:", std::move(proposal),
-               {{"CANCEL", ButtonStyle::Plain}, {"SAVE", ButtonStyle::Primary}, {"SAVE TO USB", ButtonStyle::Plain}},
-               [&shell](int button, std::string name)
-               {
-                   if (button == 2)
-                       saveToUsb(shell, name);
-                   else if (button == 1)
-                       withPlace(shell, "SAVE AS", SaveTarget::SaveAs,
-                                 [&shell, name](SaveTarget target) { saveChecked(shell, target, name); });
-               });
+    auto& source = projectSource(&shell);
+    const auto toPlace = [&shell, title, target, go](const std::string& name) { // where SAVE TO points
+        withPlace(shell, title, target, [name, go](SaveTarget there) { go(there, name); });
+    };
+    const auto toStick = [&shell, go](const std::string& name) {
+        toUsb(shell, name, [name, go] { go(SaveTarget::SaveTo, name); });
+    };
+    if (! source.offersInternal())
+        return nameDialog(
+            shell, title, prompt, std::move(proposal),
+            {{"CANCEL", ButtonStyle::Plain}, {"SAVE", ButtonStyle::Primary}, {"SAVE TO USB", ButtonStyle::Plain}},
+            [toPlace, toStick](int button, const std::string& name)
+            {
+                if (button == 1)
+                    toPlace(name);
+                else if (button == 2)
+                    toStick(name);
+            });
+    constexpr int kUsb = 1, kInternal = 2;
+    const bool internal = source.savesToInternal();
+    nameDialog(
+        shell, title, prompt, std::move(proposal),
+        {{"CANCEL", ButtonStyle::Plain}, {"SAVE TO USB", ButtonStyle::Plain}, {"SAVE TO INTERNAL", ButtonStyle::Plain}},
+        [&shell, toPlace, toStick, go, internal](int button, const std::string& name)
+        {
+            std::string why;
+            if (button == kInternal)
+                go(SaveTarget::Internal, name);
+            else if (button == kUsb && ! internal && projectSource(&shell).usbTargets(why).size() < 2)
+                toPlace(name);
+            else if (button == kUsb)
+                toStick(name);
+        },
+        internal ? kInternal : kUsb, "SAVE");
+}
+
+// SAVE AS and the first SAVE.
+void saveNamed(ScreenHost& shell, const char* title, SaveTarget target, std::string proposal)
+{
+    askNameAndPlace(shell, title, "Save current PROJECT as:", target, std::move(proposal),
+                    [&shell](SaveTarget there, const std::string& name) { saveChecked(shell, there, name); });
+}
+
+// "A, B, C and 2 more": a message has room for nine lines.
+std::string named(const std::vector<std::string>& names, std::size_t most = 6)
+{
+    std::string text;
+    for (std::size_t i = 0; i < std::min(names.size(), most); ++i)
+        text += (i == 0 ? "" : ", ") + names[i];
+    return names.size() <= most ? text : text + " and " + std::to_string(names.size() - most) + " more";
+}
+
+// A package's progress with its CANCEL, after which the popup is gone.
+struct PackageProgress
+{
+    PackageProgress(ScreenHost& shell, std::string title, std::string detail)
+    {
+        popup = shell.showProgress({std::move(title), std::move(detail), true, [&shell, off = cancelled] {
+                                        *off = true;
+                                        projectSource(&shell).cancelPackage();
+                                    }});
+        if (popup != nullptr)
+            popup->setIndeterminate();
+    }
+    bool done() const // false: the player cancelled
+    {
+        if (! *cancelled && popup != nullptr)
+            popup->done();
+        return ! *cancelled;
+    }
+    std::shared_ptr<bool> cancelled = std::make_shared<bool>(false);
+    Progress* popup = nullptr;
+};
+
+void saveDriftPackage(ScreenHost& shell, PackageRequest request)
+{
+    const PackageProgress progress(shell, "SAVING PACKAGE", request.name);
+    projectSource(&shell).saveDriftPackage(request, [&shell, progress, request](PackageResult result) {
+        const bool wanted = progress.done();
+        if (result.saved)
+            return toast(shell, result.message);
+        if (! wanted)
+            return;
+        if (result.missing.empty())
+            return error(shell, std::move(result.message));
+        message(shell, glyph::Kind::Caution, "SAVE AS PACKAGE",
+                {"Missing from the package: " + named(result.missing) + "."},
+                {{"CANCEL", ButtonStyle::Plain}, {"SAVE ANYWAY", ButtonStyle::Primary}}, 0,
+                [&shell, request](int b) {
+                    auto again = request;
+                    again.anyway = true;
+                    if (b == 1)
+                        saveDriftPackage(shell, std::move(again));
+                });
+    });
+}
+
+void saveDriftPackageChecked(ScreenHost& shell, SaveTarget place, const std::string& name)
+{
+    auto& source = projectSource(&shell);
+    if (const auto why = source.validateName(name); ! why.empty())
+        return error(shell, why);
+    if (! source.wouldReplaceDriftPackage(place, name))
+        return saveDriftPackage(shell, {place, name});
+    message(shell, glyph::Kind::Caution, "SAVE AS PACKAGE", {"Replace the existing package " + name + "?"},
+            {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
+            [&shell, place, name](int b) {
+                if (b == 1)
+                    saveDriftPackage(shell, {place, name, true});
+            });
+}
+
+// SAVE AS PACKAGE: which player it is for, then its name and place.
+void saveAsPackage(ScreenHost& shell)
+{
+    ListRequest r;
+    r.title = "PACKAGE PLAYS ON";
+    r.items = {{.label = "DRIFTOS", .value = 0, .note = "With its samples and plug-ins"},
+               {.label = "STOCK SP-16", .value = 1, .note = "With its samples. Plug-ins are left out"}};
+    r.current = memory().stockPackage ? 1 : 0;
+    r.onChoose = [&shell](int, const ListItem& item) {
+        const bool stock = memory().stockPackage = item.value == 1;
+        constexpr auto* kTitleText = "SAVE AS PACKAGE";
+        constexpr auto* kPrompt = "Save current PROJECT as a package:";
+        if (! stock)
+            return askNameAndPlace(shell, kTitleText, kPrompt, SaveTarget::SaveAs, projectSource(&shell).currentName(),
+                                   [&shell](SaveTarget place, const std::string& name) {
+                                       saveDriftPackageChecked(shell, place, name);
+                                   });
+        nameDialog(shell, kTitleText, kPrompt, projectSource(&shell).currentName(),
+                   {{"CANCEL", ButtonStyle::Plain}, {"SAVE PACKAGE", ButtonStyle::Primary},
+                    {"SAVE TO USB", ButtonStyle::Plain}},
+                   [&shell](int button, const std::string& name) {
+                       if (button == 2)
+                           toUsb(shell, name, [&shell, name] { savePackageChecked(shell, name, true); });
+                       else if (button == 1)
+                           savePackageChecked(shell, name, false);
+                   });
+    };
+    shell.showList(std::move(r));
+}
+
+// After a DriftOS package was opened: the plug-ins it brings, and those that are different here.
+void askPlugins(ScreenHost& shell)
+{
+    const auto plugins = projectSource(&shell).packagePlugins();
+    constexpr std::size_t kNamed = 3;
+    std::vector<std::string> lines;
+    if (! plugins.unknown.empty()) // first: what does not fit on the screen is cut off at the end
+        lines.push_back((plugins.unknown.size() == plugins.offered.size()
+                             ? std::string("Not from a DriftOS release.")
+                             : "Not from a DriftOS release: " + named(plugins.unknown, kNamed) + ".") +
+                        " Install only if you trust who made the package.");
+    if (! plugins.offered.empty())
+        lines.push_back("In the package, but not installed here: " + named(plugins.offered, kNamed) + ".");
+    if (! plugins.absent.empty())
+        lines.push_back("Not installed and not in the package: " + named(plugins.absent, kNamed) + ".");
+    if (! plugins.other.empty())
+        lines.push_back("Your version stays: " + named(plugins.other, kNamed) + ".");
+    if (lines.empty())
+        return;
+    if (plugins.offered.empty())
+        return message(shell, glyph::Kind::Info, "PLUG-INS", std::move(lines), {{"OK", ButtonStyle::Primary}}, -1, {});
+    message(shell, plugins.unknown.empty() ? glyph::Kind::Info : glyph::Kind::Caution, "PLUG-INS", std::move(lines),
+            {{"NOT NOW", ButtonStyle::Plain}, {"INSTALL", ButtonStyle::Primary}}, plugins.unknown.empty() ? 1 : 0,
+            [&shell](int b) {
+                if (b != 1)
+                    return;
+                const PackageProgress progress(shell, "INSTALLING PLUG-INS", {});
+                projectSource(&shell).installPlugins([&shell, progress](bool ok, std::string text) {
+                    if (! progress.done() && text.empty())
+                        return;
+                    if (ok)
+                        toast(shell, text);
+                    else
+                        error(shell, std::move(text));
+                });
+            });
 }
 
 // What replacing the open project loses: its unsaved changes, never the files of the takes recorded into it.
@@ -285,67 +458,35 @@ void createNew(ScreenHost& shell)
     auto& src = projectSource(&shell);
     if (auto why = src.blocked(); ! why.empty()) // before a question that could not be carried out
         return error(shell, std::move(why));
-    auto ask = [&shell]
+    const auto create = [&shell]
     {
-        nameDialog(shell, "CREATE NEW", "Name of the new project:", newProjectName(projectSource(&shell)),
-                   {{"CANCEL", ButtonStyle::Plain}, {"CREATE", ButtonStyle::Primary}},
-                   [&shell](int button, std::string name)
-                   {
-                       if (button != 1)
-                           return;
-                       withPlace(shell, "CREATE NEW", SaveTarget::SaveAs, [&shell, name](SaveTarget target) {
-                           projectSource(&shell).createIn(target, name, [&shell](bool ok, std::string why) {
-                               if (! ok)
-                                   return error(shell, std::move(why));
-                               // A new project starts on track 1: the selection is the UI's and would otherwise stay on
-                               // the old project's track.
-                               shell.selectTrack(1);
-                               shell.home(); // after CREATE NEW: HOME
-                           });
-                       });
-                   });
+        if (auto why = projectSource(&shell).createNew(); ! why.empty())
+            return error(shell, std::move(why));
+        // A new project starts on track 1: the selection is the UI's and would otherwise stay on the old project's track.
+        shell.selectTrack(1);
+        shell.home(); // after CREATE NEW: HOME
     };
+    src.collectEdits();
     if (! src.dirty())
-    {
-        ask();
-        return;
-    }
+        return create();
     std::vector<std::string> lines {"Create a new project?"};
     addUnsaved(lines, src);
     message(shell, glyph::Kind::Caution, "CREATE NEW", std::move(lines),
-            {{"CANCEL", ButtonStyle::Plain}, {"OK", ButtonStyle::Primary}}, -1,
-            [ask](int b)
+            {{"CANCEL", ButtonStyle::Plain}, {"CREATE", ButtonStyle::Primary}}, -1,
+            [create](int b)
             {
                 if (b == 1)
-                    ask();
+                    create();
             });
 }
 
 void save(ScreenHost& shell)
 {
     auto& src = projectSource(&shell);
-    if (! src.hasFile())
-    {
-        nameDialog(shell, "SAVE", "Save current PROJECT as:", src.currentName(),
-                   {{"CANCEL", ButtonStyle::Plain}, {"SAVE", ButtonStyle::Primary}, {"SAVE TO USB", ButtonStyle::Plain}},
-                   [&shell](int button, std::string name)
-                   {
-                       if (button == 2)
-                           saveToUsb(shell, name);
-                       else if (button == 1)
-                           withPlace(shell, "SAVE", SaveTarget::Save,
-                                     [&shell, name](SaveTarget target) { saveChecked(shell, target, name); });
-                   });
-        return;
-    }
-    const std::string name = src.currentName();
-    message(shell, glyph::Kind::Info, "SAVE", {"Overwrite " + name + "?"},
-            {{"CANCEL", ButtonStyle::Plain}, {"OVERWRITE", ButtonStyle::Primary}}, -1,
-            [&shell, name](int b)
-            {
-                if (b == 1)
-                    runSave(shell, SaveTarget::Save, name);
-            });
+    if (src.hasFile())
+        return runSave(shell, SaveTarget::Save, src.currentName());
+    // A new project gets a name of its own, an import that could not be saved keeps the one it came with.
+    saveNamed(shell, "SAVE", SaveTarget::Save, src.untitled() ? newProjectName(src) : src.currentName());
 }
 
 void notYet(ScreenHost& shell, std::string_view what)
@@ -469,23 +610,14 @@ public:
             auto proposal = nextName(src.currentName());
             for (int i = 0; i < 999 && src.exists(proposal); ++i)
                 proposal = nextName(proposal);
-            saveAs(shell, std::move(proposal));
+            saveNamed(shell, "SAVE AS", SaveTarget::SaveAs, std::move(proposal));
             break;
         }
         case 4:
             shell.open("project.delete");
             break;
         case 5:
-            nameDialog(shell, "SAVE AS PACKAGE", "Save current PROJECT as a package:",
-                       projectSource(shell_).currentName(),
-                       {{"CANCEL", ButtonStyle::Plain}, {"SAVE PACKAGE", ButtonStyle::Primary},
-                        {"SAVE TO USB", ButtonStyle::Plain}},
-                       [&shell](int button, std::string name) {
-                           if (button == 2)
-                               saveToUsb(shell, name, true);
-                           else if (button == 1)
-                               savePackageChecked(shell, name, false);
-                       });
+            saveAsPackage(shell);
             break;
         case 6:
             if (! shell.open("project.renderAudio"))
@@ -624,8 +756,8 @@ public:
             dl.text(640, 400, Align::Centre, TextStyleId::Body, p.text3,
                     scanCancelled_ ? "Scan cancelled. Tap REFRESH to try again."
                     : importing_ ? "No scene files yet. EXPORT SCENE makes one."
-                    : deleting_ ? "No projects yet. CREATE NEW makes one."
-                                : "No projects here, on the internal disk or a USB stick. CREATE NEW makes one.");
+                    : deleting_ ? "No projects yet. SAVE makes one."
+                                : "No projects here, on the internal disk or a USB stick. SAVE makes one.");
             return;
         }
         for (int i = first_; i < static_cast<int>(rows_.size()) && i < first_ + kVisible; ++i)
@@ -894,6 +1026,7 @@ private:
         else
             lines = {entry.foreign ? "Import " + entry.name + " from " + entry.location + " as a new project?"
                                    : "Open " + entry.name + "?"};
+        src.collectEdits();
         addUnsaved(lines, src);
         message(shell, src.dirty() ? glyph::Kind::Caution : glyph::Kind::Info, "OPEN", std::move(lines),
                 {{"CANCEL", ButtonStyle::Plain}, {"OPEN", ButtonStyle::Primary}}, -1,
@@ -935,7 +1068,8 @@ private:
                                 return;
                             }
                             shell.home(); // the saved screen is restored by the project session's Resume (PRJ-023)
-                            if (! why.empty() || ! missing.empty())
+                            if (why.empty() && missing.empty())
+                                return askPlugins(shell);
                             {
                                 std::vector<std::string> names;
                                 const bool damaged = ! why.empty();
@@ -957,7 +1091,7 @@ private:
                                 else if (damaged)
                                     title = imported ? "PROJECT IMPORTED" : "PROJECT RECOVERY";
                                 message(shell, glyph::Kind::Caution, title, std::move(names),
-                                        {{"OK", ButtonStyle::Primary}}, -1, {});
+                                        {{"OK", ButtonStyle::Primary}}, -1, [&shell](int) { askPlugins(shell); });
                             }
                         });
                 });

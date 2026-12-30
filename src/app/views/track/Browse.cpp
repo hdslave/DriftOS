@@ -580,7 +580,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             ++view.focusSerial;
             return;
         }
-        open(track);
+        open(track, true);
     }
 
     int find(std::string_view alias) const noexcept
@@ -591,7 +591,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return -1;
     }
 
-    // The track's assigned file, as an alias path ("" = none); while choosing for a plug-in, the plug-in's file.
+    // The track's assigned file, as an alias path ("" = none); while choosing for a plug-in, the plug-in's file. One that
+    // a SAVE has copied into the project is the file it was loaded from here, among the others of its folder.
     std::string assignedPath(int scene, int track) const
     {
         if (picking)
@@ -602,7 +603,10 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (id.empty())
             return {};
         const auto* ref = p.sample(id);
-        return ref != nullptr ? ref->path : std::string {};
+        if (ref == nullptr)
+            return {};
+        const auto* from = sh.bus().adoptedFrom(*ref);
+        return from != nullptr ? *from : ref->path;
     }
 
     // Only resolve the alias here. The worker walking its parent folders checks whether it still exists.
@@ -619,9 +623,13 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return library().aliasPathOf(*file).value_or(std::string {});
     }
 
-    void open(int track)
+    void open(int track, bool entering = false)
     {
-        const auto path = assignedRow(sh.scene(), track & (base::kTracks - 1));
+        auto path = assignedRow(sh.scene(), track & (base::kTracks - 1));
+        // Beside a sample in the project's own folder are only the project's others: the last folder has more to try.
+        if (entering && visited && ! picking &&
+            assignedPath(sh.scene(), track & (base::kTracks - 1)).starts_with(lib::kBundlePrefix))
+            path.clear();
         auto left = visited ? treeState() : TreeState {};
         if (! visited && ! files.audio && path.empty())
             left.open = {std::string(lib::kLibPrefix), std::string(lib::kLibPrefix) + "/Samples"};

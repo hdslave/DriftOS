@@ -175,6 +175,8 @@ constexpr std::int64_t kWavHeader = 44;     // lint-ok: the canonical WAV header
 constexpr std::int64_t kFloatFrame = 8;     // lint-ok: bytes of a stereo frame of 32-bit float
 constexpr std::int64_t kScalePiece = 16384; // frames WavStream::settle() scales a call
 
+} // namespace
+
 std::vector<std::byte> wavHeader(std::size_t n, unsigned channels, double sampleRate, int bitDepth)
 {
     const bool isFloat = bitDepth >= 32; // lint-ok: bit depths
@@ -198,6 +200,8 @@ std::vector<std::byte> wavHeader(std::size_t n, unsigned channels, double sample
     return b;
 }
 
+namespace
+{
 // The samples as a file of this depth has them, left and right in turn (no right: mono), after what `b` holds.
 void appendSamples(std::vector<std::byte>& b, std::span<const float> left, std::span<const float> right, double gain,
                    int bitDepth)

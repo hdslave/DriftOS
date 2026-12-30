@@ -3,6 +3,7 @@
 
 #include "base/Sha256.h"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <system_error>
@@ -190,6 +191,21 @@ std::string modelPathOf(const fs::path& file, const SampleRoots& roots)
             best = SampleLocation {c.kind, c.volume, *rel}, bestDepth = depth;
     }
     return best ? joinLocation(*best) : file.lexically_normal().string();
+}
+
+bool isShortName(std::string_view name)
+{
+    const auto dot = std::min(name.find('.'), name.size());
+    const auto stem = name.substr(0, dot), extension = name.substr(std::min(dot + 1, name.size()));
+    const auto tilde = stem.rfind('~');
+    return stem.size() <= 8 && extension.size() <= 3 && extension.find('.') == std::string_view::npos &&
+           tilde != std::string_view::npos && tilde + 1 < stem.size() &&
+           stem.find_first_not_of("0123456789", tilde + 1) == std::string_view::npos;
+}
+
+bool hasShortName(const fs::path& relative)
+{
+    return std::any_of(relative.begin(), relative.end(), [](const auto& part) { return isShortName(part.string()); });
 }
 
 std::string safeFileName(std::string_view name)

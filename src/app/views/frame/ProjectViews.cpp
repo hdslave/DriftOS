@@ -1,7 +1,9 @@
 // PROJECT / OPEN / DELETE (PRJ-001…061): the screens' ProjectSource over app::Document (the open document: open,
 // save, save as, create) and domain::projects (the projects folder: list, rename, duplicate, delete into the trash).
 // SAVE AS PACKAGE writes <name>.tpkg next to the bundles, or on a stick in the stock software's own projects folder
-// (domain/Packages); OPEN lists those packages too and imports one as a new project (its samples into
+// (domain/Packages). For DriftOS it writes <name>.driftos beside the bundles of the place the player chooses, with the
+// plug-ins (domain/DriftPackage), and OPEN offers to install those that are not there.
+// OPEN lists the packages too and imports one as a new project (the samples of a .tpkg into
 // Samples/[Imported]/<name>/), and the stock .prj / .tpkg files of the unit's
 // stock disk (INTERNAL), the removable volumes (a stick from the stock firmware) and the projects folder: OPEN imports
 // a .prj as a new project, its samples used where they are. A freesp16 v1 bundle (V1 badge) opens by importing its
@@ -16,12 +18,14 @@
 // state.
 #include "app/Document.h"
 #include "app/EngineHost.h"
+#include "app/PluginReleases.h"
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
 #include "app/UiRouter.h"
 #include "app/views/frame/Exports.h"
 #include "app/views/frame/FrameParts.h"
+#include "domain/DriftPackage.h"
 #include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
 #include "domain/Performer.h"
@@ -45,6 +49,7 @@
 #include "base/os/Process.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -79,8 +84,12 @@ void addNotices(std::string& text, const services::interop::sp16::MigrationRepor
 }
 
 namespace fs = std::filesystem;
+namespace drift = domain::driftPackage;
 namespace pj = domain::projects;
 namespace sp = services::interop::sp16;
+using gui::screens::PackagePlugins;
+using gui::screens::PackageRequest;
+using gui::screens::PackageResult;
 using gui::screens::PackageTarget;
 using gui::screens::ProjectEntry;
 using gui::screens::ProjectSort;
@@ -119,6 +128,25 @@ std::string replacedMessage(int n)
         return {};
     return n == 1 ? "1 parameter this version does not know was replaced by its default."
                   : std::to_string(n) + " parameters this version does not know were replaced by their defaults.";
+}
+
+// SAVE's message for samples that are not in the project: `missing` were not found, and `left` do not fit on `disk`.
+std::string samplesMessage(const std::vector<std::string>& missing, int left, std::string_view disk)
+{
+    constexpr std::size_t kNamed = 3; // the message's room
+    std::string text;
+    for (std::size_t i = 0; i < std::min(missing.size(), kNamed); ++i)
+        text += (i == 0 ? "Not found, so not in the project: " : ", ") + missing[i];
+    if (missing.size() > kNamed)
+        text += " and " + std::to_string(missing.size() - kNamed) + " more";
+    if (! text.empty())
+        text += ". ";
+    if (left == 1)
+        text += "1 sample does not fit on " + std::string(disk) + ". The project plays it from where it is.";
+    else if (left > 1)
+        text += std::to_string(left) + " samples do not fit on " + std::string(disk) +
+                ". The project plays them from where they are.";
+    return text;
 }
 
 class DocumentProjects final : public gui::screens::ProjectSource, public std::enable_shared_from_this<DocumentProjects>
@@ -223,7 +251,15 @@ public:
     const std::string& currentName() const override { return doc_.name(); }
     std::string currentPath() const override { return doc_.bundle().string(); }
     bool dirty() const override { return doc_.bus().dirty(); }
+    void collectEdits() override
+    {
+        if (context_.plugins)
+            context_.plugins->save(true);
+    }
     bool hasFile() const override { return ! doc_.bundle().empty(); }
+    bool untitled() const override { return doc_.untitled(); }
+    bool offersInternal() const override { return doc_.place().offered(); }
+    bool savesToInternal() const override { return doc_.place().toInternal(); }
     bool exists(std::string_view name) override
     {
         std::error_code ec;
@@ -286,27 +322,13 @@ public:
     }
     bool unsavedTakes() const override { return context_.unsavedTakes && context_.unsavedTakes(); }
 
-    void create(const std::string& name, std::function<void(bool, std::string)> done) override
+    std::string createNew() override
     {
-        createIn(SaveTarget::SaveAs, name, std::move(done));
-    }
-    void createIn(SaveTarget target, const std::string& name, std::function<void(bool, std::string)> done) override
-    {
-        if (auto why = validateName(name); ! why.empty())
-            return done(false, why);
-        auto place = placeOf(target);
-        if (! place)
-            return done(false, place.error().message);
-        const auto bundle = pj::bundleFor(place->folder, name);
-        recover(bundle);
-        std::error_code ec;
-        if (fs::exists(bundle, ec))
-            return done(false, "A project named " + name + " already exists");
         if (auto why = blocked(); ! why.empty())
-            return done(false, why);
-        const auto r = doc_.create(bundle, place->volume());
+            return why;
+        doc_.newProject();
         ++revision_;
-        done(r.ok(), r ? std::string() : r.error().message);
+        return {};
     }
 
     void cancel() override
@@ -314,8 +336,16 @@ public:
         if (preparing_)
             return; // the new document has already replaced the old one
         openCancelled_ = true;
+        if (stopReading_)
+            stopReading_->store(true, std::memory_order_relaxed);
         if (context_.performer)
             context_.performer->endProjectOpen(false);
+    }
+
+    void cancelPackage() override
+    {
+        if (stopPackage_)
+            stopPackage_->store(true, std::memory_order_relaxed);
     }
 
     // The sample workers also build WAVE tables. Poll after their completions and plug-in reconciles,
@@ -332,6 +362,8 @@ public:
         auto& job = *preparing_;
         if (doc_.bus().generation() != job.generation)
             return finishOpen(true, false);
+        if (stopReading_ && stopReading_->load(std::memory_order_relaxed)) // POWER: it is open, and nobody will play it
+            return finishOpen(false, true);
 
         auto& bridge = context_.engine->bridge();
         const auto pending = samples_->pool().pendingCount();
@@ -342,10 +374,12 @@ public:
         }
         // Let a shrinking sample queue extend a slow USB load. A running audio callback
         // or a redraw alone cannot extend the wait, and there is still an overall deadline.
-        if (pending < job.pending)
+        if (pending < job.pending || (package_ && context_.plugins && ! context_.plugins->scanned())) // the first scan
             job.lastProgress = nowMs;
         job.pending = pending;
-        const bool ready = samples_->workers().idle() && (! context_.plugins || context_.plugins->projectReady());
+        const bool ready = samples_->workers().idle() &&
+                           (! context_.plugins ||
+                            (context_.plugins->projectReady() && (! package_ || context_.plugins->scanned())));
         if (! ready)
             job.afterBlock.reset();
         else if (! job.afterBlock)
@@ -393,13 +427,17 @@ public:
         }
         else
             place.folder = doc_.projectsDir();
-        auto load = [entry, folders = doc_.projectFolders(), disks = doc_.disks(), place, noPlace,
+        stopReading_ = std::make_shared<std::atomic<bool>>(false);
+        const bool playing = context_.engine != nullptr && context_.engine->playing();
+        auto load = [entry, playing, stop = stopReading_, folders = doc_.projectFolders(), disks = doc_.disks(), place, noPlace,
                      disk = sampleDisk(), unsavedFolder = importFolder(), projectsDisk = projectsDisk(),
                      volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
                      roots = sampleRoots()]() mutable
             -> base::Result<LoadedProject> {
             Unsaved unsaved {std::move(unsavedFolder), projectsDisk};
             unsaved.why = std::move(noPlace);
+            unsaved.stop = stop.get();
+            unsaved.playing = playing;
             if (place.usb)
                 if (const auto there = openStick(*place.usb); ! there)
                     return there.error();
@@ -410,14 +448,23 @@ public:
             folders.push_back(unsaved.folder);
             auto prepared = Document::readProject(path.value(), folders, disks);
             if (! prepared)
+            {
+                if (unsaved.package) // what was just unpacked is no project
+                    removeUnpacked(*unsaved.package);
                 return prepared.error();
+            }
             if (place.usb)
                 if (const auto still = openStick(*place.usb); ! still)
+                {
+                    if (unsaved.package)
+                        removeUnpacked(*unsaved.package);
                     return still.error();
+                }
             prepared->temporary = std::move(unsaved.owner);
             roots.bundle = path.value();
             auto missing = domain::libraryFiles::missingSamples(*prepared->opened.project, roots);
-            return LoadedProject {std::move(prepared).value(), std::move(missing), std::move(unsaved.notice)};
+            return LoadedProject {std::move(prepared).value(), std::move(missing), std::move(unsaved.notice),
+                                  std::move(unsaved.package)};
         };
         if (progress)
             progress(0.0f);
@@ -432,6 +479,8 @@ public:
                     self.doc_.setFileEditInProgress(false);
                 if (self.context_.performer)
                     self.context_.performer->endProjectOpen(false);
+                if (loaded)
+                    self.forget(loaded->package);
                 done(false, std::move(why), {});
             };
             if (! loaded)
@@ -461,6 +510,10 @@ public:
             if (auto r = self.doc_.applyOpen(std::move(loaded->prepared)); ! r)
                 return fail(r.error().message);
 
+            self.told_ = {bus.generation(), loaded->missing, 0}; // the screen names them now
+            self.package_ = std::move(loaded->package);
+            if (self.package_ && self.context_.plugins != nullptr)
+                self.context_.plugins->requestScan(); // for packagePlugins(), if there was none yet
             self.preparing_.emplace(Preparing {bus.generation(), dropped, {}, {}, std::move(progress),
                                                 std::move(done), std::move(loaded->missing),
                                                 std::move(loaded->notice)});
@@ -472,7 +525,7 @@ public:
         if (samples_ == nullptr)
             return finish(*this, load());
 
-        doc_.setFileEditInProgress(true);
+        doc_.setFileEditInProgress(true, stopReading_);
         openCancelled_ = false;
         if (context_.performer)
             context_.performer->beginProjectOpen();
@@ -492,7 +545,11 @@ public:
                 // An import can still be finishing a write. Keep the edit lock until the worker returns,
                 // but never install its project or navigate away after the user cancelled.
                 if (self->openCancelled_)
+                {
                     self->doc_.setFileEditInProgress(false);
+                    if (const auto& opened = loaded->value())
+                        self->forget(opened->package);
+                }
                 else
                     finish(*self, std::move(loaded->value()));
             }
@@ -540,9 +597,7 @@ public:
                                       progress(1.0f);
                                   ++revision_;
                                   if (r)
-                                      return done(true, doc_.leftByLastSave()
-                                                            ? "Saved without the files that only the missing USB stick has."
-                                                            : replacedMessage(doc_.replacedByLastSave()));
+                                      return done(true, savedMessage(disk));
                                   const auto& error = r.error();
                                   APP_LOG_WARN("project", "could not save %s: %s (%s)", what.c_str(),
                                                error.message.c_str(), error.detail.c_str());
@@ -551,6 +606,24 @@ public:
                                                                     base::os::systemReason(error.code, disk));
                               },
                               std::move(volume));
+    }
+
+    // What the player should know of the save that has just worked. A sample it could not take is named once: a SAVE
+    // that says the same every time is one more thing to press away.
+    std::string savedMessage(std::string_view disk)
+    {
+        if (told_.project != doc_.bus().generation())
+            told_ = {doc_.bus().generation(), {}, 0};
+        auto missing = doc_.missingInLastSave();
+        std::erase_if(missing, [this](const auto& name) { return std::ranges::count(told_.missing, name) != 0; });
+        told_.missing.insert(told_.missing.end(), missing.begin(), missing.end());
+        const int before = std::exchange(told_.left, doc_.withoutRoomInLastSave());
+        const auto samples = samplesMessage(missing, told_.left > before ? told_.left : 0, disk);
+        auto text = doc_.leftByLastSave() ? std::string("Saved without the files that only the missing USB stick has.")
+                                          : replacedMessage(doc_.replacedByLastSave());
+        if (! text.empty() && ! samples.empty())
+            text += " ";
+        return text + samples;
     }
 
     bool wouldReplacePackage(PackageTarget target, std::string_view name) override
@@ -671,6 +744,210 @@ public:
                                         report(*self, **result);
                                     }
                                 });
+    }
+
+    bool wouldReplaceDriftPackage(SaveTarget target, std::string_view name) override
+    {
+        replaceOn_.reset();
+        const auto place = placeOf(target);
+        if (! place)
+            return false;
+        const auto file = place->folder / (std::string(name) + std::string(drift::kExtension));
+        std::error_code ec;
+        if (! fs::exists(file, ec))
+            return false;
+        replaceOn_ = Asked {file, place->usb, Document::seenAt(file)};
+        return true;
+    }
+
+    void saveDriftPackage(const PackageRequest& request, std::function<void(PackageResult)> done) override
+    {
+        const auto asked = std::exchange(replaceOn_, std::nullopt);
+        if (auto why = fileBusy(); ! why.empty())
+            return done({false, std::move(why)});
+        if (auto why = validateName(request.name); ! why.empty())
+            return done({false, std::move(why)});
+        if (doc_.readOnly()) // it would lose what this version does not know
+            return done({false, "This project was saved by a newer version of DriftOS. Make the package there."});
+        auto place = placeOf(request.place);
+        if (! place)
+            return done({false, place.error().message});
+        const auto name = request.name + std::string(drift::kExtension);
+        const bool replace = request.replace && isAsked(asked, place->folder / name, place->usb);
+
+        drift::Source source;
+        source.absent = doc_.unreadParts();
+        if (auto why = addPlugins(source); ! why.empty()) // it can write the plug-ins' settings into the project
+            return done({false, std::move(why)});
+        auto held = doc_.holdSourceBundle();
+        if (! held)
+            return done({false, held.error().message});
+        auto project = std::make_shared<const model::Project>(doc_.bus().project());
+        source.bundle = held->bundle;
+        if (samples_ != nullptr)
+            source.samples = samples_->sources(*project, {});
+        source.recordings = {doc_.autosaveCopy()};
+        source.version = APP_VERSION;
+        source.anyway = request.anyway;
+        const bool playing = context_.engine != nullptr && context_.engine->playing();
+        auto settings = context_.plugins != nullptr ? context_.plugins->companionsOnWorker() : PluginHost::Companions {};
+        stopPackage_ = std::make_shared<std::atomic<bool>>(false);
+        runFileJob<drift::Saved>("Could not save the package",
+            [name, playing, project, stop = stopPackage_, place = std::move(place).value(), source = std::move(source), stick = held->stick,
+             settings = std::move(settings), over = replace ? asked->seen : std::string {}]() -> base::Result<drift::Saved> {
+                services::store::Pace pace;
+                pace.hurry(! playing);
+                const services::store::Pace::Scope paced(pace);
+                auto folder = place.folder;
+                std::optional<base::os::OpenDirectory> directory;
+                if (place.usb)
+                {
+                    auto mounted = openStick(*place.usb);
+                    if (! mounted)
+                        return mounted.error();
+                    folder = packageFolder(mounted->path());
+                    directory = std::move(mounted).value(); // the write stays on this mount if the path changes
+                }
+                if (const auto made = base::os::makeDirectories(folder.string()); ! made)
+                    return made.error();
+                const auto lock = base::os::FolderLock::acquire(folder.string());
+                if (! lock)
+                    return lock.error();
+                if (const auto still = stillThere(folder / name, over, "package"); ! still)
+                    return still.error();
+                auto from = source;
+                if (settings)
+                    from.folders.push_back(settings(*project, from.bundle));
+                auto saved = drift::save(*project, folder / name, from, stop.get());
+                if (saved && place.usb)
+                    if (const auto mounted = openStick(*place.usb); ! mounted)
+                        return mounted.error();
+                return saved;
+            },
+            [name, asked, done = std::move(done)](DocumentProjects& self, base::Result<drift::Saved> saved) {
+                if (! saved)
+                {
+                    APP_LOG_WARN("project", "could not save %s: %s (%s)", name.c_str(), saved.error().message.c_str(),
+                                 saved.error().detail.c_str());
+                    return done({false, saved.error().message});
+                }
+                if (saved->file.empty())
+                {
+                    self.replaceOn_ = asked; // the answer about the file still holds
+                    return done({false, {}, std::move(saved->missing)});
+                }
+                ++self.revision_;
+                const auto left = saved->missing.size();
+                self.exported([done](bool ok, std::string text) { done({ok, std::move(text)}); },
+                              "Saved " + name + (left == 0 ? "" : " without what is missing"));
+            }, stopPackage_);
+    }
+
+    PackagePlugins packagePlugins() override
+    {
+        PackagePlugins out;
+        const auto* scanner = context_.plugins != nullptr ? context_.plugins->scanner() : nullptr;
+        if (! package_ || scanner == nullptr)
+            return out;
+        for (const auto& p : package_->plugins)
+        {
+            const auto label = p.version.empty() ? p.name : p.name + " " + p.version;
+            if (const auto* here = scanner->plugin(p.id))
+            {
+                if (here->info.version != p.version)
+                    out.other.push_back(here->info.name + " " + here->info.version + " (saved with " + p.version + ")");
+                continue;
+            }
+            out.offered.push_back(label);
+            if (! p.sole || std::ranges::find(kPluginReleases, p.sha256) == std::end(kPluginReleases))
+                out.unknown.push_back(label);
+        }
+        for (const auto& used : drift::used(doc_.bus().project()))
+            if (scanner->plugin(used.id) == nullptr &&
+                std::ranges::none_of(package_->plugins, [&](const auto& p) { return p.id == used.id; }))
+                out.absent.push_back(used.name);
+        return out;
+    }
+
+    void installPlugins(std::function<void(bool, std::string)> done) override
+    {
+        const auto* scanner = context_.plugins != nullptr ? context_.plugins->scanner() : nullptr;
+        if (context_.plugins != nullptr)
+            context_.plugins->followInstallFolder(); // a stick can have gone a moment ago
+        if (! package_ || scanner == nullptr || context_.plugins->installFolder().empty())
+            return done(false, "There is no Plugins folder");
+        if (auto why = fileBusy(); ! why.empty())
+            return done(false, std::move(why));
+        std::vector<drift::Packed> plugins;
+        for (const auto& p : package_->plugins) // a file can have several
+            if (scanner->plugin(p.id) == nullptr &&
+                std::ranges::none_of(plugins, [&](const auto& other) { return other.file == p.file; }))
+                plugins.push_back(p);
+        struct Installed
+        {
+            std::vector<std::string> names, errors;
+        };
+        const fs::path folder = context_.plugins->installFolder();
+        std::optional<UsbStick> usb; // that the folder is on
+        if (context_.platform != nullptr)
+            for (auto& stick : usbSticks(context_.platform->storage().volumes()))
+                if (services::library::sampleUnderRoot(folder.string(), stick.root.string()))
+                    usb = std::move(stick);
+        stopPackage_ = std::make_shared<std::atomic<bool>>(false);
+        runFileJob<Installed>("Could not install the plug-ins",
+            [plugins = std::move(plugins), stop = stopPackage_, package = package_->file, seen = package_->seen,
+             playing = context_.engine != nullptr && context_.engine->playing(),
+             folder, usb, abi = context_.plugins->abi()]() -> base::Result<Installed> {
+                services::store::Pace pace {{.restNs = 1'200'000}};
+                pace.hurry(! playing);
+                const services::store::Pace::Scope paced(pace);
+                if (Document::seenAt(package) != seen)
+                    return base::Result<Installed>::failure("The package is no longer there. Open it again.");
+                auto to = folder;
+                std::optional<base::os::OpenDirectory> directory;
+                if (usb)
+                {
+                    auto mounted = openStick(*usb);
+                    if (! mounted)
+                        return mounted.error();
+                    to = fs::path(mounted->path()) / folder.lexically_relative(usb->root);
+                    directory = std::move(mounted).value(); // nothing is written to its empty place once it is out
+                }
+                Installed out;
+                for (const auto& p : plugins)
+                {
+                    const auto r = drift::install(package, p, to, abi, stop.get());
+                    if (usb)
+                        if (const auto still = openStick(*usb); ! still)
+                        {
+                            out.errors.push_back(still.error().message);
+                            break;
+                        }
+                    if (r)
+                        out.names.push_back(p.name);
+                    else if (stop->load(std::memory_order_relaxed))
+                        break;
+                    else
+                    {
+                        APP_LOG_WARN("project", "%s is not installed: %s (%s)", p.name.c_str(), r.error().message.c_str(),
+                                     r.error().detail.c_str());
+                        out.errors.push_back(r.error().message);
+                    }
+                }
+                return out;
+            },
+            [done = std::move(done)](DocumentProjects& self, base::Result<Installed> result) {
+                if (! result)
+                    return done(false, result.error().message);
+                if (! result->names.empty() || ! result->errors.empty()) // an error can come after the last file
+                    self.context_.plugins->rescan(); // the tracks that wait for them get them
+                std::string text;
+                for (const auto& name : result->names)
+                    text += (text.empty() ? "Installed " : ", ") + name;
+                for (const auto& error : result->errors)
+                    text += (text.empty() ? "" : text.ends_with('.') ? " " : ". ") + error;
+                done(result->errors.empty(), std::move(text));
+            }, stopPackage_);
     }
 
     std::string sceneExportName(int scene) const override
@@ -965,10 +1242,19 @@ private:
     {
         if (! fileBusy().empty())
             return;
+        bool check = false;
         for (const auto& usb : usbVolumes())
             if (! usb.readOnly)
                 for (const auto& folder : foldersOn(usb))
-                    services::store::AtomicWriter::recoverLeftovers(folder);
+                    check |= services::store::AtomicWriter::recoverLeftovers(folder).needsDiskCheck;
+        if (! check || ! context_.host)
+            return;
+        gui::MessageRequest notice;
+        notice.icon = gui::glyph::Kind::Caution;
+        notice.title = "CHECK THE DRIVE";
+        notice.lines = {Document::kCheckDisk};
+        notice.buttons = {{"OK", gui::ButtonStyle::Primary}};
+        context_.host->showMessage(std::move(notice));
     }
     // Where SAVE TO USB and SAVE AS PACKAGE put a project on a stick: the one place the stock software opens a package
     // from, found whatever its case. Loose packages at the root of the stick would need moving there by hand.
@@ -976,11 +1262,13 @@ private:
     {
         return base::stick::player(mount, base::stick::kProjects);
     }
-    // The .tpkg files in the projects folder (manual A p.74: packages are listed with the projects), and the stock .prj
-    // files copied there.
+    // The packages in the projects folder (manual A p.74: they are listed with the projects), and the stock .prj files
+    // copied there.
     static std::vector<ProjectEntry> packages(const fs::path& folder)
     {
         auto out = filesIn(folder, sp::kPackageExtension);
+        for (auto& package : filesIn(folder, drift::kExtension))
+            out.push_back(std::move(package));
         for (auto& prj : filesIn(folder, ".prj"))
             out.push_back(std::move(prj));
         return out;
@@ -1179,7 +1467,7 @@ private:
                          { return usb.root == usbChoice_->root && usb.identity == usbChoice_->identity; });
         return match == all.end() ? std::nullopt : std::optional<UsbStick>(*match);
     }
-    // The bundles SAVE TO USB wrote, with their volume's badge.
+    // The bundles SAVE TO USB wrote and the DriftOS packages, with their volume's badge.
     static std::vector<ProjectEntry> onUsb(const std::vector<hal::Volume>& volumes, std::set<fs::path>& listed)
     {
         std::vector<ProjectEntry> out;
@@ -1203,6 +1491,12 @@ private:
                     e.v1 = info.v1.has_value();
                     e.location = info.v1 ? std::string("V1") : usb.badge;
                     out.push_back(std::move(e));
+                }
+                for (auto& package : filesIn(folder, drift::kExtension))
+                {
+                    package.external = true;
+                    package.location = usb.badge;
+                    out.push_back(std::move(package));
                 }
             }
         }
@@ -1251,7 +1545,7 @@ private:
     }
 
     template<class T, class Work, class Finish>
-    void runFileJob(std::string error, Work work, Finish finish)
+    void runFileJob(std::string error, Work work, Finish finish, std::shared_ptr<std::atomic<bool>> stop = {})
     {
         using Result = base::Result<T>;
         if (! samples_)
@@ -1260,7 +1554,7 @@ private:
             return finish(*this, Result::failure("No project worker available"));
 
         auto result = std::make_shared<Result>(Result::failure(std::move(error)));
-        doc_.setFileEditInProgress(true);
+        doc_.setFileEditInProgress(true, std::move(stop));
         samples_->workers().run([result, work = std::move(work)] {
             try
             {
@@ -1279,11 +1573,46 @@ private:
         });
     }
 
+    struct OpenedPackage // the DriftOS package that the open project came from
+    {
+        fs::path file;
+        std::string seen; // Document::seenAt
+        std::vector<drift::Packed> plugins;
+        fs::path project; // what was made of it, with its own seenAt
+        std::string projectSeen;
+    };
+    // Its project was not opened after all. Not a project of that name on a stick that has come in since.
+    static void removeUnpacked(const OpenedPackage& package)
+    {
+        std::error_code ec;
+        if (Document::seenAt(package.project) == package.projectSeen)
+            fs::remove_all(package.project, ec);
+    }
+    void forget(const std::optional<OpenedPackage>& package)
+    {
+        if (! package)
+            return;
+        if (samples_ == nullptr)
+        {
+            removeUnpacked(*package);
+            ++revision_;
+            return;
+        }
+        doc_.setFileEditInProgress(true);
+        samples_->workers().run([unpacked = *package] { removeUnpacked(unpacked); }, [weak = weak_from_this()] {
+            if (auto self = weak.lock())
+            {
+                self->doc_.setFileEditInProgress(false);
+                ++self->revision_;
+            }
+        });
+    }
     struct LoadedProject
     {
         Document::PreparedOpen prepared;
         std::vector<std::string> missing;
         std::string notice;
+        std::optional<OpenedPackage> package;
     };
 
     // Where a stock project goes when the projects folder cannot be written.
@@ -1294,6 +1623,9 @@ private:
         Document::TemporaryFolder owner {}; // set when the import went there
         std::string notice {};              // what the user should know about it
         std::string why {};                 // there is no projects folder now (SavePlace::problem())
+        std::optional<OpenedPackage> package {}; // it was a DriftOS package
+        const std::atomic<bool>* stop = nullptr; // the player cancelled
+        bool playing = false;
     };
     // Every open has its own temporary folder (in RAM on the unit): the project open now can still be in the last one.
     fs::path importFolder()
@@ -1332,6 +1664,19 @@ private:
             if (! imported)
                 return imported.error();
             addNotices(unsaved.notice, imported->report);
+            return bundle;
+        }
+        if (pj::extensionIs(path, drift::kExtension))
+        {
+            auto seen = Document::seenAt(path);
+            services::store::Pace pace {{.restNs = 1'200'000}}; // someone waits for it, but the music goes on meanwhile
+            pace.hurry(! unsaved.playing);
+            const services::store::Pace::Scope paced(pace);
+            auto contents = drift::unpack(path, bundle, unsaved.stop);
+            if (! contents)
+                return contents.error();
+            unsaved.package = OpenedPackage {path, std::move(seen), std::move(contents->plugins), bundle,
+                                             Document::seenAt(bundle)};
             return bundle;
         }
         if (pj::extensionIs(path, ".prj"))
@@ -1461,6 +1806,34 @@ private:
         return doc_.saving() ? "Wait for SAVE to finish" : "";
     }
 
+    // For a package: the plug-ins that the open project uses, with their settings as they are now. Returns why not.
+    std::string addPlugins(drift::Source& source)
+    {
+        auto* host = context_.plugins;
+        if (host != nullptr)
+        {
+            if (auto r = host->saveFor(doc_.bundle()); ! r)
+                return r.error().message;
+            doc_.bus().flush();
+        }
+        const auto& project = doc_.bus().project();
+        const auto used = drift::used(project);
+        if (host != nullptr && ! used.empty() && ! host->scanned())
+        {
+            host->requestScan();
+            return "DriftOS is still looking for the plug-ins. Try again in a moment.";
+        }
+        for (const auto& plugin : used)
+        {
+            std::string binary;
+            if (const auto* here = host != nullptr ? host->scanner()->plugin(plugin.id, &binary) : nullptr)
+                source.plugins.push_back({plugin.id, here->info.name, here->info.version, binary});
+            else
+                source.absent.push_back(plugin.name + " (plug-in)");
+        }
+        return {};
+    }
+
     void exported(std::function<void(bool, std::string)> done, std::string text)
     {
         backUpExported(context_, weak_from_this(),
@@ -1513,8 +1886,11 @@ private:
         job.done(true, std::move(warning), std::move(job.missing));
     }
 
+    std::optional<OpenedPackage> package_;
     std::optional<Preparing> preparing_;
     bool openCancelled_ = false;
+    std::shared_ptr<std::atomic<bool>> stopReading_; // the open's in flight
+    std::shared_ptr<std::atomic<bool>> stopPackage_; // and that of the package that is written, or its plug-ins installed
     unsigned imports_ = 0;
     std::uint32_t revision_ = 1;
     std::vector<UsbStick> usbChoices_;
@@ -1531,6 +1907,13 @@ private:
                (! stick || asked->stick->identity == stick->identity);
     }
     std::optional<Asked> replaceOn_; // until the next save
+    struct Told // the samples of `project` (CommandBus::generation) that the player knows are not in it
+    {
+        std::uint64_t project = 0;
+        std::vector<std::string> missing;
+        int left = 0; // no room for them
+    };
+    Told told_ {};
 };
 
 struct ProjectState

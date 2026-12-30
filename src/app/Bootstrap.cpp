@@ -455,6 +455,13 @@ int run(hal::PlatformSettings settings)
         dc.resume = resumesLastProject(&utility, get(settings, "resume", "1") != "0");
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));
+        document->setSamples(
+            {.sources = [&samples, &utility](const model::Project& p, const std::filesystem::path& bundle)
+             { return samples.sources(p, bundle, utility.get(SavePlace::kCopySamples, 1) >= 0.5f); },
+             .saved = [&samples](const model::Project& p, const services::library::SavedPaths& copied)
+             { samples.saved(p, copied); }});
+        samples.projectAway = [&document] { return document && document->projectAway(); };
+        samples.tracks().placeBefore = [&bus = document->bus()](const model::SampleRef& ref) { return bus.adoptedFrom(ref); };
         syncAutosave();
     }
     else
@@ -501,13 +508,11 @@ int run(hal::PlatformSettings settings)
             const auto folder = shared / "Plugins";
             std::error_code ec;
             std::filesystem::create_directories(folder, ec);
-            o.installFolder = folder.string();
-            std::vector<std::string> folders {o.installFolder};
+            std::vector<std::string> folders {folder.string()};
             if (unit)
                 for (auto& onStick : stickPluginFolders(platform.storage()))
                     folders.push_back(std::move(onStick));
-            if (folders.size() > 1)
-                o.installFolder = folders[1]; // the pickers name the one a computer can fill
+            o.installFolder = pluginInstallFolder(platform.storage(), folder.string(), folders);
             if (unit)
                 if (auto inside = internalPluginFolder(platform.storage()); ! inside.empty())
                     folders.push_back(std::move(inside));
@@ -524,6 +529,10 @@ int run(hal::PlatformSettings settings)
         plugins = std::make_unique<PluginHost>(
             clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
             [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
+        if (unit && ! shared.empty())
+            plugins->findInstallFolder = [&platform, &host = *plugins, own = (shared / "Plugins").string()] {
+                return pluginInstallFolder(platform.storage(), own, host.searchPaths());
+            };
         if (get(settings, "plugin_scan", unit ? "boot" : "lazy") == "boot")
             plugins->scanAtBoot();
     }
@@ -737,6 +746,8 @@ int run(hal::PlatformSettings settings)
             warning = document->startNotice();
         if (! warning.empty())
             caution("PROJECT RECOVERY", {std::move(warning)});
+        if (document && document->diskNeedsCheck())
+            caution("CHECK THE DRIVE", {Document::kCheckDisk});
         gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
@@ -893,7 +904,7 @@ int run(hal::PlatformSettings settings)
                 result = std::move(r);
         };
         if (document)
-            document->waitForSave(); // a SAVE in flight first (its result, then the standby's own writes)
+            document->waitForSave(true); // a SAVE in flight first (its result, then the standby's own writes)
         if (plugins)
             if (auto r = plugins->saveFor(document ? document->bundle() : std::filesystem::path {}); ! r)
             {
@@ -910,6 +921,7 @@ int run(hal::PlatformSettings settings)
     ThermalWatch thermal;
     bool idleInhibited = false; // the screensaver is held off while the transport runs (plan §13.2 Power)
     int updates = 0; // passes of the loop, up to 2
+    std::uint64_t savesEnded = 0;
     loop.setFrameHook(
         [&]
         {
@@ -921,15 +933,16 @@ int run(hal::PlatformSettings settings)
             }
             if (consoleOn)
                 console.poll();
-            const bool saving = document && document->saving();
             if (document)
                 document->frame(static_cast<double>(base::os::monotonicNs()) / 1e6, playing);
-            if (saving && ! document->saving())
+            if (document && std::exchange(savesEnded, document->savesEnded()) != document->savesEnded())
             {
                 auto roots = samples.tracks().roots();
                 roots.bundle = document->bundle();
                 samples.tracks().setRoots(std::move(roots));
+                // On a FAT disk the project's files were away for a moment.
                 samples.tracks().retryBundleLoads(bus.project(), base::kEngineRate);
+                decks->retry();
             }
             const double nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
             if (unit && gui)
@@ -951,6 +964,8 @@ int run(hal::PlatformSettings settings)
             std::uint64_t activity = 0;
             if (busy && standby.requested())
             {
+                if (standby.byPower())
+                    document->finishSoon();
                 const auto traffic = base::os::diskTraffic();
                 activity = traffic.read + traffic.written;
             }
@@ -1067,6 +1082,8 @@ int run(hal::PlatformSettings settings)
                 if (samples.setVolumes(volumeLocations(), &bus.project()))
                     decks->retry();
                 samples.followPlace();
+                if (plugins)
+                    plugins->followInstallFolder();
             }
             if (audio)
             {
@@ -1096,7 +1113,10 @@ int run(hal::PlatformSettings settings)
     console.stop();
     crashContext = "shut-down";
     if (document)
-        document->waitForSave(); // a SAVE in flight first (the GUI is still there for its completion)
+    {
+        document->finishSoon();
+        document->waitForSave(true); // a SAVE in flight first (the GUI is still there for its completion)
+    }
     if (plugins && ! powerOff)
         plugins->save(true); // the changed plug-in states (knob turns still queued too), recorded before the autosave
     if (document)
@@ -1148,6 +1168,8 @@ int run(hal::PlatformSettings settings)
     plugins.reset();  // nothing renders them now
     converter.reset();
     midi.reset(); // the port threads end before the engine's MIDI hub goes
+    if (document)
+        document->setSamples({}); // `samples` goes before the document
     samples.detach();
     if (document)
         document->bus().setApplyHook({});

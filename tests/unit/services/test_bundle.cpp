@@ -5,14 +5,18 @@
 #include "base/os/File.h"
 #include "model/DrumPads.h"
 #include "services/store/AtomicWriter.h"
+#include "services/store/FreezeFiles.h"
 
 #include <catch_amalgamated.hpp>
+
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <thread>
 
@@ -668,6 +672,57 @@ TEST_CASE("bundle: other files and a newer build's chunks survive saves", "[serv
     CHECK(readText(bundle / "samples" / "k1.wav") == "RIFF");
     CHECK(readText(bundle / "source" / "original.prj") == "vltrgzip");
     CHECK(openBundle(bundle).value().project->settings.swing == 60);
+}
+
+TEST_CASE("bundle: a recording or a plug-in state that the bundle has already is not written again", "[services][bundle]")
+{
+    const auto dir = scratch("kept-by-name");
+    const auto bundle = dir / "Song.sixteen";
+    const auto source = dir / "session" / "ab.clapstate";
+    const auto put = [&](const std::string& text) {
+        fs::create_directories(source.parent_path());
+        fs::remove(source);
+        std::ofstream(source, std::ios::binary) << text;
+    };
+    const auto p = sampleProject();
+    const std::string recorded = "a recording";
+    const auto recording = freeze::create(std::as_bytes(std::span(recorded.data(), recorded.size())));
+    REQUIRE(recording.ok());
+    auto& track = p->scenes[1].tracks[0];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = "test.synth";
+    track.plugin.frozen.emplace().audio = recording.value();
+    SaveOptions options;
+    options.folders.push_back({"plugins", {{"ab.clapstate", source}}});
+    put("state");
+    REQUIRE(saveBundle(*p, bundle, options).ok());
+    const auto state = bundle / "plugins" / "ab.clapstate";
+    const auto frozen = bundle / "frozen" / (recording.value().id + ".wav");
+    const auto inode = [](const fs::path& file) {
+        struct stat st {};
+        REQUIRE(::stat(file.c_str(), &st) == 0);
+        return st.st_ino;
+    };
+    // The bundle's own files, as on a disk without links.
+    for (const auto& file : {state, frozen})
+    {
+        fs::copy_file(file, file.string() + ".copy");
+        fs::rename(file.string() + ".copy", file);
+    }
+    const auto stateWas = inode(state), frozenWas = inode(frozen);
+    REQUIRE(saveBundle(*p, bundle, options).ok());
+    CHECK(inode(state) == stateWas);
+    CHECK(inode(frozen) == frozenWas);
+    CHECK(readText(state) == "state");
+    CHECK(readText(frozen) == recorded);
+
+    std::ofstream(state, std::ios::binary) << "st"; // cut short, by whatever
+    REQUIRE(saveBundle(*p, bundle, options).ok());
+    CHECK(readText(state) == "state");
+    options.folders[0].files.clear(); // no longer the project's
+    REQUIRE(saveBundle(*p, bundle, options).ok());
+    CHECK_FALSE(fs::exists(state));
+    CHECK(readText(frozen) == recorded);
 }
 
 TEST_CASE("bundle: what is not a project is refused, an interrupted save is finished", "[services][bundle]")

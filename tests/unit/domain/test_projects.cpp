@@ -13,6 +13,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <span>
 #include <thread>
 
@@ -91,6 +92,45 @@ TEST_CASE("projects: list, rename, duplicate, delete")
     CHECK_FALSE(fs::exists(copy2.value()));
     CHECK_FALSE(fs::is_empty(dir / "trash"));
     CHECK(list(projects).size() == 3);
+}
+
+TEST_CASE("projects: a project whose save was cut off is whole before it is renamed or deleted", "[file-workflows]")
+{
+    const auto dir = scratch("cut off");
+    const auto song = bundleFor(dir, "Song");
+    REQUIRE(services::store::saveBundle(*model::newProject(), song));
+    // As a save on a stick leaves it: the new bundle is there, and its samples are still in the one it replaced.
+    const auto rest = dir / "Song.sixteen.rest";
+    fs::create_directories(rest / "samples");
+    std::ofstream(rest / "samples" / "kick.wav") << "kick";
+    std::ofstream(song / ".moving") << "samples\n";
+    SECTION("renamed")
+    {
+        const auto renamed = domain::projects::rename(song, "Other");
+        REQUIRE(renamed);
+        CHECK(fs::file_size(renamed.value() / "samples" / "kick.wav") == 4);
+        CHECK_FALSE(fs::exists(renamed.value() / ".moving"));
+    }
+    SECTION("deleted")
+    {
+        REQUIRE(domain::projects::remove(song, dir / "trash"));
+        int samples = 0;
+        for (const auto& e : fs::recursive_directory_iterator(dir / "trash"))
+            samples += e.path().filename() == "kick.wav" ? 1 : 0;
+        CHECK(samples == 1); // it comes back with it
+    }
+    SECTION("neither, if that does not work")
+    {
+        std::ofstream(song / "samples") << "no folder can be made here";
+        std::ofstream(song / ".moving", std::ios::trunc) << "samples/kick.wav\n";
+        CHECK_FALSE(domain::projects::rename(song, "Other"));
+        CHECK_FALSE(domain::projects::remove(song, dir / "trash"));
+        CHECK(fs::exists(song / ".moving"));
+        CHECK(fs::exists(rest / "samples" / "kick.wav"));
+        return;
+    }
+    CHECK_FALSE(fs::exists(song));
+    CHECK_FALSE(fs::exists(rest));
 }
 
 TEST_CASE("projects: count the content of saved scenes independently of chunk size", "[file-workflows]")

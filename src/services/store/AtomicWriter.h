@@ -8,17 +8,34 @@
 //   3. install:  rename B.new → B, sync <parent>
 //   4. clean:    delete B.bak, sync <parent>
 // The old bundle is never deleted before the new one is in place, and at every instant one complete bundle exists
-// under B, B.new or B.bak, so recover() (run by commit() itself, by the project open and by recoverLeftovers() at
+// under B, B.new or B.bak (or in two parts, see 3a below), so recover() (run by commit() itself, by the project open and by recoverLeftovers() at
 // start-up) can always restore B: a staging folder is incomplete (deleted), B.new is complete (rolled forward), B.bak
-// is the previous bundle (deleted once B is in place, restored when B is missing).
+// is the previous bundle (deleted once B is in place, restored when B is missing). So a B.new that is not wanted gets its
+// staging name back before it is deleted.
 //
 // FAT32 / exFAT variant (USB sticks; Mode::Fat, detected by Mode::Auto): a directory rename there is not atomic
 // across a power cut — the new directory entry is written before the old one is removed, so a torn rename leaves two
-// names for one cluster chain. The same steps run, but before each one a journal B.commit (a small plain file,
-// synced) names the step in flight. recover() reads the journal: when both names of the in-flight rename exist, they
-// may share clusters, so neither is ever deleted — the stale name is renamed aside to B.orphan-<n> (renaming never
-// frees clusters), the newest complete bundle is installed as B, and the report asks for a disk check. Orphans are
-// never deleted by the app.
+// names for one cluster chain. The same steps run, but before each of 1–3, and before commitNew()'s rename, a journal
+// B.commit (a small plain file, synced) names the step in flight. recover() reads the journal: when both names of the
+// in-flight rename exist, they may share clusters, so neither is ever deleted — the stale name is renamed aside to
+// B.orphan-<n> (renaming never frees clusters), the newest complete bundle is installed as B, and the report asks for a
+// disk check. The journal says "torn" until all of that is done. Orphans are never deleted by the app. A single file has
+// no journal: a leftover that looks the same as the finished file becomes an orphan. Nor does a renamed entry there say
+// where its data is before the renamed file or folder is synced itself (base::os::syncRenamed): that comes before each
+// sync of the folder it is in.
+//
+// FAT has no hard links either, and copying every sample of a project at each SAVE would take minutes on a stick. There a
+// save of a bundle over itself does not copy the files in its folders that stay as they are: the new bundle lists them
+// (kMoving; a folder that stays whole is one entry, and the new files for it wait in kAdding). Its step 2 comes first and
+// renames B to B.rest, and one step follows the install:
+//   3a. move:    rename each entry B.rest/x → B/x and sync it, then each new file B/.adding/x → B/x, sync the folders now
+//                and then, delete B/.adding, rename B.rest → B.bak, sync <parent>, delete the list, sync B
+// Until then B and B.rest are the project together.
+// B.rest has files that are nowhere else, so nothing deletes it: neither recover() nor an earlier version of the app,
+// which deletes a B.bak that has a B beside it. Such a version takes any B.new for a whole bundle and deletes the B that
+// it replaces, so there is no B.new with a list while B has its name. recover() finishes the moves first, and so does a
+// writer before it writes over B or copies from it. When a file is found under both names or under none, B.rest becomes
+// an orphan (B/.adding, when it is a new file).
 //
 // Before installation, a failed commit rolls back or leaves recovery files if rollback fails. A sync failure
 // after installation keeps the new bundle and any backup or journal. Single files use writeFileAtomically:
@@ -29,9 +46,11 @@
 #include "base/os/File.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -49,7 +68,7 @@ class AtomicWriter
 public:
     using Path = std::filesystem::path;
     enum class Mode { Auto, Posix, Fat };
-    enum class Step { Seal, MoveOld, Install, Clean };
+    enum class Step { Seal, MoveOld, Install, Move, Clean };
 
     explicit AtomicWriter(Path bundle, Mode mode = Mode::Auto);
     ~AtomicWriter(); // an uncommitted (or failed) writer removes its staging folder
@@ -66,6 +85,7 @@ public:
     base::Result<void> writeFile(const Path& relativePath, std::string_view text);
     // Hard-links (copies where links are refused) every file of `from` into the staging folder unless
     // `skip(relativePath)` says so or the caller already wrote it. Keeps a bundle's samples/ and unknown files.
+    // On FAT the files in the folders of the writer's own bundle are moved once the new one is installed.
     base::Result<void> carryOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
     // Stages independent copies of the files under a relative bundle folder.
     base::Result<void> copyFolder(const Path& from, const Path& folder);
@@ -75,6 +95,13 @@ public:
     base::Result<void> copyOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
     // One file into the staging folder at `relativePath`, hard-linked from `source` (copied where links are refused).
     base::Result<void> linkIn(const Path& relativePath, const Path& source);
+    // Whoever wrote the staged files that are below `folder` now has flushed each: commit() does not do it again.
+    void flushed(const Path& folder);
+    // The bundle that this one replaces has a file of this name and size. carryOver() of it brings that along, without a
+    // copy on FAT either: for a file whose name tells its content.
+    bool has(const Path& relativePath, std::uintmax_t bytes) const;
+    // Why every call would fail (no staging folder, or an earlier save that cannot be finished), before any work is done.
+    base::Result<void> ready() const { return initError_ ? base::Result<void>(*initError_) : base::Result<void> {}; }
 
     base::Result<void> commit();
     // The destination was installed. The result of commit still reports any subsequent sync error.
@@ -90,7 +117,10 @@ public:
         bool needsDiskCheck = false;      // FAT: a torn rename was found (orphans kept)
     };
     static Recovery recover(const Path& bundle);
-    static void recoverLeftovers(const Path& folder); // on start-up: recover() every bundle with leftovers
+    // Before `bundle` is read whole, renamed or deleted: brings over what a save that was cut off left in B.rest.
+    static base::Result<void> finish(const Path& bundle);
+    // On start-up: recover() every bundle with leftovers. What was done to all of them.
+    static Recovery recoverLeftovers(const Path& folder, Mode mode = Mode::Auto);
 
     static base::Result<void> writeFileAtomically(const Path& target, std::span<const std::byte> bytes);
     static base::Result<void> writeFileAtomically(const Path& target, std::string_view text);
@@ -110,15 +140,36 @@ public:
     };
     void setFaultHook(std::function<Fault(Step)> hook) { faultHook_ = std::move(hook); }
 
+    // The name that recovery gives what may share clusters with a bundle or file ("Song.sixteen.orphan-1"). To delete it
+    // before the disk is checked can destroy that.
+    static bool isOrphan(std::string_view name);
+    // kMoving, kAdding or what is in a folder of that name, in any letters: FAT does not tell them apart.
+    static bool isMoving(const Path& relativePath);
+
     static Path sealedOf(const Path& bundle);
     static Path backupOf(const Path& bundle);
+    static Path restOf(const Path& bundle);
     static Path journalOf(const Path& bundle);
-    // Bundles recoverLeftovers() looks after (B.new / B.bak / B.commit are only touched for these).
+    // Bundles recoverLeftovers() looks after (B.new / B.bak / B.rest / B.commit are only touched for these).
     static constexpr const char* kBundleExtension = ".sixteen";
+    static constexpr const char* kMoving = ".moving"; // in a bundle: what it still has to get from B.rest
+    static constexpr const char* kAdding = ".adding"; // … and the folder with new files for what it gets
+    // A package under construction in a projects folder (domain/DriftPackage): a power cut leaves it.
+    static constexpr const char* kPackageWork = ".package.tmp";
 
 private:
+    enum class Stage
+    {
+        Copy,
+        Link,
+        Move // from the bundle this one replaces, after the install
+    };
+    base::Result<void> stageFrom(const Path& from, const Path& folder, const std::function<bool(const Path&)>& skip,
+                                 Stage how);
     base::Result<void> stageFiles(const Path& from, const Path& prefix, const std::function<bool(const Path&)>& skip,
-                                  bool allowLinks);
+                                  Stage how);
+    base::Result<void> addLater();
+    std::set<std::string> moves() const; // kMoving's entries
     base::Result<void> syncTree(const Path& folder);
     base::Result<void> writeJournal(Step);
     Fault fault(Step step) const { return faultHook_ ? faultHook_(step) : Fault::None; }
@@ -127,7 +178,9 @@ private:
     Mode mode_;
     bool done_ = false, crashed_ = false;
     std::optional<base::Error> initError_; // no staging folder: every call fails with it
-    std::vector<Path> synced_; // staged files already synced by writeFile
+    std::set<Path> synced_; // staged files that are on the medium already
+    std::set<Path> moving_; // files of the own bundle that stay as they are
+    std::set<Path> split_;     // its folders that do not move whole: something in them does not come along
     std::function<Fault(Step)> faultHook_;
 };
 

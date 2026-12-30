@@ -268,17 +268,21 @@ services::store::Folder PluginHost::companions(const model::Project& project) co
     return collectCompanions(project, store());
 }
 
+PluginHost::Companions PluginHost::companionsOnWorker() const
+{
+    return [session = opt_.sessionFolder](const model::Project& project, const std::filesystem::path& bundle)
+    {
+        std::vector<std::string> below;
+        if (! bundle.empty())
+            below.push_back((bundle / "plugins").string());
+        return collectCompanions(project, plugin::clap::StateStore(session, std::move(below)));
+    };
+}
+
 void PluginHost::attach(Document& document)
 {
     document.setBeforeSave([this](const std::filesystem::path& bundle) { return saveFor(bundle); });
-    document.setCompanions(
-        [session = opt_.sessionFolder](const model::Project& project, const std::filesystem::path& bundle)
-        {
-            std::vector<std::string> below;
-            if (! bundle.empty())
-                below.push_back((bundle / "plugins").string());
-            return collectCompanions(project, plugin::clap::StateStore(session, std::move(below)));
-        });
+    document.setCompanions(companionsOnWorker());
 }
 
 void PluginHost::detach(Document& document)

@@ -444,6 +444,8 @@ Result<LongSamples::Copy> LongSamples::convert(const fs::path& file, const Audio
             return r.error();
         progress(options, static_cast<double>(read) / static_cast<double>(info.frames));
     }
+    if (source.value()->broken()) // the copy would be found again when the file can be read
+        return Result<Copy>::failure(kCannotRead, file.string());
     if (read < info.frames)
         report.truncated = true;
     if (resampler)
