@@ -6,6 +6,7 @@
 
 #include "base/simd/StereoPair.h"
 #include "base/simd/F32x4.h"
+#include "dsp/kernels/dynamics_math.h"
 
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Effects.h"
@@ -34,14 +35,14 @@ const float k005 = std::bit_cast<float>(0x3d4ccccdu);     // 0.05
 
 float expf32(float x) noexcept // glibc expf in the reference; exp in double rounded once here (crmath.expf)
 {
-    return static_cast<float>(std::exp(static_cast<double>(x)));
+    return dsp::dynamics::expF(x);
 }
 
 float freqOf(float v) noexcept // slot 14 indices 1..3: f32(20 · pow(10, f32(3v))) in double
 {
     APP_FX_NOFUSE
     const float e = v * 3.0f;
-    return static_cast<float>(20.0 * std::pow(10.0, static_cast<double>(e)));
+    return dsp::dynamics::scaledPowF(20.0, 10.0, e);
 }
 
 using base::simd::F32x4;
@@ -130,7 +131,7 @@ void Distortion::setDriveDb(float p) noexcept // 0xfa614
     if (pDrive_ == p)
         return;
     const float e = p * k005;
-    drive_ = static_cast<float>(std::pow(10.0, static_cast<double>(e))); // the reference: fdlibm powf
+    drive_ = dsp::dynamics::powF(10.0f, e);
     blend_ = 0.0f;
     if (p > 0.0f)
     {

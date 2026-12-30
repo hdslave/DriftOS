@@ -11,6 +11,8 @@
 #include "fx/effects/Effects.h"
 #include "fx/FxShell.h"
 #include "dsp/Vec.h"
+#include "dsp/kernels/dynamics_math.h"
+#include "dsp/kernels/filter_fdlibm.h"
 
 #include <cmath>
 #include <cstring>
@@ -46,12 +48,16 @@ int rnd(double x) noexcept
 
 float log10f32(float x) noexcept // the reference's libm log10f (glibc 2.13 = fdlibm on the device)
 {
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    if (x >= 1.0e-6f && x <= 1.0e6f)
+        return dsp::fdlibm::log10f(x);
+#endif
     return std::log10(x);
 }
 
 float pow10f32(float e) noexcept // f32(pow(10, e)) in double (crmath.pow = glibc dbl-64)
 {
-    return static_cast<float>(std::pow(10.0, static_cast<double>(e)));
+    return dsp::dynamics::powF(10.0f, e);
 }
 
 // The .init_array initialiser 0x137cc: step multipliers and the reciprocal logs of the step-count formula.
@@ -334,6 +340,7 @@ void LoFi::setQuirkProfile(std::uint32_t mask) noexcept
 {
     if (((quirks_ ^ mask) & kLoFiQuirkReductionOff) != 0 && p_[1].cur == 1.0f)
         p_[1].last = std::numeric_limits<float>::quiet_NaN();
+    paramsPending_ = true;
     quirks_ = mask;
     if (pristine_)
         applyStartUpProfile();
@@ -342,11 +349,15 @@ void LoFi::setQuirkProfile(std::uint32_t mask) noexcept
 void LoFi::setParam(int index, float value01) noexcept // slot 14 → LinearParameter::set
 {
     if (index >= 0 && index < base::kKnobs)
+    {
         p_[index].cur = value01;
+        paramsPending_ = true;
+    }
 }
 
 void LoFi::setOption(int which, int value) noexcept
 {
+    paramsPending_ = true;
     if (which == kOptFilterType)
     {
         type_.cur = value;
@@ -364,6 +375,7 @@ void LoFi::setOption(int which, int value) noexcept
 void LoFi::applyParams() noexcept // 0xfb20c (order: PREAMP, BITDEPTH, REDUCTION, CUTOFF, RESONANCE, TYPE, POSITION)
 {
     APP_FX_NOFUSE
+    paramsPending_ = false;
     const bool sixteenStart = pristine_ && (quirks_ & kLoFiQuirkChangeTrap) == 0;
     if (sixteenStart) // Sixteen: no change-detection trap before the first block (F026)
     {
@@ -412,14 +424,14 @@ void LoFi::applyParams() noexcept // 0xfb20c (order: PREAMP, BITDEPTH, REDUCTION
         }
         else
         {
-            const auto r = static_cast<float>(std::pow(1000.0000610351562, static_cast<double>(v)) * 44.099998474121094);
+            const auto r = dsp::dynamics::scaledPowF(44.099998474121094, 1000.0000610351562, v);
             const int rate = rnd(static_cast<double>(r));
             shStep_ = (rate > fsInt_ || rate <= 0) ? 1.0f : static_cast<float>(fsInt_) / static_cast<float>(rate);
         }
     }
     if (p_[3].changed())
     {
-        filt_.cutT = static_cast<float>(std::pow(1000.0, static_cast<double>(p_[3].cur)) * 20.0);
+        filt_.cutT = dsp::dynamics::scaledPowF(20.0, 1000.0, p_[3].cur);
         filt_.dirty41 = true;
     }
     if (p_[4].changed())
@@ -639,7 +651,10 @@ void LoFi::process(float* left, float* right, const ProcessContext&) noexcept //
 {
     constexpr int n = base::kBlockFrames;
     previousScale_ = scale_;
-    applyParams();
+    // The first block still replays the startup profile after reset.
+    // Subsequent ramps and gate transitions run without polling every control.
+    if (pristine_ || paramsPending_)
+        applyParams();
     if (pristine_ || (quirks_ & kLoFiQuirkStepBits) != 0)
         previousScale_ = scale_;
     blendAt_ = 0;

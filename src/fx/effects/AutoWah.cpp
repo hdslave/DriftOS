@@ -1,6 +1,7 @@
 // AUTO WAH — see AutoWah.h. Ported from tristantinus's SP-16 APP.
 #include "fx/effects/AutoWah.h"
 
+#include "dsp/kernels/dynamics_math.h"
 #include "dsp/kernels/modlfo_kernels.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
@@ -74,9 +75,9 @@ void AutoWah::setOption(int which, int value) noexcept
 
 void AutoWah::derive() noexcept
 {
-    sens_ = static_cast<float>(std::pow(10.0, static_cast<double>(unit(v_[0])) * 36.0 / 20.0)); // 0 … +36 dB
-    fLo_ = static_cast<float>(100.0 * std::pow(10.0, static_cast<double>(unit(v_[1]))));        // 100 Hz … 1 kHz
-    range_ = unit(v_[2]) * 5.0f;                                                                // octaves
+    sens_ = dsp::dynamics::scaledPowF(1.0, 10.0, static_cast<double>(unit(v_[0])) * 36.0 / 20.0); // 0 … +36 dB
+    fLo_ = dsp::dynamics::scaledPowF(100.0, 10.0, unit(v_[1])); // 100 Hz … 1 kHz
+    range_ = unit(v_[2]) * 5.0f; // octaves
     const float q = 0.7f + 9.3f * unit(v_[3]);
     damp_ = 1.0f / q;
     gMax_ = kStableMargin * (std::sqrt(damp_ * damp_ + 4.0f) - damp_); // the root of g² + 2·g·damp = 4

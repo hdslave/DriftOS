@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <random>
+#include <type_traits>
 #include <vector>
 
 using fx::ChannelEq;
@@ -457,4 +458,105 @@ TEST_CASE("fx.channeleq, fx.parameq: process gives the scalar reference's bits w
         scalar.prepare(kFs, N);
         run(vector, scalar, fx::ParamEq::kBands * fx::ParamEq::kParamsPerBand);
     }
+}
+
+TEST_CASE("fx.channeleq, fx.parameq: high shelf fades in from flat and settles at the requested gain",
+          "[fx][channeleq][parameq]")
+{
+    const auto check = [](auto& eq, int knob)
+    {
+        for (double fs : {44100.0, 48000.0, 96000.0})
+            for (float db : {-15.0f, 15.0f})
+            {
+                CAPTURE(fs, db);
+                const auto ctx = fxtest::context(fs);
+                eq.prepare(fs, N);
+                eq.setParam(knob, gainV(0));
+                eq.reset();
+                eq.setParam(knob, gainV(db));
+                // At Nyquist the shelf reaches its full gain. Even at maximum
+                // boost the first sample should take only one small step.
+                constexpr float level = 0.125f;
+                float l[N], r[N];
+                for (int block = 0; block < 10; ++block)
+                {
+                    for (int i = 0; i < N; ++i)
+                    {
+                        l[i] = i % 2 == 0 ? level : -level;
+                        r[i] = -l[i];
+                    }
+                    eq.process(l, r, ctx);
+                    if (block == 0)
+                    {
+                        CHECK(std::fabs(l[0] - level) < 0.01f);
+                        CHECK(std::fabs(r[0] + level) < 0.01f);
+                    }
+                }
+                const float target = level * dsp::strip::dbToGain(db);
+                CHECK(l[0] == Catch::Approx(target).margin(1.0e-5));
+                CHECK(r[0] == Catch::Approx(-target).margin(1.0e-5));
+
+                if (db > 0.0f)
+                {
+                    // A fast reversal must stay within the level of the
+                    // original boost, including the first sub-block.
+                    eq.setParam(knob, gainV(-db));
+                    for (int i = 0; i < N; ++i)
+                    {
+                        l[i] = i % 2 == 0 ? level : -level;
+                        r[i] = -l[i];
+                    }
+                    eq.process(l, r, ctx);
+                    CHECK(std::fabs(l[0] - target) < 0.05f);
+                    for (int i = 0; i < N; ++i)
+                    {
+                        REQUIRE(std::fabs(l[i]) <= target + 1.0e-5f);
+                        REQUIRE(std::fabs(r[i]) <= target + 1.0e-5f);
+                    }
+                    eq.setParam(knob, gainV(db));
+                }
+
+                // A reused instance must design exactly the same filter as a
+                // fresh one after a sample-rate change, including on reset.
+                std::remove_reference_t<decltype(eq)> fresh;
+                fresh.prepare(fs, N);
+                fresh.setParam(knob, gainV(db));
+                fresh.reset();
+                eq.reset();
+                float a[N]{}, b[N]{};
+                std::fill_n(l, N, 0.0f);
+                std::fill_n(r, N, 0.0f);
+                a[0] = l[0] = level;
+                b[3] = r[3] = -level;
+                fresh.process(a, b, ctx);
+                eq.process(l, r, ctx);
+                REQUIRE(sameBits(l, a, N));
+                REQUIRE(sameBits(r, b, N));
+            }
+    };
+    ChannelEq channel;
+    fx::ParamEq param;
+    check(channel, 4);
+    check(param, 10);
+}
+
+TEST_CASE("fx.channeleq: octave targets preserve the original knob laws through float rounding", "[fx][channeleq]")
+{
+    const auto matches = [](double baseValue, double ratio) {
+        for (int i = 0; i <= 1024; ++i)
+        {
+            const double v = static_cast<double>(i) / 1024.0;
+            const float ref = static_cast<float>(std::log2(baseValue * std::pow(ratio, v)));
+            if (dsp::strip::EqDesign::logTarget(baseValue, ratio, v) != ref)
+                return false;
+        }
+        return true;
+    };
+    CHECK(matches(20.0, 30.0));
+    CHECK(matches(100.0, 100.0));
+    CHECK(matches(1000.0, 20.0));
+    CHECK(matches(25.0, 16.0));
+    CHECK(matches(0.1, 100.0));
+    CHECK(matches(1000.0, 16.0));
+    CHECK(matches(20.0, 1000.0));
 }

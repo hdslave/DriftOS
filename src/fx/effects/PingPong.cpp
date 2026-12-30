@@ -2,11 +2,13 @@
 #include "fx/effects/PingPong.h"
 
 #include "base/simd/F32x2.h"
+#include "base/simd/F32x4.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 #include "fx/effects/InsertDelay.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -28,6 +30,38 @@ APP_ALWAYS_INLINE bool neonMatchesVfp() noexcept
     return (fpscr & (kFlushToZero | kRoundingMode)) == kFlushToZero;
 }
 #endif
+
+APP_NOINLINE void fadeInput(float* left, float* right, bool cross) noexcept
+{
+    constexpr int last = base::kBlockFrames - 1;
+    // Leave the fully stereo endpoint untouched, even for nearly cancelling inputs.
+    int i = cross ? 0 : 1;
+    const int end = cross ? last : last + 1;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    if (neonMatchesVfp())
+#endif
+    {
+        using base::simd::F32x4;
+        const auto step = F32x4::splat(cross ? 4.0f : -4.0f);
+        auto pos = cross ? F32x4::set(0, 1, 2, 3) : F32x4::set(last - 1, last - 2, last - 3, last - 4);
+        for (; i + 4 <= end; i += 4)
+        {
+            const auto l = F32x4::load(left + i), r = F32x4::load(right + i);
+            const auto mono = (l + r) * F32x4::splat(0.5f);
+            const auto mix = pos * F32x4::splat(1.0f / last);
+            addProduct(mono, l - mono, mix).store(left + i);
+            (r * mix).store(right + i);
+            pos = pos + step;
+        }
+    }
+    for (; i < end; ++i)
+    {
+        const float mono = 0.5f * (left[i] + right[i]);
+        const float mix = static_cast<float>(cross ? i : last - i) * (1.0f / last);
+        left[i] = mono + (left[i] - mono) * mix;
+        right[i] *= mix;
+    }
+}
 
 float onePole(double hz, double fs) noexcept // the one-pole's coefficient a: y += a·(x − y)
 {
@@ -95,7 +129,7 @@ void PingPong::prepare(double sampleRate, int)
     ringL_.assign(size, 0.0f); // rt-ok: prepare (message thread, start-up)
     ringR_.assign(size, 0.0f); // rt-ok: prepare
     mask_ = size - 1u;
-    glide_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.050 * sampleRate)));  // 50 ms
+    glide_ = 1.0 - std::exp(-1.0 / (0.050 * sampleRate));  // 50 ms
     smooth_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.010 * sampleRate))); // 10 ms
     init();
 }
@@ -205,20 +239,34 @@ void PingPong::process(float* left, float* right, const ProcessContext& ctx) noe
     lastBlock_ = ctx.blockIndex;
     bpm_ = static_cast<float>(ctx.bpm);
     applyParams(bpm_);
+    // Land exactly on the requested tap, even on a downward glide where a
+    // tiny leftover fraction can still put a trace into the next sample.
+    if (std::abs(d_ - static_cast<double>(dTarget_)) < 1.0e-7)
+        d_ = dTarget_;
+    // A live mode change alters only the signal entering the two rings.
+    // Fade the input routing over one block, leaving the feedback and
+    // already recorded repeats intact. A new or cleared tap starts directly.
+    const bool changing = written_ != 0 && previousCross_ != cross_;
+    const bool stereoInput = cross_ || changing;
+    previousCross_ = cross_;
+    if (changing)
+        fadeInput(left, right, cross_);
     float* rl = ringL_.data();
     float* rr = ringR_.data();
-    const std::uint32_t full = mask_ + 1u;
-    // One sample. Steady (the ring fully written since the last reset): the taps' age check can never fire,
+    // Once the oldest possible pair of taps is valid, no read can reach
+    // pre-reset history. The rest of the power-of-two ring is padding.
+    const std::uint32_t full = maxDelay_;
+    // One sample. Steady (all reachable history written since the last reset): the taps' age check can never fire,
     // so the loop reads the rings directly — the same values tap() returns there.
     const auto step = [&](int i, auto steadyT) noexcept
     {
         constexpr bool steady = decltype(steadyT)::value;
-        d_ += (dTarget_ - d_) * glide_;
+        d_ += (static_cast<double>(dTarget_) - d_) * glide_;
         g_ += (gTarget_ - g_) * smooth_;
         wid_ += (widTarget_ - wid_) * smooth_;
 
         const auto whole = static_cast<std::uint32_t>(d_);
-        const float frac = d_ - static_cast<float>(whole);
+        const float frac = static_cast<float>(d_ - whole);
         float aL, bL, aR, bR;
         if constexpr (steady)
         {
@@ -247,7 +295,7 @@ void PingPong::process(float* left, float* right, const ProcessContext& ctx) noe
         const float fbL = saturate(g_ * yL), fbR = saturate(g_ * yR);
         const float inL = left[i], inR = right[i];
         const std::uint32_t wi = w_ & mask_;
-        if (cross_)
+        if (stereoInput)
         {
             rl[wi] = inL + fbR;
             rr[wi] = inR + fbL;
@@ -263,66 +311,109 @@ void PingPong::process(float* left, float* right, const ProcessContext& ctx) noe
         left[i] = m + s;
         right[i] = m - s;
     };
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    if (neonMatchesVfp())
+    {
+        // L/R paired, including the first block after reset: every per-sample computation is L/R-independent given the state
+        // (the feedback dependency is sample-to-sample, not channel-to-channel), so the two channels run
+        // as the two lanes of one F32x2 with the same operations in the same per-sample order. The
+        // feedback saturator uses the same bit seed and two reciprocal steps as saturate().
+        using base::simd::F32x2;
+        auto lp = F32x2::set(lpL_, lpR_), hp = F32x2::set(hpL_, hpR_);
+        const auto smooth = F32x2::splat(smooth_);
+        const auto goals = F32x2::set(gTarget_, widTarget_);
+        auto controls = F32x2::set(g_, wid_);
+        const auto processBlock = [&]<bool Moving>() {
+            // At a fixed delay, the first tap of one frame is the
+            // second tap of the following frame, including startup.
+            F32x2 previous = F32x2::splat(0.0f);
+            if constexpr (! Moving)
+            {
+                const auto age = static_cast<std::uint32_t>(d_) + 1u;
+                if (age <= written_)
+                {
+                    const auto pos = (w_ - age) & mask_;
+                    previous = F32x2::set(rl[pos], rr[pos]);
+                }
+            }
+            for (int i = 0; i < base::kBlockFrames; ++i)
+            {
+                if constexpr (Moving)
+                    d_ += (static_cast<double>(dTarget_) - d_) * glide_;
+                controls = addProduct(controls, goals - controls, smooth);
+
+                const auto whole = static_cast<std::uint32_t>(d_);
+                const float frac = static_cast<float>(d_ - whole);
+                // The age limit is shared by both channels. Include the frames
+                // already recorded in this block and never read pre-reset audio.
+                const auto available = written_ + static_cast<std::uint32_t>(i);
+                const auto pair = [&](std::uint32_t age) noexcept
+                {
+                    if (age > available)
+                        return F32x2::splat(0.0f);
+                    const auto pos = (w_ - age) & mask_;
+                    return F32x2::set(rl[pos], rr[pos]);
+                };
+                const auto a = pair(whole), b = Moving ? pair(whole + 1u) : previous;
+                previous = a;
+                F32x2 y = addProduct(a, b - a, F32x2::splat(frac));
+
+                lp = addProduct(lp, y - lp, F32x2::splat(lpA_));
+                hp = addProduct(hp, lp - hp, F32x2::splat(hpA_));
+                y = lp - hp;
+
+                const F32x2 x = min(max(y * controls.lo(), F32x2::splat(-3.0f)), F32x2::splat(3.0f));
+                const F32x2 x2 = x * x;
+                const auto c = F32x2::splat(27.0f), two = F32x2::splat(2.0f);
+                const auto den = addProduct(c, x2, F32x2::splat(9.0f));
+                const auto seed = vsub_u32(vdup_n_u32(0x7ef311f5u), vreinterpret_u32_f32(den.v));
+                F32x2 inv{vreinterpret_f32_u32(seed)};
+                inv = inv * (two - den * inv);
+                inv = inv * (two - den * inv);
+                const auto feedback = x * (c + x2) * inv;
+                const float fbL = feedback.lo(), fbR = feedback.hi();
+                const float inL = left[i], inR = right[i];
+                const std::uint32_t wi = w_ & mask_;
+                if (stereoInput)
+                {
+                    rl[wi] = inL + fbR;
+                    rr[wi] = inR + fbL;
+                }
+                else
+                {
+                    rl[wi] = 0.5f * (inL + inR) + fbR;
+                    rr[wi] = fbL;
+                }
+                ++w_;
+
+                const float m = 0.5f * (y.lo() + y.hi());
+                const float s = 0.5f * (y.lo() - y.hi()) * controls.hi();
+                left[i] = m + s;
+                right[i] = m - s;
+            }
+        };
+        // Once the glide has landed, both tap ages and the fractional
+        // weight are invariant. Keep the history check during warm-up.
+        if (d_ == static_cast<double>(dTarget_))
+            processBlock.template operator()<false>();
+        else
+            processBlock.template operator()<true>();
+        g_ = controls.lo();
+        wid_ = controls.hi();
+        written_ = std::min(full, written_ + static_cast<std::uint32_t>(base::kBlockFrames));
+        lpL_ = lp.lo();
+        lpR_ = lp.hi();
+        hpL_ = hp.lo();
+        hpR_ = hp.hi();
+        return;
+    }
+#endif
     int i = 0;
     for (; i < base::kBlockFrames && written_ < full; ++i)
     {
         step(i, std::false_type{});
         ++written_;
     }
-#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
-    if (i < base::kBlockFrames && neonMatchesVfp())
-    {
-        // The steady state, L/R paired: every per-sample computation is L/R-independent given the state
-        // (the feedback dependency is sample-to-sample, not channel-to-channel), so the two channels run
-        // as the two lanes of one F32x2 with the same operations in the same per-sample order. The
-        // saturator divides, and has no vector form here, so it stays scalar on the extracted lanes.
-        using base::simd::F32x2;
-        for (; i < base::kBlockFrames; ++i)
-        {
-            d_ += (dTarget_ - d_) * glide_;
-            g_ += (gTarget_ - g_) * smooth_;
-            wid_ += (widTarget_ - wid_) * smooth_;
-
-            const auto whole = static_cast<std::uint32_t>(d_);
-            const float frac = d_ - static_cast<float>(whole);
-            const auto a = F32x2::set(ringL_[(w_ - whole) & mask_], ringR_[(w_ - whole) & mask_]);
-            const auto b = F32x2::set(ringL_[(w_ - whole - 1u) & mask_], ringR_[(w_ - whole - 1u) & mask_]);
-            F32x2 y = a + (b - a) * frac;
-
-            F32x2 lp = F32x2::set(lpL_, lpR_);
-            lp = lp + (y - lp) * lpA_;
-            lpL_ = lp.lo();
-            lpR_ = lp.hi();
-            F32x2 hp = F32x2::set(hpL_, hpR_);
-            hp = hp + (lp - hp) * hpA_;
-            hpL_ = hp.lo();
-            hpR_ = hp.hi();
-            y = lp - hp;
-
-            const float fbL = saturate(g_ * y.lo());
-            const float fbR = saturate(g_ * y.hi());
-            const float inL = left[i], inR = right[i];
-            const std::uint32_t wi = w_ & mask_;
-            if (cross_)
-            {
-                rl[wi] = inL + fbR;
-                rr[wi] = inR + fbL;
-            }
-            else
-            {
-                rl[wi] = 0.5f * (inL + inR) + fbR;
-                rr[wi] = fbL;
-            }
-            ++w_;
-
-            const float m = 0.5f * (y.lo() + y.hi());
-            const float s = 0.5f * (y.lo() - y.hi()) * wid_;
-            left[i] = m + s;
-            right[i] = m - s;
-        }
-        return;
-    }
-#endif
     for (; i < base::kBlockFrames; ++i)
         step(i, std::true_type{});
 }

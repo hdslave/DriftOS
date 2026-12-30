@@ -18,20 +18,36 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "base/NearMath.h"
 #include "base/simd/F32x2.h"
 #include "dsp/Vec.h"
+#include "dsp/kernels/dynamics_math.h"
+#include "dsp/kernels/filter_fdlibm.h"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace dsp::strip
 {
 constexpr int kSub = 16;          // control sub-block: coefficients are recomputed at most every 16 frames
 constexpr float kTiny = 1.0e-15f; // state below this is flushed to zero
 
+// The unit's single-precision libm uses these fdlibm operations. Keeping
+// the base constant lets the compiler fold the log of ten out of powf.
+// Other targets keep their own libm rounding.
+inline float powerOfTen(float exponent) noexcept
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    return dsp::fdlibm::powf(10.0f, exponent);
+#else
+    return std::pow(10.0f, exponent);
+#endif
+}
+
 inline float dbToGain(float db) noexcept
 {
-    return std::pow(10.0f, db * 0.05f);
+    return powerOfTen(db * 0.05f);
 }
 
 inline bool silent(const float* l, const float* r, int n) noexcept
@@ -248,6 +264,31 @@ struct Svf
         first.keep(p1, p2);
         second.keep(q1, q2);
     }
+    // The two designs start from the same stereo state. Compute them
+    // side by side, keeping only the new history after the crossfade.
+    static void transition(const Svf& before, Svf& after, Planar block) noexcept
+    {
+        using namespace base::simd;
+        const auto both = [&](float Svf::* m) {
+            return join(F32x2::splat(before.*m), F32x2::splat(after.*m));
+        };
+        const Coefs<F32x4> k{both(&Svf::a1), both(&Svf::a2), both(&Svf::a3),
+                             both(&Svf::m0), both(&Svf::m1), both(&Svf::m2)};
+        auto c1 = join(F32x2::set(before.l1, before.r1), F32x2::set(after.l1, after.r1));
+        auto c2 = join(F32x2::set(before.l2, before.r2), F32x2::set(after.l2, after.r2));
+        const auto increment = F32x2::splat(1.0f / kSub);
+        auto mix = increment;
+        for (int i = 0; i < kSub; ++i)
+        {
+            const auto x = block.load(i);
+            const auto y = step<Ramp::None>(k, c1, c2, join(x, x));
+            const auto old = lowHalf(y), next = highHalf(y);
+            block.store(i, i == kSub - 1 ? next : addProduct(old, mix, next - old));
+            mix = mix + increment;
+        }
+        after.keep(highHalf(c1), highHalf(c2));
+    }
+
     // filters[0 … count) in series over n frames, as calling each one's process() in turn does.
     static void cascade(Svf* const* filters, int count, float* left, float* right, int n) noexcept
     {
@@ -274,11 +315,14 @@ struct Svf
         for (int i = 0; i < count; ++i)
             filters[i]->processScalar(left, right, n);
     }
-    void design(Shape s, double fs, double f, double q, double gainDb) noexcept
+    static double prewarp(double fs, double f) noexcept
     {
         f = std::min(std::max(f, 10.0), 0.45 * fs);
-        const double a = std::pow(10.0, gainDb / 40.0), t = std::tan(3.14159265358979323846 * f / fs);
-        designWarped(s, t, q, a);
+        return std::tan(std::numbers::pi * f / fs);
+    }
+    void design(Shape s, double fs, double f, double q, double gainDb) noexcept
+    {
+        designWarped(s, prewarp(fs, f), q, std::pow(10.0, gainDb / 40.0));
     }
     // A moving-gain EQ can reuse the prewarped frequency while gain changes.
     void designWarped(Shape s, double t, double q, double a) noexcept
@@ -356,13 +400,13 @@ private:
     template <Ramp R, typename V> static APP_ALWAYS_INLINE V step(const Coefs<V>& k, V& c1, V& c2, V x) noexcept
     {
         const V v3 = x - c2;
-        const V v1 = k.a1 * c1 + k.a2 * v3;
-        const V v2 = c2 + k.a2 * c1 + k.a3 * v3;
+        const V v1 = addProduct(k.a1 * c1, k.a2, v3);
+        const V v2 = addProduct(addProduct(c2, k.a2, c1), k.a3, v3);
         c1 = (v1 + v1) - c1;
         c2 = (v2 + v2) - c2;
         if constexpr (R == Ramp::Bell)
-            return x + k.m1 * v1;
-        return k.m0 * x + k.m1 * v1 + k.m2 * v2;
+            return addProduct(x, k.m1, v1);
+        return addProduct(addProduct(k.m0 * x, k.m1, v1), k.m2, v2);
     }
     void keep(base::simd::F32x2 c1, base::simd::F32x2 c2) noexcept // the states back, flushed as the reference does
     {
@@ -373,6 +417,83 @@ private:
         r1 = c1.hi();
         l2 = c2.lo();
         r2 = c2.hi();
+    }
+};
+
+// A band often glides along only one axis. Keep the independent parts of
+// the design across sub-blocks. Clear this cache on sample-rate changes.
+struct EqDesign
+{
+    base::Memo<float, double> warp, amplitude;
+
+    // The glide already works in octaves. For exponential knob laws,
+    // use the straight line in log space, with the original computation
+    // at a float rounding boundary (including cancellation near Q = 1).
+    static APP_ALWAYS_INLINE float logTarget(double baseHz, double ratio, double position) noexcept
+    {
+        const double level = std::log2(baseHz) + std::log2(ratio) * position;
+        if (static_cast<float>(level - 2.0e-13) == static_cast<float>(level + 2.0e-13))
+            return static_cast<float>(level);
+        return static_cast<float>(std::log2(baseHz * std::pow(ratio, position)));
+    }
+
+    // A falling shelf can overshoot if the old mix is applied to the new
+    // poles. Run both designs from the same state and blend their outputs.
+    // Only the new state carries into the next sub-block. Off means dry.
+    template <bool Vector>
+    static void transition(Svf before, Svf& after, float* l, float* r) noexcept
+    {
+        if constexpr (Vector)
+            if (before.on && after.on)
+                return Svf::transition(before, after, {l, r});
+        alignas(16) float oldL[kSub], oldR[kSub];
+        std::copy_n(l, kSub, oldL);
+        std::copy_n(r, kSub, oldR);
+        const auto run = [](Svf& f, float* left, float* right) {
+            if (! f.on)
+                return;
+            if constexpr (Vector)
+                f.process(left, right, kSub);
+            else
+                f.processScalar(left, right, kSub);
+        };
+        run(before, oldL, oldR);
+        run(after, l, r);
+        for (int i = 0; i < kSub - 1; ++i)
+        {
+            const float mix = static_cast<float>(i + 1) / kSub;
+            l[i] = oldL[i] + mix * (l[i] - oldL[i]);
+            r[i] = oldR[i] + mix * (r[i] - oldR[i]);
+        }
+    }
+
+    // Bound the fast exponential to intermediate glide points. Always use
+    // the original double design at the target and cache only those values.
+    static double hz(const Glide& logHz) noexcept
+    {
+        if (logHz.moving() && logHz.cur >= 0.0f && logHz.cur <= 16.0f)
+            return dynamics::exp2Normal(logHz.cur);
+        return std::exp2(static_cast<double>(logHz.cur));
+    }
+
+    static double frequencyWarp(double fs, const Glide& logHz) noexcept
+    {
+        const double f = hz(logHz);
+        if (! logHz.moving())
+            return Svf::prewarp(fs, f);
+        return dynamics::tanDoubleAngle((0.5 * std::numbers::pi) * std::min(std::max(f, 10.0), 0.45 * fs) / fs);
+    }
+
+    void apply(Svf& filter, Svf::Shape shape, double fs, const Glide& logHz, double q, const Glide& db) noexcept
+    {
+        const auto fixedWarp = [fs](float logFreq) { return Svf::prewarp(fs, std::exp2(static_cast<double>(logFreq))); };
+        const auto fixedGain = [](float gain) { return std::pow(10.0, static_cast<double>(gain) / 40.0); };
+        const double t = logHz.moving() ? frequencyWarp(fs, logHz) : warp.get(logHz.cur, fixedWarp);
+        constexpr double scale = std::numbers::log2e * std::numbers::ln10 / 40.0;
+        const double a = db.moving() && std::fabs(db.cur) <= 15.0f
+                             ? dynamics::exp2Normal(scale * static_cast<double>(db.cur))
+                             : amplitude.get(db.cur, fixedGain);
+        filter.designWarped(shape, t, q, a);
     }
 };
 

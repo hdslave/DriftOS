@@ -220,17 +220,18 @@ void Biquad2::process(float* l, float* r, int n) noexcept
     using base::simd::F32x2;
     const BiquadCoefs k = c_;
     F32x2 x1 = F32x2::load(x1_), x2 = F32x2::load(x2_), y1 = F32x2::load(y1_), y2 = F32x2::load(y2_);
-    for (int j = 0; j < n; ++j)
-    {
-        const F32x2 in = F32x2::set(l[j], r[j]);
-        const F32x2 y = (((in * k.b0 + x1 * k.b1) + x2 * k.b2) - y1 * k.a1) - y2 * k.a2;
-        l[j] = y.lo();
-        r[j] = y.hi();
+    const auto b1 = F32x2::splat(k.b1), b2 = F32x2::splat(k.b2);
+    // Negate feedback coefficients once. addProduct still rounds the product before the sum.
+    const auto a1 = F32x2::splat(-k.a1), a2 = F32x2::splat(-k.a2);
+    base::simd::processStereoPairs(l, r, n, [&](F32x2 in) noexcept {
+        const auto feed = addProduct(addProduct(in * k.b0, x1, b1), x2, b2);
+        const auto y = addProduct(addProduct(feed, y1, a1), y2, a2);
         x2 = x1;
         x1 = in;
         y2 = y1;
         y1 = y;
-    }
+        return y;
+    });
     x1.store(x1_);
     x2.store(x2_);
     y1.store(y1_);
@@ -338,8 +339,34 @@ void svfChannel(float* x, int n, float a1, float a2, float a3, float k, float& i
 template <Svf::Mode M>
 void svfStereo(float* l, float* r, int n, float a1, float a2, float a3, float k, float* ic1, float* ic2) noexcept
 {
-    svfChannel<M>(l, n, a1, a2, a3, k, ic1[0], ic2[0]);
-    svfChannel<M>(r, n, a1, a2, a3, k, ic1[1], ic2[1]);
+    // Preserve the original channel order for a shared mono buffer.
+    // Short calls also avoid setting up vector coefficients.
+    if (n < 4 || l == r)
+    {
+        svfChannel<M>(l, n, a1, a2, a3, k, ic1[0], ic2[0]);
+        svfChannel<M>(r, n, a1, a2, a3, k, ic1[1], ic2[1]);
+        return;
+    }
+    using base::simd::F32x2;
+    auto p = F32x2::load(ic1), q = F32x2::load(ic2);
+    const auto first = F32x2::splat(a1), second = F32x2::splat(a2), third = F32x2::splat(a3);
+    base::simd::processStereoPairs(l, r, n, [&](F32x2 in) noexcept {
+        const auto v3 = in - q;
+        const auto v1 = addProduct(first * p, second, v3);
+        const auto v2 = addProduct(addProduct(q, second, p), third, v3);
+        p = v1 + v1 - p;
+        q = v2 + v2 - q;
+        if constexpr (M == Svf::Mode::LowPass)
+            return v2;
+        else if constexpr (M == Svf::Mode::BandPass)
+            return v1;
+        else if constexpr (M == Svf::Mode::HighPass)
+            return in - v1 * k - v2;
+        else
+            return in - v1 * k;
+    });
+    p.store(ic1);
+    q.store(ic2);
 }
 } // namespace
 

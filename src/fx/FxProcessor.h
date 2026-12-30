@@ -221,7 +221,7 @@ public:
 private:
     bool valid(int t) const noexcept { return t >= 0 && t < static_cast<int>(effects_.size()); }
     void swap() noexcept;
-    void run(float* l, float* r, ProcessContext& ctx) noexcept;
+    void run(float* l, float* r, const ProcessContext& ctx) noexcept;
     void updateIdle() noexcept;
     int quietWindowFrames(int type, const EffectBase* instance) const noexcept;
     void killStep() noexcept;

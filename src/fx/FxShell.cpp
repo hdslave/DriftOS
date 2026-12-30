@@ -87,7 +87,10 @@ APP_NOINLINE void mixBlock(float* APP_RESTRICT dst, const float* APP_RESTRICT we
         const auto a = vld2q_f32(dst + k), b = vld2q_f32(wet + k);
         float32x4x2_t y;
         for (int i = 0; i < 2; ++i)
-            y.val[i] = vaddq_f32(vmulq_f32(a.val[i], dryGain), vmulq_f32(b.val[i], wetGain));
+        {
+            using base::simd::F32x4;
+            y.val[i] = addProduct(F32x4{vmulq_f32(a.val[i], dryGain)}, F32x4{b.val[i]}, F32x4{wetGain}).v;
+        }
         vst2q_f32(dst + k, y);
     }
 #else

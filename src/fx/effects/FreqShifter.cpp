@@ -3,6 +3,7 @@
 
 #include "dsp/kernels/delay_kernels.h"
 #include "dsp/kernels/vec_math.h"
+#include "dsp/kernels/dynamics_math.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
@@ -47,7 +48,7 @@ float FreqShifter::shiftHz(float v) noexcept
 }
 float FreqShifter::delayMs(float v) noexcept
 {
-    return static_cast<float>(2.0 * std::pow(125.0, static_cast<double>(rintIdx(0, 101, v)) / 100.0));
+    return dsp::dynamics::scaledPowF(2.0, 125.0, static_cast<double>(rintIdx(0, 101, v)) / 100.0);
 }
 int FreqShifter::percent(float v) noexcept
 {

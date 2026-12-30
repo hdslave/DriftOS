@@ -17,6 +17,7 @@ float ParamEq::q(float value) noexcept { return 0.1f + 9.9f * std::clamp(value, 
 void ParamEq::prepare(double sampleRate, int)
 {
     sampleRate_ = sampleRate;
+    design_ = {};
     for (int b = 0; b < kBands; ++b)
     {
         auto& band = bands_[static_cast<std::size_t>(b)];
@@ -38,16 +39,20 @@ void ParamEq::reset() noexcept
         band.q.snap(band.q.target);
         design(b);
     }
+    filtersSettled_ = true;
 }
 
 void ParamEq::setParam(int index, float value01) noexcept
 {
     if (index < 0 || index >= kBands * kParamsPerBand)
         return;
+    filtersSettled_ = false;
     auto& band = bands_[static_cast<std::size_t>(index / kParamsPerBand)];
     switch (index % kParamsPerBand)
     {
-    case 0: band.frequency.target = static_cast<float>(std::log2(frequency(value01))); break;
+    case 0:
+        band.frequency.target = dsp::strip::EqDesign::logTarget(20.0, 1000.0, std::clamp(value01, 0.0f, 1.0f));
+        break;
     case 1: band.gain.target = gainDb(value01); break;
     case 2: band.q.target = q(value01); break;
     }
@@ -67,9 +72,9 @@ void ParamEq::design(int index) noexcept
     const auto shape = shapes[index];
     const bool on = band.gain.cur != 0.0f;
     if (on)
-        band.filter.design(shape, sampleRate_, std::exp2(static_cast<double>(band.frequency.cur)),
-                           shape == Svf::Bell ? static_cast<double>(band.q.cur) : static_cast<double>(std::min(band.q.cur, 2.0f)),
-                           static_cast<double>(band.gain.cur));
+        design_[static_cast<std::size_t>(index)].apply(band.filter, shape, sampleRate_, band.frequency,
+                                                       shape == Svf::Bell ? band.q.cur : std::min(band.q.cur, 2.0f),
+                                                       band.gain);
     if (on != band.filter.on)
         band.filter.clear();
     band.filter.on = on;
@@ -101,9 +106,10 @@ template <bool Vector> void ParamEq::run(float* left, float* right) noexcept
     constexpr int frames = base::kBlockFrames;
     if (dsp::strip::silent(left, right, frames) && idleTail())
         return;
-    if (Vector && std::ranges::none_of(bands_, [](const Band& b)
-                                       { return b.frequency.moving() || b.gain.moving() || b.q.moving(); }))
+    const auto moving = [](const Band& b) { return b.frequency.moving() || b.gain.moving() || b.q.moving(); };
+    if (Vector && (filtersSettled_ || std::ranges::none_of(bands_, moving)))
     {
+        filtersSettled_ = true;
         Svf* active[kBands];
         int count = 0;
         for (auto& band : bands_)
@@ -114,24 +120,29 @@ template <bool Vector> void ParamEq::run(float* left, float* right) noexcept
     }
     for (int s = 0; s < frames; s += dsp::strip::kSub)
     {
-        // The bands' glides and designs first (they do not read the signal), then the bands that are on, in order.
-        Svf* active[kBands];
-        int count = 0;
         for (int b = 0; b < kBands; ++b)
         {
             auto& band = bands_[static_cast<std::size_t>(b)];
-            bool changed = band.frequency.step();
-            changed |= band.gain.step();
-            changed |= band.q.step();
-            if (changed)
+            const bool retune = band.frequency.step();
+            const bool gain = band.gain.step();
+            const bool qChanged = band.q.step();
+            if (gain || qChanged)
+            {
+                const Svf before = band.filter;
+                design(b);
+                dsp::strip::EqDesign::transition<Vector>(before, band.filter, left + s, right + s);
+                continue;
+            }
+            if (retune)
                 design(b);
             if (band.filter.on)
-                active[count++] = &band.filter;
+            {
+                if constexpr (Vector)
+                    band.filter.process(left + s, right + s, dsp::strip::kSub);
+                else
+                    band.filter.processScalar(left + s, right + s, dsp::strip::kSub);
+            }
         }
-        if (Vector)
-            Svf::cascade(active, count, left + s, right + s, dsp::strip::kSub);
-        else
-            Svf::cascadeScalar(active, count, left + s, right + s, dsp::strip::kSub);
     }
 }
 
