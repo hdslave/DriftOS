@@ -30,7 +30,7 @@ source revision for an older release.
 - The bundled CLAP plug-ins are separate programs. [THIRD_PARTY.md](THIRD_PARTY.md#bundled-sp-16-plug-ins)
   lists the modules distributed under the
   [hdslave Plug-in License](LICENSE-hdslave-plugins.txt). Kerf's code is MIT licensed. Its
-  [license file](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) also covers the Inter font.
+  [license file](https://github.com/hdslave/kerf/blob/v0.7.0/release-docs/LICENSES.txt) also covers the Inter font.
   Fonic and Zilla carry their own notices. All of them are in `apps/driftos/LICENSES.txt` on the stick.
 
 Each sampler release includes the corresponding DriftOS source archive, with the build scripts, editable

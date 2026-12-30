@@ -55,7 +55,7 @@ Anvil, Cortex Filter, Echelon, Foundry, Late Night FM, Machine, Mist, MoonBass, 
 [Smooth Drive](https://github.com/hdslave/SmoothDrive/tree/v0.1.2/docs) also includes MIT notices for CLAP, the screen SDK and sp16plugins, and the SIL Open Font License 1.1 for Inter.
 [Spirals](https://github.com/hdslave/hdslave-Spirals/blob/v0.2.1/release-docs/LICENSES.txt) includes notices for CLAP, sp16plugins, the Barlow typeface and the GCC runtime.
 [Cirrus](https://github.com/hdslave/Cirrus/blob/v0.1.0/release-docs/LICENSES.txt) uses the MIT license.
-[Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code and the SIL Open Font License 1.1 for Inter.
+[Kerf](https://github.com/hdslave/kerf/blob/v0.7.0/release-docs/LICENSES.txt) uses the MIT license for its code and the SIL Open Font License 1.1 for Inter.
 Fonic and Zilla supply their own notices.
 [PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The ZIP collects all twenty-one plug-ins’ notices in `app/LICENSES.txt`.
 On the stick, see `apps/driftos/LICENSES.txt`.
