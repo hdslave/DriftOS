@@ -745,6 +745,40 @@ TEST_CASE("track menu: SELECT PLUGIN opened while the scan runs lists the plug-i
     CHECK(fx.sentLast("plugin.select 0 0 0"));
 }
 
+TEST_CASE("track menu: SELECT PLUGIN opened while the scan runs shows the categories once it has finished",
+          "[snapshot][plugin][trackmenu][popup][plugin-categories]")
+{
+    PageFixture fx;
+    fx.choices = {{"org.acme.bass", "Bass Station", "Acme", "", "", gui::PluginCategory::Mono},
+                  {"org.acme.kick", "Kick Station", "Acme", "", "", gui::PluginCategory::Drum}};
+    fx.select.plugins = {};
+    fx.select.scanning = true;
+    fx.select.current = -1;
+    REQUIRE(fx.shell->open("plugin.select"));
+    fx.settle();
+    CHECK(fx.drew("SCANNING FOR PLUG-INS\xE2\x80\xA6"));
+    fx.select.plugins = fx.choices;
+    fx.settle();
+    CHECK_FALSE(fx.drew("DRUM SYNTH")); // still scanning
+    fx.select.scanning = false;
+    CHECK(fx.shell->topPopup()->dirty(fx.now));
+    fx.settle();
+    CHECK_FALSE(fx.drew("SCANNING FOR PLUG-INS\xE2\x80\xA6"));
+    CHECK(fx.drew("MONO SYNTH"));
+    CHECK(fx.drew("DRUM SYNTH"));
+    fx.send(hal::Control::Selector, Kind::Turn, 1);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    CHECK(fx.shell->popupDepth() == 1);
+    CHECK(fx.drew("Kick Station \xC2\xB7 Acme"));
+    CHECK_FALSE(fx.drew("Bass Station \xC2\xB7 Acme"));
+    fx.send(hal::Control::Back, Kind::Press);
+    CHECK(fx.drew("MONO SYNTH"));
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    CHECK(fx.sentLast("plugin.select 0 0 1"));
+    CHECK(fx.shell->popupDepth() == 0);
+}
+
 TEST_CASE("plugin page: PRESETS opens the browser: USER and FACTORY; turning or push loads; SAVE AS asks a name, an "
           "existing one asks REPLACE PRESET; RENAME and DELETE act on user presets",
           "[snapshot][plugin][presets]")

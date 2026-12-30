@@ -4,8 +4,10 @@
 // already ran at boot or on first use. Null: no plug-in host (plugins=0, tests).
 //
 // A choice is the command "plugin.select": a = scene (0-based), b = track (0-based), c = the index into `plugins`
-// (−1 = NONE). One undo step.
+// (−1 = NONE). One undo step. The picker opens on the plug-ins' categories (gui/popups/PluginSelect.cpp).
 #pragma once
+
+#include "gui/core/PluginCategory.h"
 
 #include <span>
 #include <string_view>
@@ -17,6 +19,7 @@ struct PluginChoice
     std::string_view id, name, vendor;
     std::string_view version {}; // as the plug-in reports it; "" = it reports none
     std::string_view description {}; // what it is, in a few words (gui::pluginDescription); "" = it does not say
+    PluginCategory category = PluginCategory::Other;
 };
 
 struct PluginSelectView

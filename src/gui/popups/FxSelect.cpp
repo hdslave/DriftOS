@@ -16,6 +16,7 @@
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/FxSelectView.h"
+#include "gui/popups/PickerCell.h"
 #include "gui/popups/Popups.h"
 #include "gui/popups/ScanList.h"
 #include "gui/screens/TrackInfo.h"
@@ -42,8 +43,7 @@ namespace
 {
 // Popup-relative geometry of the mockup (_tools/screens/effects.py select_fx, popup at 48, 48): the note after the
 // title (after the Title-style "SELECT FX", 113 lpx).
-constexpr float kNoteX = 152, kNoteY = 29;
-constexpr float kCaptionY = 134; // a group's caption, under the cell's label (cell-relative, its capitals' middle)
+constexpr float kNoteX = 152;
 
 constexpr FxChoice kNoneOnly[] = {{"NONE", "none", false}};
 
@@ -133,20 +133,14 @@ PickRef pickFor(ScreenHost& h, FxSlot slot)
 // (with its first cell) the note after the title.
 void drawCell(DrawList& dl, const GridCell& c, bool extBadge, std::string_view note, std::string_view caption = {})
 {
-    EffectIcon::draw(dl, c.icon, c.icon48.x, c.icon48.y, 48, c.ink);
-    const auto& p = c.palette != nullptr ? *c.palette : theme::palette(true);
-    const float cx = c.cell.x, cy = c.cell.y;
+    drawPickerCell(dl, c, kNoteX, note, caption);
     if (extBadge)
     {
+        const auto& p = c.palette != nullptr ? *c.palette : theme::palette(true);
+        const float cx = c.cell.x, cy = c.cell.y;
         dl.fill({cx + 12, cy + 10, 40, 22}, p.surface3, 4);
         dl.text(cx + 32, CapMid{cy + 21}, Align::Centre, TextStyleId::Caption, p.text2, "EXT");
     }
-    if (! caption.empty())
-        dl.text(cx + c.cell.w / 2, CapMid{cy + kCaptionY}, Align::Centre, TextStyleId::Caption, p.text3, caption);
-    if (c.slotOnPage != 0)
-        return;
-    const float bx = c.popup.x, by = c.popup.y; // the popup's top-left (follows its open animation)
-    dl.text(bx + kNoteX, by + kNoteY, Align::Left, TextStyleId::Caption, p.text2, note);
 }
 
 // A group's caption: how many effects it holds; PLUGIN's, the effect plug-ins found, read as it is drawn (the scan may
@@ -172,10 +166,8 @@ void groupCaption(FixedText<24>& out, ScreenHost& h, int group, int count)
         return;
     else if (found == 0)
         out.set("NO PLUG-INS");
-    else if (found == 1)
-        out.set("1 PLUG-IN");
     else
-        out.format("%d PLUG-INS", found);
+        pluginCount(out, found);
 }
 
 std::unique_ptr<PopupWidget> pluginList(ScreenHost& h, FxSlot slot, int scope, std::function<void()> onBack);
@@ -361,11 +353,11 @@ std::unique_ptr<PopupWidget> pluginList(ScreenHost& h, FxSlot slot, int scope, s
         const auto* v = h.viewAs<FxPluginSelectView>("fx.pluginSelect");
         return v != nullptr && v->scanning;
     };
-    const auto make = [&h, slot, scope, onBack = std::move(onBack)] {
-        return selectFxPluginList(h, slot, scope, onBack);
+    const auto make = [&h, slot, scope, onBack = std::move(onBack)]() -> std::unique_ptr<PopupWidget> {
+        return std::make_unique<ListPopup>(selectFxPluginList(h, slot, scope, onBack));
     };
     if (! scanning())
-        return std::make_unique<ListPopup>(make());
+        return make();
     return std::make_unique<ScanList>(make, scanning);
 }
 

@@ -1852,7 +1852,10 @@ on the UI thread before the audio thread first uses a CLAP instance. Warm-up can
 internal state before the first note. Paced loading and warm-up both default to 0. LV2 skips the paced reads and warm-up.
 
 Choose **PLUGIN** as the track type, use **TRACK MENU › SELECT PLUGIN**, then open the **PLUGIN** card
-to edit the instrument. **SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
+to edit the instrument. SELECT PLUGIN opens on categories, each card showing how many plug-ins it holds: MONO SYNTH,
+POLY SYNTH, DRUM SYNTH, SYNTH + FX (an instrument that is an effect too), OTHER and ALL. BACK in a category's list
+returns to them. A plug-in's own tags place it; one they say too little about is under OTHER.
+**SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
 **Chord Lock** on to play the selected chord set while editing the instrument.
 For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
 A second STOP silences it as it does DriftOS's own effects, its tail and a frozen sound included, and so does letting go

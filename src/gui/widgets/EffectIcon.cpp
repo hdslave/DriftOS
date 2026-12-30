@@ -137,7 +137,34 @@ constexpr IconPart kNew[] = {
     {K::Path, "M 18.5 15 C 18.5 17.4 19.1 18 21.5 18 C 19.1 18 18.5 18.6 18.5 21 C 18.5 18.6 17.9 18 15.5 18 "
               "C 17.9 18 18.5 17.4 18.5 15 Z",
      {}, 0, 0, 0, 0, 0.6f}};
-// ext: any effect without its own drawing (P3 extensions, test effects)
+// mono, poly: SELECT PLUGIN's MONO SYNTH and POLY SYNTH: three keys, one or all of them held
+constexpr IconPart kMono[] = {
+    {K::Path, "M 3 4.5 H 21 V 19.5 H 3 Z"},
+    {K::Path, "M 9 4.5 V 19.5 M 15 4.5 V 19.5", 0, 0, 0, 0, 0, 0.5f},
+    {K::Disc, {}, 12, 15.5f, 1.75f}};
+constexpr IconPart kPoly[] = {
+    {K::Path, "M 3 4.5 H 21 V 19.5 H 3 Z"},
+    {K::Path, "M 9 4.5 V 19.5 M 15 4.5 V 19.5", 0, 0, 0, 0, 0, 0.5f},
+    {K::Disc, {}, 6, 15.5f, 1.75f},
+    {K::Disc, {}, 12, 15.5f, 1.75f},
+    {K::Disc, {}, 18, 15.5f, 1.75f}};
+// drum: SELECT PLUGIN's DRUM SYNTH: a drum and two sticks
+constexpr IconPart kDrum[] = {
+    {K::Path, "M 3.5 11 C 3.5 8 20.5 8 20.5 11 C 20.5 14 3.5 14 3.5 11 Z"},
+    {K::Path, "M 3.5 11 V 17.5 C 3.5 20.5 20.5 20.5 20.5 17.5 V 11"},
+    {K::Path, "M 10 9.5 L 5 3 M 14 9.5 L 19 3", 0, 0, 0, 0, 0, 0.6f}};
+// synthfx: SELECT PLUGIN's SYNTH + FX: the keys, and a wave coming out of them
+constexpr IconPart kSynthFx[] = {
+    {K::Path, "M 2.5 6.5 H 11.5 V 17.5 H 2.5 Z"},
+    {K::Path, "M 5.5 6.5 V 17.5 M 8.5 6.5 V 17.5", 0, 0, 0, 0, 0, 0.5f},
+    {K::Path, "M 14 12 C 15.2 5.5 16.6 5.5 17.75 12 C 18.9 18.5 20.3 18.5 21.5 12"}};
+// all: SELECT PLUGIN's ALL: a list
+constexpr IconPart kAll[] = {
+    {K::Disc, {}, 4.5f, 6, 1.5f},
+    {K::Disc, {}, 4.5f, 12, 1.5f},
+    {K::Disc, {}, 4.5f, 18, 1.5f},
+    {K::Path, "M 9 6 H 20.5 M 9 12 H 20.5 M 9 18 H 20.5"}};
+// ext: any effect without its own drawing (P3 extensions, test effects), and SELECT PLUGIN's OTHER
 constexpr IconPart kExt[] = {{K::Path, "M 4 4 H 20 V 20 H 4 Z"}, {K::Path, "M 12 8 V 16 M 8 12 H 16"}};
 
 constexpr IconDef kIcons[] = {{"none", kNone},
@@ -174,6 +201,11 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"pingpong", kPingpong},
                               {"stock", kStock},
                               {"new", kNew},
+                              {"mono", kMono},
+                              {"poly", kPoly},
+                              {"drum", kDrum},
+                              {"synthfx", kSynthFx},
+                              {"all", kAll},
                               {"ext", kExt}};
 
 // --- flattening into primitives
