@@ -4,7 +4,9 @@
 #include "base/os/Time.h"
 #include "base/threads/Spawn.h"
 
+#include <algorithm>
 #include <cstring>
+#include <vector>
 
 namespace pdjl
 {
@@ -13,6 +15,11 @@ namespace
 // Players that support beat sync with other devices (to confirm against A p.72 and hardware, §17).
 constexpr std::string_view kCompatible[] = {"CDJ-3000",    "CDJ-2000NXS2", "CDJ-2000NXS", "CDJ-TOUR1", "XDJ-1000MK2",
                                             "XDJ-1000",    "XDJ-700",      "XDJ-XZ",      "XDJ-RX3",   "CDJ-3000X"};
+
+// The numbers AUTO announces itself with: clear of the players (1–6) and of the mixer.
+constexpr int kFirstNumber = 7, kNumbers = 9;
+// Every device repeats its keep-alive within about 2 s. Hear them all before taking a number.
+constexpr std::int64_t kListenNs = 2'200'000'000, kAnnounceNs = 1'500'000'000;
 
 std::string_view nameOf(const std::array<char, 21>& n) noexcept { return {n.data(), ::strnlen(n.data(), n.size())}; }
 } // namespace
@@ -53,13 +60,13 @@ Device* ProDjLinkFollower::upsert(const Packet& p, std::int64_t at) noexcept
         d->name = p.name;
     switch (p.kind)
     {
+        case PacketKind::KeepAlive: d->ip = p.ip; break;
         case PacketKind::CdjStatus:
             d->player = true;
-            d->flags = p.flags;
-            d->bpm = p.effectiveBpm();
-            break;
+            [[fallthrough]];
         case PacketKind::MixerStatus:
             d->flags = p.flags;
+            d->statusNs = at;
             d->bpm = p.effectiveBpm();
             break;
         case PacketKind::Beat: d->bpm = p.effectiveBpm(); break;
@@ -123,10 +130,12 @@ bool ProDjLinkFollower::onPacket(const Packet& p, std::int64_t at) noexcept
         return changed;
     if (p.kind == PacketKind::KeepAlive)
         return changed; // A keep-alive carries no tempo.
-    masterSeenNs_ = at;
     const double bpm = p.effectiveBpm();
-    if (! (bpm > 0.0))
-        return invalidate() || changed; // no track loaded
+    if (bpm > kMaxBpm)
+        return changed; // a damaged packet
+    masterSeenNs_ = at;
+    if (bpm < kMinBpm)
+        return invalidate() || changed; // no track loaded, or its pitch turned down to a stop
     if (p.kind == PacketKind::Beat)
     {
         grid_.valid = true;
@@ -158,10 +167,15 @@ bool ProDjLinkFollower::tick(std::int64_t now) noexcept
 {
     for (int i = 0; i < count_;)
     {
-        if (now - devices_[static_cast<std::size_t>(i)].seenNs > kForgetNs)
-            devices_[static_cast<std::size_t>(i)] = devices_[static_cast<std::size_t>(--count_)];
-        else
-            ++i;
+        Device& d = devices_[static_cast<std::size_t>(i)];
+        if (now - d.seenNs > kForgetNs)
+        {
+            d = devices_[static_cast<std::size_t>(--count_)];
+            continue;
+        }
+        if (now - d.statusNs > kLossNs)
+            d.flags = 0; // its beats go on, but nothing says any more that it is the master
+        ++i;
     }
     bool changed = false;
     const int m = choose();
@@ -192,6 +206,8 @@ ProDjLinkListener::~ProDjLinkListener() { stop(); }
 base::Result<void> ProDjLinkListener::start(base::os::Ipv4 address, ListenerPorts ports)
 {
     stop();
+    address_ = address;
+    peerAnnounce_ = ports.peerAnnounce;
     const std::array<std::uint16_t, 3> want {ports.announce, ports.beat, ports.status};
     for (std::size_t i = 0; i < want.size(); ++i)
     {
@@ -226,6 +242,8 @@ void ProDjLinkListener::stop() noexcept
 
 void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexcept
 {
+    using base::os::Ipv4;
+    using base::os::NetInterface;
     constexpr std::array<std::uint16_t, 3> kRoles {kPortAnnounce, kPortBeat, kPortStatus};
     base::os::Poller poller;
     poller.add(stop_.nativeHandle(), base::os::kReadable, 3);
@@ -234,6 +252,54 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
     ProDjLinkFollower f;
     std::array<base::os::PollReady, 4> ready {};
     std::array<std::byte, 1500> buffer {};
+    std::vector<NetInterface> interfaces;
+    std::int64_t hello = 0; // AUTO's next announcement, 0 = none wanted
+    int self = 0;           // the number it announces, 0 = none
+    const auto reaches = [&](const NetInterface& nic, Ipv4 peer)
+    {
+        if (! nic.up || nic.address == Ipv4::any() || nic.netmask == Ipv4::any() || peer == Ipv4::any() ||
+            (address_ == Ipv4::any() ? nic.loopback || nic.address == peer : nic.address != address_))
+            return false;
+        for (std::size_t i = 0; i < peer.octets.size(); ++i)
+            if (((peer.octets[i] ^ nic.address.octets[i]) & nic.netmask.octets[i]) != 0)
+                return false;
+        return true;
+    };
+    // What we broadcast comes back to our own socket.
+    const auto ours = [&](const Packet& p, Ipv4 from)
+    {
+        return self != 0 && p.kind == PacketKind::KeepAlive && p.device == self &&
+               std::ranges::any_of(interfaces,
+                                   [&](const NetInterface& nic) { return nic.address == from && ! nic.loopback; });
+    };
+    const auto announce = [&](std::int64_t now)
+    {
+        interfaces = base::os::networkInterfaces();
+        const auto devices = f.devices();
+        const auto taken = [&](int number)
+        { return std::ranges::any_of(devices, [&](const Device& d) { return d.number == number; }); };
+        if (self == 0 || taken(self))
+        {
+            // From a random start, so that two units that took the same number do not move on together.
+            const int offset = static_cast<int>(now / 1000 % kNumbers);
+            self = 0;
+            for (int i = 0; i < kNumbers && self == 0; ++i)
+                if (const int number = kFirstNumber + (offset + i) % kNumbers; ! taken(number))
+                    self = number;
+        }
+        if (self == 0)
+            return;
+        // Only where a device has been heard, once per interface.
+        for (const auto& nic : interfaces)
+        {
+            const auto known = std::ranges::find_if(devices, [&](const Device& d) { return reaches(nic, {d.ip}); });
+            if (known == devices.end())
+                continue;
+            const Ipv4 to = nic.broadcastAddress == Ipv4::any() ? Ipv4 {known->ip} : nic.broadcastAddress;
+            sockets[0].sendTo(to, peerAnnounce_, keepAlive(Announce::Player, self, 1 + static_cast<int>(devices.size()),
+                                                           nic.mac, nic.address.octets));
+        }
+    };
     const auto apply = [&]
     {
         f.setMaster(static_cast<MasterChoice>(master_.load(std::memory_order_relaxed)));
@@ -261,10 +327,22 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
                 const std::int64_t at = base::os::monotonicNs();
                 packets_.fetch_add(1, std::memory_order_relaxed);
                 const Packet p = parse({buffer.data(), info.size}, kRoles[tag]);
+                if (ours(p, info.from))
+                    continue;
                 changed = f.onPacket(p, at) || changed;
             }
         }
-        changed = f.tick(base::os::monotonicNs()) || changed;
+        const auto now = base::os::monotonicNs();
+        if (static_cast<MasterChoice>(master_.load(std::memory_order_relaxed)) != MasterChoice::Auto)
+            hello = self = 0;
+        else if (hello == 0)
+            hello = now + kListenNs;
+        else if (now >= hello)
+        {
+            hello = now + kAnnounceNs;
+            announce(now);
+        }
+        changed = f.tick(now) || changed;
         if (changed)
             publish();
         else
