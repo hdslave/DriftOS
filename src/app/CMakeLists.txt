@@ -3,7 +3,7 @@ app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cp
                       ModelParamSource.cpp SampleHost.cpp SettingsValues.cpp SurfaceHost.cpp UiRouter.cpp UiSync.cpp
                       MidiHost.cpp LinkAddress.cpp LinkSync.cpp LinkStatus.cpp AudioBeatSync.cpp ExtAudioHost.cpp UtilitySync.cpp PluginHost.cpp PluginPresets.cpp PackagedFile.cpp FxPresetSource.cpp
                       ControllerHost.cpp ControllerProfiles.cpp MidiMap.cpp
-                      PowerHost.cpp TemperatureReadout.cpp WallClock.cpp TouchCalibrate.cpp SampleVolumes.cpp FirstFrameReceipt.cpp
+                      PowerHost.cpp TemperatureReadout.cpp RamReadout.cpp WallClock.cpp TouchCalibrate.cpp SampleVolumes.cpp FirstFrameReceipt.cpp
                       StandbyHandoff.cpp WaveTables.cpp WebDisplay.cpp WebDisplayFrame.cpp
                       units/djs1000/DeckTempo.cpp units/djs1000/DjsSection.cpp
                       views/FrameArea.cpp views/SystemArea.cpp views/TrackArea.cpp views/system/Controllers.cpp

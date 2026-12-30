@@ -126,6 +126,10 @@ struct UiState
     // UTILITY › CPU TEMP ON: the CPU / SoC temperature for the status row ("47°C", "N/A" while the sensor fails);
     // empty = hidden. Set by the composition root (app/TemperatureReadout).
     FixedText<12> cpuTemp{};
+    // UTILITY › RAM USAGE ON: the share of the memory in use ("63%", "N/A" where the system does not tell), and whether
+    // little is left; empty = hidden. Set by the composition root (app/RamReadout).
+    FixedText<8> ram{};
+    bool ramHigh = false;
     FixedText<12> wallClock{}; // the status row: local time, empty while the clock display is off
     double midiInAtMs = -1e9, midiOutAtMs = -1e9;
     float masterDb[2] = {-120.0f, -120.0f}, masterPeakDb[2] = {-120.0f, -120.0f};

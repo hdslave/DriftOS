@@ -12,7 +12,7 @@
 //   commands  audio.selectInterface, library.selectLocation / removeLocation, midi.resetChannels,
 //             ribbon.selectPlace / assignItem / deleteItem / pitchRange
 //
-//   frame     UTILITY › CPU TEMP: the status row's temperature readout (app/TemperatureReadout)
+//   frame     UTILITY › CPU TEMP and RAM USAGE: the status row's readouts (app/TemperatureReadout, app/RamReadout)
 //
 // The values of the pages are the settings layer's (app/SettingsValues, domain/SystemSettings), not served here.
 #include "app/DeckHost.h"
@@ -20,6 +20,7 @@
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/MidiHost.h"
+#include "app/RamReadout.h"
 #include "app/SampleVolumes.h"
 #include "app/SettingsValues.h"
 #include "app/StripLive.h"
@@ -297,14 +298,17 @@ public:
             ctx_.host->showToast(text);
     }
 
-    // UTILITY › CPU TEMP (a preference: the settings layer's ui.showCpuTemp) into the status row, once per UI frame.
+    // UTILITY › CPU TEMP and RAM USAGE (preferences: the settings layer's ui.showCpuTemp, ui.showRam) into the status
+    // row, once per UI frame.
     void frame(double nowMs)
     {
         if (ctx_.host == nullptr)
             return;
-        const bool shown = ctx_.settings != nullptr && ctx_.settings->spec("ui.showCpuTemp") != nullptr &&
-                           ctx_.settings->get("ui.showCpuTemp", 0) >= 0.5f;
-        temperature_.frame(nowMs, shown, ctx_.host->state());
+        const auto on = [this](std::string_view id) {
+            return ctx_.settings != nullptr && ctx_.settings->get(id, 0) >= 0.5f;
+        };
+        temperature_.frame(nowMs, on("ui.showCpuTemp"), ctx_.host->state());
+        ram_.frame(nowMs, on("ui.showRam"), ctx_.host->state());
         clock_.frame(ctx_.host->state());
     }
 
@@ -783,6 +787,7 @@ private:
 
     AppContext& ctx_;
     TemperatureReadout temperature_;
+    RamReadout ram_;
     std::unique_ptr<services::library::Workers> clockWorkers_;
     WallClock clock_;
     std::uint64_t deviceRevision_ = 0;
