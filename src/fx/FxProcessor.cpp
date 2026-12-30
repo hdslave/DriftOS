@@ -653,18 +653,39 @@ void FxProcessor::ringTail(float* l, float* r, const ProcessContext& ctx) noexce
     tailAge_ += base::kBlockFrames;
     if (tailAge_ >= ringMaxFrames_)
         tailKill_ = true;
-    float g = tailGain_;
-    for (int i = 0; i < base::kBlockFrames; ++i)
+    float peak;
+    if (! tailKill_)
     {
-        if (tailKill_)
-            g = std::max(0.0f, g - ringStep_);
-        l[i] += tailL_[i] * g;
-        r[i] += tailR_[i] * g;
+        // The tail stays at unity until its final fade. Measure the same
+        // peaks as peakAbs while the two channels are in registers.
+        using namespace base::simd;
+        static_assert(base::kBlockFrames % 4 == 0);
+        auto left = F32x4::zero(), right = left;
+        for (int i = 0; i < base::kBlockFrames; i += 4)
+        {
+            const auto a = F32x4::load(tailL_ + i), b = F32x4::load(tailR_ + i);
+            (F32x4::load(l + i) + a).store(l + i);
+            (F32x4::load(r + i) + b).store(r + i);
+            left = max(left, abs(a));
+            right = max(right, abs(b));
+        }
+        peak = std::max(horizontalMax(left), horizontalMax(right));
     }
-    tailGain_ = g;
-    const float peak = std::max(dsp::vec::peakAbs(tailL_, base::kBlockFrames), dsp::vec::peakAbs(tailR_, base::kBlockFrames));
+    else
+    {
+        float g = tailGain_;
+        for (int i = 0; i < base::kBlockFrames; ++i)
+        {
+            g = std::max(0.0f, g - ringStep_);
+            l[i] += tailL_[i] * g;
+            r[i] += tailR_[i] * g;
+        }
+        tailGain_ = g;
+        peak = std::max(dsp::vec::peakAbs(tailL_, base::kBlockFrames), dsp::vec::peakAbs(tailR_, base::kBlockFrames));
+    }
     tailQuiet_ = ringIn_ >= 1.0f && peak < kRingSilent ? tailQuiet_ + base::kBlockFrames : 0;
-    if (tailQuiet_ >= std::max(ringQuietFrames_, quietWindowFrames(tailType_, tailFx_.get())) || (tailKill_ && g <= 0.0f))
+    if ((tailKill_ && tailGain_ <= 0.0f) ||
+        (tailQuiet_ >= ringQuietFrames_ && tailQuiet_ >= quietWindowFrames(tailType_, tailFx_.get())))
         endTail();
 }
 
