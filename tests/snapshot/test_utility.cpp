@@ -15,6 +15,7 @@
 #include "gui/widgets/StatusRow.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -576,7 +577,7 @@ TEST_CASE("snapshot.utility: DSP usage, RAM usage and CPU temperature are indepe
     CHECK(xOf(full, "7%") == Catch::Approx(xOf(all, "7%")));
 }
 
-TEST_CASE("snapshot.utility: the status row leaves out a readout only where it would push something over the name",
+TEST_CASE("snapshot.utility: the status row leaves something out only where it would stand over the page's name",
           "[snapshot]")
 {
     using View = gui::UiState::PadMuteView;
@@ -584,25 +585,34 @@ TEST_CASE("snapshot.utility: the status row leaves out a readout only where it w
     const gui::TextMeasure measure = &snapshot::measure;
     const gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
     const auto view = GENERATE(View::None, View::Mute, View::Armed);
-    const int takers = GENERATE(0, 1, 2); // of the touch strip
+    const int takers = GENERATE(0, 1, 2, 3); // of the touch strip
     const bool take = GENERATE(false, true);
     CAPTURE(static_cast<int>(view), takers, take);
-    constexpr std::string_view strip[] = {"ARP", "XY FX"};
+    constexpr std::string_view strip[] = {"DECK", "XFADER", "XY FX"};
 
+    struct Shown
+    {
+        bool dsp = false, ram = false, cpu = false;
+        int takers = 0;
+        bool detail = false; // MUTE's
+        bool operator==(const Shown&) const = default;
+    };
     struct Row
     {
         float nameEnd = 0, left = gui::layout::canvasW; // the name's last pixel, and the first one of what stands right
-        bool dsp = false, ram = false, cpu = false;
+        Shown shown;
+        bool label = false, first = false; // STRIP, and the one that has it
     };
-    const auto draw = [&](std::string_view name, bool dsp, bool ram, bool cpu, int copy = 0) {
+    const auto draw = [&](std::string_view name, const Shown& on, int copy = 0) {
         const std::string_view crumbs[] = {name};
         gui::StatusRowModel m;
         m.breadcrumb = crumbs;
-        m.dsp = dsp ? "7%" : "";
-        m.ram = ram ? "29%" : "";
-        m.cpuTemp = cpu ? "47 C" : "";
+        m.dsp = on.dsp ? "7%" : "";
+        m.ram = on.ram ? "29%" : "";
+        m.cpuTemp = on.cpu ? "47 C" : "";
         m.padMute = view;
-        m.stripOwners = {strip, static_cast<std::size_t>(takers)};
+        m.muteMode = on.detail ? "STOP STEPS" : "";
+        m.stripOwners = {strip, static_cast<std::size_t>(on.takers)};
         m.copySource = copy;
         if (take)
             m.take = {2, 16, false};
@@ -622,47 +632,52 @@ TEST_CASE("snapshot.utility: the status row leaves out a readout only where it w
                 out.nameEnd = std::max(out.nameEnd, x + w);
             else
                 out.left = std::min(out.left, x);
-            out.dsp |= text == "DSP";
-            out.ram |= text == "RAM";
-            out.cpu |= text == "CPU";
+            out.shown.dsp |= text == "DSP";
+            out.shown.ram |= text == "RAM";
+            out.shown.cpu |= text == "CPU";
+            out.shown.detail |= text == "STOP STEPS";
+            out.shown.takers += std::ranges::count(strip, text) != 0;
+            out.label |= text == "STRIP";
+            out.first |= text == strip[0];
         }
         return out;
     };
-    // What may stay, best first, and where the leftmost thing stands with it: the name does not move that.
-    struct Choice
-    {
-        bool dsp, ram, cpu;
-    };
-    const auto check = [&](Choice on, const Row& drawn, float nameEnd) {
-        const Choice choices[] = {on, {on.dsp, false, on.cpu}, {on.dsp, false, false}, {false, false, false}};
-        for (const auto& c : choices)
+    // What may stay, best first: MUTE's detail goes first, then RAM, CPU and DSP, then the takers that wait, last the
+    // one that has the strip. Drawn beside a short name, each shows where its leftmost thing stands.
+    const auto check = [&](const Shown& on, const Row& drawn) {
+        std::vector<Shown> choices {on, {on.dsp, on.ram, on.cpu, on.takers}, {on.dsp, false, on.cpu, on.takers},
+                                    {on.dsp, false, false, on.takers}};
+        for (int n = on.takers; n >= 0; --n)
+            choices.push_back({false, false, false, n});
+        for (std::size_t i = 0; i < choices.size(); ++i)
         {
-            const auto alone = draw("A", c.dsp, c.ram, c.cpu);
-            REQUIRE((alone.dsp == c.dsp && alone.ram == c.ram && alone.cpu == c.cpu)); // room for all beside a short name
-            const bool last = ! c.dsp && ! c.ram && ! c.cpu;
-            if (alone.left < nameEnd + 8 && ! last)
+            const auto alone = draw("A", choices[i]);
+            REQUIRE(alone.shown == choices[i]); // room for all of it beside a short name
+            if (alone.left < drawn.nameEnd + 8 && i + 1 < choices.size())
                 continue;
-            CHECK((drawn.dsp == c.dsp && drawn.ram == c.ram && drawn.cpu == c.cpu));
+            CHECK(drawn.shown == choices[i]);
             CHECK(drawn.left == Catch::Approx(alone.left));
-            return;
+            CHECK(drawn.label == (drawn.shown.takers > 0));
+            CHECK(drawn.first == (drawn.shown.takers > 0));
+            return i;
         }
+        return choices.size();
     };
-    int fewer = 0;
-    for (const Choice on : {Choice{true, true, true}, Choice{true, false, true}, Choice{true, true, false},
-                            Choice{false, true, true}, Choice{false, true, false}, Choice{true, false, false}})
+    std::set<std::size_t> steps;
+    const bool detail = view == View::Mute;
+    for (const Shown on : {Shown {true, true, true, takers, detail}, Shown {true, false, true, takers, detail},
+                           Shown {false, true, true, takers, detail}, Shown {false, true, false, takers, detail},
+                           Shown {true, false, false, takers, detail}, Shown {false, false, false, takers, detail}})
         for (std::size_t letters = 1; letters <= 60; ++letters)
         {
-            const std::string name(letters, 'N');
             CAPTURE(on.dsp, on.ram, on.cpu, letters);
-            const auto drawn = draw(name, on.dsp, on.ram, on.cpu);
-            check(on, drawn, drawn.nameEnd);
-            fewer += drawn.dsp != on.dsp || drawn.ram != on.ram || drawn.cpu != on.cpu;
+            steps.insert(check(on, draw(std::string(letters, 'N'), on)));
         }
-    CHECK(fewer > 0);
+    CHECK(steps.size() >= 4); // with and without each
     // COPY STEP and where to paste stand in the name's place.
-    const auto copying = draw("A", true, true, true, 3);
+    const auto copying = draw("A", {true, true, true, takers, detail}, 3);
     CHECK(copying.nameEnd > 200);
-    check({true, true, true}, copying, copying.nameEnd);
+    check({true, true, true, takers, detail}, copying);
 }
 
 TEST_CASE("snapshot.utility: AUDIO hides setup until opened, BACK returns to the child page's entry", "[snapshot]")

@@ -1,12 +1,12 @@
 // StatusRow (components/frame.md "StatusRow", "Breadcrumb", "StatusIndicators"; UID-300, UI-200/201): y 0–40 on `bg`.
 // Breadcrumb aligned to the first header key, ancestors text-2, current text-1, `›` separators in text-3 with 8 lpx gaps,
 // middle segments collapse to `…` beyond 560 lpx. Indicators right-aligned to x 1264, 40 apart: PLAY ▶, REC ●, OUT,
-// IN, the SYNC badge when active, and independently enabled DSP usage, RAM usage and CPU temperature: where they would
-// push what stands left of them over the page's name, RAM is left out first, then CPU, then DSP.
+// IN, the SYNC badge when active, and independently enabled DSP usage, RAM usage and CPU temperature. Left of them stand
+// MUTE or SOLO and the touch strip's takers. Where these would reach the page's name, some are left out: MUTE's detail
+// (SOUND 9 · STEPS 7) first, then RAM, CPU and DSP, then the takers that wait for the strip, and last the one that has it.
 // The centre notification slot belongs to toasts and caution chips. MUTE or SOLO sits before the indicators.
 // SAMPLING/EDIT's take has a chip left of IN on every screen (REC T04, ARMED T04; its scene too when another one is
-// shown): the shell opens the take on a tap. MUTE's detail (SOUND 9 · STEPS 7) is left out where it would push the badge
-// over the breadcrumb.
+// shown): the shell opens the take on a tap.
 // The mute latch (freesp16): MUTE LATCH (accent) while its MUTE + TRACK gesture is open, MUTES ARMED (warn) until the
 // armed tracks change.
 #pragma once

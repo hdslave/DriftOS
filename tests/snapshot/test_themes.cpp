@@ -939,14 +939,16 @@ TEST_CASE("snapshot.theme: the MUTE badge never covers the page's name, and its 
     CHECK((textCmd(dl, "SOUND 6 \xC2\xB7 STEPS 10") != nullptr) == ! (readouts && (take || ram)));
 }
 
-TEST_CASE("snapshot.theme: with everything on, the readouts give way to the page's name on every page",
+TEST_CASE("snapshot.theme: with everything on, the readouts and STRIP labels give way to the page's name on every page",
           "[snapshot][theme]")
 {
     using View = gui::UiState::PadMuteView;
     const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
     const auto view = GENERATE(View::None, View::Mute, View::Armed); // MUTES ARMED is the widest badge
     const bool take = GENERATE(false, true);
+    const gui::TouchStripView strip{{"DECK", "XFADER", "XY FX"}, GENERATE(0, 1, 2, 3)};
     snapshot::ShellFixture fx;
+    fx.views[std::string(gui::kTouchStripView)] = &strip;
     auto& state = fx.shell->state();
     state.skin = skin;
     state.wallClock.set("12:59 PM"); // the first thing right of the name, as drawn
@@ -962,7 +964,7 @@ TEST_CASE("snapshot.theme: with everything on, the readouts give way to the page
     {
         if (! screen.featureFlag.empty() || ! fx.shell->open(screen.id))
             continue;
-        CAPTURE(static_cast<int>(skin), static_cast<int>(view), take, screen.id);
+        CAPTURE(static_cast<int>(skin), static_cast<int>(view), take, strip.count, screen.id);
         const auto& dl = fx.settle();
         float nameEnd = 0, left = L::canvasW;
         bool indicators = false;
@@ -990,7 +992,7 @@ TEST_CASE("snapshot.theme: with everything on, the readouts give way to the page
         CHECK((cpu == nullptr || dsp != nullptr));
     }
     CHECK(pages > 80);
-    if (view == View::None && ! take)
+    if (view == View::None && ! take && strip.count == 0)
         CHECK(without == 0); // room for all three
 }
 
