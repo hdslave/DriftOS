@@ -610,15 +610,17 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
             const auto i = asInt(*v);
             if (const auto r = i ? packedRatio(*i) : std::nullopt)
             {
+                using enum StockRetrigLayout;
                 const auto* begin = base::retrig::kRates;
-                const auto* end = begin + (c.layout.legacyRetrig ? 6 : base::retrig::kCount);
+                const auto* end = begin + (c.layout.retrig == Stock ? base::retrig::kCount : c.layout.retrig == Steps ? 9 : 6);
+                const int steps = c.layout.retrig == Stock ? 4 : 1; // in the file's unit: a beat, earlier a step
                 const auto* rate = std::find_if(begin, end, [&](base::retrig::Rate x) {
-                    return x.numerator == r->first && x.denominator == r->second;
+                    return std::int64_t {x.numerator} * r->second == std::int64_t {steps} * r->first * x.denominator;
                 });
                 if (rate != end)
                     out.seq.retriggerSpeed = static_cast<int>(rate - begin);
                 else
-                    c.lost(p + "retriggerSpeed", describe(*v), "unknown step fraction", As);
+                    c.lost(p + "retriggerSpeed", describe(*v), "unknown beat fraction", Ob);
             }
             else if (i && *i >= 0 && *i <= 5)
                 out.seq.retriggerSpeed = static_cast<int>(*i);
@@ -951,11 +953,12 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                             value = v;
                             if (c.layout.sequencer == StockSequencerLayout::Stock)
                             {
-                                const auto* rates = c.layout.legacyRetrig ? kLegacyRetrigFromStock : kRetrigFromStock;
-                                const int rate = rates[std::clamp(w.value22, 0, base::retrig::kCount - 1)];
-                                value = rate;
-                                if (kRetrigToStock[rate] != w.value22)
-                                    ++tally.approximatedRates;
+                                using enum StockRetrigLayout;
+                                const int rate = std::clamp(w.value22, 0, kStockRetrigRates - 1);
+                                value = c.layout.retrig == Stock   ? retrigFromStock(rate)
+                                        : c.layout.retrig == Steps ? base::retrig::kByDuration[rate]
+                                                                   : kLegacyRetrigFromStock[rate];
+                                tally.approximatedRates += rate != w.value22;
                             }
                             break;
                     }
@@ -1315,7 +1318,7 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
                "no parameter known for the slot (kept in the source)", Evidence::Firmware);
     if (tally.approximatedRates > 0)
         c.approx("Step locks", std::to_string(tally.approximatedRates) + " RETRIGGER SPEED locks", "native rates",
-                 "the source rate has no matching native rate", Ob);
+                 "not one of the unit's nine rates", Ob);
     if (tally.clamped > 0)
         c.approx("Step locks", std::to_string(tally.clamped) + " locks", "clamped", "outside the parameter's range",
                  Evidence::Documented);

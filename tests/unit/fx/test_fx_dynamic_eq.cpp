@@ -542,3 +542,117 @@ TEST_CASE("dynamic EQ: both pipelined bands advance the mix on the same sample",
         CHECK(right == expectedR);
     }
 }
+
+TEST_CASE("dynamic EQ: four moving bands preserve stereo polarity and detector levels", "[fx][dynamiceq]")
+{
+    for (double fs : {44100., 48000., 96000.})
+    {
+        Tone normal(fs), swapped(fs);
+        for (int b = 0; b < d::kBands; ++b)
+            for (auto* t : {&normal, &swapped})
+            {
+                t->eq.setParam(b, b % 2 ? 0.35f : 0.65f);
+                t->eq.setParam(d::index(b, d::Gain), b % 2 ? 0.4f : 0.6f);
+                t->eq.setParam(d::index(b, d::Q), 0.1f + b * 0.1f);
+                t->eq.setParam(d::index(b, d::Shape), 0.5f);
+            }
+        normal.eq.reset();
+        swapped.eq.reset();
+        for (int block = 0; block < 64; ++block)
+        {
+            CAPTURE(fs, block);
+            for (int b = 0; b < d::kBands; ++b)
+            {
+                const float position = static_cast<float>((block * 3 + b * 13) % 64) / 64;
+                const float shape = block < 16 ? 0.5f : block < 32 ? 1.0f : 0.5f * (b % 3);
+                for (auto* t : {&normal, &swapped})
+                {
+                    t->eq.setParam(d::index(b, d::Frequency), position);
+                    t->eq.setParam(d::index(b, d::Shape), shape);
+                }
+            }
+            for (int i = 0; i < Tone::n; ++i)
+            {
+                normal.left[i] = swapped.right[i] = (i + block) % 7 == 0 ? 0.125f : -0.03125f;
+                normal.right[i] = swapped.left[i] = -0.25f * normal.left[i];
+            }
+            for (auto* t : {&normal, &swapped})
+                t->eq.process(t->left.data(), t->right.data(), t->ctx);
+            REQUIRE(normal.left == swapped.right);
+            REQUIRE(normal.right == swapped.left);
+            for (int i = 0; i < Tone::n; ++i)
+                REQUIRE(normal.right[i] == -0.25f * normal.left[i]);
+            for (int k = 0; k < 2 * d::kBands; ++k)
+                REQUIRE(normal.eq.telemetry(k) == swapped.eq.telemetry(k));
+        }
+    }
+}
+
+TEST_CASE("dynamic EQ: a lone moving bell follows the same stereo ramp in any band", "[fx][dynamiceq]")
+{
+    Tone a, b;
+    for (int i = 0; i < d::kBands; ++i)
+        for (auto* t : {&a, &b})
+        {
+            t->eq.setParam(i, 0.5f);
+            t->eq.setParam(d::index(i, d::Gain), 0.5f);
+            t->eq.setParam(d::index(i, d::Shape), 0.5f);
+            t->eq.setParam(d::index(i, d::Mode), 0.5f);
+            t->eq.setParam(d::index(i, d::Frequency), 0.45f);
+            t->eq.setParam(d::index(i, d::Q), 0.12f);
+        }
+    a.eq.reset();
+    b.eq.reset();
+    constexpr int last = d::kBands - 1;
+    for (int block = 0; block < 96; ++block)
+    {
+        const float gain = block < 32 ? 0.8f : (block < 64 ? 0.2f : 0.5f);
+        a.eq.setParam(d::index(0, d::Gain), gain);
+        b.eq.setParam(d::index(last, d::Gain), gain);
+        for (int j = 0; j < Tone::n; ++j)
+        {
+            a.left[j] = b.left[j] = j == 3 ? 0.375f : 0.0f;
+            a.right[j] = b.right[j] = j == 27 ? -0.25f : 0.0f;
+        }
+        a.eq.process(a.left.data(), a.right.data(), a.ctx);
+        b.eq.process(b.left.data(), b.right.data(), b.ctx);
+        REQUIRE(a.left == b.left);
+        REQUIRE(a.right == b.right);
+        if (block == 24)
+            CHECK(a.left[4] != 0.0f);
+    }
+}
+
+TEST_CASE("dynamic EQ: changing an adjacent key cannot reset a held stereo peak", "[fx][dynamiceq]")
+{
+    for (int focus = 0; focus < d::kBands; ++focus)
+    {
+        Tone fixed, moving;
+        for (auto* t : {&fixed, &moving})
+        {
+            for (int i = 0; i < d::kBands; ++i)
+            {
+                t->eq.setParam(i, 0.25f);
+                t->eq.setParam(d::index(i, d::Frequency), 0.1f + 0.2f * i);
+                t->eq.setParam(d::index(i, d::Shape), i == focus ? 1.0f : 0.5f);
+                t->eq.setParam(d::index(i, d::Threshold), 0.5f);
+            }
+            t->eq.reset();
+        }
+        for (int block = 0; block < 144; ++block)
+        {
+            moving.eq.setParam(d::index(focus ^ 1, d::Shape), 0.5f * ((block / 12) % 3));
+            for (auto* t : {&fixed, &moving})
+            {
+                t->left.fill(0);
+                t->right.fill(0);
+                if (block % 5 == 0)
+                    (block % 2 ? t->left : t->right)[block % Tone::n] = block % 3 ? -0.625f : 0.5f;
+                t->eq.process(t->left.data(), t->right.data(), t->ctx);
+            }
+            CAPTURE(focus, block);
+            REQUIRE(fixed.eq.telemetry(focus) == moving.eq.telemetry(focus));
+            REQUIRE(fixed.eq.telemetry(focus + d::kBands) == moving.eq.telemetry(focus + d::kBands));
+        }
+    }
+}

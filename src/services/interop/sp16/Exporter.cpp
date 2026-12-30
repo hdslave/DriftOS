@@ -2,6 +2,7 @@
 
 #include "model/LfoLaw.h"
 #include "model/MusicTime.h"
+#include "params/Params.h"
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/StockNames.h"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <set>
 #include <span>
 
@@ -257,6 +259,24 @@ double envNorm(double fraction, double steps, Ctx& c, const std::string& path, c
     return static_cast<double>(std::clamp<long>(k, 0, 127)) / 127.0;
 }
 
+std::string retrigLabel(int index)
+{
+    const auto& speed = params::spec(params::ParamId::SeqRetriggerSpeed);
+    return std::string(speed.enumLabels[static_cast<std::size_t>(speed.clamp(index))]);
+}
+
+// RETRIGGER SPEED as the unit holds it, a packed fraction of a beat. Its fastest stands in for the faster ones here.
+Var stockRetrigSpeed(int index, const std::optional<ir::Sequencer>& orig)
+{
+    index = std::clamp(index, 0, base::retrig::kCount - 1);
+    const auto was = orig && orig->retriggerSpeed ? asInt(*orig->retriggerSpeed) : std::nullopt;
+    if (was && *was >= 0 && *was <= 5 && index <= 5) // the documented spelling: an index
+        return Var::ofInt(index);
+    const auto rate = base::retrig::rate(retrigFromStock(retrigToStock(index)));
+    const int perBeat = 4 * rate.denominator, same = std::gcd(rate.numerator, perBeat);
+    return Var::ofInt(static_cast<std::int32_t>(packed(rate.numerator / same, perBeat / same)));
+}
+
 // halvedOffsets: as patternSteps.
 void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir::Track& out, const Samples& samples,
                const std::string& path, bool halvedOffsets)
@@ -356,14 +376,10 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
 
     auto& sq = out.seq ? *out.seq : out.seq.emplace();
     sq.retriggerCount = in.seq.retriggerCount;
-    {
-        const int idx = std::clamp(in.seq.retriggerSpeed, 0, base::retrig::kCount - 1);
-        const auto rate = base::retrig::rate(idx);
-        const auto o = orig.seq && orig.seq->retriggerSpeed ? asInt(*orig.seq->retriggerSpeed) : std::nullopt;
-        sq.retriggerSpeed = o && *o >= 0 && *o <= 5 && idx <= 5
-                                ? Var::ofInt(idx)
-                                : Var::ofInt(static_cast<std::int32_t>(packed(rate.numerator, rate.denominator)));
-    }
+    sq.retriggerSpeed = stockRetrigSpeed(in.seq.retriggerSpeed, orig.seq);
+    if (! stockHoldsRetrig(in.seq.retriggerSpeed))
+        c.approx(path + kArrow + "SequencerData.retriggerSpeed", retrigLabel(in.seq.retriggerSpeed), retrigLabel(retrigFromStock(0)),
+                 "the unit's fastest RETRIGGER SPEED (the native sidecar keeps this one)", Ob);
     // 1/48 step, as the unit counts it. An OFF SET that still holds an earlier import's halved reading keeps the
     // original's value, odd ones included (as the exporters before 13 kept it).
     {
@@ -538,6 +554,7 @@ struct Tally
     int changes = 0, cellExtras = 0, clamped = 0, sampleVelocity = 0, invalidTracks = 0;
     int unheld = 0;   // every lock the stock file has no word for; the counts below and noSlot say which
     int moved = 0;    // steps whose own start is written as an OFFSET lock
+    int fastRates = 0; // RETRIGGER SPEED locks faster than the unit's fastest
     int ownNotes = 0; // locks of one chord note's velocity, length or start
     int upperNotes = 0, strums = 0, sampleNotes = 0; // chord locks: NOTE5–NOTE8, STRUM, any note on a sample track
 };
@@ -723,9 +740,9 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
                     }
                     case LockCodec::RetrigSpeed:
                     {
-                        const int rate = std::clamp(static_cast<int>(std::lround(v)), 0, base::retrig::kCount - 1);
-                        if (w.empty || w.value22 < 0 || w.value22 > 8 || kRetrigFromStock[w.value22] != rate)
-                            setWord(w, kRetrigToStock[rate], tally);
+                        const int rate = static_cast<int>(std::lround(v));
+                        setWord(w, retrigToStock(rate), tally);
+                        tally.fastRates += ! stockHoldsRetrig(rate);
                         break;
                     }
                     case LockCodec::MidiVelocity: break;
@@ -1053,6 +1070,9 @@ void reportTally(Ctx& c, const Tally& t)
     if (t.changes > 0)
         c.approx("Step locks", std::to_string(t.changes) + " LATCH / RING / GLIDE", "REVERT (STEP)",
                  "the stock's value-change field is not understood", As);
+    if (t.fastRates > 0)
+        c.approx("Step locks", std::to_string(t.fastRates) + " RETRIGGER SPEED locks", retrigLabel(retrigFromStock(0)),
+                 "the unit's fastest (the native sidecar keeps theirs)", Ob);
     if (t.sampleVelocity > 0)
         c.lost("Steps", std::to_string(t.sampleVelocity) + " step velocities on sample tracks", "",
                "the stock keeps no per-step velocity there", Fw);
@@ -1151,6 +1171,8 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
             reimport.layout.transport = StockTransportLayout::Legacy;
         if (project.origin.format == "sp16-prj" && project.origin.importer < kStockCompressorOptionsImporterVersion)
             reimport.layout.legacyCompressorOptions = true;
+        if (project.origin.format == "sp16-prj" && project.origin.importer < kStockRetrigImporterVersion)
+            reimport.layout.retrig = StockRetrigLayout::Steps;
         auto again = importTree(*original, reimport);
         if (! again)
             return again.error();
@@ -1179,6 +1201,12 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
                 {
                     auto& track = scene->tracks[t];
                     const auto& current = project.scenes[s].tracks[t];
+                    // Two native speeds can have one stock value: an edited one is written, never the original's.
+                    if (track && track->seq && current.seq.retriggerSpeed != baseline->scenes[s].tracks[t].seq.retriggerSpeed)
+                        track->seq->retriggerSpeed =
+                            stockRetrigSpeed(current.seq.retriggerSpeed, orig.scenes[s] && orig.scenes[s]->tracks[t]
+                                                                             ? orig.scenes[s]->tracks[t]->seq
+                                                                             : std::nullopt);
                     // Earlier releases' name for the falling saw: stock plays a sine for it.
                     if (track && track->lfo && track->lfo->shape == "SawDown")
                         track->lfo->shape = "Saw";

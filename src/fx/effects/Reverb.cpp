@@ -3,6 +3,7 @@
 #include "base/simd/StereoPair.h"
 #include "fx/effects/Reverb.h"
 
+#include "dsp/kernels/dynamics_math.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Effects.h"
 #include "fx/FxShell.h"
@@ -60,15 +61,22 @@ float Reverb::t60(float v) noexcept // log T60 linear in v between the anchors
     while (i < 3 && x > static_cast<double>(kT60v[i + 1]))
         ++i;
     const double v0 = static_cast<double>(kT60v[i]), v1 = static_cast<double>(kT60v[i + 1]);
-    const double l0 = std::log(static_cast<double>(kT60s[i])), l1 = std::log(static_cast<double>(kT60s[i + 1]));
     const double u = v1 > v0 ? (x - v0) / (v1 - v0) : 0.0;
+    if (std::isnan(u))
+        return v;
+    const double a = dsp::dynamics::log2Normal(kT60s[i]);
+    const double b = dsp::dynamics::log2Normal(kT60s[i + 1]);
+    const double seconds = dsp::dynamics::exp2Normal(a + u * (b - a));
+    if (dsp::dynamics::roundsSafely(seconds))
+        return static_cast<float>(seconds);
+    const double l0 = std::log(static_cast<double>(kT60s[i])), l1 = std::log(static_cast<double>(kT60s[i + 1]));
     return static_cast<float>(std::exp(l0 + u * (l1 - l0)));
 }
 
 float Reverb::roomScale(int room) noexcept // 0.2·5^((room − 1)/99)
 {
     const int r = room < 1 ? 1 : (room > 100 ? 100 : room);
-    return static_cast<float>(0.2 * std::pow(5.0, static_cast<double>(r - 1) / 99.0));
+    return dsp::dynamics::scaledPowF(0.2, 5.0, static_cast<double>(r - 1) / 99.0);
 }
 
 float Reverb::inputGain(float v) noexcept // 0.2, then 0.2 − 0.1·2.0564518·(v − 0.5137255): long decays build up less
@@ -94,7 +102,7 @@ float Reverb::dampingHz(float v, double fs) noexcept // step = trunc(1 + 99(1 �
     const float x = 1.0f + (1.0f - clamp01(v)) * 99.0f;
     int step = static_cast<int>(x);
     step = step < 1 ? 1 : (step > 100 ? 100 : step);
-    const float hz = static_cast<float>(2000.0 * std::pow(9.0, static_cast<double>(step - 1) / 99.0));
+    const float hz = dsp::dynamics::scaledPowF(2000.0, 9.0, static_cast<double>(step - 1) / 99.0);
     const float mx = dampingMaxHz(fs);
     return hz < mx ? hz : mx;
 }
@@ -179,7 +187,8 @@ void Reverb::setOption(int which, int value) noexcept
 void Reverb::targets(bool snap) noexcept
 {
     const bool roomChanged = p_[1] != lastP_[1];
-    const bool decayChanged = roomChanged || p_[2] != lastP_[2] || p_[3] != lastP_[3];
+    const bool gainChanged = roomChanged || p_[2] != lastP_[2];
+    const bool decayChanged = gainChanged || p_[3] != lastP_[3];
     const bool preChanged = p_[0] != lastP_[0];
     if (! preChanged && ! decayChanged && p_[4] == lastP_[4])
         return;
@@ -234,13 +243,14 @@ void Reverb::targets(bool snap) noexcept
         if (p_[3] != lastP_[3])
         {
             lastP_[3] = p_[3];
-            dampingHz_ = dampingHz(p_[3], fs_);
+            damping_.set(static_cast<double>(dampingHz(p_[3], fs_)), fs_);
         }
         for (int i = 0; i < kLines; ++i)
         {
             float a = 0.0f, b = 0.0f;
-            dsp::reverb::absorbent(static_cast<double>(dTgt_[i]), fs_, static_cast<double>(decaySeconds_),
-                                   static_cast<double>(dampingHz_), static_cast<double>(kDampRatio), a, b);
+            if (gainChanged)
+                lineGain_[i] = dsp::reverb::decayGain(static_cast<double>(dTgt_[i]), fs_, static_cast<double>(decaySeconds_));
+            dsp::reverb::absorbent(lineGain_[i], damping_, static_cast<double>(kDampRatio), a, b);
             aTgt_[i] = a;
             bTgt_[i] = b * kInvSqrt8;
         }
@@ -413,15 +423,23 @@ template <bool Vec> void Reverb::run(float* l, float* r) noexcept
 
     // late field: room glide + line modulation
     float d0[kLines], d1[kLines];
-    if (glide_ < 1.0f)
-        glide_ = glide_ + glideStep_ >= 1.0f ? 1.0f : glide_ + glideStep_;
-    for (int i = 0; i < kLines; ++i)
+    // Only odd lines are modulated. Capture the start taps before advancing the room.
+    for (int i = 0; i < kLines; i += 2)
     {
-        d0[i] = dCur_[i] + mod_[i];
-        dCur_[i] = glide_ >= 1.0f ? dTgt_[i] : dStart_[i] + (dTgt_[i] - dStart_[i]) * glide_;
-        if ((i & 1) != 0)
-            mod_[i] = depth_ * lfo_[i >> 1].advance();
-        d1[i] = dCur_[i] + mod_[i];
+        d0[i] = dCur_[i];
+        d0[i + 1] = dCur_[i + 1] + mod_[i + 1];
+    }
+    if (glide_ < 1.0f)
+    {
+        glide_ = std::min(1.0f, glide_ + glideStep_);
+        for (int i = 0; i < kLines; ++i)
+            dCur_[i] = glide_ >= 1.0f ? dTgt_[i] : dStart_[i] + (dTgt_[i] - dStart_[i]) * glide_;
+    }
+    for (int i = 0; i < kLines; i += 2)
+    {
+        mod_[i + 1] = depth_ * lfo_[i / 2].advance();
+        d1[i] = dCur_[i];
+        d1[i + 1] = dCur_[i + 1] + mod_[i + 1];
     }
     // The pre-delay already owns this block's input. Write the late field
     // directly into the output and add the diffused input below.

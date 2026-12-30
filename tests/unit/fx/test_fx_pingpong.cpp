@@ -1,6 +1,7 @@
 // Ping Pong Delay (fx/effects/PingPong.*): the parameter laws, the repeats alternating sides (PING PONG: mono in, the
 // first repeat left; CROSS: each input side comes back on the other), WIDTH 0 = mono repeats, FEEDBACK 100 % bounded,
 // SYNC follows the tempo, and the registry / SELECT FX listing it as an extension.
+#include "base/os/Fpu.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxProcessor.h"
 #include "fx/effects/PingPong.h"
@@ -272,5 +273,154 @@ TEST_CASE("fx.pingpong: one-second echoes survive slot sleep and RING", "[fx][pi
         for (int block = 0; block < 9000 && slot.ringing(); ++block)
             process();
         CHECK_FALSE(slot.ringing());
+    }
+}
+
+TEST_CASE("fx.pingpong: the playing tap reaches TIME after long and short changes", "[fx][pingpong][automation]")
+{
+    for (const double fs : {44100.0, 48000.0, 96000.0})
+    {
+        PingPong p;
+        p.prepare(fs, N);
+        p.setParam(0, timeV(10));
+        p.reset();
+        auto ctx = fxtest::context(fs);
+        for (int ms : {1000, 999, 10})
+        {
+            CAPTURE(fs, ms);
+            const double start = static_cast<double>(p.delaySamples());
+            p.setParam(0, timeV(ms));
+            for (int b = 0; b * N < static_cast<int>(2 * fs); ++b)
+            {
+                float l[N]{}, r[N]{};
+                p.process(l, r, ctx);
+                ++ctx.blockIndex;
+                if (b == 0)
+                {
+                    const double target = static_cast<double>(p.delayTarget());
+                    const double predicted = target + (start - target) * std::exp(-N / (0.050 * fs));
+                    CHECK(p.delaySamples() == Catch::Approx(predicted).margin(0.01));
+                }
+            }
+            CHECK(p.delaySamples() == p.delayTarget());
+        }
+    }
+}
+
+TEST_CASE("fx.pingpong: settled repeats match a freshly selected TIME sample for sample", "[fx][pingpong]")
+{
+    auto moving = make(1000, 0.8f);
+    moving->setParam(0, timeV(500));
+    const auto ctx = fxtest::context(kFs);
+    for (int b = 0; b < 1500; ++b)
+    {
+        float l[N]{}, r[N]{};
+        moving->process(l, r, ctx);
+    }
+    auto fixed = make(500, 0.8f);
+    auto a = impulse(*moving, 800, 0.7f, 0.7f);
+    auto b = impulse(*fixed, 800, 0.7f, 0.7f);
+    CHECK(a.l == b.l);
+    CHECK(a.r == b.r);
+}
+
+TEST_CASE("fx.pingpong: live routing eases into the new echo without cutting the loop", "[fx][pingpong][automation]")
+{
+    // Opposite steady inputs cancel in PING PONG. An abrupt move to or
+    // from CROSS would inject a half-scale step at the delayed tap.
+    for (double fs : {44100., 48000., 96000.})
+        for (int from : {0, 1})
+        {
+            PingPong p;
+            p.prepare(fs, N);
+            p.setParam(0, 0.0f);
+            p.setParam(1, 0.0f);
+            p.setParam(2, 1.0f);
+            p.setParam(3, 0.0f);
+            p.setParam(4, 1.0f);
+            p.setOption(PingPong::kOptMode, from);
+            p.reset();
+            auto ctx = fxtest::context(fs);
+            float prevL = 0, prevR = 0, step = 0, peak = 0;
+            for (int block = 0; block < 340; ++block)
+            {
+                if (block == 300)
+                    p.setOption(PingPong::kOptMode, 1 - from);
+                ctx.blockIndex = block;
+                float l[N], r[N];
+                std::fill_n(l, N, 0.5f);
+                std::fill_n(r, N, -0.5f);
+                p.process(l, r, ctx);
+                for (int i = 0; i < N; ++i)
+                {
+                    if (block >= 300)
+                    {
+                        step = std::max({step, std::abs(l[i] - prevL), std::abs(r[i] - prevR)});
+                        peak = std::max({peak, std::abs(l[i]), std::abs(r[i])});
+                    }
+                    prevL = l[i];
+                    prevR = r[i];
+                }
+            }
+            CHECK(step < 0.02f);
+            CHECK(peak > 0.35f);
+        }
+}
+
+TEST_CASE("fx.pingpong: mode changes preserve in-flight repeats and their feedback", "[fx][pingpong][automation]")
+{
+    auto fixed = make(10, 0.8f);
+    auto moving = make(10, 0.8f);
+    auto ctx = fxtest::context(kFs);
+    float laterPeak = 0;
+    for (int block = 0; block < 48; ++block)
+    {
+        ctx.blockIndex = block;
+        float l[N]{}, r[N]{}, controlL[N]{}, controlR[N]{};
+        if (block == 0)
+            l[0] = controlL[0] = 0.5f;
+        // Change before the first repeat and again as feedback circulates.
+        moving->setOption(PingPong::kOptMode, (block / 3) % 2);
+        fixed->process(controlL, controlR, ctx);
+        moving->process(l, r, ctx);
+        REQUIRE(std::equal(l, l + N, controlL));
+        REQUIRE(std::equal(r, r + N, controlR));
+        if (block >= 15)
+            for (float sample : r)
+                laterPeak = std::max(laterPeak, std::abs(sample));
+    }
+    CHECK(laterPeak > 0.05f);
+}
+
+TEST_CASE("fx.pingpong: alternating mode edits match the sample ramp through feedback", "[fx][pingpong][automation]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    auto moving = make(10, 0.7f);
+    auto reference = make(10, 0.7f, 1.0f, 1);
+    auto ctx = fxtest::context(kFs);
+    for (int block = 0; block < 48; ++block)
+    {
+        ctx.blockIndex = block;
+        const int cross = block & 1;
+        moving->setOption(PingPong::kOptMode, cross);
+        float l[N]{}, r[N]{}, x[N]{}, y[N]{};
+        if (block > 0 && block < 24)
+            for (int i = 0; i < N; ++i)
+            {
+                l[i] = x[i] = static_cast<float>((i * 17 + block) % 53 - 26) * 0.0021f;
+                r[i] = y[i] = static_cast<float>((i + block * 7) % 31 - 15) * 0.035f;
+                const int pos = cross ? i : N - 1 - i;
+                if (pos == N - 1)
+                    continue;
+                const float mono = (l[i] + r[i]) * 0.5f;
+                const float mix = static_cast<float>(pos) * (1.0f / (N - 1));
+                x[i] = mono + (l[i] - mono) * mix;
+                y[i] = r[i] * mix;
+            }
+        moving->process(l, r, ctx);
+        reference->process(x, y, ctx);
+        CAPTURE(block);
+        REQUIRE(std::equal(l, l + N, x));
+        REQUIRE(std::equal(r, r + N, y));
     }
 }

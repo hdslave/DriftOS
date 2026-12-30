@@ -440,3 +440,32 @@ TEST_CASE("fx.resonator: a NOTE change glides to the new pitch", "[fx][resonator
         e->process(in.l.data(), in.r.data(), ctx);
     CHECK(e->period(0, 0) == Catch::Approx(p0 / 2.0).epsilon(1e-6));
 }
+
+TEST_CASE("fx.resonator: returning spread to zero preserves the glide and independent stereo rings", "[fx][resonator]")
+{
+    auto live = make<fx::Resonator>({noteV(69), chordV(3), 0.8f, 0.6f, 1.0f, 1.0f});
+    auto parked = make<fx::Resonator>({noteV(69), chordV(4), 0.8f, 0.6f, 0.0f, 1.0f});
+    live->setParam(4, 0.0f);
+    Stereo hit(N);
+    hit.l[0] = 0.5f;
+    const auto first = run(*live, hit);
+    CHECK(live->period(0, 0) != live->period(1, 0));
+    CHECK(first.l[0] != 0.0f);
+    CHECK(first.r[0] == 0.0f);
+    live->setParam(1, chordV(4)); // two shared intervals and one new third, plus the root
+    const auto tail = run(*live, Stereo(40 * N));
+    CHECK(std::all_of(tail.r.begin(), tail.r.end(), [](float s) { return s == 0.0f; }));
+    CHECK(std::any_of(tail.l.begin(), tail.l.end(), [](float s) { return s != 0.0f; }));
+    for (int ch = 0; ch < 2; ++ch)
+        for (int v = 0; v < fx::Resonator::kVoices; ++v)
+            REQUIRE(live->period(ch, v) == parked->period(ch, v));
+
+    // Clear only the delay rings. The live tuning must already match the reset design.
+    live->setOption(fx::kClearState, 1);
+    Stereo stereo(16 * N);
+    stereo.l[0] = 0.25f;
+    stereo.r[2] = -0.5f;
+    const auto a = run(*live, stereo), b = run(*parked, stereo);
+    REQUIRE(a.l == b.l);
+    REQUIRE(a.r == b.r);
+}

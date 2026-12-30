@@ -41,7 +41,8 @@ constexpr std::string_view kWaveFrameLabels[] = {"AUTO", "256", "512", "1024", "
 constexpr double kStretchCcModes = 2.0; // the last TIME STRETCH mode CC 14 reaches (MASTER TEMPO)
 constexpr std::string_view kCurveLabels[] = {"LINEAR", "CURVE"};
 constexpr double kRetrigCcMax = 5.0; // CC 56's original last value, one step
-constexpr std::string_view kRetrigSpeedLabels[] = {"1/128", "1/96", "1/64", "1/48", "1/32", "1/16", "1/256", "1/192", "1/24"};
+constexpr std::string_view kRetrigSpeedLabels[] = {"1/128", "1/96", "1/64", "1/48", "1/32", "1/16", "1/256",
+                                                   "1/192", "1/24", "1/12", "1/8",  "1/6",  "1/4"};
 constexpr std::string_view kGenPartLabels[] = {"BODY", "ECHO", "GHOST", "HALF"};
 constexpr std::string_view kGenRateLabels[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "4 BARS"};
 constexpr std::string_view kGenRouteLabels[] = {"PLAY", "GATE", "ADD"};
@@ -479,8 +480,8 @@ int ParamSpec::toMidi(double v) const noexcept
     double c;
     if (id == ParamId::SeqRetriggerSpeed)
     {
-        // As with TIME STRETCH, send the nearest available legacy setting.
-        const double legacy = v == 8 ? 4 : (v > kRetrigCcMax ? 0 : v);
+        // As with TIME STRETCH, send the nearest available legacy setting: 1/16 for every slower one.
+        const double legacy = v > 8 ? kRetrigCcMax : v == 8 ? 4 : (v > kRetrigCcMax ? 0 : v);
         c = legacy / kRetrigCcMax * 127;
     }
     else if (id == ParamId::PlaybackStretch)

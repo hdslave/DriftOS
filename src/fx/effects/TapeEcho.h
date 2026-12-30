@@ -70,25 +70,34 @@ private:
     template <bool Vector> void run(float* left, float* right, const ProcessContext& ctx) noexcept;
     void loopScalar(Run& s, float fb0, float dfb, float* left, float* right) noexcept;
     void loopVector(Run& s, float fb0, float dfb, float* left, float* right) noexcept;
-    void frame(Run& s, float fbk, float dL, float dR, float& left, float& right) noexcept;
-    void derive() noexcept;
+    float recordSample(float rec, int i) const noexcept;
+    float outputGain(int i) const noexcept;
+    void frame(Run& s, int i, float fbk, float dL, float dR, float& left, float& right) noexcept;
+    void deriveTime() noexcept;
+    void updateHeads() noexcept;
+    void deriveDrive() noexcept;
+    void deriveTone() noexcept;
+    void snapControls() noexcept;
     void clearTape() noexcept;
-    float tap(int age) const noexcept { return age < filled_ ? tape_[index(age)] : 0.0f; }
-    int index(int age) const noexcept
-    {
-        const int i = w_ - age;
-        return i < 0 ? i + cap_ : i;
-    }
     float read(float d) const noexcept;
+    float readAt(int whole, float frac, int w, int filled) const noexcept;
+    void readTaps(const int* whole, const float* frac, int i, float* out) const noexcept;
+    int wrapped(int i) const noexcept { return i < cap_ ? i : i - cap_; }
 
     float fs_ = 44100.0f, bpm_ = 120.0f;
     // TIME 1/8D (SYNC), FB 40, TONE 60, DRIVE 30, FLUTTER 30
     float v_[base::kKnobs] = {7.0f / 13.0f, 0.4f, 0.6f, 0.3f, 0.3f, 0.0f};
     bool sync_ = true;
     // derived
-    float dTgt_ = 4.0f, dCur_ = 4.0f, glide_ = 0.0f, timeMs_ = 0.0f;
+    float requestedDelay_ = 4.0f, dTgt_ = 4.0f, dCur_ = 4.0f, glide_ = 0.0f, timeMs_ = 0.0f;
     float fbCur_ = 0.0f, lpA_ = 0.0f, hpA_ = 0.0f, drvG_ = 1.0f, drvIg_ = 1.0f, makeUp_ = 1.0f;
     float wowA_ = 0.0f, flutA_ = 0.0f, driftA_ = 0.0f;
+    // Amplitudes at the start of the next block. FLUTTER moves the heads
+    // over several blocks. DRIVE crossfades both the record curve and make-up.
+    float wowStart_ = 0.0f, flutStart_ = 0.0f, driftStart_ = 0.0f;
+    float wowStep_ = 0.0f, flutStep_ = 0.0f, driftStep_ = 0.0f;
+    int flutterLeft_ = 0;
+    float oldDrive_ = 1.0f, oldInv_ = 1.0f, oldMakeUp_ = 1.0f;
     float wowPh_ = 0.0f, wowInc_ = 0.0f, flutPh_ = 0.25f, flutInc_ = 0.0f, drift_ = 0.0f, driftC_ = 0.0f;
     unsigned rng_ = 0x12345678u;
     float lpL_ = 0.0f, lpR_ = 0.0f, hpX_ = 0.0f, hpY_ = 0.0f;

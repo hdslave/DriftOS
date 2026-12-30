@@ -524,8 +524,8 @@ private:
             transpose4(hi[0], hi[1], hi[2], hi[3]);
             for (int j = 0; j < 4; ++j)
             {
-                sLo = sLo * aLo + lo[j] * bLo;
-                sHi = sHi * aHi + hi[j] * bHi;
+                sLo = addProduct(sLo * aLo, lo[j], bLo);
+                sHi = addProduct(sHi * aHi, hi[j], bHi);
                 if (stepping)
                 {
                     aLo = aLo + daLo;
@@ -622,25 +622,45 @@ private:
 
 // ------------------------------------------------------------------------------------------------ helpers
 
-// The one-pole absorbent filter of a line (see the header): DC gain g, T60(fd) = T60 / ratio — but never darker per
-// pass than a plain one-pole low-pass at fd (−3 dB at fd): with a short T60 the ratio alone would put the pole
-// near 1 and darken everything far below fd.
-inline void absorbent(double delaySamples, double fs, double t60, double fd, double ratio, float& a, float& b) noexcept
+// The delay and decay time set each line's DC gain. A damping edit leaves all eight gains intact.
+inline double decayGain(double delaySamples, double fs, double t60) noexcept
 {
-    // Live edits update eight lines together. The usual damping ratio of three makes q exactly g⁴.
-    const double g = std::exp((-3.0 * std::numbers::ln10) * delaySamples / (fs * t60));
+    return std::exp((-3.0 * std::numbers::ln10) * delaySamples / (fs * t60));
+}
+
+// Common to every line. Cap the pole at a plain low-pass (−3 dB at fd) so that short
+// decay times cannot darken the output far below the damping frequency.
+struct Damping
+{
+    double cosine = 1.0, cut = 1.0;
+    void set(double fd, double fs) noexcept
+    {
+        cosine = std::cos(2.0 * delay::kPi * fd / fs);
+        const double x = 2.0 - cosine;
+        cut = x - std::sqrt(x * x - 1.0);
+    }
+};
+
+// One-pole absorbent filter, DC gain g, T60(fd) = T60 / ratio subject to the cap.
+inline void absorbent(double g, const Damping& damping, double ratio, float& a, float& b) noexcept
+{
     const double q = ratio == 3.0 ? (g * g) * (g * g) : std::pow(g, 2.0 * (ratio - 1.0));
-    const double c = std::cos(2.0 * delay::kPi * fd / fs);
     double pole = 0.0;
     if (q < 1.0)
     {
-        const double B = (1.0 - q * c) / (1.0 - q);
+        const double B = (1.0 - q * damping.cosine) / (1.0 - q);
         pole = B - std::sqrt(B * B - 1.0);
     }
-    const double cut = (2.0 - c) - std::sqrt((2.0 - c) * (2.0 - c) - 1.0); // |H(fd)|/|H(0)| = 1/√2
-    pole = pole < cut ? pole : cut;
+    pole = pole < damping.cut ? pole : damping.cut;
     a = static_cast<float>(pole);
     b = static_cast<float>(g * (1.0 - pole));
+}
+
+inline void absorbent(double delaySamples, double fs, double t60, double fd, double ratio, float& a, float& b) noexcept
+{
+    Damping damping;
+    damping.set(fd, fs);
+    absorbent(decayGain(delaySamples, fs, t60), damping, ratio, a, b);
 }
 
 // A slow sine (the line modulation): a phasor rotated once per block, renormalised so it never drifts.

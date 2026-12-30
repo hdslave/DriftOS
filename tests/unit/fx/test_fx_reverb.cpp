@@ -732,3 +732,30 @@ TEST_CASE("fx.reverb: shorter write spans preserve both tap clocks during glides
         }
     }
 }
+
+TEST_CASE("fx.reverb: separate room, time and damping edits reach the same filters as reset", "[fx][reverb]")
+{
+    constexpr double fs = 44100.0;
+    float knobs[6] = {0.0f, 0.35f, 0.5f, 0.8f, 0.0f, 1.0f};
+    auto live = make(fs, knobs);
+    auto reference = make(fs, knobs);
+    for (int index : {3, 2, 1, 3})
+    {
+        knobs[index] = 1.0f - knobs[index];
+        live->setParam(index, knobs[index]);
+        reference->setParam(index, knobs[index]);
+        reference->reset();
+        for (int block = 0; block < 64; ++block)
+        {
+            float l[N]{}, r[N]{};
+            l[0] = 0.1f;
+            live->process(l, r, fxtest::context(fs));
+        }
+        for (int i = 0; i < Reverb::kLines; ++i)
+        {
+            CAPTURE(index, i);
+            CHECK(live->network().filterA(i) == reference->network().filterA(i));
+            CHECK(live->network().filterB(i) == reference->network().filterB(i));
+        }
+    }
+}

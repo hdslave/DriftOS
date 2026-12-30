@@ -59,6 +59,7 @@ private:
     struct Times { float attack, release, normalized; };
     float coefficient(float v, bool attack) const noexcept;
     const Times* times_ = nullptr;
+    bool keysSettled_ = false;
     // FX-056 replays all controls on every activation. Reset keeps the decoded
     // targets, so an identical value needs no further conversion at this rate.
     std::array<float, base::kEffectKnobs> applied_{};

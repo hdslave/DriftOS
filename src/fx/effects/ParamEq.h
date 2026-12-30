@@ -43,5 +43,7 @@ private:
 
     double sampleRate_ = 44100.0;
     std::array<Band, kBands> bands_ {};
+    std::array<dsp::strip::EqDesign, kBands> design_ {};
+    bool filtersSettled_ = false; // valid until the next filter edit
 };
 } // namespace fx

@@ -951,32 +951,223 @@ TEST_CASE("stock sequence timing preserves all packed retrigger fractions throug
     REQUIRE(imported);
     CHECK(imported->report.count(Severity::Lost) == 0);
     auto& p = *imported->project;
+    constexpr int played[] = {4, 8, 5, 9, 10, 12, 2, 3, 11}; // a beat is four steps
+    for (std::size_t i = 0; i < std::size(packed); ++i)
+        CHECK(p.scenes[0].tracks[i].seq.retriggerSpeed == played[i]);
 
-    // Earlier sidecars signed the six-rate reading. Restore the extras without replacing the exact rates.
-    const StockProjectLayout legacy {.legacyRetrig = true};
+    // Earlier sidecars signed the six-rate reading. Restore the extras with the exact rates, in steps as they played.
+    const StockProjectLayout legacy {.retrig = StockRetrigLayout::SixSteps};
     auto previous = importTree(stock, {.layout = legacy});
     REQUIRE(previous);
     previous->project->settings.masterKey = 9;
     const auto extra = makeProjectSidecar(*previous->project, stock, -1, legacy);
     REQUIRE(extra);
-    auto decoded = services::store::cbor::decode(extra.value());
-    REQUIRE(decoded);
-    decoded->set("allRetrigRates", services::store::cbor::Value(false));
-    const auto restored = restoreProjectSidecar(services::store::cbor::encode(decoded.value()), stock, p);
+    const auto restored = restoreProjectSidecar(extra.value(), stock, p);
     REQUIRE(restored);
-    CHECK_FALSE(restored->legacyRetrig);
+    CHECK(restored->retrig == StockRetrigLayout::Stock);
     CHECK(p.settings.masterKey == 9);
 
     for (std::size_t i = 0; i < std::size(packed); ++i)
     {
         auto& index = p.scenes[0].tracks[i].seq.retriggerSpeed;
         CHECK(index == static_cast<int>(i));
-        index = (index + 1) % 9;
+        index = played[(i + 1) % std::size(played)];
     }
     const auto edited = exportOf(p, &stock);
     const auto roundTrip = importOf(edited.tree);
     for (std::size_t i = 0; i < std::size(packed); ++i)
-        CHECK(roundTrip->scenes[0].tracks[i].seq.retriggerSpeed == static_cast<int>((i + 1) % 9));
+    {
+        CHECK(roundTrip->scenes[0].tracks[i].seq.retriggerSpeed == played[(i + 1) % std::size(played)]);
+        CHECK(child(*child(*child(edited.tree, "SceneData0"), "TrackData" + std::to_string(i)), "SequencerData")
+                  ->prop("retriggerSpeed")->i == packed[(i + 1) % std::size(packed)]);
+    }
+}
+
+namespace
+{
+// One scene: eight FULL steps on each of three sample tracks, with `speeds` on the tracks and on their first steps.
+struct RetrigFile
+{
+    std::array<int, 3> tracks, locks; // packed beats, lock words (-1: none)
+    Node tree() const
+    {
+        std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
+        Node scene {"SceneData0", {{"name", Var::ofString("Rolls")}}, {}};
+        for (int track = 0; track < 3; ++track)
+        {
+            for (int step = 0; step < 8; ++step)
+            {
+                auto& rec = records[recordIndex(step * 4, track)];
+                rec.trigger = track;
+                rec.value2 = step * 4;
+                rec.typeFlags = 15;
+                rec.slots[11] = {0, 3, 11, false};
+                if (step == 0 && locks[static_cast<std::size_t>(track)] >= 0)
+                    rec.slots[12] = {0, locks[static_cast<std::size_t>(track)], 12, false};
+            }
+            scene.children.push_back({"TrackData" + std::to_string(track), {},
+                {{"SequencerData", {{"retriggerSpeed", Var::ofInt(tracks[static_cast<std::size_t>(track)])}}, {}}}});
+        }
+        scene.children.push_back({"PatternData0", {{"Steps", Var::ofBinary(encodeSteps(records))}}, {}});
+        return {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {scene}};
+    }
+    // The words of an exported or saved tree.
+    static RetrigFile of(const Node& tree)
+    {
+        RetrigFile out {};
+        const auto& scene = *child(tree, "SceneData0");
+        const auto words = readSteps(child(scene, "PatternData0")->prop("Steps")->bin, 3);
+        REQUIRE(words);
+        for (int track = 0; track < 3; ++track)
+        {
+            const auto t = static_cast<std::size_t>(track);
+            const auto* seq = child(*child(scene, "TrackData" + std::to_string(track)), "SequencerData");
+            out.tracks[t] = static_cast<int>(seq->prop("retriggerSpeed")->i);
+            const auto& word = words.value()[recordIndex(0, track)].slots[12];
+            out.locks[t] = word.empty ? -1 : word.value22;
+        }
+        return out;
+    }
+    bool operator== (const RetrigFile&) const = default;
+};
+
+using Speeds = std::array<int, 6>; // three tracks, then their first steps' locks (-1: none)
+Speeds speedsOf(const model::Project& p)
+{
+    Speeds out {};
+    for (int track = 0; track < 3; ++track)
+    {
+        const auto t = static_cast<std::size_t>(track);
+        out[t] = p.scenes[0].tracks[t].seq.retriggerSpeed;
+        const auto* lock = p.scenes[0].patterns[0].lock(0, track, LockSlot::RetriggerSpeed);
+        out[t + 3] = lock ? static_cast<int>(lock->value) : -1;
+    }
+    return out;
+}
+constexpr int kBeat16 = 65552, kBeat8 = 65544, kBeat4 = 65540, kBeat2 = 65538; // packed 1/16, 1/8, 1/4 and 1/2
+constexpr auto kSteps = StockRetrigLayout::Steps;
+} // namespace
+
+TEST_CASE("stock retrigger speeds: this app's faster ones are the unit's fastest there and come back", "[interop][sp16x][retrig]")
+{
+    const auto stock = RetrigFile {{kBeat8, kBeat4, kBeat2}, {-1, 4, 2}}.tree();
+    auto project = importOf(stock);
+    REQUIRE(speedsOf(*project) == Speeds {4, 5, 10, -1, 5, 4});
+    auto& scene = project->scenes[0];
+    scene.tracks[0].seq.retriggerSpeed = 0;                              // 1/8 step
+    scene.tracks[1].seq.retriggerSpeed = 7;                              // 1/12 step
+    scene.patterns[0].setLock({0, 0, LockSlot::RetriggerSpeed, 6});      // 1/16 step
+    scene.patterns[0].setLock({0, 1, LockSlot::RetriggerSpeed, 1});      // 1/6 step
+    const auto exported = exportOf(*project, &stock);
+    CHECK(RetrigFile::of(exported.tree) == RetrigFile {{kBeat16, kBeat16, kBeat2}, {0, 0, 2}});
+    const auto report = exported.report.toText();
+    INFO(report);
+    CHECK(report.find("2 RETRIGGER SPEED locks") != std::string::npos);
+    CHECK(report.find("the unit's fastest RETRIGGER SPEED") != std::string::npos);
+    CHECK(exported.report.count(Severity::Lost) == 0);
+    CHECK(speedsOf(*importOf(exported.tree)) == Speeds {2, 2, 10, 2, 2, 4}); // a quarter step without the sidecar
+
+    const auto sidecar = makeProjectSidecar(*project, exported.tree);
+    REQUIRE(sidecar);
+    auto restored = importOf(exported.tree);
+    const auto layout = restoreProjectSidecar(sidecar.value(), exported.tree, *restored);
+    REQUIRE(layout);
+    CHECK(speedsOf(*restored) == Speeds {0, 7, 10, 6, 1, 4});
+    const auto again = makeProjectSidecar(*restored, exported.tree, -1, layout.value());
+    REQUIRE(again);
+    CHECK(again.value() == sidecar.value());
+
+    // Speeds the unit has need no sidecar.
+    const auto plain = makeProjectSidecar(*importOf(stock), stock);
+    REQUIRE(plain);
+    CHECK(plain.value().empty());
+}
+
+TEST_CASE("stock retrigger speeds: a package of an earlier release keeps the speeds it played", "[interop][sp16x][retrig]")
+{
+    const auto stock = RetrigFile {{kBeat8, kBeat4, kBeat16}, {4, -1, 0}}.tree();
+    auto read = importTree(stock, {.layout = {.retrig = kSteps}});
+    REQUIRE(read);
+    const Speeds played {0, 2, 6, 2, -1, 6}; // the same fractions of a step
+    REQUIRE(speedsOf(*read->project) == played);
+    read->project->settings.masterKey = 5;
+    const auto older = makeProjectSidecar(*read->project, stock, -1, {.retrig = kSteps});
+    REQUIRE(older);
+    const auto decoded = services::store::cbor::decode(older.value());
+    REQUIRE(decoded);
+    CHECK(decoded->find("stockRetrigUnits") == nullptr);
+    CHECK(decoded->find("retrigSpeeds") == nullptr);
+
+    auto opened = importOf(stock);
+    CHECK(speedsOf(*opened) == Speeds {4, 5, 2, 5, -1, 2});
+    const auto layout = restoreProjectSidecar(older.value(), stock, *opened);
+    REQUIRE(layout);
+    CHECK(opened->settings.masterKey == 5);
+    CHECK(speedsOf(*opened) == played);
+
+    // Written again it says so itself, and the hash stays the one that release checks.
+    const auto rebased = makeProjectSidecar(*opened, stock, -1, layout.value());
+    REQUIRE(rebased);
+    const auto now = services::store::cbor::decode(rebased.value());
+    REQUIRE(now);
+    CHECK(now->find("stockRetrigUnits") != nullptr);
+    CHECK(now->find("stock")->asText() == decoded->find("stock")->asText());
+    CHECK(now->find("stockSaved")->asText() == decoded->find("stockSaved")->asText());
+    auto reopened = importOf(stock);
+    REQUIRE(restoreProjectSidecar(rebased.value(), stock, *reopened));
+    CHECK(speedsOf(*reopened) == played);
+
+    // Exported, the file holds what plays here: a quarter step, or the unit's fastest.
+    CHECK(RetrigFile::of(exportOf(*opened, &stock).tree) == RetrigFile {{kBeat16, kBeat16, kBeat16}, {0, -1, 0}});
+}
+
+TEST_CASE("stock retrigger speeds: an edit in stock firmware wins over the kept speed", "[interop][sp16x][retrig]")
+{
+    const auto stock = RetrigFile {{kBeat8, kBeat8, kBeat8}, {2, 2, 2}}.tree();
+    auto project = importOf(stock);
+    auto& scene = project->scenes[0];
+    for (int track = 0; track < 3; ++track)
+    {
+        scene.tracks[static_cast<std::size_t>(track)].seq.retriggerSpeed = 0;
+        scene.patterns[0].setLock({0, static_cast<std::uint8_t>(track), LockSlot::RetriggerSpeed, 7});
+    }
+    const auto package = exportOf(*project, &stock);
+    const auto sidecar = makeProjectSidecar(*project, package.tree);
+    REQUIRE(sidecar);
+
+    auto words = RetrigFile::of(package.tree);
+    REQUIRE(words == RetrigFile {{kBeat16, kBeat16, kBeat16}, {0, 0, 0}});
+    auto edited = importOf(package.tree);
+    edited->scenes[0].tracks[0].seq.retriggerSpeed = 10;                          // 1/2 beat
+    edited->scenes[0].patterns[0].setLock({0, 1, LockSlot::RetriggerSpeed, 5});   // 1/4 beat
+    edited->scenes[0].patterns[0].clearLock(0, 2, LockSlot::RetriggerSpeed);
+    const auto saved = exportOf(*edited, &package.tree);
+    REQUIRE(RetrigFile::of(saved.tree) == RetrigFile {{kBeat2, kBeat16, kBeat16}, {0, 4, -1}});
+
+    const auto merged = editedSidecar(sidecar.value(), package.tree, saved.tree, {});
+    REQUIRE(merged);
+    auto opened = importOf(saved.tree);
+    REQUIRE(restoreProjectSidecar(merged.value(), saved.tree, *opened));
+    CHECK(speedsOf(*opened) == Speeds {10, 0, 0, 7, 5, -1});
+}
+
+TEST_CASE("stock retrigger speeds: a changed project of an earlier importer exports the file's own words", "[interop][retrig]")
+{
+    const RetrigFile file {{kBeat8, kBeat4, kBeat4}, {4, 2, -1}};
+    const auto stock = file.tree();
+    auto read = importTree(stock, {.layout = {.retrig = kSteps}});
+    REQUIRE(read);
+    auto& project = *read->project;
+    project.origin.importer = kStockRetrigImporterVersion - 1;
+    project.scenes[0].tracks[0].volume = 55;
+    project.scenes[0].patterns[0].setLock({8, 0, LockSlot::Volume, 40});
+    CHECK(RetrigFile::of(exportOf(project, &stock).tree) == file);
+
+    // A changed speed is written as it plays here, also one that shares the unit's fastest with the old reading.
+    project.scenes[0].tracks[1].seq.retriggerSpeed = 0;
+    project.scenes[0].tracks[2].seq.retriggerSpeed = 4;
+    project.scenes[0].patterns[0].setLock({0, 1, LockSlot::RetriggerSpeed, 5});
+    CHECK(RetrigFile::of(exportOf(project, &stock).tree) == RetrigFile {{kBeat8, kBeat16, kBeat8}, {4, 4, -1}});
 }
 
 TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[services][interop][sequence]")
@@ -1007,7 +1198,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     REQUIRE(scene.tracks[1].type == model::TrackType::Midi);
     REQUIRE(scene.tracks[2].type == model::TrackType::As1);
 
-    constexpr int nativeRates[] = {6, 7, 0, 1, 2, 3, 4, 8, 5};
+    constexpr int nativeRates[] = {2, 3, 4, 8, 5, 9, 10, 11, 12}; // 1/16 beat is a quarter step
     for (int track = 0; track < 3; ++track)
         for (int step = 0; step < 9; ++step)
         {
@@ -1043,7 +1234,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     REQUIRE(out);
     const auto& midi = out.value()[recordIndex(0, 1)];
     CHECK(midi.slots[10].value22 == 7);
-    CHECK(midi.slots[12].value22 == 8);
+    CHECK(midi.slots[12].value22 == 4); // one step, a quarter beat
     const auto& untouched = out.value()[recordIndex(7, 2)];
     CHECK(untouched.slots[10].value22 == 13);
     CHECK(untouched.slots[12].value22 == 7);
@@ -1079,7 +1270,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     REQUIRE(preserved.lock(0, 2, LockSlot::RetriggerCount));
     CHECK(preserved.lock(0, 2, LockSlot::RetriggerCount)->value == 4);
     REQUIRE(preserved.lock(7, 2, LockSlot::RetriggerSpeed));
-    CHECK(preserved.lock(7, 2, LockSlot::RetriggerSpeed)->value == 8);
+    CHECK(preserved.lock(7, 2, LockSlot::RetriggerSpeed)->value == 11);
 
     // This importer reads the unit's own values: an even one over an odd word is an edit, written as it is.
     REQUIRE(project->origin.importer >= kStockOffsetImporterVersion);

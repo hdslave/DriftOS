@@ -987,9 +987,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   or PLUGIN track only names, are left out.
 - **Stock projects, packages and scenes** recognise mixed-case names on copied disks, including sample tempo
   files. If the original sample path is missing and two files share the name, OPEN leaves the sample missing
-  instead of guessing. All nine stock retrigger speeds, including 1/16, 1/12 and 2/3 of a step, carry through
-  track settings and step locks. To recover speeds rounded or missed by an earlier import, reopen the original
-  stock file. Keep a separate save of any edits first.
+  instead of guessing. All nine stock retrigger speeds carry through track settings and step locks and play as
+  stock plays them, from a quarter step to four steps apart. Earlier versions played them four times too fast. A
+  project they imported is corrected when it opens, unless it was changed since. To correct a changed one, reopen the
+  original stock file. Keep a separate save of any edits first.
 - **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
   copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,

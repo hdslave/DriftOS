@@ -103,7 +103,7 @@ private:
     dsp::reverb::Fdn8 fdn_;
     float dCur_[kLines]{}, dTgt_[kLines]{}, dStart_[kLines]{}, dMax_[kLines]{};
     float glide_ = 1.0f, glideStep_ = 1.0f;
-    float decaySeconds_ = 0.0f, dampingHz_ = 0.0f;
+    float decaySeconds_ = 0.0f;
     float aTgt_[kLines]{}, bTgt_[kLines]{};
     dsp::reverb::Fdn8::Filters blockEnd_{};
     bool coefMoving_ = false;
@@ -116,5 +116,7 @@ private:
     int quiet_ = 0, quietNeeded_ = 0;
     bool sleeping_ = false;
     std::size_t bytes_ = 0;
+    dsp::reverb::Damping damping_;
+    double lineGain_[kLines]{};
 };
 } // namespace fx
