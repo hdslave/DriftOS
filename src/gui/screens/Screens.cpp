@@ -53,6 +53,7 @@ void registerPopups(PopupRegistry& popups)
 {
     registerBpmQuantizePopup(popups);
     popups::registerTrackPopups(popups);
+    popups::registerPluginSelect(popups);
     popups::registerFxSelect(popups);
     popups::registerPitchRange(popups);
     popups::registerSourcePopup(popups);

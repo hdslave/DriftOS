@@ -987,9 +987,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   or PLUGIN track only names, are left out.
 - **Stock projects, packages and scenes** recognise mixed-case names on copied disks, including sample tempo
   files. If the original sample path is missing and two files share the name, OPEN leaves the sample missing
-  instead of guessing. All nine stock retrigger speeds, including 1/16, 1/12 and 2/3 of a step, carry through
-  track settings and step locks. To recover speeds rounded or missed by an earlier import, reopen the original
-  stock file. Keep a separate save of any edits first.
+  instead of guessing. All nine stock retrigger speeds carry through track settings and step locks and play as
+  stock plays them, from a quarter step to four steps apart. Earlier versions played them four times too fast. A
+  project they imported is corrected when it opens, unless it was changed since. To correct a changed one, reopen the
+  original stock file. Keep a separate save of any edits first.
 - **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
   copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
@@ -1852,7 +1853,10 @@ on the UI thread before the audio thread first uses a CLAP instance. Warm-up can
 internal state before the first note. Paced loading and warm-up both default to 0. LV2 skips the paced reads and warm-up.
 
 Choose **PLUGIN** as the track type, use **TRACK MENU › SELECT PLUGIN**, then open the **PLUGIN** card
-to edit the instrument. **SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
+to edit the instrument. SELECT PLUGIN opens on categories, each card showing how many plug-ins it holds: MONO SYNTH,
+POLY SYNTH, DRUM SYNTH, SYNTH + FX (an instrument that is an effect too), OTHER and ALL. BACK in a category's list
+returns to them. A plug-in's own tags place it; one they say too little about is under OTHER.
+**SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
 **Chord Lock** on to play the selected chord set while editing the instrument.
 For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
 A second STOP silences it as it does DriftOS's own effects, its tail and a frozen sound included, and so does letting go

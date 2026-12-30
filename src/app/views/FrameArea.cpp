@@ -10,6 +10,7 @@
 #include "app/PluginHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
+#include "app/UiSync.h"
 #include "app/views/Areas.h"
 #include "app/views/frame/FrameParts.h"
 #include "domain/Arrangement.h"
@@ -548,12 +549,20 @@ struct FrameState
         if (refreshed)
             ++sceneManager.revision;
         sceneManager.pendingScene = sceneManager.pendingPattern = -1;
+        sceneManager.playScene = sceneManager.playPattern = sceneManager.playStep = -1;
         sceneManager.queueHandled = ctx.engine != nullptr;
         if (ctx.engine != nullptr)
         {
             const auto feed = ctx.engine->feed();
             sceneManager.pendingScene = feed.pendingScene;
             sceneManager.pendingPattern = feed.pendingPattern;
+            sceneManager.playScene = feed.scene;
+            sceneManager.playPattern = feed.pattern;
+            // Paused or stopped: the header's position. Before the first step is heard (a count-in, the output's
+            // latency): step 1.
+            const int length = p.scenes[at(feed.scene)].patterns[at(feed.pattern)].length;
+            sceneManager.playStep =
+                feed.playing ? std::max(0, heardPatternStep(feed, length)) : static_cast<int>(feed.patternStep);
         }
         return &sceneManager;
     }

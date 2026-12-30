@@ -1,8 +1,8 @@
 // What the SCENE MANAGER shows of the project that is not a parameter value (v1 read the model directly): per scene
 // its name and content, per pattern its length, content and trigger steps (the SEQ. overview, the TRACK tab's
-// content marks), and the switch the engine has queued. The domain keeps it current; the "sceneManager" view. Null or
-// a short `scenes`: empty default scenes (16-step patterns, no content). Scene colour and scene BPM are the scene.colour
-// / scene.bpm parameters (scene scope).
+// content marks), the switch the engine has queued and the step it plays. The domain keeps it current; the
+// "sceneManager" view. Null or a short `scenes`: empty default scenes (16-step patterns, no content). Scene colour and
+// scene BPM are the scene.colour / scene.bpm parameters (scene scope).
 #pragma once
 
 #include "base/StepMask.h"
@@ -61,6 +61,8 @@ struct SceneManagerView
     std::span<const SceneSlot> scenes {};
     SceneClipboard clipboard;
     int pendingScene = -1, pendingPattern = -1; // the switch the engine has queued (0-based), -1 none
+    int playScene = -1, playPattern = -1;       // the pattern the engine is on (0-based), -1 no engine
+    int playStep = -1;                          // the step heard in it (0-based); stopped: where PLAY starts, step 0
     bool queueHandled = false;                  // a commit while playing is queued by the engine (else applied now)
     std::uint32_t revision = 0;                  // bumped when the scene data is refreshed
     // SCENE NAME (text, which a UiCommand cannot carry): renames scene `scene0`, one undo step.

@@ -136,3 +136,44 @@ TEST_CASE("fx.transient: CLIP bounds the output; zero in gives exactly zero out"
     const auto after = run(t, tail);
     CHECK(std::all_of(after.end() - 10 * N, after.end(), [](float x) { return x == 0.0f; }));
 }
+
+TEST_CASE("fx.transient: CLIP edits follow both curves without a step or a first-hit fade", "[fx][transient]")
+{
+    auto t = make(0, 0);
+    float l[N], r[N];
+    const auto render = [&](float x) {
+        std::fill_n(l, N, x);
+        std::fill_n(r, N, -x);
+        t.process(l, r, fxtest::context(kFs));
+    };
+    constexpr float input = 0.85f;
+    t.setOption(Transient::kOptClip, 1);
+    render(input);
+    const float soft = l[0];
+    REQUIRE(soft < input);
+    CHECK(l[N - 1] == soft);
+    for (int enabled : {0, 1})
+    {
+        t.setOption(Transient::kOptClip, enabled);
+        render(input);
+        CHECK(l[0] == (enabled ? input : soft));
+        CHECK(l[N - 1] == (enabled ? soft : input));
+        for (int i = 1; i < N; ++i)
+        {
+            REQUIRE(std::abs(l[i] - l[i - 1]) < 0.005f);
+            REQUIRE(r[i] == -l[i]);
+        }
+    }
+    t.setOption(Transient::kOptClip, 0);
+    render(2.0f);
+    t.setOption(Transient::kOptClip, 1);
+    render(2.0f);
+    for (int i = 0; i < N; ++i)
+        REQUIRE((l[i] <= 1.0f && r[i] >= -1.0f));
+    t.setOption(Transient::kOptClip, 0);
+    render(input);
+    t.setOption(Transient::kOptClip, 1);
+    t.reset();
+    render(input);
+    CHECK(l[0] == soft);
+}

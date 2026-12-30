@@ -14,6 +14,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -151,7 +152,9 @@ TEST_CASE("fx.platereverb: lines sized for the rate: the original's at 44.1 kHz,
           "[fx][platereverb]")
 {
     // 44.1 kHz: PRE 4096 + four diffusers × 1024 + per branch 2048 + 8192 + 8192 + 8192 (the original's fixed sizes)
-    CHECK(make(0, 0.5f, 0.5f, 0.3f, 0.8f).lineFloats() == 4096u + 4u * 1024u + 2u * (2048u + 3u * 8192u));
+    const auto plate = make(0, 0.5f, 0.5f, 0.3f, 0.8f);
+    CHECK(plate.storageFloats() == plate.lineFloats() + 12u * 8u);
+    CHECK(plate.lineFloats() == 4096u + 4u * 1024u + 2u * (2048u + 3u * 8192u));
     // PRE DELAY 100 is 80 ms at every rate (the original's fixed 4096-sample line held 46 ms at 96 kHz)
     for (double fs : {44100.0, 48000.0, 96000.0})
     {
@@ -302,8 +305,9 @@ struct PlateParity
     bool same = true;
     int firstDifference = -1, awake = 0, asleep = 0, gliding = 0;
 };
-// The same knobs and signal into two instances, one through process() and one through the reference.
-PlateParity comparePlates(double fs, int blocks, std::uint32_t seed)
+// The same knobs and signal into two instances, one through process() and one through the reference. ROOM SIZE moves
+// every sizeEvery blocks and the plate is cleared every clearEvery.
+PlateParity comparePlates(double fs, int blocks, std::uint32_t seed, int sizeEvery = 1500, int clearEvery = 2203)
 {
     const base::os::ScopedDenormalsOff ftz; // the audio thread's numerics
     PlateReverb vector, scalar;
@@ -331,13 +335,13 @@ PlateParity comparePlates(double fs, int blocks, std::uint32_t seed)
             vector.setParam(index, value);
             scalar.setParam(index, value);
         }
-        if (b % 1500 == 400)
+        if (b % sizeEvery == sizeEvery * 4 / 15)
         {
             const float size = rnd();
             vector.setParam(1, size);
             scalar.setParam(1, size);
         }
-        if (b % 2203 == 1900)
+        if (b % clearEvery == clearEvery * 19 / 22)
         {
             vector.setOption(fx::kClearState, 1);
             scalar.setOption(fx::kClearState, 1);
@@ -386,9 +390,126 @@ TEST_CASE("fx.platereverb: process gives the original loop's bits at every rate"
         CHECK(p.same);
         CHECK(p.awake > 3000);   // mostly four frames at a time
         CHECK(p.asleep > 100);   // the idle path, and the guarded blocks after each waking
-        CHECK(p.gliding > 100);  // ROOM SIZE gliding: the reference's loop inside process()
+        CHECK(p.gliding > 100);  // ROOM SIZE gliding: fractional ages, four frames at a time too
         CHECK(p.gliding < p.awake / 2);
         INFO("awake " << p.awake << " asleep " << p.asleep << " gliding " << p.gliding);
         CHECK(p.awake + p.asleep == 9000);
+    }
+}
+
+TEST_CASE("fx.platereverb: a room that keeps moving gives the original loop's bits", "[fx][platereverb][simd]")
+{
+    // A new ROOM SIZE before the last glide ends, in both directions, through every line's end and many turns of the
+    // LFO; and clears, after which the next glide reads lines that are only partly written.
+    for (const double fs : {8000.0, 44100.0, 48000.0, 96000.0, 192000.0})
+    {
+        const auto p = comparePlates(fs, 6000, static_cast<std::uint32_t>(fs) + 1u, 31, 173);
+        INFO("rate " << fs << " first difference at block " << p.firstDifference << ", gliding " << p.gliding);
+        CHECK(p.same);
+        CHECK(p.gliding > 2000);
+    }
+}
+
+TEST_CASE("fx.platereverb: expanding a freshly cleared tank never exposes old history", "[fx][platereverb]")
+{
+    for (double fs : {44100.0, 48000.0, 96000.0})
+    {
+        INFO("rate " << fs);
+        auto a = make(1, 1, 0.9f, 0.3f, 0.8f, fs);
+        auto b = make(1, 1, 0.9f, 0.3f, 0.8f, fs);
+        Noise noise;
+        float al[N], ar[N], bl[N], br[N];
+        const auto ctx = fxtest::context(fs);
+        // Cover the entire 32768-sample ring even at 96 kHz.
+        for (int j = 0; j < 520; ++j)
+        {
+            for (int i = 0; i < N; ++i)
+            {
+                al[i] = ar[i] = noise.next();
+                bl[i] = br[i] = -al[i];
+            }
+            a.process(al, ar, ctx);
+            b.process(bl, br, ctx);
+        }
+        for (auto* plate : {&a, &b})
+        {
+            plate->setParam(0, 0);
+            plate->setParam(1, 0);
+            plate->setOption(fx::kClearState, 1);
+        }
+        for (int j = 0; j < 360; ++j)
+        {
+            // Immediately after covering the pre-delay ring, ask for the longest taps.
+            if (j == (fs <= 48000.0 ? 4096 : 8192) / N)
+                for (auto* plate : {&a, &b})
+                {
+                    plate->setParam(0, 1);
+                    plate->setParam(1, 1);
+                }
+            for (int i = 0; i < N; ++i)
+                al[i] = ar[i] = bl[i] = br[i] = noise.next() * 0.1f;
+            a.process(al, ar, ctx);
+            b.process(bl, br, ctx);
+            REQUIRE(std::equal(al, al + N, bl));
+            REQUIRE(std::equal(ar, ar + N, br));
+        }
+    }
+}
+
+TEST_CASE("fx.platereverb: a stationary plate follows each modulation step through phase wraps",
+          "[fx][platereverb][simd]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    for (double rate : {8000., 44100., 96000.})
+    {
+        PlateReverb plate, reference;
+        const auto ctx = fxtest::context(rate);
+        for (auto* p : {&plate, &reference})
+        {
+            p->prepare(rate, N);
+            p->setParam(1, 0.0f);
+            p->setParam(2, 0.85f);
+            p->reset();
+        }
+        // Stay on the fixed-room path for more than two full LFO periods.
+        for (int b = 0; b < static_cast<int>(rate * 2.1 / N); ++b)
+        {
+            std::array<float, N> l{}, r{};
+            l[b % N] = 0.25f;
+            r[(b * 3) % N] = -0.125f;
+            auto refL = l, refR = r;
+            plate.process(l.data(), r.data(), ctx);
+            reference.processScalar(refL.data(), refR.data());
+            REQUIRE(l == refL);
+            REQUIRE(r == refR);
+        }
+    }
+}
+
+TEST_CASE("fx.platereverb: a moving room sleeps on the exact quiet block", "[fx][platereverb]")
+{
+    // Anti-phase wakes the input gate but cancels at the mono tank input.
+    // A second hit on the first eligible block must restart the count.
+    for (int fs : {44100, 48000, 96000})
+    {
+        PlateReverb p;
+        p.prepare(fs, N);
+        auto ctx = fxtest::context(fs);
+        const int quiet = (fs / 2 + N - 1) / N;
+        const int last = quiet + quiet + 7;
+        for (int block = 0; block <= last; ++block)
+        {
+            ctx.blockIndex = block;
+            p.setParam(1, (block / 16) % 2 ? 1.0f : 0.0f);
+            float l[N]{}, r[N]{};
+            if (block == 0 || block == quiet)
+            {
+                l[N - 1] = 0.25f;
+                r[N - 1] = -0.25f;
+            }
+            p.process(l, r, ctx);
+            CAPTURE(fs, block);
+            REQUIRE(p.asleep() == (block == last));
+        }
     }
 }

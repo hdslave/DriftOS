@@ -112,7 +112,7 @@ TEST_CASE("fx.autowah: the sweep follows the envelope; the band passes FREQUENCY
     CHECK(pAt > 4.0f * pAbove);
 }
 
-TEST_CASE("fx.autowah: zero in gives exactly zero out, from fresh and after a sound has died away", "[fx][autowah]")
+TEST_CASE("fx.autowah: zero in gives exactly zero out, from fresh and after a sound has died away", "[fx][autowah][contract]")
 {
     const double fs = 44100.0;
     auto w = make(fs, 0.5f, 0.3f, 0.7f, 0.5f);
@@ -135,7 +135,18 @@ TEST_CASE("fx.autowah: zero in gives exactly zero out, from fresh and after a so
     std::fill(r, r + N, -0.5f);
     w.process(l, r, ctx);
     zeros(2000); // the ring dies away (the anti-denormal floor keeps it from exact zero until the idle point)
+    const float before = w.envelope();
     CHECK(zeros(4));
+    CHECK(w.envelope() > 0.0f);
+    CHECK(w.envelope() < before);
+
+    // A hit on the final frame of just one channel must wake the detector.
+    std::fill_n(l, N, 0.0f);
+    std::fill_n(r, N, 0.0f);
+    r[N - 1] = -0.25f;
+    w.process(l, r, ctx);
+    CHECK(w.envelope() > before);
+    CHECK(r[N - 1] != 0.0f);
 }
 
 TEST_CASE("fx.autowah: changing RESONANCE refreshes the cached filter coefficient at constant cutoff", "[fx][autowah]")

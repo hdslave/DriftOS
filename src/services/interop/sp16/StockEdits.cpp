@@ -247,7 +247,8 @@ Tracks takePattern(Pattern& ours, const Pattern& package, const Pattern& saved)
             return true;
         const bool chord = model::noteSlot(lock.slot) && lock.slot != LockSlot::MidiNote;
         return chord ? ! sameChord(package, saved, step, track)
-                     : lock.slot == LockSlot::LfoSpeed && ! sameLock(package, saved, step, track, lock.slot);
+                     : (lock.slot == LockSlot::LfoSpeed || lock.slot == LockSlot::RetriggerSpeed) &&
+                           ! sameLock(package, saved, step, track, lock.slot);
     });
     model::forEachField<Pattern>([&](const auto& f) {
         if constexpr (! std::is_same_v<std::remove_cvref_t<decltype(ours.*(f.member))>, decltype(Pattern::cells)> &&

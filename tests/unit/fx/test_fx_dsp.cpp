@@ -1,6 +1,7 @@
 // The effects DSP kit (dsp/): every vector kernel (base::simd: NEON, SSE2 or scalar) against a plain scalar loop (bit
 // for bit, every length 0…67, aligned and unaligned), the shell's high-pass coefficients (FX-028), ramps (N_shell, N_mute, accumulated
 // steps), the delay ring (reads, wrap, O(1) logical clear), filters and the oscillator.
+#include "base/Limits.h"
 #include "base/os/Fpu.h"
 #include "dsp/DelayLine.h"
 #include "dsp/Filters.h"
@@ -8,10 +9,13 @@
 #include "dsp/Oscillator.h"
 #include "dsp/Ramps.h"
 #include "dsp/Vec.h"
+#include "dsp/kernels/dynamics_math.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <random>
 #include <vector>
 
@@ -97,6 +101,41 @@ TEST_CASE("fx.dsp: the vector kernels equal plain scalar loops bit for bit", "[f
                 peak = std::fabs(x[off + i]) > peak ? std::fabs(x[off + i]) : peak;
             CHECK(bitsOf(peak) == bitsOf(vec::peakAbs(x.data() + off, n)));
         }
+}
+
+TEST_CASE("fx.dsp: silence detection covers both channels and the last frame", "[fx][dsp][silence][contract]")
+{
+    constexpr int n = base::kBlockFrames;
+    float left[n]{}, right[n]{};
+    for (int i = 0; i < n; ++i)
+        right[i] = -0.0f;
+    REQUIRE(vec::silent(left, right, n));
+    for (float* channel : {left, right})
+        for (int i = 0; i < n; ++i)
+        {
+            CAPTURE(i);
+            for (float sample : {0.25f, -0.125f, std::numeric_limits<float>::min(),
+                                 std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()})
+            {
+                channel[i] = sample;
+                REQUIRE(vec::silent(left, right, i));
+                REQUIRE_FALSE(vec::silent(left, right, n));
+            }
+            channel[i] = 0.0f;
+        }
+
+    // Compare against the original scalar decision in both thread modes.
+    // Read the tiny sample at runtime so it cannot be folded to a constant.
+    const base::os::KeepFpuMode restore;
+    volatile float tiny = std::numeric_limits<float>::denorm_min();
+    for (bool flush : {false, true})
+    {
+        CAPTURE(flush);
+        base::os::setDenormalsFlushToZero(flush);
+        right[n - 1] = tiny;
+        const bool scalar = tiny == 0.0f;
+        CHECK(vec::silent(left, right, n) == scalar);
+    }
 }
 
 TEST_CASE("fx.dsp: the mix is two separately rounded products (FX-030)", "[fx][dsp]")
@@ -408,5 +447,100 @@ TEST_CASE("fx.dsp: stereo high-pass preserves unaligned tails and state across b
         reference.processScalar(a.data() + 1, b.data() + 2, n);
         CHECK(sameBits(l.data(), a.data(), 67));
         CHECK(sameBits(r.data(), b.data(), 67));
+    }
+}
+
+TEST_CASE("fx.dsp: control curves round like the original double calculations", "[fx][dsp]")
+{
+    const auto checkCurve = [](double scale, double baseValue, double lo, double hi) {
+        for (int i = 0; i <= 1024; ++i)
+        {
+            const double v = lo + (hi - lo) * static_cast<double>(i) / 1024.0;
+            const auto reference = static_cast<float>(scale * std::pow(baseValue, v));
+            if (dynamics::scaledPowF(scale, baseValue, v) != reference)
+                return false;
+        }
+        return true;
+    };
+    CHECK(checkCurve(20.0, 10.0, 0.0, 3.0));
+    CHECK(checkCurve(1.0, 10.0, -0.6, 1.8));
+    CHECK(checkCurve(1.0, 1000.0, 0.0, 1.0));
+    CHECK(checkCurve(44.099998474121094, 1000.0000610351562, 0.0, 1.0));
+    CHECK(checkCurve(0.05, 200.0, 0.0, 1.0));
+    CHECK(checkCurve(500.0, 32.0, 0.0, 1.0));
+    CHECK(checkCurve(2.0, 125.0, 0.0, 1.0));
+    CHECK(checkCurve(0.2, 5.0, 0.0, 1.0));
+    CHECK(checkCurve(2000.0, 9.0, 0.0, 1.0));
+    for (int i = 0; i <= 1024; ++i)
+    {
+        const double v = static_cast<double>(i) / 1024.0;
+        const double x = -16.0 * v;
+        REQUIRE(dynamics::expF(x) == static_cast<float>(std::exp(x)));
+        const double angle = v * (0.46 * std::numbers::pi);
+        REQUIRE(std::abs(dynamics::tanDoubleAngle(0.5 * angle) - std::tan(angle)) < 1.0e-13);
+    }
+}
+
+TEST_CASE("fx.dsp: stereo spread reads both original channels before either is replaced", "[fx][dsp][ramp][delayBus]")
+{
+    const base::os::ScopedDenormalsOff flush;
+    SmoothFloat direct, cross;
+    direct.prepare(44100);
+    cross.prepare(44100);
+    direct.snap(1);
+    cross.snap(0);
+    for (const float spread : {1.0f, 0.151f, 0.805f, 0.0f})
+    {
+        direct.setTarget(1 - spread);
+        cross.setTarget(spread);
+        auto d = direct, x = cross;
+        for (int block = 0; block < 2; ++block)
+        {
+            auto l = noise(kMaxBlock, 321 + block), r = noise(kMaxBlock, 817 + block);
+            const auto oldL = l, oldR = r;
+            float gd[kMaxBlock], gx[kMaxBlock];
+            d.block(gd, kMaxBlock);
+            x.block(gx, kMaxBlock);
+            REQUIRE(SmoothFloat::tryMixBlock(direct, cross, l.data(), r.data(), r.data(), l.data()));
+            for (int i = 0; i < kMaxBlock; ++i)
+            {
+                REQUIRE(l[i] == oldL[i] * gd[i] + oldR[i] * gx[i]);
+                REQUIRE(r[i] == oldR[i] * gd[i] + oldL[i] * gx[i]);
+            }
+            CHECK(direct.current() == d.current());
+            CHECK(cross.current() == x.current());
+        }
+    }
+}
+
+TEST_CASE("fx.dsp: stereo filter histories match single-frame calls across retunes", "[fx][dsp][filter]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    for (const auto mode : {Svf::Mode::LowPass, Svf::Mode::BandPass, Svf::Mode::HighPass, Svf::Mode::Notch})
+    {
+        Svf block, single;
+        Biquad2 eq, scalar;
+        auto l = noise(68, 53), r = noise(68, 71);
+        auto x = l, y = r;
+        for (int n = 0; n <= 67; ++n)
+        {
+            CAPTURE(n, mode);
+            const double hz = n % 2 ? 1900.0 : 4100.0;
+            block.setParams(48000.0, hz, 0.8);
+            single.setParams(48000.0, hz, 0.8);
+            const int at = n & 1;
+            block.process(mode, l.data() + at, r.data() + at, n);
+            for (int i = at; i < at + n; ++i)
+                single.process(mode, x.data() + i, y.data() + i, 1);
+            REQUIRE(sameBits(l.data(), x.data(), 69));
+            REQUIRE(sameBits(r.data(), y.data(), 69));
+
+            eq.setCoefs(BiquadCoefs::design(BiquadCoefs::Type::Peaking, 48000.0, hz, 1.1, n % 2 ? -3.0 : 2.0));
+            scalar.setCoefs(eq.coefs());
+            eq.process(l.data() + at, r.data() + at, n);
+            scalar.processScalar(x.data() + at, y.data() + at, n);
+            REQUIRE(sameBits(l.data(), x.data(), 69));
+            REQUIRE(sameBits(r.data(), y.data(), 69));
+        }
     }
 }

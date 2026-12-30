@@ -1,6 +1,8 @@
 // AUTO WAH — see AutoWah.h. Ported from tristantinus's SP-16 APP.
 #include "fx/effects/AutoWah.h"
 
+#include "dsp/Vec.h"
+#include "dsp/kernels/dynamics_math.h"
 #include "dsp/kernels/modlfo_kernels.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
@@ -22,13 +24,6 @@ constexpr float kStableMargin = 0.9f;
 float unit(float x) noexcept
 {
     return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
-}
-bool allZero(const float* l, const float* r) noexcept
-{
-    for (int i = 0; i < base::kBlockFrames; ++i)
-        if (l[i] != 0.0f || r[i] != 0.0f)
-            return false;
-    return true;
 }
 } // namespace
 
@@ -74,9 +69,9 @@ void AutoWah::setOption(int which, int value) noexcept
 
 void AutoWah::derive() noexcept
 {
-    sens_ = static_cast<float>(std::pow(10.0, static_cast<double>(unit(v_[0])) * 36.0 / 20.0)); // 0 … +36 dB
-    fLo_ = static_cast<float>(100.0 * std::pow(10.0, static_cast<double>(unit(v_[1]))));        // 100 Hz … 1 kHz
-    range_ = unit(v_[2]) * 5.0f;                                                                // octaves
+    sens_ = dsp::dynamics::scaledPowF(1.0, 10.0, static_cast<double>(unit(v_[0])) * 36.0 / 20.0); // 0 … +36 dB
+    fLo_ = dsp::dynamics::scaledPowF(100.0, 10.0, static_cast<double>(unit(v_[1]))); // 100 Hz … 1 kHz
+    range_ = unit(v_[2]) * 5.0f; // octaves
     const float q = 0.7f + 9.3f * unit(v_[3]);
     damp_ = 1.0f / q;
     gMax_ = kStableMargin * (std::sqrt(damp_ * damp_ + 4.0f) - damp_); // the root of g² + 2·g·damp = 4
@@ -88,13 +83,14 @@ void AutoWah::process(float* left, float* right, const ProcessContext&) noexcept
 {
     if (dirty_)
         derive();
-    const bool zero = allZero(left, right);
+    const bool zero = dsp::vec::silent(left, right, base::kBlockFrames);
     const bool skip = quiet_ && zero;
     for (int s = 0; s < base::kBlockFrames; s += kCtl)
     {
         float pk = 0.0f;
-        for (int i = s; i < s + kCtl; ++i)
-            pk = std::max(pk, std::max(std::fabs(left[i]), std::fabs(right[i])));
+        if (! skip)
+            for (int i = s; i < s + kCtl; ++i)
+                pk = std::max(pk, std::max(std::fabs(left[i]), std::fabs(right[i])));
         env_ += (pk > env_ ? atk_ : rel_) * static_cast<float>(kCtl) * (pk - env_);
         env_ = env_ < 0.0f ? 0.0f : (env_ > 4.0f ? 4.0f : env_);
         if (skip)

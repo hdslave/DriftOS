@@ -170,4 +170,13 @@ APP_ALWAYS_INLINE F32x4 zeroBelow(F32x4 x, F32x4 limit) noexcept
     return join(zeroBelow(lowHalf(x), lowHalf(limit)), zeroBelow(highHalf(x), highHalf(limit)));
 #endif
 }
+// Same two roundings as the F32x4 overload, for a stereo pair.
+APP_ALWAYS_INLINE F32x2 addProduct(F32x2 sum, F32x2 a, F32x2 b) noexcept
+{
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    return {vmla_f32(sum.v, a.v, b.v)};
+#else
+    return sum + a * b;
+#endif
+}
 } // namespace base::simd

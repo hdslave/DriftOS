@@ -91,6 +91,33 @@ std::vector<gui::popups::PluginChoice> bundledPlugins(std::string_view version)
     return plugins;
 }
 
+// The instruments the stick brings, with the categories the app gives them.
+constexpr gui::popups::PluginChoice bundled(std::string_view name, std::string_view version,
+                                            std::string_view description, gui::PluginCategory category)
+{
+    return {name, name, "hdslave", version, description, category};
+}
+constexpr gui::popups::PluginChoice kSorted[] = {
+    bundled("Anvil", "0.11.12", "Morphing percussion synthesizer", gui::PluginCategory::Drum),
+    bundled("Cirrus", "0.1.0", "Granular texture", gui::PluginCategory::SynthFx),
+    bundled("Echelon", "0.4.14", "Eight-oscillator synth and sequencer", gui::PluginCategory::Poly),
+    bundled("Fonic", "0.2.2", "Monophonic drum synth", gui::PluginCategory::Drum),
+    bundled("Foundry", "0.8.0-sp16.4", "16-voice analog-style drum machine", gui::PluginCategory::Drum),
+    bundled("Kerf", "0.6.8", "Monophonic subtractive synth", gui::PluginCategory::Mono),
+    bundled("Late Night FM", "0.2.4", "Eight-voice FM synth", gui::PluginCategory::Poly),
+    bundled("Mist", "0.7.0", "Eight-voice Super Saw synth", gui::PluginCategory::Poly),
+    bundled("Reverie", "0.4.4-sp16.36", "Pad and chord synth", gui::PluginCategory::Poly),
+    bundled("Slink", "0.9.34", "Acid bass synth and step sequencer", gui::PluginCategory::Mono),
+    {"org.test.any", "Someone's Synth", "test", "1.0", "Says what it is", gui::PluginCategory::Other},
+    bundled("Zilla", "0.4.7", "Vocal harmony and vocoder", gui::PluginCategory::SynthFx)};
+
+void showSorted(snapshot::ShellFixture& fx, gui::popups::PluginSelectView& view)
+{
+    view.plugins = kSorted;
+    view.current = 8; // Reverie
+    fx.views["plugin.select"] = &view;
+}
+
 void check(const snapshot::Diff& d)
 {
     INFO("differing " << d.differing << " in [" << d.x0 << "," << d.y0 << " – " << d.x1 << "," << d.y1 << "]");
@@ -274,6 +301,18 @@ TEST_CASE("snapshot.popup plugin.select and fx.pluginSelect: the versions match 
     const PluginLists lists;
     check(popupDiff("plugin.select", [&](auto& fx) { lists.show(fx); }));
     check(popupDiff("fx.pluginSelect", [&](auto& fx) { lists.show(fx); }));
+}
+
+TEST_CASE("snapshot.popup plugin.select: the categories and a category's list match their reference frames",
+          "[snapshot][popup][plugin][plugin-categories]")
+{
+    snapshot::ShellFixture fx;
+    gui::popups::PluginSelectView view;
+    showSorted(fx, view);
+    REQUIRE(fx.shell->open("plugin.select"));
+    check(fx.against("popup-plugin.select-categories"));
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++fx.now); // POLY SYNTH
+    check(fx.against("popup-plugin.select-category"));
 }
 
 TEST_CASE("snapshot.popup plugin.select and fx.pluginSelect: every version shows in full, in one column, in every skin",
@@ -589,9 +628,25 @@ TEST_CASE("snapshot.popup: the plug-in pickers in every skin", "[.][plugin-galle
             const auto file = std::string(APP_ARTIFACT_DIR) + "/plugins-" + picker + "-" + std::string(name) + ".ppm";
             snapshot::writePpm(snapshot::render(fx.settle(), 1280, 768), file);
         }
-    const auto bundled = bundledPlugins("1.0.0");
+    for (const auto& [skin, name] : skins)
+    {
+        snapshot::ShellFixture fx;
+        gui::popups::PluginSelectView sorted;
+        showSorted(fx, sorted);
+        fx.shell->state().skin = skin;
+        REQUIRE(fx.shell->open("plugin.select"));
+        const auto write = [&](std::string_view what) {
+            snapshot::writePpm(snapshot::render(fx.settle(), 1280, 768), std::string(APP_ARTIFACT_DIR) + "/plugins-" +
+                                                                             std::string(what) + "-" +
+                                                                             std::string(name) + ".ppm");
+        };
+        write("categories");
+        fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++fx.now);
+        write("category");
+    }
+    const auto all = bundledPlugins("1.0.0");
     gui::popups::PluginSelectView view;
-    view.plugins = bundled;
+    view.plugins = all;
     view.current = 0;
     for (const auto& [skin, name] : skins)
     {

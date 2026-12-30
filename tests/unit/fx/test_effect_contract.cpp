@@ -8,6 +8,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "fx/FxShell.h"
 #include "fx/FxProcessor.h"
+#include "fx/effects/Effects.h"
 #include "fx/effects/GainTest.h"
 
 #include <catch_amalgamated.hpp>
@@ -301,4 +302,112 @@ TEST_CASE("fx.registry: SELECT FX's STOCK group is both reference arrays, the sa
         CHECK_FALSE(isStockStyle(id));
         CHECK(stockStyleRank(id) == -1);
     }
+}
+
+TEST_CASE("fx.contract: slot tempo and trigger filtering are local to the active effect", "[fx][contract]")
+{
+    struct Probe final : EffectBase
+    {
+        ProcessContext seen{};
+        void prepare(double, int) override {}
+        void reset() noexcept override {}
+        void setParam(int, float) noexcept override {}
+        void process(float*, float*, const ProcessContext& c) noexcept override { seen = c; }
+    };
+    for (const auto kind : {SlotKind::Insert, SlotKind::Send, SlotKind::Master})
+        for (const bool busTriggers : {false, true})
+        {
+            auto descriptor = effects::kGainTestEffect;
+            descriptor.create = &fx::make<Probe>;
+            descriptor.busTriggers = busTriggers;
+            const EffectDescriptor* list[] = {&descriptor};
+            FxProcessor slot;
+            slot.build(kind, list);
+            REQUIRE(slot.prepare(44100.0, N));
+            slot.requestType(0);
+            const bool keep = kind == SlotKind::Insert || busTriggers;
+            auto ctx = fxtest::context(44100.0);
+            ctx.triggerMask = 4;
+            ctx.triggerOffset[2] = 7;
+            for (const double bpm : {120.0, 123.456, 0.0, 1000.0})
+            {
+                CAPTURE(kind, busTriggers, bpm);
+                ctx.bpm = bpm;
+                ++ctx.blockIndex;
+                float l[N]{0.5f}, r[N]{};
+                slot.process(l, r, ctx);
+                const auto& seen = static_cast<Probe*>(slot.effect(0))->seen;
+                CHECK(seen.bpm == static_cast<double>(std::clamp(static_cast<float>(bpm), 1.0f, 999.0f)));
+                CHECK(seen.blockIndex == ctx.blockIndex);
+                CHECK(seen.triggerMask == (keep ? 4u : 0u));
+                CHECK(seen.triggerOffset[2] == (keep ? 7 : -1));
+                CHECK(ctx.bpm == bpm);
+                CHECK(ctx.triggerMask == 4u);
+                CHECK(ctx.triggerOffset[2] == 7);
+            }
+        }
+}
+
+TEST_CASE("fx.contract: RING sums both channels at unity then fades sample by sample", "[fx][ring]")
+{
+    struct Tone final : EffectBase
+    {
+        float level = 0.0f;
+        void prepare(double, int) override {}
+        void reset() noexcept override {}
+        void setParam(int, float) noexcept override {}
+        void process(float* l, float* r, const ProcessContext&) noexcept override
+        {
+            std::fill_n(l, N, level);
+            std::fill_n(r, N, -level * 0.5f);
+        }
+    };
+    auto descriptor = effects::kGainTestEffect;
+    descriptor.create = &fx::make<Tone>;
+    descriptor.quietWindowMs = 300;
+    const EffectDescriptor* list[] = {&descriptor};
+    FxProcessor slot;
+    slot.build(SlotKind::Insert, list);
+    constexpr double rate = 48000.0;
+    REQUIRE(slot.prepare(rate, N));
+    slot.requestType(0);
+    const auto ctx = fxtest::context(rate);
+    float l[N]{}, r[N]{};
+    for (int b = 0; b < 8; ++b)
+        slot.process(l, r, ctx);
+    static_cast<Tone*>(slot.effect(0))->level = 0.5f;
+    REQUIRE(slot.adoptSpare(0, slot.makeInstance(0).release()) == nullptr);
+    REQUIRE(slot.ringOut());
+    static_cast<Tone*>(slot.effect(0))->level = 0.125f;
+
+    float gain = 1.0f;
+    constexpr float step = 1.0f / 240.0f; // 5 ms at 48 kHz
+    for (int b = 0; b < 14; ++b)
+    {
+        if (b == 8)
+            slot.killTail();
+        slot.process(l, r, ctx);
+        for (int i = 0; i < N; ++i)
+        {
+            if (b >= 8)
+                gain = std::max(0.0f, gain - step);
+            REQUIRE(l[i] == 0.125f + 0.5f * gain);
+            REQUIRE(r[i] == -0.0625f - 0.25f * gain);
+        }
+        CHECK(slot.ringing() == (gain > 0.0f));
+    }
+    CHECK(slot.hasSpare());
+
+    // A new throw stays alive through the effect's longer quiet window.
+    auto* tail = static_cast<Tone*>(slot.effect(0));
+    REQUIRE(slot.ringOut());
+    for (int b = 0; b < 8; ++b)
+        slot.process(l, r, ctx);
+    tail->level = 0.0f;
+    for (int b = 1; b <= 225; ++b) // 300 ms at 48 kHz
+    {
+        slot.process(l, r, ctx);
+        REQUIRE(slot.ringing() == (b < 225));
+    }
+    CHECK(slot.hasSpare());
 }
