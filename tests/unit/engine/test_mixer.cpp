@@ -6,12 +6,14 @@
 #include "engine/mix/Xfader.h"
 
 #include "dsp/GainLaw.h"
+#include "base/os/Fpu.h"
 #include "base/rt/RealtimeContract.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -958,4 +960,25 @@ TEST_CASE("mixer: settled sends use post-insert samples and keep the track feed 
                 CHECK(rig.b->mainBus.r[i] == r);
             }
         }
+}
+
+TEST_CASE("mixer: settled sends flush subnormal strip samples in audio mode", "[engine][mixer]")
+{
+    base::os::ScopedDenormalsOff flush;
+    for (const auto detail : {engine::mix::MeterDetail::Peaks, engine::mix::MeterDetail::Full})
+    {
+        mixertest::Rig rig;
+        rig.m().setStrip(0, 0, strip(100, 0, 100), 0);
+        rig.m().prepare(44100.0, kN, detail);
+        auto& in = rig.b->track[0];
+        in.clear();
+        in.l[13] = std::numeric_limits<float>::denorm_min();
+        in.r[29] = -std::numeric_limits<float>::denorm_min();
+        in.l[33] = 0.25f;
+        rig.b->activeTracks = 1u;
+        rig.m().process(*rig.b, rig.hooks);
+        CHECK(std::bit_cast<std::uint32_t>(in.l[13]) == 0u);
+        CHECK(std::bit_cast<std::uint32_t>(in.r[29]) == 0x80000000u);
+        CHECK(rig.b->sendBus.l[33] == 0.125f);
+    }
 }
