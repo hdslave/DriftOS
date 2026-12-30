@@ -82,6 +82,13 @@ void applyGain(GainRamp& g, float* gainBuf, float* dstL, float* dstR, const floa
     dsp::multiply(dstR, gainBuf, kN);
 }
 
+// Unity strips tap the same signal on either side of the fader.
+APP_NOINLINE void tapUnity(StereoBlock& tap, const StereoBlock& in, float gain) noexcept
+{
+    dsp::scale(tap.l, in.l, gain, kN);
+    dsp::scale(tap.r, in.r, gain, kN);
+}
+
 void storeMeter(MeterBlock& m, int index, const kernels::StereoMeter& v) noexcept
 {
     m.peak[index][0] = v.peakL;
@@ -627,7 +634,7 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
     const bool insert = h.insert[ti] != nullptr;
     // Only the unity path keeps the guard's peaks. The other strips meter after applying their gains.
     pass.metered = ! sumSquares_ && ! busy && mk == MuteRamp::Kind::Open &&
-                   r[kernels::Send].current() == 0.0f && r[kernels::Send].target() == 0.0f &&
+                   r[kernels::Send].current() == 0.0f &&
                    r[kernels::PanL].current() == 1.0f && r[kernels::PanR].current() == 1.0f &&
                    r[kernels::Fader].current() == 1.0f &&
                    (h.xfader == nullptr || h.xfader->bypassed(ti));
@@ -710,9 +717,11 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
         a.gains = constant;
         if (b.trackFeed.captures(t))
             feedStrip(b.trackFeed.write(t), blk, constant, false, a.mute);
-        if (a.mute == nullptr && ! sendOn && constant[kernels::PanL] == 1.0f && constant[kernels::PanR] == 1.0f &&
+        if (a.mute == nullptr && constant[kernels::PanL] == 1.0f && constant[kernels::PanR] == 1.0f &&
             constant[kernels::Fader] == 1.0f)
         {
+            if (sendOn)
+                tapUnity(sendTap_[ti], blk, constant[kernels::Send]);
             if (! pass.metered)
                 res.meter = kernels::meter(blk.l, blk.r, kN, sumSquares_); // NFR-030: bit-transparent
         }

@@ -910,3 +910,52 @@ TEST_CASE("mixer: each bus adds its strips in track order, whatever run of neigh
         }
     }
 }
+
+TEST_CASE("mixer: settled sends use post-insert samples and keep the track feed dry of send gain", "[engine][mixer]")
+{
+    using engine::mix::MeterDetail;
+    for (const auto detail : {MeterDetail::Peaks, MeterDetail::Full})
+        for (bool post : {false, true})
+        {
+            CAPTURE(post);
+            mixertest::Rig rig;
+            Scale effect(2.0f);
+            rig.hooks.insert[0] = &effect;
+            auto p = strip(100, 0, 100);
+            p.sendPostFader = post;
+            rig.m().setStrip(0, 0, p, 0);
+            rig.m().prepare(44100.0, kN, detail);
+            auto& feed = rig.b->trackFeed;
+            feed.want(0);
+            feed.beginBlock();
+            auto& in = rig.b->track[0];
+            for (int i = 0; i < kN; ++i)
+            {
+                in.l[i] = static_cast<float>(i + 1) / 128.0f;
+                in.r[i] = -0.25f;
+            }
+            in.r[7] = std::numeric_limits<float>::infinity();
+            rig.b->activeTracks = 1u;
+            rig.m().process(*rig.b, rig.hooks);
+            REQUIRE(effect.calls == 1);
+            REQUIRE(rig.m().sendBusUsed());
+            REQUIRE(rig.m().meters().peak[0][0] == 1.0f);
+            REQUIRE(rig.m().meters().peak[0][1] == 0.5f);
+            REQUIRE((rig.m().meters().clip & 1u) != 0);
+            REQUIRE(rig.m().meters().sumSq[0][1] == (detail == MeterDetail::Full ? 15.75f : 0.0f));
+            feed.beginBlock();
+            const auto* captured = feed.sound(0);
+            REQUIRE(captured != nullptr);
+            for (int i = 0; i < kN; ++i)
+            {
+                const float l = static_cast<float>(i + 1) / 64.0f;
+                const float r = i == 7 ? 0.0f : -0.5f;
+                CHECK(captured->l[i] == l);
+                CHECK(captured->r[i] == r);
+                CHECK(rig.b->sendBus.l[i] == l * 0.5f);
+                CHECK(rig.b->sendBus.r[i] == r * 0.5f);
+                CHECK(rig.b->mainBus.l[i] == l);
+                CHECK(rig.b->mainBus.r[i] == r);
+            }
+        }
+}
