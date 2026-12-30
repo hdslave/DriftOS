@@ -23,6 +23,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace services::library;
@@ -225,6 +226,41 @@ TEST_CASE("lib.long: a file on a stick that can be taken out plays from a copy, 
     REQUIRE((changed && changed->ok()));
     checkAsLoaded(file, changed->value());
     CHECK(f.copies().size() == 2);
+}
+
+TEST_CASE("lib.long: a stick pulled out while a sample is copied leaves no copy with its end silent", "[library][long]")
+{
+    Fixture f;
+    f.longSamples.setOwnFolders({"/proc"}); // another drive
+    libtest::Spec spec;
+    spec.rate = GENERATE(44100.0, 48000.0);
+    const std::vector<std::vector<float>> planar {libtest::sine(3000000, 100, 44100)};
+    DecodeReport report;
+    std::uint64_t whole = 0;
+    {
+        const auto played = f.longSamples.open(write(f.tmp.dir() / "stays.wav", spec, planar), kRate, report, {});
+        REQUIRE((played && played->ok()));
+        whole = played->value().buffer->contentId;
+    }
+    REQUIRE(f.copies().size() == 1);
+    const auto file = write(f.tmp.dir() / "pulled.wav", spec, planar);
+    std::atomic<float> progress {0};
+    DecodeOptions options;
+    options.progress = &progress;
+    std::thread pull([&] {
+        while (progress.load() == 0)
+            std::this_thread::yield();
+        fs::resize_file(file, 1000000);
+    });
+    const auto played = f.longSamples.open(file, kRate, report, options);
+    pull.join();
+    CAPTURE(progress.load(), report.truncated);
+    if (played) // it was read whole before the pull
+    {
+        REQUIRE(played->ok());
+        CHECK(played->value().buffer->contentId == whole);
+    }
+    CHECK(f.copies().size() == (played ? 2u : 1u));
 }
 
 TEST_CASE("lib.long: the copies stay within their budget; one that plays is never removed", "[library][long]")

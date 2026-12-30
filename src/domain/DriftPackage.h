@@ -57,7 +57,9 @@ struct Saved
     std::vector<std::string> missing; // what the package does not have, by name
 };
 // Writes `file`, whole or not at all. The caller has asked before it replaces one, and holds the folder's lock.
-base::Result<Saved> save(const model::Project&, const std::filesystem::path& file, const Source&);
+// `cancel`, here and below: once true, it fails and nothing is there.
+base::Result<Saved> save(const model::Project&, const std::filesystem::path& file, const Source&,
+                         const std::atomic<bool>* cancel = nullptr);
 
 struct Packed // a plug-in in a package
 {
@@ -75,7 +77,7 @@ struct Contents
 };
 base::Result<Contents> read(const std::filesystem::path& package);
 
-// Makes the package's project the new bundle `bundle`. `cancel`: once true, it fails and nothing is there.
+// Makes the package's project the new bundle `bundle`.
 base::Result<Contents> unpack(const std::filesystem::path& package, const std::filesystem::path& bundle,
                               const std::atomic<bool>* cancel = nullptr);
 
@@ -83,5 +85,6 @@ base::Result<Contents> unpack(const std::filesystem::path& package, const std::f
 // that name is there, it is not the file that `plugin` describes, another plug-in is hidden in its files, or this machine
 // cannot run it.
 base::Result<void> install(const std::filesystem::path& package, const Packed& plugin,
-                           const std::filesystem::path& folder, const plugin::scan::AbiPolicy& abi);
+                           const std::filesystem::path& folder, const plugin::scan::AbiPolicy& abi,
+                           const std::atomic<bool>* cancel = nullptr);
 } // namespace domain::driftPackage

@@ -101,7 +101,7 @@ struct SaveOptions
     std::optional<std::filesystem::path> copyFrom {};
     // Puts samples into the new bundle's samples/ (in `staging`) and returns the sample pool that names them there, or null:
     // the project's own. `kept`: the bundle whose samples/ the save carries over ({}: none; those of copyAssetsFrom are
-    // in `staging` already). Called once, before the chunks are written.
+    // in `staging` already). Called once, before the chunks are written. It flushes each file that it puts there.
     std::function<const std::vector<model::SampleRef>*(const std::filesystem::path& staging,
                                                        const std::filesystem::path& kept)> samples {};
     // Bundles that may hold a frozen track's recording the save finds nowhere else (no working copy, not in the bundle

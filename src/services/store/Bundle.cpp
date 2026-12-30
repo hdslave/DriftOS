@@ -386,20 +386,9 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
 
     // A first save into a folder that does not exist yet (Projects/ on a new stick): create it, durably.
     if (const auto parent = bundle.parent_path(); ! parent.empty() && ! fs::is_directory(parent))
-    {
-        auto existing = parent;
-        while (! existing.empty() && existing != existing.parent_path() && ! fs::is_directory(existing))
-            existing = existing.parent_path();
-        std::error_code ec;
-        fs::create_directories(parent, ec);
-        if (ec)
-            return base::Error {"Could not save " + bundle.stem().string() + ": " + base::os::systemReason(ec.value()),
-                                "Cannot create " + parent.string() + ": " + ec.message(), ec.value()};
-        // Each new directory's entry, from the deepest up to the one that existed.
-        for (auto p = parent; p != existing && ! p.empty(); p = p.parent_path())
-            if (auto synced = base::os::syncDirectory(p.parent_path().string()); ! synced)
-                return base::Error {"Could not create " + parent.string(), synced.error().detail, synced.error().code};
-    }
+        if (auto made = base::os::makeDirectories(parent.string()); ! made)
+            return base::Error {"Could not save " + bundle.stem().string() + ": " + base::os::systemReason(made.error().code),
+                                made.error().detail, made.error().code};
 
     // A scene chunk carried as it is that the project was not read from whole may name recordings and plug-in states
     // the project does not: the save keeps those the bundle held as it was opened, until one writes that scene from
@@ -452,9 +441,13 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             if (auto r = writer.copyFolder(*options.copyAssetsFrom, folder); ! r)
                 return r;
     if (options.samples)
-        if (const auto* samples = options.samples(writer.stagingFolder(), options.copyAssetsFrom ? fs::path {} : bundle);
-            samples != nullptr || writesProject)
+    {
+        const auto* samples = options.samples(writer.stagingFolder(), options.copyAssetsFrom ? fs::path {} : bundle);
+        if (! options.copyAssetsFrom || options.copyAssetsFrom->empty()) // else copies are there that nobody flushed yet
+            writer.flushed("samples");
+        if (samples != nullptr || writesProject)
             addProject(samples);
+    }
     std::vector<ChunkEntry> entries;
     for (const auto& c : chunks)
     {

@@ -2414,6 +2414,11 @@ private:
             return ctx_.host->showToast("Choose a different destination");
         if (move)
             return reviewMove(std::move(changes), path, root, "MOVE FILES");
+        // A save of the open project gives it a new folder: neither may meet the other.
+        const auto& open = ctx_.document->bundle();
+        const bool intoOpen = ! open.empty() && std::mismatch(open.begin(), open.end(), path.begin(), path.end()).first == open.end();
+        if (intoOpen && (ctx_.document->fileEditInProgress() || ctx_.document->saving()))
+            return ctx_.host->showToast("Wait for the current file operation to finish");
         job<void>("COPY FILES", [changes] {
             for (const auto& change : changes)
                 if (auto copied = libfiles::copy(change); ! copied)
@@ -2422,7 +2427,7 @@ private:
         }, [this, path, root](const auto& result) {
             ctx_.host->showToast(result ? "Files copied" : result.error().message);
             folder(path, root, false);
-        });
+        }, intoOpen);
     }
 
     void reviewMove(std::vector<libfiles::Change> changes, const fs::path& path, const fs::path& root, std::string title,

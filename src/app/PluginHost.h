@@ -224,6 +224,8 @@ public:
     const plugin::clap::LibraryLoader* loader() const noexcept { return loader_.get(); }
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan
     const std::string& installFolder() const noexcept { return opt_.installFolder; }
+    void setInstallFolder(std::string folder) { opt_.installFolder = std::move(folder); }
+    const std::vector<std::string>& searchPaths() const noexcept { return opt_.searchPaths; }
     const plugin::scan::AbiPolicy& abi() const noexcept { return opt_.scan.abi; } // what a plug-in must be to run here
 
     bool scanned() const noexcept { return scanner_ != nullptr; }

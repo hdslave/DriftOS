@@ -33,6 +33,8 @@ Result<std::uint64_t> readThrough(const std::string& path, std::size_t chunkByte
 // Makes a file's data durable (fdatasync) / a directory's entries durable (fsync of the directory).
 Result<void> syncFile(const std::string& path);
 Result<void> syncDirectory(const std::string& path);
+// Makes `path` and the folders above it that are not there, and makes their entries durable.
+Result<void> makeDirectories(const std::string& path);
 // After a rename of a file or a folder and before the sync of its directory: on FAT its new entry does not say yet where
 // its data is, and a sync of the directory writes the entry like that. After a power cut it would name nothing, and the old
 // name would be gone. This completes the entry. Nothing to do on other file systems.

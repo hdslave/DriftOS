@@ -342,6 +342,12 @@ public:
             context_.performer->endProjectOpen(false);
     }
 
+    void cancelPackage() override
+    {
+        if (stopPackage_)
+            stopPackage_->store(true, std::memory_order_relaxed);
+    }
+
     // The sample workers also build WAVE tables. Poll after their completions and plug-in reconciles,
     // then wait for a later audio block to consume all the installs. Never join a worker on this path.
     void frame(double nowMs)
@@ -366,7 +372,7 @@ public:
         }
         // Let a shrinking sample queue extend a slow USB load. A running audio callback
         // or a redraw alone cannot extend the wait, and there is still an overall deadline.
-        if (pending < job.pending)
+        if (pending < job.pending || (package_ && context_.plugins && ! context_.plugins->scanned())) // the first scan
             job.lastProgress = nowMs;
         job.pending = pending;
         const bool ready = samples_->workers().idle() &&
@@ -517,7 +523,7 @@ public:
         if (samples_ == nullptr)
             return finish(*this, load());
 
-        doc_.setFileEditInProgress(true);
+        doc_.setFileEditInProgress(true, stopReading_);
         openCancelled_ = false;
         if (context_.performer)
             context_.performer->beginProjectOpen();
@@ -768,10 +774,14 @@ public:
         const bool replace = request.replace && isAsked(asked, place->folder / name, place->usb);
 
         drift::Source source;
+        source.absent = doc_.unreadParts();
         if (auto why = addPlugins(source); ! why.empty()) // it can write the plug-ins' settings into the project
             return done({false, std::move(why)});
+        auto held = doc_.holdSourceBundle();
+        if (! held)
+            return done({false, held.error().message});
         auto project = std::make_shared<const model::Project>(doc_.bus().project());
-        source.bundle = doc_.sourceBundle();
+        source.bundle = held->bundle;
         if (samples_ != nullptr)
             source.samples = samples_->sources(*project);
         source.recordings = {doc_.autosaveCopy()};
@@ -779,8 +789,9 @@ public:
         source.anyway = request.anyway;
         const bool playing = context_.engine != nullptr && context_.engine->playing();
         auto settings = context_.plugins != nullptr ? context_.plugins->companionsOnWorker() : PluginHost::Companions {};
+        stopPackage_ = std::make_shared<std::atomic<bool>>(false);
         runFileJob<drift::Saved>("Could not save the package",
-            [name, playing, project, place = std::move(place).value(), source = std::move(source),
+            [name, playing, project, stop = stopPackage_, place = std::move(place).value(), source = std::move(source), stick = held->stick,
              settings = std::move(settings), over = replace ? asked->seen : std::string {}]() -> base::Result<drift::Saved> {
                 services::store::Pace pace;
                 pace.hurry(! playing);
@@ -795,11 +806,8 @@ public:
                     folder = packageFolder(mounted->path());
                     directory = std::move(mounted).value(); // the write stays on this mount if the path changes
                 }
-                std::error_code ec;
-                fs::create_directories(folder, ec);
-                if (ec)
-                    return base::Error {"Could not make the projects folder: " + base::os::systemReason(ec.value()),
-                                        folder.string(), ec.value()};
+                if (const auto made = base::os::makeDirectories(folder.string()); ! made)
+                    return made.error();
                 const auto lock = base::os::FolderLock::acquire(folder.string());
                 if (! lock)
                     return lock.error();
@@ -808,7 +816,7 @@ public:
                 auto from = source;
                 if (settings)
                     from.folders.push_back(settings(*project, from.bundle));
-                auto saved = drift::save(*project, folder / name, from);
+                auto saved = drift::save(*project, folder / name, from, stop.get());
                 if (saved && place.usb)
                     if (const auto mounted = openStick(*place.usb); ! mounted)
                         return mounted.error();
@@ -830,7 +838,7 @@ public:
                 const auto left = saved->missing.size();
                 self.exported([done](bool ok, std::string text) { done({ok, std::move(text)}); },
                               "Saved " + name + (left == 0 ? "" : " without what is missing"));
-            });
+            }, stopPackage_);
     }
 
     PackagePlugins packagePlugins() override
@@ -875,8 +883,9 @@ public:
         {
             std::vector<std::string> names, errors;
         };
+        stopPackage_ = std::make_shared<std::atomic<bool>>(false);
         runFileJob<Installed>("Could not install the plug-ins",
-            [plugins = std::move(plugins), package = package_->file, seen = package_->seen,
+            [plugins = std::move(plugins), stop = stopPackage_, package = package_->file, seen = package_->seen,
              playing = context_.engine != nullptr && context_.engine->playing(),
              folder = fs::path(context_.plugins->installFolder()), abi = context_.plugins->abi()]() -> base::Result<Installed> {
                 services::store::Pace pace {{.restNs = 1'200'000}};
@@ -887,8 +896,10 @@ public:
                 Installed out;
                 for (const auto& p : plugins)
                 {
-                    if (const auto r = drift::install(package, p, folder, abi); r)
+                    if (const auto r = drift::install(package, p, folder, abi, stop.get()); r)
                         out.names.push_back(p.name);
+                    else if (stop->load(std::memory_order_relaxed))
+                        break;
                     else
                     {
                         APP_LOG_WARN("project", "%s is not installed: %s (%s)", p.name.c_str(), r.error().message.c_str(),
@@ -901,7 +912,7 @@ public:
             [done = std::move(done)](DocumentProjects& self, base::Result<Installed> result) {
                 if (! result)
                     return done(false, result.error().message);
-                if (! result->names.empty())
+                if (! result->names.empty() || ! result->errors.empty()) // an error can come after the last file
                     self.context_.plugins->rescan(); // the tracks that wait for them get them
                 std::string text;
                 for (const auto& name : result->names)
@@ -909,7 +920,7 @@ public:
                 for (const auto& error : result->errors)
                     text += (text.empty() ? "" : text.ends_with('.') ? " " : ". ") + error;
                 done(result->errors.empty(), std::move(text));
-            });
+            }, stopPackage_);
     }
 
     std::string sceneExportName(int scene) const override
@@ -1507,7 +1518,7 @@ private:
     }
 
     template<class T, class Work, class Finish>
-    void runFileJob(std::string error, Work work, Finish finish)
+    void runFileJob(std::string error, Work work, Finish finish, std::shared_ptr<std::atomic<bool>> stop = {})
     {
         using Result = base::Result<T>;
         if (! samples_)
@@ -1516,7 +1527,7 @@ private:
             return finish(*this, Result::failure("No project worker available"));
 
         auto result = std::make_shared<Result>(Result::failure(std::move(error)));
-        doc_.setFileEditInProgress(true);
+        doc_.setFileEditInProgress(true, std::move(stop));
         samples_->workers().run([result, work = std::move(work)] {
             try
             {
@@ -1852,6 +1863,7 @@ private:
     std::optional<Preparing> preparing_;
     bool openCancelled_ = false;
     std::shared_ptr<std::atomic<bool>> stopReading_; // the open's in flight
+    std::shared_ptr<std::atomic<bool>> stopPackage_; // and that of the package that is written, or its plug-ins installed
     unsigned imports_ = 0;
     std::uint32_t revision_ = 1;
     std::vector<UsbStick> usbChoices_;

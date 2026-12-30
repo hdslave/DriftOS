@@ -499,6 +499,22 @@ TEST_CASE("Signals: a hang while switching off is ended, a write that goes on is
     CHECK(e.report == "switching off took too long\n");
 }
 
+TEST_CASE("File: folders are made with those above them, or the reason is said")
+{
+    namespace fs = std::filesystem;
+    const auto top = fs::path(tempDirectory()) / ("os-folders-" + std::to_string(processId()));
+    fs::remove_all(top);
+    const auto deep = top / "one" / "two" / "three";
+    CHECK(makeDirectories(deep.string()));
+    CHECK(fs::is_directory(deep));
+    CHECK(makeDirectories(deep.string())); // there already
+    REQUIRE(writeFileSynced((top / "file").string(), {}));
+    const auto refused = makeDirectories((top / "file" / "below").string());
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message.starts_with("Could not make the folder: "));
+    fs::remove_all(top);
+}
+
 TEST_CASE("File: the disk traffic adds up what every disk read and wrote")
 {
     CHECK(parseDiskTraffic("") == DiskTraffic {});

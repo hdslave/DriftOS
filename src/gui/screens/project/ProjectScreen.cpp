@@ -315,20 +315,41 @@ std::string named(const std::vector<std::string>& names, std::size_t most = 6)
     return names.size() <= most ? text : text + " and " + std::to_string(names.size() - most) + " more";
 }
 
+// A package's progress with its CANCEL, after which the popup is gone.
+struct PackageProgress
+{
+    PackageProgress(ScreenHost& shell, std::string title, std::string detail)
+    {
+        popup = shell.showProgress({std::move(title), std::move(detail), true, [&shell, off = cancelled] {
+                                        *off = true;
+                                        projectSource(&shell).cancelPackage();
+                                    }});
+        if (popup != nullptr)
+            popup->setIndeterminate();
+    }
+    bool done() const // false: the player cancelled
+    {
+        if (! *cancelled && popup != nullptr)
+            popup->done();
+        return ! *cancelled;
+    }
+    std::shared_ptr<bool> cancelled = std::make_shared<bool>(false);
+    Progress* popup = nullptr;
+};
+
 void saveDriftPackage(ScreenHost& shell, PackageRequest request)
 {
-    auto* progress = shell.showProgress({"SAVING PACKAGE", request.name, false, {}});
-    if (progress != nullptr)
-        progress->setIndeterminate();
+    const PackageProgress progress(shell, "SAVING PACKAGE", request.name);
     projectSource(&shell).saveDriftPackage(request, [&shell, progress, request](PackageResult result) {
-        if (progress != nullptr)
-            progress->done();
+        const bool wanted = progress.done();
         if (result.saved)
             return toast(shell, result.message);
+        if (! wanted)
+            return;
         if (result.missing.empty())
             return error(shell, std::move(result.message));
         message(shell, glyph::Kind::Caution, "SAVE AS PACKAGE",
-                {"Not found, so not in the package: " + named(result.missing) + "."},
+                {"Missing from the package: " + named(result.missing) + "."},
                 {{"CANCEL", ButtonStyle::Plain}, {"SAVE ANYWAY", ButtonStyle::Primary}}, 0,
                 [&shell, request](int b) {
                     auto again = request;
@@ -410,12 +431,10 @@ void askPlugins(ScreenHost& shell)
             [&shell](int b) {
                 if (b != 1)
                     return;
-                auto* progress = shell.showProgress({"INSTALLING PLUG-INS", {}, false, {}});
-                if (progress != nullptr)
-                    progress->setIndeterminate();
+                const PackageProgress progress(shell, "INSTALLING PLUG-INS", {});
                 projectSource(&shell).installPlugins([&shell, progress](bool ok, std::string text) {
-                    if (progress != nullptr)
-                        progress->done();
+                    if (! progress.done() && text.empty())
+                        return;
                     if (ok)
                         toast(shell, text);
                     else

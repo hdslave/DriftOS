@@ -393,8 +393,16 @@ base::Result<std::unique_ptr<FileSource>> FileSource::open(const std::filesystem
         return in.error();
     std::unique_ptr<FileSource> f(new FileSource());
     f->in_ = std::move(in.value());
-    f->headLen_ = f->in_.read(0, f->head_, kHeadBytes);
+    f->headLen_ = f->readFile(0, f->head_, kHeadBytes);
     return f;
+}
+
+std::size_t FileSource::readFile(std::int64_t offset, void* dst, std::size_t n) noexcept
+{
+    const auto got = in_.read(offset, dst, n);
+    if (got < n && static_cast<std::int64_t>(got) < in_.size() - offset)
+        broken_.store(true, std::memory_order_relaxed);
+    return got;
 }
 
 std::size_t FileSource::read(std::int64_t offset, void* dst, std::size_t n) noexcept
@@ -406,7 +414,7 @@ std::size_t FileSource::read(std::int64_t offset, void* dst, std::size_t n) noex
         std::memcpy(dst, head_ + static_cast<std::size_t>(offset), n);
         return n;
     }
-    return in_.read(offset, dst, n);
+    return readFile(offset, dst, n);
 }
 
 int bytesPerSample(PcmEncoding e) noexcept
@@ -429,7 +437,7 @@ int bytesPerSample(PcmEncoding e) noexcept
     return 0;
 }
 
-base::Result<AudioFileInfo> probeAudio(ByteSource& s)
+static base::Result<AudioFileInfo> probe(ByteSource& s)
 {
     const std::int64_t fileSize = s.size();
     unsigned char h[12];
@@ -468,6 +476,14 @@ base::Result<AudioFileInfo> probeAudio(ByteSource& s)
     if (tagIs(h, "RIFX") || tagIs(h, "RF64"))
         return unsupported("RIFX/RF64");
     return unsupported("expected WAV, AIFF, FLAC, or MP3");
+}
+
+base::Result<AudioFileInfo> probeAudio(ByteSource& s)
+{
+    auto info = probe(s);
+    if (s.broken()) // a length counted from what was read, or "damaged"
+        return base::Error {kCannotRead, "it ended early"};
+    return info;
 }
 
 base::Result<AudioFileInfo> probeAudioFile(const std::filesystem::path& file)

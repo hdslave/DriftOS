@@ -849,6 +849,14 @@ Result<void> AtomicWriter::linkIn(const Path& relativePath, const Path& source)
     return linkOrCopyFile(source, f);
 }
 
+void AtomicWriter::flushed(const Path& folder)
+{
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(staging_ / folder, ec), end; ! ec && it != end; it.increment(ec))
+        if (isPlainFile(it->path()))
+            synced_.insert(it->path());
+}
+
 Result<void> AtomicWriter::syncTree(const Path& folder)
 {
     std::vector<Path> folders;

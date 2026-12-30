@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <string>
@@ -220,6 +221,23 @@ Result<void> syncDirectory(const std::string& path)
         return {};
     errno = error;
     return ioError("Could not save to the medium", path);
+}
+
+Result<void> makeDirectories(const std::string& path)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    auto there = fs::path(path);
+    while (! there.empty() && there != there.parent_path() && ! fs::is_directory(there, ec))
+        there = there.parent_path();
+    fs::create_directories(path, ec);
+    if (ec)
+        return Error {"Could not make the folder: " + systemReason(ec.value()), path + ": " + ec.message(), ec.value()};
+    for (auto made = fs::path(path); made != there && ! made.empty(); made = made.parent_path()) // the deepest first
+        if (const auto above = made.parent_path(); ! above.empty())
+            if (auto synced = syncDirectory(above.string()); ! synced)
+                return synced;
+    return {};
 }
 
 Result<void> syncRenamed(const std::string& path)

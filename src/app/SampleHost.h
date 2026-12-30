@@ -115,6 +115,7 @@ public:
 private:
     void installSlices(int scene, int track);
     void addOwnLocations();
+    bool onOtherDisk(const std::string& sample) const;
     void ownFolders();
     enum class Places
     {
@@ -145,6 +146,10 @@ private:
     int liveScene_ = -1, liveTrack_ = -1;
     std::string liveReplacement_;
     std::set<std::string> different_; // names, until differentSamples()
+    // The samples that were on another disk than the project before SAVE AS made it `movedTo_`: a file that is there by
+    // that name is compared as before.
+    std::set<std::string> fromElsewhere_; // model paths
+    std::filesystem::path movedTo_;
     // Per scene × track (scene · kTracks + track): the slice settings of the last sync and the table last installed.
     std::vector<model::SliceSettings> sliceSettings_;
     std::vector<model::slice::SliceTable> slicesSent_;

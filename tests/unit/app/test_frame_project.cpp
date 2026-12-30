@@ -1942,6 +1942,13 @@ TEST_CASE("Frame area: SAVE says how many parameters a newer version wrote it re
         CHECK(host.message.buttons.empty()); // SAVE asks nothing
         doc.waitForSave(); // the result comes on a later frame
     };
+    gui::screens::PackageResult package; // says so before it is made
+    static_cast<const gui::screens::ProjectView*>(router.view("project"))
+        ->source->saveDriftPackage({gui::screens::SaveTarget::SaveAs, "Newer"},
+                                   [&](gui::screens::PackageResult r) { package = std::move(r); });
+    CHECK_FALSE(package.saved);
+    CHECK(package.missing == std::vector<std::string> {"1 parameter of a newer version"});
+
     save(99.0);
     CHECK(host.message.title == "SAVE");
     REQUIRE(host.message.lines.size() == 2);
@@ -2381,4 +2388,17 @@ TEST_CASE("Frame area: PROJECT reports damaged scenes separately from missing sa
         CHECK(missing == std::vector<std::string> {"Missing.wav"});
     });
     REQUIRE(opened);
+
+    // A package of it says so before it is made, as SAVE does.
+    gui::screens::PackageResult package;
+    const auto make = [&](bool anyway) {
+        src.saveDriftPackage({gui::screens::SaveTarget::SaveAs, "Broken", false, anyway},
+                             [&](gui::screens::PackageResult r) { package = std::move(r); });
+        return fs::exists(doc.projectsDir() / "Broken.driftos");
+    };
+    CHECK_FALSE(make(false));
+    CHECK_FALSE(package.saved);
+    CHECK(package.missing == std::vector<std::string> {"scene 3 (damaged)", "Missing.wav"});
+    CHECK(make(true));
+    CHECK(package.message == "Saved Broken.driftos without what is missing");
 }

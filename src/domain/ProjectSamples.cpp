@@ -209,6 +209,8 @@ enum class Written
     NoRoom // nor can any other
 };
 
+bool isFull(const base::Error& e) { return e.code == ENOSPC || e.code == EDQUOT; }
+
 class Copier
 {
 public:
@@ -356,51 +358,47 @@ private:
     }
     // FAT gives each long name a short one too ("KICKDR~1.WAV") that is free in its folder. A file of the project that is
     // really called so has to be in the new folder first, or it could not go there.
-    bool takeShortNames()
+    Written takeShortNames()
     {
         std::error_code ec;
         std::vector<fs::path> files;
         if (! kept_.empty() && kept_ != folder_)
             for (fs::directory_iterator it(kept_, ec), end; ! ec && it != end; it.increment(ec))
-                if (isShortName(it->path().filename().string()) && isPlainFile(it->path()))
+                if (lib::isShortName(it->path().filename().string()) && isPlainFile(it->path()))
                     files.push_back(it->path());
         for (const auto& file : files)
             if (const auto to = folder_ / file.filename(); ! fs::exists(fs::symlink_status(to, ec)))
             {
-                if (const auto r = base::os::copyFile(file.string(), to.string(), []() noexcept { Pace::point(64 * 1024); }); ! r)
+                auto r = base::os::copyFile(file.string(), to.string(), []() noexcept { Pace::point(64 * 1024); });
+                if (r)
+                    r = base::os::syncFile(to.string());
+                if (! r)
                 {
                     APP_LOG_WARN("samples", "%s: %s", file.c_str(), r.error().detail.c_str());
                     fs::remove(to, ec);
-                    return false;
+                    return isFull(r.error()) ? Written::NoRoom : Written::No;
                 }
                 written_.push_back(to);
                 ++before_; // not the add()'s in hand
             }
-        return true;
-    }
-    static bool isShortName(std::string_view name)
-    {
-        const auto dot = std::min(name.find('.'), name.size());
-        const auto stem = name.substr(0, dot), extension = name.substr(std::min(dot + 1, name.size()));
-        const auto tilde = stem.rfind('~');
-        return stem.size() <= 8 && extension.size() <= 3 && extension.find('.') == std::string_view::npos &&
-               tilde != std::string_view::npos && tilde + 1 < stem.size() &&
-               stem.find_first_not_of("0123456789", tilde + 1) == std::string_view::npos;
+        return Written::Yes;
     }
 
     Written write(Audio& audio, std::span<const std::byte> tempo, const std::string& name)
     {
         std::error_code ec;
         made_ = fs::create_directories(folder_, ec) || made_;
-        if (! std::exchange(shortNamesTaken_, true) && ! takeShortNames())
-            return Written::NoRoom;
+        if (! shortNamesTaken_)
+            if (const auto taken = takeShortNames(); taken != Written::Yes)
+                return taken;
+        shortNamesTaken_ = true;
         const auto file = folder_ / name;
         const auto failed = [&](const base::Error& e) {
             APP_LOG_WARN("samples", "%s is not copied into the project: %s", name.c_str(),
                          (e.detail.empty() ? e.message : e.detail).c_str());
             fs::remove(file, ec);
             fs::remove(file.string() + ".dat", ec);
-            return e.code == ENOSPC || e.code == EDQUOT ? Written::NoRoom : Written::No;
+            return isFull(e) ? Written::NoRoom : Written::No;
         };
         auto out = base::os::OutputFile::create(file.string());
         if (! out)

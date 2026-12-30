@@ -35,12 +35,14 @@ SAVE AS PACKAGE first asks which player the package is for and starts on the las
 
 **DRIFTOS** writes one `.driftos` file beside the projects of the place chosen in the name dialog, which offers the places
 that SAVE AS offers. It holds the project with all its scenes, the samples that its tracks play, the recordings of frozen
-tracks, and the plug-ins in use with their settings, their own files and their licence texts. What cannot be found is named
-before anything is written: CANCEL, or SAVE ANYWAY without it. The open project stays open and still needs SAVE. OPEN lists
-the file with the projects and unpacks it as a new project where SAVE TO points. PLUG-INS then names what the package brings
-that is not installed: INSTALL puts it into the Plugins folder, NOT NOW opens the project without it. It says when a plug-in
-is not from a DriftOS release. An installed plug-in is never replaced, whatever its version. Files that a plug-in plays from
-folders of the player's own are not in the package.
+tracks, and the plug-ins in use with their settings, their own files and their licence texts. What would be missing is named
+before anything is written: samples and plug-ins that cannot be found, damaged scenes, and what a newer version of DriftOS
+wrote. CANCEL, or SAVE ANYWAY without it. The open project stays open and still needs SAVE. OPEN lists the file with the
+projects and unpacks it as a new project where SAVE TO points. PLUG-INS then names what the package brings that is not
+installed: INSTALL puts it into the Plugins folder, NOT NOW opens the project without it. It says when a plug-in is not from
+a DriftOS release. An installed plug-in is never replaced, whatever its version. Files that a plug-in plays from folders of
+the player's own are not in the package.
+CANCEL while a package is saved leaves no package. While plug-ins are installed, it keeps those that are done.
 
 **STOCK SP-16** offers SAVE TO USB for a `.tpkg` in `PIONEER DJ SAMPLER/Projects/` on the selected stick, where the
 stock software lists it. Both accept the boot stick.

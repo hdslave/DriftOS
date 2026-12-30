@@ -12,6 +12,7 @@
 #include "base/Result.h"
 #include "base/os/File.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -22,13 +23,16 @@
 
 namespace services::library
 {
-// Random-access bytes. read() returns how many bytes it copied (fewer at the end, 0 past it or on an I/O error).
+// Random-access bytes. read() returns how many bytes it copied (fewer at the end, 0 past it, fewer on an I/O error).
 class ByteSource
 {
 public:
     virtual ~ByteSource() = default;
     virtual std::int64_t size() const noexcept = 0;
     virtual std::size_t read(std::int64_t offset, void* dst, std::size_t n) noexcept = 0;
+    // A read gave fewer bytes than there are: the stick was pulled out, or the disk is failing. What was read so far
+    // looks like a shorter file, so nothing of it may be used.
+    virtual bool broken() const noexcept { return false; }
 };
 
 class MemorySource final : public ByteSource
@@ -53,10 +57,13 @@ public:
 
     std::int64_t size() const noexcept override { return in_.size(); }
     std::size_t read(std::int64_t offset, void* dst, std::size_t n) noexcept override;
+    bool broken() const noexcept override { return broken_.load(std::memory_order_relaxed); }
 
 private:
     FileSource() = default;
+    std::size_t readFile(std::int64_t offset, void* dst, std::size_t n) noexcept;
     base::os::InputFile in_;
+    std::atomic<bool> broken_ {false}; // several threads can read one source
     std::size_t headLen_ = 0;
     unsigned char head_[kHeadBytes] {};
 };
@@ -100,6 +107,7 @@ struct AudioFileInfo
 };
 
 inline constexpr int kMaxFileChannels = 64; // more is refused as damaged
+inline constexpr const char* kCannotRead = "Cannot read the file"; // the error of a source that broke
 
 // Reads stream metadata. An MP3 without a frame count is scanned for its duration.
 base::Result<AudioFileInfo> probeAudio(ByteSource& source);

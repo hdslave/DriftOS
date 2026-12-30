@@ -92,7 +92,9 @@ public:
     void saveDriftPackage(const scr::PackageRequest& request, std::function<void(scr::PackageResult)> done) override
     {
         packages.push_back(request);
-        if (! notFound.empty() && ! request.anyway)
+        if (slow)
+            running_ = std::move(done);
+        else if (! notFound.empty() && ! request.anyway)
             done({false, {}, notFound});
         else
             done({true, "Saved " + request.name + ".driftos"});
@@ -101,8 +103,16 @@ public:
     void installPlugins(std::function<void(bool, std::string)> done) override
     {
         ++installs;
-        done(true, "Installed Reverie");
+        if (slow)
+            installing_ = std::move(done);
+        else
+            done(true, "Installed Reverie");
     }
+    void cancelPackage() override { ++cancels; }
+    bool slow = false; // the test ends the job
+    int cancels = 0;
+    std::function<void(scr::PackageResult)> running_;
+    std::function<void(bool, std::string)> installing_;
     std::string stockPackage;
     std::vector<scr::PackageRequest> packages;
     std::vector<std::string> notFound;
@@ -750,6 +760,34 @@ TEST_CASE("SAVE AS PACKAGE names what is missing before it saves", "[file-workfl
         CHECK(source.packages[1].replace);
         CHECK(shows(fx, "Saved Groove.driftos"));
     }
+}
+
+TEST_CASE("A package that is being saved can be cancelled, and only what was made is reported", "[file-workflows][drift-package]")
+{
+    const bool cancel = GENERATE(false, true), made = GENERATE(false, true);
+    CAPTURE(cancel, made);
+    FakeSource source;
+    source.slow = true;
+    SaveScreen screen(source, kPackageRow);
+    auto& fx = screen.fx;
+    push(fx); // DRIFTOS
+    fx.settle();
+    push(fx); // SAVE
+    fx.now += 400;
+    fx.settle();
+    REQUIRE(source.running_);
+    CHECK(shows(fx, "SAVING PACKAGE"));
+    CHECK(shows(fx, "CANCEL"));
+    if (cancel)
+        fx.shell->topPopup()->cancel();
+    fx.settle();
+    CHECK(source.cancels == (cancel ? 1 : 0));
+    CHECK(fx.shell->popupDepth() == (cancel ? 0 : 1));
+    source.running_(made ? scr::PackageResult {true, "Saved Groove.driftos"} : scr::PackageResult {false, "It was not saved"});
+    fx.settle();
+    CHECK(shows(fx, "Saved Groove.driftos") == made); // it was ready just before
+    CHECK(shows(fx, "It was not saved") == (! made && ! cancel));
+    CHECK(fx.shell->popupDepth() == (! made && ! cancel ? 1 : 0));
 }
 
 TEST_CASE("OPEN asks before it installs the plug-ins of a package", "[file-workflows][drift-package]")

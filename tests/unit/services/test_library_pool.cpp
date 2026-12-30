@@ -884,6 +884,10 @@ TEST_CASE("lib.locations: aliases split, join and resolve; unsafe paths never le
     CHECK(safeFileName(std::string(100, 'k') + ".wav").size() == 64);
     CHECK(safeFileName(std::string(100, 'k') + ".wav").ends_with(".wav"));
     CHECK_FALSE(contentIdOfFile("/nonexistent/file.wav").ok());
+    for (const char* name : {"KICKDR~1.WAV", "kickd~12.wav", "A~1"})
+        CHECK(isShortName(name));
+    for (const char* name : {"", "Kick.wav", "~", "KICKDR~.WAV", "Long name~1.wav", "KICK~1.WAVE", "KICK~1.WAV.dat", "a~b.wav"})
+        CHECK_FALSE(isShortName(name));
 }
 
 TEST_CASE("lib.locations: a volume's reference is also looked for in the folders its name stood for before",

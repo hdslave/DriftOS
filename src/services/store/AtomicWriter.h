@@ -95,6 +95,8 @@ public:
     base::Result<void> copyOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
     // One file into the staging folder at `relativePath`, hard-linked from `source` (copied where links are refused).
     base::Result<void> linkIn(const Path& relativePath, const Path& source);
+    // Whoever wrote the staged files that are below `folder` now has flushed each: commit() does not do it again.
+    void flushed(const Path& folder);
     // The bundle that this one replaces has a file of this name and size. carryOver() of it brings that along, without a
     // copy on FAT either: for a file whose name tells its content.
     bool has(const Path& relativePath, std::uintmax_t bytes) const;

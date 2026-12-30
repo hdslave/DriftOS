@@ -104,6 +104,7 @@ public:
     // `leaving`: the player turns the unit off or exits. The project is saved, but no further samples are copied into it:
     // the next SAVE does that.
     void waitForSave(bool leaving = false);
+    std::uint64_t savesEnded() const noexcept { return savesEnded_; } // well or not
     base::Result<void> open(const std::filesystem::path& bundle);
     // A folder that is removed, with everything in it, by its last owner.
     struct RemoveFolder
@@ -159,7 +160,9 @@ public:
     // resume watch: being cut off after this is no early exit.
     void writeRecovery(std::function<void(const base::Result<void>&)> done);
     // File moves and Trash check recovery copies before changing paths or saved references.
-    void setFileEditInProgress(bool active);
+    // `stop`: set to true, it ends the operation early.
+    void setFileEditInProgress(bool active, std::shared_ptr<std::atomic<bool>> stop = {});
+    void stopFileEdit(); // POWER: no one waits for its result
     bool fileEditInProgress() const noexcept { return fileEditInProgress_; }
     // A file move already rewrote project.cbor and reported its replacements in the review.
     void sampleLinksUpdated(const std::filesystem::path& bundle, const std::string& before, const std::string& after);
@@ -182,6 +185,14 @@ public:
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
     // Where the open project's source files are: bundle(), or an unsaved import's temporary one.
     const std::filesystem::path& sourceBundle() const noexcept { return imported_ ? importedBundle_ : bundle_; }
+    // The same to read from for a while: on a USB stick, that stick stays the one that is read, whatever is put in its
+    // place. An error when it is out or another one is in.
+    struct Held
+    {
+        std::filesystem::path bundle;
+        std::shared_ptr<const base::os::OpenDirectory> stick;
+    };
+    base::Result<Held> holdSourceBundle() const;
     bool isCurrentBundle(const std::filesystem::path& bundle) const;
     // The autosave copy a restore of unsaved changes came from, until the next SAVE: a recording frozen since the
     // last one may be there alone (a rename since moves where copies are written, not that copy). Otherwise where this
@@ -191,6 +202,9 @@ public:
     bool readOnly() const noexcept { return protection_.readOnly; }
     // Empty on a clean open. Damaged projects remain editable, with SAVE AS to a new file only.
     std::string recoveryWarning() const;
+    // What of the open project's file is not in the project, for the user: "scene 3 (damaged)", "2 parameters of a newer
+    // version". Empty: nothing.
+    std::vector<std::string> unreadParts() const;
     // Why start() did not open the last project as it was, for the user ("" = it did, or there was none).
     const std::string& startNotice() const noexcept { return startNotice_; }
     // start() found that a save was cut off in a way that can have damaged the disk: for the user (kCheckDisk).
@@ -278,6 +292,7 @@ private:
     std::vector<std::string> missingInLastSave_;
     int withoutRoomInLastSave_ = 0;
     bool fileEditInProgress_ = false;
+    std::shared_ptr<std::atomic<bool>> stopEdit_;
     std::string startNotice_;
     bool diskNeedsCheck_ = false;
     std::function<void(const base::Result<void>&)> recoveryDone_; // of writeRecovery, while its copy is written
@@ -288,7 +303,7 @@ private:
     double startedMs_ = 0;
     bool settled_ = false;
     bool playing_ = false; // at the last frame
-    std::uint64_t saveSerial_ = 0;
+    std::uint64_t saveSerial_ = 0, savesEnded_ = 0;
     std::optional<SaveRequest> request_;
     std::unique_ptr<SaveJob> job_;
 };

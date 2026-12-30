@@ -523,6 +523,58 @@ TEST_CASE("DriftOS package: one that the player cancels leaves nothing", "[drift
     CHECK(drift::unpack(rig.package, bundle, &cancel));
 }
 
+TEST_CASE("DriftOS package: saving one can be cancelled, and the one that is there stays", "[drift-package]")
+{
+    Rig rig;
+    writeText(rig.open / "samples" / "snare.wav", std::string(5000, 's'));
+    rig.sample(1, "snare", "$Bundle/snare.wav");
+    std::atomic<bool> cancel {true};
+    const auto before = names(rig.projects);
+    for (const bool there : {false, true})
+    {
+        if (there)
+            writeText(rig.package, "an older package");
+        const auto saved = drift::save(*rig.project, rig.package, rig.source, &cancel);
+        CHECK_FALSE(saved);
+        CHECK(names(rig.projects).size() == before.size() + (there ? 1 : 0));
+    }
+    CHECK(readText(rig.package) == "an older package");
+    cancel = false;
+    CHECK(drift::save(*rig.project, rig.package, rig.source, &cancel));
+}
+
+TEST_CASE("DriftOS package: installing a plug-in can be cancelled, and leaves nothing of it", "[drift-package]")
+{
+    Rig rig;
+    writeText(rig.plugins / "Own Folder" / "Own.clap", "own");
+    writeText(rig.plugins / "Own Folder" / "waves" / "a.wav", "wave");
+    writeText(rig.tmp.dir() / "A" / "PluginDocs" / "Own-docs" / "LICENSE.txt", "licence");
+    rig.source.plugins = {{"own", "Own", "2.0", rig.plugins / "Own Folder" / "Own.clap"}};
+    REQUIRE(rig.save());
+    const auto contents = drift::read(rig.package);
+    REQUIRE(contents);
+    REQUIRE(contents->plugins.size() == 1);
+    std::atomic<bool> cancel {true};
+    CHECK_FALSE(drift::install(rig.package, contents->plugins[0], rig.other / "Plugins", {}, &cancel));
+    CHECK(names(rig.other / "Plugins").empty());
+    CHECK_FALSE(fs::exists(rig.other / "PluginDocs" / "Own-docs"));
+}
+
+TEST_CASE("DriftOS package: two samples whose names differ in capital letters are one file or refused, never lost in silence",
+          "[drift-package]")
+{
+    Rig rig;
+    writeText(rig.open / "samples" / "Kick.wav", "one kick");
+    writeText(rig.open / "samples" / "kick.wav", "another");
+    const bool same = names(rig.open / "samples").size() == 1; // the disk that the tests run on
+    rig.sample(1, "one", "$Bundle/Kick.wav");
+    rig.sample(2, "two", "$Bundle/kick.wav");
+    const auto saved = rig.save();
+    CHECK(saved.ok() == same);
+    if (! same)
+        CHECK(saved.error().message == "Two files are named kick.wav. Rename one of them.");
+}
+
 TEST_CASE("DriftOS package: a file name cannot lead out of the project", "[drift-package]")
 {
     Rig rig;

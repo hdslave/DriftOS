@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <numeric>
 #include <system_error>
 #include <utility>
 
@@ -287,6 +288,17 @@ base::Result<base::os::OpenDirectory> Document::openUsbProject() const
         bundle_.string());
 }
 
+base::Result<Document::Held> Document::holdSourceBundle() const
+{
+    if (! usbVolume_)
+        return Held {sourceBundle(), {}};
+    auto directory = openUsbProject();
+    if (! directory)
+        return directory.error();
+    auto stick = std::make_shared<const base::os::OpenDirectory>(std::move(directory).value());
+    return Held {onUsb(*stick, *usbVolume_, bundle_), stick};
+}
+
 bool Document::isCurrentBundle(const fs::path& bundle) const
 {
     if (bundle_.empty())
@@ -315,6 +327,17 @@ std::string Document::recoveryWarning() const
         }
     return "Damaged " + parts + ". Some data may be missing. " +
            (readOnly() ? "A newer version is required to save." : "Use SAVE AS with a new name.");
+}
+
+std::vector<std::string> Document::unreadParts() const
+{
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < protection_.damagedChunks.size(); ++i)
+        if (protection_.damagedChunks[i])
+            out.push_back((i == 0 ? std::string("project settings") : "scene " + std::to_string(i)) + " (damaged)");
+    if (const int n = std::accumulate(unknownValues_.begin(), unknownValues_.end(), 0); n > 0)
+        out.push_back(std::to_string(n) + (n == 1 ? " parameter" : " parameters") + " of a newer version");
+    return out;
 }
 
 // A project that was never saved and is not reopened goes where OPEN lists it. Returns what to tell the user.
@@ -738,6 +761,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
 base::Result<void> Document::finishSave(bool notify)
 {
     auto job = std::move(job_);
+    ++savesEnded_;
     if (job->thread.joinable())
     {
         job->pace.hurry();
@@ -785,6 +809,8 @@ base::Result<void> Document::finishSave(bool notify)
         if (job->replacedOpenUsb)
             usbManifest_ = std::move(job->manifest);
         dropFresh(job->fresh && ! job->installed, job->writeBundle);
+        if (job->installed && ! job->as && (! usbVolume_ || openUsbProject()))
+            autosave_.refreshBase(bundle_); // the recovery copy is newer than what is there now
     }
     if (notify && job->done)
         job->done(job->result);
@@ -925,7 +951,13 @@ void Document::writeRecovery(std::function<void(const base::Result<void>&)> done
             nothing({});
 }
 
-void Document::setFileEditInProgress(bool active)
+void Document::stopFileEdit()
+{
+    if (stopEdit_)
+        stopEdit_->store(true, std::memory_order_relaxed);
+}
+
+void Document::setFileEditInProgress(bool active, std::shared_ptr<std::atomic<bool>> stop)
 {
     if (active)
     {
@@ -935,6 +967,7 @@ void Document::setFileEditInProgress(bool active)
     else if (! usbVolume_ || openUsbProject()) // not another stick's project of the same name
         autosave_.refreshBase(bundle_);
     fileEditInProgress_ = active;
+    stopEdit_ = std::move(stop);
 }
 
 void Document::sampleLinksUpdated(const fs::path& bundle, const std::string& before, const std::string& after)

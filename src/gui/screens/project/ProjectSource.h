@@ -158,6 +158,9 @@ public:
     {
         done({false, "SAVE AS PACKAGE is not available yet"});
     }
+    // Ends saveDriftPackage() or installPlugins() early: no package, and no plug-in that is not installed yet. `done` still
+    // runs, with an empty message if nothing was made.
+    virtual void cancelPackage() {}
     // After open() has opened a package. installPlugins() installs those `offered`.
     virtual PackagePlugins packagePlugins() { return {}; }
     virtual void installPlugins(std::function<void(bool ok, std::string message)> done) { done(true, {}); }

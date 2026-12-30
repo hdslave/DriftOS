@@ -707,9 +707,19 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
         if (! saved)
             return Result<void>::failure("Both file copies were kept because a project could not be saved");
     }
+    // The saves gave the projects new folders, with the same files in them.
+    const auto stillThere = [&](const FileSource& expected) {
+        const auto actual = inspectSource(expected.primary.path);
+        const auto file = normalized(expected.primary.path);
+        const bool saved = std::any_of(confirmed.native.begin(), confirmed.native.end(), [&](const fs::path& bundle) {
+            return std::mismatch(bundle.begin(), bundle.end(), file.begin(), file.end()).first == bundle.end();
+        });
+        return actual && actual->primary == expected.primary && actual->companion == expected.companion &&
+               (saved || actual->directory == expected.directory);
+    };
     for (std::size_t i = 0; i < changes.size(); ++i)
     {
-        if (! unchanged(confirmed.sources[i]) || ! unchanged(copied[i]))
+        if (! stillThere(confirmed.sources[i]) || ! stillThere(copied[i]))
             return Result<void>::failure("Files changed during the move. Remaining originals kept.");
         if (auto removed = removePair(changes[i].source, relinked); ! removed)
             return removed.error();

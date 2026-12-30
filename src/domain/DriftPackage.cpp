@@ -139,8 +139,8 @@ public:
             return fail("Could not read " + name, ec.message());
         if (! sp::isFolderEntryName(entry))
             return fail(name + " has a name that a package cannot have. Rename it.", path.string());
-        if (const auto [there, added] = seen_.try_emplace(lower(entry), path); ! added)
-            return there->second == path ? void() : fail("Two files are named " + name + ". Rename one of them.", path.string());
+        if (const auto [there, added] = seen_.try_emplace(lower(entry), Seen {entry, path}); ! added)
+            return there->second.path == path ? void() : fail("Two files are named " + name + ". Rename one of them.", path.string());
         bytes_ += bytes + entry.size() * 2 + kEntryBytes;
         all_.push_back({std::move(entry), path, bytes});
     }
@@ -161,23 +161,38 @@ public:
             const auto name = entry + path.filename().string();
             if (isPlainFile(path))
                 add(name, path);
-            else if (depth < kDeepest && fs::is_directory(fs::symlink_status(path, ec)))
+            else if (! fs::is_directory(fs::symlink_status(path, ec)))
+                continue;
+            else if (depth == kDeepest)
+                return fail(path.filename().string() + " is in too many folders for a package", path.string());
+            else
                 addFolder(name + "/", path, plugins, depth + 1);
         }
     }
-    bool has(std::string_view entry) const { return seen_.contains(lower(entry)); }
-    const std::vector<File>& all() const noexcept { return all_; }
-    std::uint64_t bytes() const noexcept { return bytes_; }
-    const base::Result<void>& result() const noexcept { return result_; } // the first thing that went wrong
-
-private:
+    // This very name, or this very file under another spelling of it.
+    bool has(const std::string& entry, const fs::path& path) const
+    {
+        const auto there = seen_.find(lower(entry));
+        std::error_code ec;
+        return there != seen_.end() && (there->second.entry == entry || fs::equivalent(there->second.path, path, ec));
+    }
     void fail(std::string message, std::string detail)
     {
         if (result_)
             result_ = base::Result<void>::failure(std::move(message), std::move(detail));
     }
+    const std::vector<File>& all() const noexcept { return all_; }
+    std::uint64_t bytes() const noexcept { return bytes_; }
+    const base::Result<void>& result() const noexcept { return result_; } // the first thing that went wrong
+
+private:
+    struct Seen
+    {
+        std::string entry;
+        fs::path path;
+    };
     std::vector<File> all_;
-    std::map<std::string, fs::path> seen_; // in small letters: FAT does not tell them apart
+    std::map<std::string, Seen> seen_; // by the name in small letters: FAT does not tell them apart
     std::uint64_t bytes_ = 0;
     base::Result<void> result_;
 };
@@ -196,7 +211,7 @@ void addKept(Files& files, const std::vector<model::SampleRef>& pool, const std:
         const auto relative = fs::path(lib::kBundleSamplesFolder) / place.path;
         const auto entry = std::string(kProject) + relative.generic_string();
         const auto file = bundle / relative;
-        if (files.has(entry) || ! isPlainFile(file))
+        if (files.has(entry, file) || ! isPlainFile(file))
             continue;
         files.add(entry, file);
         if (const auto tempo = sp::sampleSidecar(file); ! tempo.empty())
@@ -269,6 +284,11 @@ Packed addPlugin(Files& files, const Plugin& plugin)
         if (lower(name) == lower(plugin.binary.stem().string()) && fs::is_directory(it->symlink_status(ec)))
             data = it->path();
     }
+    const auto unread = [&](const fs::path& what) {
+        if (ec)
+            files.fail("Could not read " + what.filename().string(), ec.message());
+    };
+    unread(folder);
     if (shared && folder != top && binaries == 1) // a folder of its own
     {
         const auto entry = std::string(kPlugins) + folder.filename().string() + "/";
@@ -297,17 +317,23 @@ Packed addPlugin(Files& files, const Plugin& plugin)
             else if (fs::is_directory(it->symlink_status(ec)))
                 files.addFolder(entry + name + "/", it->path());
         }
+        unread(docs);
     }
     return out;
 }
 
-base::Result<void> addFile(sp::ZipFileWriter& zip, const File& file, base::Sha256* hash)
+constexpr const char* kCancelled = "Cancelled";
+bool isSet(const std::atomic<bool>* cancel) { return cancel != nullptr && cancel->load(std::memory_order_relaxed); }
+
+base::Result<void> addFile(sp::ZipFileWriter& zip, const File& file, base::Sha256* hash, const std::atomic<bool>* cancel)
 {
     auto in = base::os::InputFile::open(file.path.string());
     if (! in)
         return in.error();
     std::int64_t at = 0;
     return zip.addStream(file.entry, 0, [&](std::span<std::byte> into) -> base::Result<std::size_t> {
+        if (isSet(cancel))
+            return base::Result<std::size_t>::failure(kCancelled);
         const auto want = static_cast<std::size_t>(
             std::min<std::int64_t>(static_cast<std::int64_t>(into.size()), in->size() - at));
         if (in->read(at, into.data(), want) != want)
@@ -557,6 +583,14 @@ base::Result<void> extract(const sp::ZipFileReader& zip, std::size_t index, cons
     return {};
 }
 
+// FAT gives a long name a short one too: a file that is really called so ("KICKDR~1.WAV") has to be there before the others.
+void shortNamesFirst(std::vector<std::size_t>& indices, const std::vector<sp::ZipFileReader::EntryInfo>& entries)
+{
+    std::stable_partition(indices.begin(), indices.end(), [&](std::size_t i) {
+        return lib::isShortName(std::string_view(entries[i].name).substr(entries[i].name.rfind('/') + 1));
+    });
+}
+
 base::Result<void> syncFolders(const fs::path& folder) // and those in it
 {
     std::error_code ec;
@@ -600,7 +634,8 @@ std::vector<Plugin> used(const model::Project& project)
     return out;
 }
 
-base::Result<Saved> save(const model::Project& project, const fs::path& file, const Source& source)
+base::Result<Saved> save(const model::Project& project, const fs::path& file, const Source& source,
+                         const std::atomic<bool>* cancel)
 {
     Saved saved {{}, source.absent};
     const auto isThere = [](const Plugin& plugin) { // it can be gone since the scan
@@ -626,11 +661,13 @@ base::Result<Saved> save(const model::Project& project, const fs::path& file, co
     options.recordingsFrom = source.recordings;
     options.recordingsFrom.push_back(source.bundle);
     options.samples = [&](const fs::path& staging, const fs::path&) -> const std::vector<model::SampleRef>* {
-        collected = projectSamples::collect(project, source.samples, staging, source.bundle);
+        collected = projectSamples::collect(project, source.samples, staging, source.bundle, cancel);
         return collected.samples.empty() ? nullptr : &collected.samples;
     };
     if (auto r = store::saveBundle(project, bundle, options); ! r)
         return r.error();
+    if (isSet(cancel)) // before what it left out is named as missing
+        return base::Result<Saved>::failure(kCancelled);
     if (collected.noRoom > 0)
         return base::Error {"There is not enough room for it on that disk", {}, ENOSPC};
     for (const auto& name : collected.missing)
@@ -666,7 +703,7 @@ base::Result<Saved> save(const model::Project& project, const fs::path& file, co
         const auto isBinary = [&one](const Packed& p) { return p.file == one.entry; };
         base::Sha256 hash;
         const bool binary = std::any_of(plugins.begin(), plugins.end(), isBinary);
-        if (auto r = addFile(zip, one, binary ? &hash : nullptr); ! r)
+        if (auto r = addFile(zip, one, binary ? &hash : nullptr, cancel); ! r)
             return r.error();
         if (! binary)
             continue;
@@ -680,6 +717,8 @@ base::Result<Saved> save(const model::Project& project, const fs::path& file, co
         return r.error();
     if (auto r = zip.finish(); ! r)
         return r.error();
+    if (isSet(cancel))
+        return base::Result<Saved>::failure(kCancelled);
     if (auto r = staged->commit(file); ! r)
         return r.error();
     saved.file = file;
@@ -704,11 +743,13 @@ base::Result<Contents> unpack(const fs::path& package, const fs::path& bundle, c
     if (! contents)
         return contents;
     const auto& entries = zip->entries();
+    std::vector<std::size_t> ours;
     std::uint64_t bytes = 0;
     bool hasManifest = false;
-    for (const auto& e : entries)
-        if (e.name.starts_with(kProject))
+    for (std::size_t i = 0; i < entries.size(); ++i)
+        if (const auto& e = entries[i]; e.name.starts_with(kProject))
         {
+            ours.push_back(i);
             if (store::AtomicWriter::isMoving(e.name.substr(kProject.size())))
                 return Out::failure(kDamaged, "it has a list that only a save makes");
             bytes += e.usize;
@@ -718,11 +759,8 @@ base::Result<Contents> unpack(const fs::path& package, const fs::path& bundle, c
         return Out::failure(kDamaged, "it has no project");
 
     const auto folder = bundle.parent_path();
-    std::error_code ec;
-    fs::create_directories(folder, ec);
-    if (ec)
-        return base::Error {"Could not make the projects folder: " + base::os::systemReason(ec.value()), folder.string(),
-                            ec.value()};
+    if (auto r = base::os::makeDirectories(folder.string()); ! r)
+        return r.error();
     const auto lock = base::os::FolderLock::acquire(folder.string());
     if (! lock)
         return lock.error();
@@ -731,21 +769,21 @@ base::Result<Contents> unpack(const fs::path& package, const fs::path& bundle, c
     store::AtomicWriter writer(bundle);
     if (auto r = writer.ready(); ! r)
         return r.error();
-    for (std::size_t i = 0; i < entries.size(); ++i)
-        if (entries[i].name.starts_with(kProject))
-        {
-            if (cancel != nullptr && cancel->load(std::memory_order_relaxed))
-                return Out::failure("Cancelled");
-            if (auto r = extract(zip.value(), i, writer.stagingFile(entries[i].name.substr(kProject.size())), cancel); ! r)
-                return r.error();
-        }
+    shortNamesFirst(ours, entries);
+    for (const auto i : ours)
+    {
+        if (isSet(cancel))
+            return Out::failure(kCancelled);
+        if (auto r = extract(zip.value(), i, writer.stagingFile(entries[i].name.substr(kProject.size())), cancel); ! r)
+            return r.error();
+    }
     if (auto r = writer.commitNew(); ! r)
         return r.error();
     return contents;
 }
 
 base::Result<void> install(const fs::path& package, const Packed& plugin, const fs::path& folder,
-                           const plugin::scan::AbiPolicy& abi)
+                           const plugin::scan::AbiPolicy& abi, const std::atomic<bool>* cancel)
 {
     using Out = base::Result<void>;
     if (! plugin.file.starts_with(kPlugins) || ! isPlugin(plugin.file))
@@ -756,13 +794,14 @@ base::Result<void> install(const fs::path& package, const Packed& plugin, const 
     const auto& entries = zip->entries();
     const auto main = std::string_view(plugin.file).substr(kPlugins.size());
     const std::string top(topOf(main));
-    const auto [own, tops, bytes, otherPlugin, library] = ownOf(zip.value(), plugin);
+    auto [own, tops, bytes, otherPlugin, library] = ownOf(zip.value(), plugin);
     if (! tops.contains(top))
         return Out::failure(kDamaged, plugin.file + " is not in it");
     if (otherPlugin)
         return Out::failure(kDamaged, "a plug-in that its list does not name is with " + plugin.file);
+    if (auto r = base::os::makeDirectories(folder.string()); ! r)
+        return r;
     std::error_code ec;
-    fs::create_directories(folder, ec);
     for (const auto& name : tops)
         if (fs::exists(fs::symlink_status(folder / name, ec)))
             return Out::failure("There is a " + name + " in the Plugins folder already. It stays as it is.");
@@ -786,8 +825,9 @@ base::Result<void> install(const fs::path& package, const Packed& plugin, const 
     const WorkFolder work(folder / kInstall), docsWork(docs / kInstall);
     if (auto r = work.make(); ! r)
         return r;
+    shortNamesFirst(own, entries);
     for (const auto i : own)
-        if (auto r = extract(zip.value(), i, work.path() / entries[i].name.substr(kPlugins.size())); ! r)
+        if (auto r = extract(zip.value(), i, work.path() / entries[i].name.substr(kPlugins.size()), cancel); ! r)
             return r;
     if (isClap(main)) // the file as it is on the disk now
         if (const auto sum = lib::contentIdOfFile(work.path() / main); ! sum || sum.value() != "sha256:" + plugin.sha256)
@@ -795,10 +835,12 @@ base::Result<void> install(const fs::path& package, const Packed& plugin, const 
     if (auto r = runsHere(work.path() / main, abi); ! r)
         return base::Error {plugin.name + " cannot run on this machine: " + r.error().message, r.error().detail};
     for (const auto i : texts)
-        if (auto r = extract(zip.value(), i, docsWork.path() / entries[i].name.substr(kDocs.size())); ! r)
+        if (auto r = extract(zip.value(), i, docsWork.path() / entries[i].name.substr(kDocs.size()), cancel); ! r)
             return r;
     if (auto r = syncFolders(work.path()); ! r)
         return r;
+    if (isSet(cancel)) // from here on it takes a moment
+        return Out::failure(kCancelled);
 
     // The licence first: the plug-in is never there without it. Then its data folder: the plug-in is what a scan finds.
     std::vector<std::pair<fs::path, fs::path>> moves;
