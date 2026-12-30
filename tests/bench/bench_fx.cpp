@@ -752,6 +752,31 @@ BENCH(fx_transient_clip_edits, 8000) { liveKnobEdits<::fx::Transient>(state); }
 BENCH(fx_pingpong_mode_edits, 6000) { liveKnobEdits<::fx::PingPong>(state); }
 BENCH(fx_plate_room_sweep, 19000) { liveKnobEdits<::fx::PlateReverb>(state); }
 BENCH(fx_distortion_drive_sweep, 14000) { liveKnobEdits<::fx::Distortion>(state); }
+// Retune all eight strings with the input and their previous tails still active.
+BENCH(fx_resonator_retune, 14000)
+{
+    auto effect = std::make_unique<::fx::Resonator>();
+    effect->prepare(44100.0, N);
+    effect->reset();
+    Signal input;
+    const auto ctx = context();
+    alignas(16) float l[N], r[N];
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        const unsigned b = block % Signal::kBlocks;
+        std::memcpy(l, input.l[b], sizeof l);
+        std::memcpy(r, input.r[b], sizeof r);
+        for (int k = 0; k < 5; ++k)
+        {
+            const unsigned step = (block * 23u + static_cast<unsigned>(k) * 7u) % 82u;
+            effect->setParam(k, static_cast<float>(9u + step) / 100.0f);
+        }
+        ++block;
+        effect->process(l, r, ctx);
+        bench::doNotOptimize(l[5]);
+    });
+}
 BENCH(fx_resonator_note_sweep, 14000) { liveKnobEdits<::fx::Resonator>(state); }
 BENCH(fx_reverb_tail_edits, 40000) { liveKnobEdits<::fx::Reverb>(state); }
 BENCH(fx_chorus_phase_edits, 10000) { liveKnobEdits<::fx::Chorus>(state); }

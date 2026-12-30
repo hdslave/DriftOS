@@ -312,8 +312,10 @@ void Resonator::tune() noexcept
                 {
                     double age = readAge(p, a);
                     age = age < 1.0 ? 1.0 : (age > maxAge ? maxAge : age);
-                    const double whole = std::floor(age);
-                    age_[ch][v] = static_cast<int>(whole);
+                    // The clamp bounds the age to positive, int-sized ring indices.
+                    // Truncation gives its floor without a libm call per moving string.
+                    const int whole = static_cast<int>(age);
+                    age_[ch][v] = whole;
                     frac_[ch][v] = static_cast<float>(age - whole);
                 }
                 if constexpr (Gain)
