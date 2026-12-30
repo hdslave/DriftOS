@@ -17,6 +17,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -510,6 +511,51 @@ TEST_CASE("fx.platereverb: a moving room sleeps on the exact quiet block", "[fx]
             p.process(l, r, ctx);
             CAPTURE(fs, block);
             REQUIRE(p.asleep() == (block == last));
+        }
+    }
+}
+
+TEST_CASE("fx.platereverb: scalar blocks at line wraps preserve the next vector taps",
+          "[fx][platereverb][simd][automation]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    for (double rate : {8000., 44100., 96000.})
+    {
+        PlateReverb plate, reference;
+        const auto ctx = fxtest::context(rate);
+        for (auto* p : {&plate, &reference})
+        {
+            p->prepare(rate, N);
+            p->setParam(1, 0.25f);
+            p->reset();
+        }
+        for (int b = 0; b < 1024; ++b)
+        {
+            for (auto* p : {&plate, &reference})
+            {
+                if (b == 512)
+                    p->setOption(fx::kClearState, 1);
+                if (b % 128 == 0)
+                {
+                    p->setParam(0, b % 256 == 0 ? 0.0f : 1.0f);
+                    p->setParam(1, b % 256 == 0 ? 0.25f : 1.0f);
+                }
+            }
+            std::array<float, N> l{}, r{};
+            for (int i = 0; i < N; ++i)
+            {
+                l[i] = static_cast<float>((i + b) % 53) * 0.01f;
+                r[i] = static_cast<float>((i - b) % 71) * 0.01f;
+            }
+            auto refL = l, refR = r;
+            if (b % 8 == 0)
+                plate.processScalar(l.data(), r.data());
+            else
+                plate.process(l.data(), r.data(), ctx);
+            reference.processScalar(refL.data(), refR.data());
+            CAPTURE(rate, b);
+            REQUIRE(std::memcmp(l.data(), refL.data(), sizeof(float) * N) == 0);
+            REQUIRE(std::memcmp(r.data(), refR.data(), sizeof(float) * N) == 0);
         }
     }
 }

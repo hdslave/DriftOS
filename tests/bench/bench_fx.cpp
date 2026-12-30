@@ -51,6 +51,7 @@
 #include "fx/effects/StereoImager.h"
 #include "fx/effects/TapeEcho.h"
 #include "fx/effects/Transient.h"
+#include "fx/effects/VintagePitch.h"
 
 #include <algorithm>
 #include <array>
@@ -651,6 +652,7 @@ void wetReverb(bench::State& state, std::string_view id)
 }
 
 BENCH(fx_reverb_wet_send, 40000) { wetReverb(state, "reverb"); }
+BENCH(fx_platereverb_wet_send, 19000) { wetReverb(state, "platereverb"); }
 BENCH(fx_reversereverb_wet_send, 12000) { wetReverb(state, "reversereverb"); }
 
 // Repeated TIME edits keep both tap positions running while SHAPE and TONE are automated.
@@ -672,6 +674,32 @@ BENCH(fx_reversereverb_sweep, 12000)
         std::memcpy(r, input.r, sizeof r);
         effect->process(l, r, ctx);
         bench::doNotOptimize(l[0]);
+    });
+}
+
+// Time adjacent blocks together, with tap changes spaced far enough apart for the fade to finish.
+BENCH(fx_vpitch_feedback_pairs, 80000)
+{
+    auto effect = std::make_unique<::fx::VintagePitch>();
+    effect->prepare(44100.0, N);
+    effect->setParam(0, 0.75f);
+    effect->setParam(3, 0.9f);
+    effect->reset();
+    Signal input;
+    const auto ctx = context();
+    alignas(16) float l[N], r[N];
+    unsigned block = 0;
+    state.run([&] {
+        if (block % 96 == 0)
+            effect->setParam(2, block % 192 == 0 ? 0.15f : 0.45f);
+        for (int i = 0; i < 2; ++i)
+        {
+            const unsigned b = block++ % Signal::kBlocks;
+            std::memcpy(l, input.l[b], sizeof l);
+            std::memcpy(r, input.r[b], sizeof r);
+            effect->process(l, r, ctx);
+            bench::doNotOptimize(l[5]);
+        }
     });
 }
 
@@ -724,6 +752,31 @@ BENCH(fx_transient_clip_edits, 8000) { liveKnobEdits<::fx::Transient>(state); }
 BENCH(fx_pingpong_mode_edits, 6000) { liveKnobEdits<::fx::PingPong>(state); }
 BENCH(fx_plate_room_sweep, 19000) { liveKnobEdits<::fx::PlateReverb>(state); }
 BENCH(fx_distortion_drive_sweep, 14000) { liveKnobEdits<::fx::Distortion>(state); }
+// Retune all eight strings with the input and their previous tails still active.
+BENCH(fx_resonator_retune, 14000)
+{
+    auto effect = std::make_unique<::fx::Resonator>();
+    effect->prepare(44100.0, N);
+    effect->reset();
+    Signal input;
+    const auto ctx = context();
+    alignas(16) float l[N], r[N];
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        const unsigned b = block % Signal::kBlocks;
+        std::memcpy(l, input.l[b], sizeof l);
+        std::memcpy(r, input.r[b], sizeof r);
+        for (int k = 0; k < 5; ++k)
+        {
+            const unsigned step = (block * 23u + static_cast<unsigned>(k) * 7u) % 82u;
+            effect->setParam(k, static_cast<float>(9u + step) / 100.0f);
+        }
+        ++block;
+        effect->process(l, r, ctx);
+        bench::doNotOptimize(l[5]);
+    });
+}
 BENCH(fx_resonator_note_sweep, 14000) { liveKnobEdits<::fx::Resonator>(state); }
 BENCH(fx_reverb_tail_edits, 40000) { liveKnobEdits<::fx::Reverb>(state); }
 BENCH(fx_chorus_phase_edits, 10000) { liveKnobEdits<::fx::Chorus>(state); }

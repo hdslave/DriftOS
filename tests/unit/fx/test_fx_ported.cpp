@@ -392,6 +392,34 @@ TEST_CASE("fx.resonator: an impulse rings at the chord's pitches, in tune with t
     CHECK(db(level(out.l, 311.13, from, len) / level(out.l, 329.63, from, len)) > 20.0);
 }
 
+TEST_CASE("fx.resonator: damping first changes the impulse at the shorter fractional tap",
+          "[fx][resonator][automation]")
+{
+    // The excitation is identical until the first string returns. In OCTAVES
+    // the highest voice has the shortest period. Compute its phase delay independently.
+    for (int note : {48, 69, 81, 93, 96})
+    {
+        auto dark = make<fx::Resonator>({noteV(note), chordV(1), 0.5f, 0.0f, 0.0f, 1.0f});
+        auto bright = make<fx::Resonator>({noteV(note), chordV(1), 0.5f, 1.0f, 0.0f, 1.0f});
+        const double period = dark->period(0, fx::Resonator::kVoices - 1);
+        const double w = 2.0 * kPi / period;
+        const auto tap = [&](double hz) {
+            const double a = std::exp(-2.0 * kPi * hz / kFs);
+            const double phase = std::atan2(a * std::sin(w), 1.0 - a * std::cos(w));
+            return std::floor(std::max(1.0, period - phase / w));
+        };
+        const auto first = static_cast<std::size_t>(std::min(tap(500.0), tap(16000.0)));
+        Stereo hit(N);
+        hit.l[0] = 0.5f;
+        const auto low = run(*dark, hit), high = run(*bright, hit);
+        CAPTURE(note, first);
+        REQUIRE(first < low.size());
+        for (std::size_t i = 0; i < first; ++i)
+            REQUIRE(low.l[i] == high.l[i]);
+        REQUIRE(low.l[first] != high.l[first]);
+    }
+}
+
 TEST_CASE("fx.resonator: four samples of a string at a time are its samples one by one, bit for bit", "[fx][resonator]")
 {
     const base::os::ScopedDenormalsOff ftz; // as on the audio thread
