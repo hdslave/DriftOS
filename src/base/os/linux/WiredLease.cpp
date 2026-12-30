@@ -1,5 +1,7 @@
 #include "base/os/WiredLease.h"
 
+#include "base/os/linux/WiredPort.h"
+
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstdlib>
@@ -29,63 +31,10 @@ bool randomCookie(std::uint64_t& value) noexcept
 
 namespace
 {
-constexpr char alias[] = "eth0:driftnet";
-
 // The network clock and automatic audio discovery can borrow the same lease.
 std::mutex leaseMutex;
 int clients = 0, child = -1;
 std::int64_t retry = 0;
-
-struct Config
-{
-    int fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    ~Config() { if (fd >= 0) ::close(fd); }
-
-    bool up() const
-    {
-        ifreq req {};
-        std::memcpy(req.ifr_name, "eth0", 5);
-        if (::ioctl(fd, SIOCGIFFLAGS, &req) != 0)
-            return false;
-        if ((req.ifr_flags & IFF_UP) == 0)
-        {
-            req.ifr_flags = static_cast<short>(req.ifr_flags | IFF_UP);
-            if (::ioctl(fd, SIOCSIFFLAGS, &req) != 0)
-                return false;
-        }
-        return (req.ifr_flags & IFF_RUNNING) != 0;
-    }
-
-    bool matches(unsigned long op, in_addr addr) const
-    {
-        ifreq req {};
-        std::memcpy(req.ifr_name, alias, sizeof(alias));
-        if (::ioctl(fd, op, &req) != 0)
-            return false;
-        sockaddr_in current {};
-        std::memcpy(&current, &req.ifr_addr, sizeof(current));
-        return current.sin_family == AF_INET && current.sin_addr.s_addr == addr.s_addr;
-    }
-
-    bool set(unsigned long op, in_addr addr) const
-    {
-        ifreq req {};
-        std::memcpy(req.ifr_name, alias, sizeof(alias));
-        sockaddr_in sin {};
-        sin.sin_family = AF_INET;
-        sin.sin_addr = addr;
-        std::memcpy(&req.ifr_addr, &sin, sizeof(sin));
-        return ::ioctl(fd, op, &req) == 0;
-    }
-
-    void clear() const
-    {
-        ifreq req {};
-        std::memcpy(req.ifr_name, alias, sizeof(alias));
-        if (::ioctl(fd, SIOCGIFADDR, &req) == 0)
-            set(SIOCSIFADDR, in_addr {});
-    }
-};
 } // namespace
 
 bool isLeaseEvent(const char* path, const char* event) noexcept
@@ -99,7 +48,7 @@ int leaseEvent(const char* event) noexcept
     const auto* nic = std::getenv("interface");
     if (! nic || std::strcmp(nic, "eth0") || ! event)
         return 1;
-    Config cfg;
+    const WiredPort cfg(kLeaseLabel);
     if (! std::strcmp(event, "deconfig") || ! std::strcmp(event, "nak"))
     {
         cfg.clear();
@@ -121,12 +70,11 @@ int leaseEvent(const char* event) noexcept
     // Renewing an unchanged lease must not reinstall the route mid-take.
     if (cfg.matches(SIOCGIFADDR, addr) && cfg.matches(SIOCGIFNETMASK, mask) && cfg.matches(SIOCGIFBRDADDR, broadcast))
         return 0;
-    if (! cfg.set(SIOCSIFADDR, addr) || ! cfg.set(SIOCSIFNETMASK, mask) || ! cfg.set(SIOCSIFBRDADDR, broadcast))
-    {
-        cfg.clear();
-        return 1;
-    }
-    return 0;
+    // Two addresses in one subnet do not live apart: removing the first takes the second with it. A lease in
+    // 169.254.0.0/16 (the DriftNet app hands those out on a direct cable) therefore replaces our own address there.
+    if ((value >> 16) == 0xa9fe)
+        WiredPort(kLinkLocalLabel).clear();
+    return cfg.set(addr, mask, broadcast) ? 0 : 1;
 }
 
 WiredLease::~WiredLease() { stop(); }
@@ -145,7 +93,7 @@ void WiredLease::stop()
         while (::waitpid(child, nullptr, 0) < 0 && errno == EINTR)
         {}
         child = -1;
-        Config {}.clear();
+        WiredPort(kLeaseLabel).clear();
     }
     retry = 0;
 }
@@ -169,12 +117,12 @@ void WiredLease::poll(std::int64_t now, bool configured)
         if (result == 0 || (result < 0 && errno != ECHILD))
             return;
         child = -1;
-        Config {}.clear();
+        WiredPort(kLeaseLabel).clear();
         retry = now + 15'000'000'000LL;
     }
     if (retry == 0)
         retry = now + 5'000'000'000LL; // give the system network service first chance
-    if (now < retry || ! Config {}.up())
+    if (now < retry || ! WiredPort(kLeaseLabel).up())
         return;
     retry = now + 15'000'000'000LL;
     const char* exe = ::access("/sbin/udhcpc", X_OK) == 0 ? "/sbin/udhcpc" : "/usr/sbin/udhcpc";

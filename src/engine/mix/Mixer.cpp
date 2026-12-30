@@ -82,6 +82,23 @@ void applyGain(GainRamp& g, float* gainBuf, float* dstL, float* dstR, const floa
     dsp::multiply(dstR, gainBuf, kN);
 }
 
+// A settled unity fader taps the panned signal in either send position.
+// Keep the pan multiply even at centre to flush subnormals just like stripTrack.
+APP_NOINLINE void tapPanned(StereoBlock& tap, StereoBlock& in, float panL, float panR, float gain) noexcept
+{
+    using base::simd::F32x4;
+    static_assert(kN % 4 == 0);
+    for (int i = 0; i < kN; i += 4)
+    {
+        const auto l = F32x4::load(in.l + i) * panL;
+        const auto r = F32x4::load(in.r + i) * panR;
+        l.store(in.l + i);
+        r.store(in.r + i);
+        (l * gain).store(tap.l + i);
+        (r * gain).store(tap.r + i);
+    }
+}
+
 void storeMeter(MeterBlock& m, int index, const kernels::StereoMeter& v) noexcept
 {
     m.peak[index][0] = v.peakL;
@@ -627,7 +644,7 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
     const bool insert = h.insert[ti] != nullptr;
     // Only the unity path keeps the guard's peaks. The other strips meter after applying their gains.
     pass.metered = ! sumSquares_ && ! busy && mk == MuteRamp::Kind::Open &&
-                   r[kernels::Send].current() == 0.0f && r[kernels::Send].target() == 0.0f &&
+                   r[kernels::Send].current() == 0.0f &&
                    r[kernels::PanL].current() == 1.0f && r[kernels::PanR].current() == 1.0f &&
                    r[kernels::Fader].current() == 1.0f &&
                    (h.xfader == nullptr || h.xfader->bypassed(ti));
@@ -710,11 +727,16 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
         a.gains = constant;
         if (b.trackFeed.captures(t))
             feedStrip(b.trackFeed.write(t), blk, constant, false, a.mute);
-        if (a.mute == nullptr && ! sendOn && constant[kernels::PanL] == 1.0f && constant[kernels::PanR] == 1.0f &&
-            constant[kernels::Fader] == 1.0f)
+        if (a.mute == nullptr && constant[kernels::Fader] == 1.0f &&
+            (sendOn || (constant[kernels::PanL] == 1.0f && constant[kernels::PanR] == 1.0f)))
         {
             if (! pass.metered)
-                res.meter = kernels::meter(blk.l, blk.r, kN, sumSquares_); // NFR-030: bit-transparent
+            {
+                if (sendOn)
+                    tapPanned(sendTap_[ti], blk, constant[kernels::PanL], constant[kernels::PanR],
+                              constant[kernels::Send]);
+                res.meter = kernels::meter(blk.l, blk.r, kN, sumSquares_);
+            }
         }
         else
             res.meter = kernels::stripTrack(a, kN);

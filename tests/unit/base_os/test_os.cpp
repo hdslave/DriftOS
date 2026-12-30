@@ -746,6 +746,22 @@ TEST_CASE("Socket: UDP over loopback, interfaces listed")
     REQUIRE(loopbackSeen);
 }
 
+TEST_CASE("Network interfaces: a labelled address has its port's hardware address")
+{
+    std::vector<NetInterface> n(5);
+    n[0].name = "eth0:driftnet"; // the order the system reports them in is not fixed
+    n[1].name = "eth0";
+    n[1].mac = {0xc8, 0x3d, 0xfc, 1, 2, 3};
+    n[2].name = "eth0:link";
+    n[3].name = "eth";
+    n[3].mac = {9, 9, 9, 9, 9, 9};
+    n[4].name = "usb0:1"; // no such port
+    shareHardwareAddresses(n);
+    CHECK(n[0].mac == n[1].mac);
+    CHECK(n[2].mac == n[1].mac);
+    CHECK(n[4].mac == decltype(n[4].mac) {});
+}
+
 TEST_CASE("Paths: XDG variables are honoured")
 {
     ::setenv("XDG_CONFIG_HOME", "/tmp/xdg-config-test", 1);

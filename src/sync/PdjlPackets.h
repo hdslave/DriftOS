@@ -1,5 +1,5 @@
-// PRO DJ LINK packets (plan §9.3; A p.71–73). Parsing only: bytes in, plain structs out; no allocation. The module is
-// sync/, its namespace pdjl (`sync` is a POSIX function).
+// PRO DJ LINK packets (plan §9.3; A p.71–73): bytes in, plain structs out, and our keep-alive; no allocation. The
+// module is sync/, its namespace pdjl (`sync` is a POSIX function).
 //
 // Layout from the public Deep Symmetry "dysentery" analysis of the protocol (field offsets below; every packet starts
 // with the 10-byte magic "Qspt1WmJOL", byte 0x0a is the packet kind). To be confirmed against real CDJ / XDJ / DJM
@@ -64,4 +64,11 @@ struct Packet
 
 // Parses one datagram received on `port`; Packet::kind None = not a packet we follow (or malformed).
 Packet parse(std::span<const std::byte> datagram, std::uint16_t port) noexcept;
+
+// Our own keep-alive, broadcast on port 50000 about every 1.5 s. `peers` counts the devices on the link, us included.
+// A player's ends in 0x64, the form for networks with a CDJ-3000: with 0 there, one set to player 5 or 6 can keep
+// dropping off the network.
+enum class Announce : std::uint8_t { Player = 1, Mixer = 2 };
+std::array<std::byte, 54> keepAlive(Announce as, int device, int peers, const std::array<std::uint8_t, 6>& mac,
+                                    const std::array<std::uint8_t, 4>& ip) noexcept;
 } // namespace pdjl
