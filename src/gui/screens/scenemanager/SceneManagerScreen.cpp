@@ -17,6 +17,8 @@
 //     BARS) and of the focused pattern once you push into the patterns (command `follow.set`).
 //   SEQ.: select the pattern and range to edit with the knobs, touch grid or rotary selector. Press the selector
 //     to switch between moving across bars and moving down tracks. COPY / PASTE / DELETE use the selected range.
+//     A line down the 16 tracks marks the step being played while the pattern shown is the one the engine is on. It
+//     rests on step 1 when stopped.
 //   TRACK: 2 × 8 scene keys and a 4 × 4 track map in pad order; a tap (or a pad) chooses the track; COPY / PASTE /
 //     DELETE disabled until one is chosen; INCLUDE SEQUENCE toggle; strip TRACK (1 TRACK / ALL), then knobs 3–6 the
 //     chosen track's FOLLOW ACTION in the focused scene's pattern of the playing pattern's number.
@@ -391,7 +393,10 @@ public:
     }
     bool dirty(double nowMs) const override
     {
-        return memory().tab == 0 && pendingSwitch(view(), nowMs) != drawnSwitch_;
+        const int tab = memory().tab;
+        if (tab == 0)
+            return pendingSwitch(view(), nowMs) != drawnSwitch_;
+        return tab == 1 && shownPlayStep(view()) != drawnPlayStep_;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -1418,6 +1423,14 @@ private:
         }
     }
 
+    // The step the marker stands on in the pattern the SEQ. tab shows (0-based), -1 while the engine is on another one.
+    int shownPlayStep(const SceneManagerView& data) const
+    {
+        if (data.playScene != seqScene_ || data.playPattern != seqPattern_)
+            return -1;
+        return data.playStep < patternLength(patternOf(slot(data, seqScene_), seqPattern_)) ? data.playStep : -1;
+    }
+
     void drawSeqTab(DrawList& dl, const UiContext& ctx, const SceneManagerView& data) const
     {
         const auto& p = ctx.palette;
@@ -1472,6 +1485,11 @@ private:
                 dl.fill(hit, ink[track], 2);
         for (int bar = bars; bar < gridBars; ++bar) // beyond the pattern length: 50 % bg over the rows
             dl.fill({kGx + barWidth * static_cast<float>(bar), 212, barWidth, 288}, theme::withOpacity(p.bg, 0.5f));
+        drawnPlayStep_ = shownPlayStep(data);
+        if (drawnPlayStep_ >= 0) // on the step's left edge, clear of its triggers
+            dl.fill({kGx + static_cast<float>(drawnPlayStep_) * barWidth / kStepsPerBar - 1, kRowY0, 2,
+                     base::kTracks * kRowH},
+                    p.playhead);
         const auto [start, len] = seqSelection(gridBars);
         const RectF selection = seqRect(static_cast<float>(start), static_cast<float>(len), barWidth, seqEditTrack());
         dl.stroke(selection, p.accent, 2, 3);
@@ -1557,6 +1575,7 @@ private:
     bool seqAll_ = false, seqMoveTrack_ = false, seqOpened_ = false;
     bool draggingSelection_ = false;
     mutable PendingSwitch drawnSwitch_;
+    mutable int drawnPlayStep_ = -1; // the SEQ. tab's marker
     mutable OverviewKey overviewKey_;
     mutable int overviewLength_ = 0;
     mutable std::array<OverviewRow, base::kTracks> overviewRows_ {};

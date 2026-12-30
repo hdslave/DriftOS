@@ -123,15 +123,26 @@ TEST_CASE("Frame area + engine: the bar counter follows the running pattern thro
         app::fillUiState(ui, r.bus.project(), &feed);
         return ui.position.view();
     };
+    // SCENE MANAGER's marker: the step heard, 0-based.
+    const auto marker = [&] {
+        const auto* v = static_cast<const gui::screens::SceneManagerView*>(r.router.view("sceneManager"));
+        REQUIRE(v != nullptr);
+        CHECK(v->playScene == 0);
+        CHECK(v->playPattern == 0);
+        return v->playStep;
+    };
     constexpr double stepPpq = model::musictime::kQuartersPerStep;
     const double loopEnd = length * stepPpq;
+    CHECK(marker() == 0); // stopped: where PLAY starts
     REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
     r.run(8);
     CHECK(position() == "001:01:01");
+    CHECK(marker() == 0);
 
     REQUIRE(r.host.bridge().transport(engine::TransportCmd::Locate, loopEnd - stepPpq));
     r.run(4);
     CHECK(position() == (partialBar ? "002:01:03" : "004:04:04"));
+    CHECK(marker() == length - 1);
 
     // Cross the loop in real playback, with the transport clock still advancing.
     for (int i = 0; i < 16 && r.host.feed().ppq < loopEnd; ++i)
@@ -140,13 +151,16 @@ TEST_CASE("Frame area + engine: the bar counter follows the running pattern thro
     CHECK(position() == "001:01:01");
     r.run(96);
     CHECK(position() == "001:01:02");
+    CHECK(marker() == 1);
 
     REQUIRE(r.host.bridge().transport(engine::TransportCmd::Pause));
     r.run(4);
     CHECK(position() == "001:01:02");
+    CHECK(marker() == 1);
     REQUIRE(r.host.bridge().transport(engine::TransportCmd::Stop, 1.0));
     r.run(4);
     CHECK(position() == "001:01:01");
+    CHECK(marker() == 0);
 }
 
 TEST_CASE("Frame area + engine: scene / pattern switches and the selection")
@@ -170,6 +184,8 @@ TEST_CASE("Frame area + engine: scene / pattern switches and the selection")
     CHECK(v->queueHandled);
     CHECK(v->pendingScene == 5);
     CHECK(v->pendingPattern == 1);
+    CHECK(v->playScene == 3); // the marker stays with the pattern that plays
+    CHECK(v->playPattern == 2);
     CHECK(r.settings().currentScene == 3); // queued: still the old one
     for (int i = 0; i < 200 && r.host.feed().scene != 5; ++i)
         r.run(16);
