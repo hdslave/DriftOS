@@ -32,7 +32,7 @@ public:
     hal::Storage& storage() noexcept override { return storage_; }
     hal::Panel* panel() noexcept override { return attached; }
     hal::Power& power() noexcept override { return base_->power(); }
-    hal::Sensors& sensors() noexcept override { return base_->sensors(); }
+    hal::Sensors& sensors() noexcept override { return thermometer ? *thermometer : base_->sensors(); }
     hal::SystemTuning& tuning() noexcept override { return base_->tuning(); }
     base::threads::ThreadMap& threadMap() noexcept override { return base_->threadMap(); }
 
@@ -40,6 +40,7 @@ public:
     void mountInternal(std::filesystem::path internal) { storage_.mountInternal(std::move(internal)); } // {}: unmounted
 
     hal::Panel* attached = nullptr; // the test's own keys and lamps
+    hal::Sensors* thermometer = nullptr; // and its own sensor
 
 private:
     class Storage final : public hal::Storage
