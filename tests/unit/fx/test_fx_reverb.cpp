@@ -315,6 +315,72 @@ TEST_CASE("fx.reverb: Send Mix 1 has no dry component (FX-093/828)", "[fx][rever
     }
 }
 
+TEST_CASE("fx.reverb: a fully wet slot preserves gain and filter order through mix changes", "[fx][reverb][reversereverb][wet-mix]")
+{
+    // EffectDefined keeps the dry copy because its gains may change during process().
+    // Give it the same law as the fixed shell to compare both paths sample for sample.
+    struct Reference final : EffectBase
+    {
+        float params[base::kKnobs]{};
+        void prepare(double, int) override {}
+        void reset() noexcept override {}
+        void setParam(int k, float v) noexcept override
+        {
+            if (k == 5)
+                params[k] = v;
+        }
+        float telemetry(int which) const noexcept override
+        {
+            float dry, wet;
+            mix::reverbPiecewise(params, dry, wet);
+            return which == kTelemetryDry ? dry : wet;
+        }
+        void process(float*, float*, const ProcessContext&) noexcept override {}
+    };
+    for (const auto id : {"reverb", "reversereverb"})
+    {
+        CAPTURE(id);
+        const auto* d = EffectRegistry::builtin().find(id);
+        REQUIRE(d != nullptr);
+        auto policy = d->shell;
+        policy.mixLaw = static_cast<std::uint8_t>(MixLaw::EffectDefined);
+        Reference effect, reference;
+        FxShell candidate, control;
+        alignas(16) float a[N], b[N], c[N], e[N];
+        candidate.prepare(effect, d->shell, 44100.0, SlotKind::Send, a, b);
+        control.prepare(reference, policy, 44100.0, SlotKind::Send, c, e);
+        const auto ctx = fxtest::context();
+        for (auto* s : {&candidate, &control})
+        {
+            s->setParam(5, 1.0f);
+            s->activate(false);
+        }
+        const auto left = noise(32 * N, 41), right = noise(32 * N, 42);
+        for (int block = 0; block < 32; ++block)
+        {
+            CAPTURE(block);
+            for (auto* s : {&candidate, &control})
+            {
+                if (block == 8 || block == 19)
+                    s->setParam(5, 0.3f);
+                if (block == 9 || block == 23)
+                    s->setParam(5, 1.0f);
+                if (block == 29)
+                    s->stop();
+            }
+            alignas(16) float l[N], r[N], refL[N], refR[N];
+            std::memcpy(l, left.data() + block * N, sizeof l);
+            std::memcpy(r, right.data() + block * N, sizeof r);
+            std::memcpy(refL, l, sizeof l);
+            std::memcpy(refR, r, sizeof r);
+            candidate.process(l, r, ctx);
+            control.process(refL, refR, ctx);
+            REQUIRE(std::memcmp(l, refL, sizeof l) == 0);
+            REQUIRE(std::memcmp(r, refR, sizeof r) == 0);
+        }
+    }
+}
+
 TEST_CASE("fx.reverb: reset and kClearState silence the rings", "[fx][reverb][behaviour]")
 {
     const double fs = 44100.0;

@@ -539,15 +539,17 @@ bool FxShell::process(float* left, float* right, const ProcessContext& ctx) noex
     // A settled, wet-only block has no use for a dry copy. EffectDefined can
     // change its mix during process(), and partial blocks need the untouched edges.
     if (law_ && n == base::kBlockFrames && ! gate_.trans && gate_.cur == 1 &&
-        dry_ == 0.0f && wet_ == 1.0f && ! gate_.dry.ramping() && ! gate_.wet.ramping() &&
-        gate_.dry.current() == 0.0f && gate_.wet.current() == 1.0f)
+        dry_ == 0.0f && ! gate_.dry.ramping() && ! gate_.wet.ramping() &&
+        gate_.dry.current() == 0.0f && gate_.wet.current() == wet_)
     {
-        if (gate_.in.ramping() || gate_.in.current() != 1.0f)
-            gate_.in.apply(left, right, n);
+        // The active record always opens the input to unity. Gate::mix
+        // finishes the transition only after the input ramp has settled.
         effect_->process(left, right, ctx);
         post(left, right, n);
-        gate_.c0 = dry_;
-        gate_.c4 = wet_;
+        // Reverb and Reverse Reverb trim the wet return even at full MIX.
+        // Keep the gain after the post filter, as in Gate::mix.
+        if (wet_ != 1.0f)
+            gate_.wet.apply(left, right, n);
         return true;
     }
     // The processor owns separate scratch. Copy both fixed-size blocks
