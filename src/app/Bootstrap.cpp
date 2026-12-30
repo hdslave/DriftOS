@@ -284,10 +284,11 @@ int run(hal::PlatformSettings settings)
     APP_LOG_DEBUG("tuning", "thread map: %s", map.describe().c_str());
     startLog.step("tuning");
 
-    // Keep the film available for desktop previews. On the unit even an older stick goes straight to HOME.
+    // Only an explicit preview asks for the film. Older sticks with boot_film=1 still go straight to HOME.
+    FirstFrameReceipt firstFrame(base::os::environment(FirstFrameReceipt::kVariable).value_or(""));
     std::filesystem::path filmFile;
     if (previewBootFilm(settings, unit))
-        filmFile = packagedResource({}, std::filesystem::path(atlasDirectory(settings)).parent_path(),
+        filmFile = packagedResource(unit ? bootStick : "", std::filesystem::path(atlasDirectory(settings)).parent_path(),
                                     "film/driftos-boot.film");
     std::unique_ptr<gui::film::Player> film;
     if (! filmFile.empty() && utility.get("ui.bootFilm", 0) >= 0.5f)
@@ -295,7 +296,7 @@ int run(hal::PlatformSettings settings)
         gui::film::Player::Options options;
         options.sixteenBit = unit;
         constexpr int kUnderLauncher = 20; // pictures: with the film's own static, 0.93 s
-        options.stillRepeats = base::os::environment(FirstFrameReceipt::kVariable).value_or("").empty() ? 0 : kUnderLauncher;
+        options.stillRepeats = firstFrame.wanted() ? kUnderLauncher : 0;
         film = std::make_unique<gui::film::Player>(filmFile.string(), map, options);
     }
 
@@ -608,13 +609,8 @@ int run(hal::PlatformSettings settings)
                               ? hal::RenderBackend::Gles2
                               : hal::RenderBackend::Soft;
     // Let the launcher's transition own the screen until the first GUI frame when it requests a receipt.
-    FirstFrameReceipt firstFrame(base::os::environment(FirstFrameReceipt::kVariable).value_or(""));
     loopOptions.showStartupFrame = unit && ! firstFrame.wanted();
     Loop loop(platform, loopOptions, &termination);
-    loop.setFirstFrameHook([&firstFrame, &startLog] {
-        firstFrame.send();
-        startLog.picture();
-    });
     startLog.step("screen");
 
     utility.attachProject(&bus);
@@ -692,6 +688,11 @@ int run(hal::PlatformSettings settings)
     const bool hasCvWriter = filterBoard && filterCv.start(map, engine->engine(), *filterBoard);
     WebDisplay web(map, unit ? "eth0" : get(settings, "network_interface"));
     std::unique_ptr<GuiHost> gui;
+    loop.setFirstFrameHook([&firstFrame, &startLog, &gui] {
+        if (firstFrame.send() && gui)
+            gui->filmPresented(static_cast<double>(base::os::monotonicNs()) / 1e6);
+        startLog.picture();
+    });
     if (get(settings, "gui", "1") != "0")
     {
         const auto atlas = atlasDirectory(settings);

@@ -2080,7 +2080,7 @@ connections that use the old client name.
 | `window_scale` | `1` (800 × 480) or `1.6` (1280 × 768); by default the largest that fits the screen |
 | `render` | `soft` (default) or `gles2` (OpenGL ES 2 through EGL) |
 | `audio_device` | a device id from `--list_audio`, `jack`, or `file:<path.wav>` to record the output in real time |
-| `boot_film` | `1` previews the [archived film](resources/film/README.md) with the source resources in an 800 × 480 desktop window. The SP-16 ignores this option. |
+| `boot_film` | `1` previews the [boot film](resources/film/README.md) in an 800 × 480 desktop window. The SP-16 ignores `1` and goes straight to HOME by default. Its test setting `preview` requires the separate film file. |
 | `screenshot` | write the last frame (PPM) when the app quits |
 
 On the desktop, **Ctrl + mouse wheel** plays the touch strip (releasing Ctrl lifts the finger), **F11** is the strip's

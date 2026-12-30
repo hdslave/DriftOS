@@ -1,6 +1,7 @@
 #include "gui/film/Player.h"
 
 #include "base/Log.h"
+#include "base/os/Time.h"
 #include "base/threads/Spawn.h"
 
 #include <algorithm>
@@ -84,6 +85,15 @@ void Player::run(void (Player::*body)())
 
 // --- the UI thread ---
 
+void Player::firstPresented(double nowMs) noexcept
+{
+    if (onScreen() == 0 && nowMs > askedMs_)
+    {
+        clock_.hold(nowMs - askedMs_);
+        lastShownMs_ = askedMs_ = nowMs;
+    }
+}
+
 // The program still has much to do while the film plays: right after the first picture it attaches the MIDI ports and
 // the audio interfaces, and no frame comes until that is done. The film goes on from where it was instead of leaving
 // out what would have been seen in that time. Only the repeats of its static go by, for the launcher's lasts no longer.
@@ -114,7 +124,9 @@ Player::Show Player::frame(double nowMs)
     const int due = clock_.due(nowMs);
     if (due >= shown())
     {
-        APP_LOG_INFO("film", "over: %d of %d pictures shown, %.0f ms of pauses", seen_, shown(), pausedMs_);
+        APP_LOG_INFO("film", "over: %d of %d pictures shown, %.0f ms of pauses, film %d of %d, %d late ticks, "
+                             "longest film gap %.0f ms",
+                     seen_, shown(), pausedMs_, filmSeen_, film_->pictures(), missed_, longestGapMs_);
         stop();
         return Show::Over;
     }
@@ -134,10 +146,15 @@ Player::Show Player::frame(double nowMs)
     }
     if (next == nullptr)
     {
+        if (front_ != nullptr && due > front_->number)
+            ++missed_;
         const bool late =
             front_ == nullptr ? nowMs - *firstAskedMs_ > kFirstWaitMs : (due - front_->number) * pictureMs > kStallMs;
         if (late)
         {
+            if (front_ != nullptr)
+                APP_LOG_WARN("film", "due %d, on screen %d, %.0f ms since last picture, %d late ticks", due,
+                             front_->number, nowMs - lastShownMs_, missed_);
             fail(front_ == nullptr ? "not ready in time" : "too slow");
             return Show::Over;
         }
@@ -146,14 +163,21 @@ Player::Show Player::frame(double nowMs)
     work_.notify_all();
     front_ = next;
     if (clock_.started())
+    {
+        if (filmSeen_ > 0)
+            longestGapMs_ = std::max(longestGapMs_, nowMs - lastShownMs_);
         clock_.shown(nowMs);
+    }
     else
         clock_.start(nowMs, pictureMs);
+    lastShownMs_ = nowMs;
     image_.pixels = front_->pixels.data();
     image_.width = image_.stride = static_cast<std::uint16_t>(kWidth);
     image_.height = static_cast<std::uint16_t>(kHeight);
     ++image_.serial;
     ++seen_;
+    if (front_->number >= repeats_)
+        ++filmSeen_;
     return Show::Next;
 }
 
@@ -233,31 +257,49 @@ bool Player::takeHome(const HomeView& view, Mixer& mixer)
 
 void Player::playPictures()
 {
+    // Project loading and the film used to compete for the stick throughout playback. Finish the reads while
+    // starting up, outside the lock. The UI retains its short first-frame deadline if the stick cannot keep up.
+    const auto start = base::os::monotonicNs();
+    if (! film_->preload(stop_))
+    {
+        if (! stop_)
+            fail("cannot buffer the film");
+        return;
+    }
+    {
+        const std::lock_guard lock(mutex_);
+        buffered_ = true;
+    }
+    work_.notify_all();
+    APP_LOG_INFO("film", "buffered in %.0f ms", static_cast<double>(base::os::monotonicNs() - start) / 1e6);
     Mixer mixer(kWidth, kHeight, sixteenBit_);
     VideoDecoder decoder(kWidth, kHeight);
     std::array<Planes, 2> planes; // each picture is told from the one before
     for (auto& p : planes)
         p.allocate(kWidth, kHeight);
-    // The still pictures, when they are repeated: read and decoded once, for the program has much to do at that time.
-    std::vector<Planes> stills(repeats_ > 0 ? static_cast<std::size_t>(film_->still()) : 0);
-    std::vector<std::uint8_t> data;
+    // The queue under the launcher used to hold only repeated static. Decode one new source picture per
+    // slot, including the first motion, while the mixer cycles through the static. The worker can prepare
+    // one picture past the queue. Keep the last reference until the decoder has switched to the normal pair.
+    const int lead = repeats_ > 0 ? std::min(film_->firstView(), static_cast<int>(kAhead) + 1) : 0;
+    std::vector<Planes> opening(static_cast<std::size_t>(lead));
     int unseen = 0; // pictures left out one after another
     for (int number = 0; number < shown(); ++number)
     {
         const int picture = number < repeats_ ? number % film_->still() : number - repeats_;
         const bool mirrored = number < repeats_ && number / film_->still() % 2 != 0;
-        const auto still = static_cast<std::size_t>(picture);
-        auto& now = still < stills.size() ? stills[still] : planes[static_cast<std::size_t>(number % 2)];
-        // The first round ends with the last still picture, so that is what the first one after them is told from.
-        if (still >= stills.size() || number == picture)
+        auto& now = picture < lead ? opening[static_cast<std::size_t>(picture)] : planes[static_cast<std::size_t>(number % 2)];
+        if (number < lead || picture >= lead)
         {
-            if (still < stills.size())
-                now.allocate(kWidth, kHeight);
-            if (! film_->readPicture(picture, data) || ! decoder.decode(data, now))
+            auto& target = number < lead ? opening[static_cast<std::size_t>(number)] : now;
+            if (number < lead)
+                target.allocate(kWidth, kHeight);
+            if (! decoder.decode(film_->pictureData(number < lead ? number : picture), target))
             {
                 fail("a picture cannot be read");
                 return;
             }
+            if (picture == lead)
+                opening.clear();
         }
         View* view = nullptr;
         if (picture >= film_->firstView())
@@ -312,11 +354,11 @@ void Player::playPictures()
 
 void Player::playViews()
 {
-    auto film = Film::open(path_);
-    if (! film)
     {
-        fail(film.error().detail.c_str());
-        return;
+        std::unique_lock lock(mutex_);
+        work_.wait(lock, [this] { return stop_ || buffered_; });
+        if (stop_)
+            return;
     }
     HomeView look(kWidth, kHeight, sixteenBit_);
     Mixer mixer(kWidth, kHeight, sixteenBit_);
@@ -324,12 +366,11 @@ void Player::playViews()
     std::array<Planes, 2> planes;
     for (auto& p : planes)
         p.allocate(kWidth, kHeight);
-    std::vector<std::uint8_t> data;
     int leftOut = 0; // one after another
-    for (int picture = film->firstView(); picture < film->pictures(); ++picture)
+    for (int picture = film_->firstView(); picture < film_->pictures(); ++picture)
     {
         auto& now = planes[static_cast<std::size_t>(picture % 2)];
-        if (! film->readView(picture, data) || ! decoder.decode(data, now))
+        if (! decoder.decode(film_->viewData(picture), now))
         {
             fail("a view cannot be read");
             return;
@@ -349,7 +390,7 @@ void Player::playViews()
         {
             if (! takeHome(look, mixer))
                 return;
-            look.look(now, home_, film->reach(picture), view->home);
+            look.look(now, home_, film_->reach(picture), view->home);
         }
         {
             const std::lock_guard lock(mutex_);

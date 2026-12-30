@@ -162,6 +162,37 @@ TEST_CASE("film: the decoder gives what ffmpeg gives", "[film]")
     CHECK(hash == 1632851936507464863ull);
 }
 
+TEST_CASE("film: buffering retains both streams and closes the file before playback", "[film]")
+{
+    const std::atomic<bool> run{false}, cancel{true};
+    auto film = Film::open(kBoot);
+    auto reference = Film::open(kBoot);
+    REQUIRE(film);
+    REQUIRE(reference);
+    CHECK_FALSE(film->preload(cancel));
+    REQUIRE(film->preload(run));
+    std::vector<std::uint8_t> data;
+    CHECK_FALSE(film->readPicture(0, data));
+    for (int i = 0; i < reference->pictures(); ++i)
+    {
+        CAPTURE(i);
+        REQUIRE(reference->readPicture(i, data));
+        const auto picture = film->pictureData(i);
+        REQUIRE(std::equal(picture.begin(), picture.end(), data.begin(), data.end()));
+        if (i >= reference->firstView())
+        {
+            REQUIRE(reference->readView(i, data));
+            const auto view = film->viewData(i);
+            REQUIRE(std::equal(view.begin(), view.end(), data.begin(), data.end()));
+        }
+    }
+    auto cut = bytesOf(kSmall);
+    cut.pop_back();
+    auto broken = Film::open(scratch("cut-view.film", cut));
+    REQUIRE(broken);
+    CHECK_FALSE(broken->preload(run));
+}
+
 TEST_CASE("film: a damaged file is refused or cut short, never read past its end", "[film]")
 {
     const auto whole = bytesOf(kSmall);
@@ -512,6 +543,15 @@ TEST_CASE("film: it waits out a pause of the program, but for a launcher's stati
         showUntil(player, 20, 1200); // the film's own first picture
         showUntil(player, 21, 1200 + kPicture);
     }
+    SECTION("first render time is outside the launcher's fade")
+    {
+        Player player(kBoot, map, {true, 20});
+        REQUIRE(nextFrame(player, 0) == Player::Show::Next);
+        player.firstPresented(160);
+        showUntil(player, 4, 160 + 130);
+        for (int i = 5; i <= 28; ++i)
+            showUntil(player, i, 160 + i * kPicture);
+    }
 }
 
 TEST_CASE("film: under a launcher the static lasts, and never stands still", "[film][player]")
@@ -553,11 +593,11 @@ TEST_CASE("film: after a launcher's static it is the same film, pixel for pixel"
         return std::vector<std::uint32_t>(player.image().pixels, player.image().pixels + 800 * 480);
     };
     std::vector<std::vector<std::uint32_t>> film, launched;
-    for (int i = 0; i < 9; ++i) // the static, and four pictures that are told from the one before them
+    for (int i = 0; i < 16; ++i) // the static, the buffered opening and the switch back to the decoding pair
         film.push_back(pixels(plain, i));
-    for (int i = 0; i < 29; ++i)
+    for (int i = 0; i < 36; ++i)
         launched.push_back(pixels(repeated, i));
-    for (std::size_t i = 0; i < 9; ++i)
+    for (std::size_t i = 0; i < film.size(); ++i)
     {
         CAPTURE(i);
         CHECK(launched[20 + i] == film[i]);
