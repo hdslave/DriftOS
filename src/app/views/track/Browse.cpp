@@ -151,6 +151,7 @@ struct Node : FileOrderKey
     std::vector<fs::path> older; // Entry::older
     int level = 0;
     bool open = false, message = false, removable = false, readable = true;
+    bool instrument = false;
     float seconds = 0;
     FolderCounts::Cell count {};
 };
@@ -171,7 +172,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             return counts.label(node.count, node.file, mode, host()->workers(), [weak = weak_from_this()] {
                 if (const auto part = weak.lock(); part && part->sh.ctx.host != nullptr)
                     part->sh.ctx.host->requestRedraw();
-            }, {}, node.older);
+            }, {}, node.older, files);
         };
         if (sh.ctx.settings != nullptr && host() != nullptr)
             for (const int k : {kPreview, kPreviewVolume, kPreviewMonitor}) // as saved: after a power-off too
@@ -179,6 +180,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     }
     Shared& sh;
     FolderCounts counts;
+    lib::BrowseFiles files;
     std::vector<Node> nodes;
     std::vector<Row> rows;
     std::vector<gui::screens::BrowseRowInfo> info;
@@ -223,6 +225,16 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         std::string focus;
     };
     TreeState folderTree; // the FOLDER tree while a search shows its hits
+    // Keep the user's audio folder or text search separate from an instrument picker.
+    struct AudioBrowser
+    {
+        std::vector<Node> nodes;
+        TreeState tree;
+        std::string query, title;
+        int focus;
+        bool visited;
+    };
+    std::optional<AudioBrowser> audioBrowser;
     bool visited = false; // browse.open ran once: later entries resume the tree
 
     SampleHost* host() const noexcept { return sh.ctx.samples; }
@@ -240,6 +252,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         n.folder = e.folder;
         n.removable = e.removable;
         n.readable = e.readable;
+        n.instrument = e.instrument;
         n.seconds = e.rate > 0 && e.frames > 0 ? static_cast<float>(static_cast<double>(e.frames) / e.rate) : 0.0f;
         return n;
     }
@@ -306,6 +319,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     struct Scan
     {
+        lib::BrowseFiles files;
         std::vector<lib::Location> locations;
         std::map<std::string, std::vector<Node>> listings;
         std::stop_source stop;
@@ -317,8 +331,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             if (stop.stop_requested() || listings.contains(alias))
                 return;
             const auto entries = search ?
-                lib::SampleLibrary::searchIn(locations, alias, lib::SampleLibrary::kMaxSearchResults, stop.get_token()) :
-                lib::SampleLibrary::listIn(locations, alias, lib::SortOrder::AToZ, stop.get_token());
+                lib::SampleLibrary::searchIn(locations, alias, lib::SampleLibrary::kMaxSearchResults, stop.get_token(), files) :
+                lib::SampleLibrary::listIn(locations, alias, lib::SortOrder::AToZ, stop.get_token(), files);
             auto& result = listings[alias];
             result.reserve(entries.size());
             for (const auto& entry : entries)
@@ -350,6 +364,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         const auto locations = library().locations();
         auto task = std::make_shared<Scan>();
         active = task;
+        task->files = files;
         task->locations.assign(locations.begin(), locations.end());
         auto work = [task, read = std::move(read)] {
             try
@@ -608,6 +623,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     {
         const auto path = assignedRow(sh.scene(), track & (base::kTracks - 1));
         auto left = visited ? treeState() : TreeState {};
+        if (! visited && ! files.audio && path.empty())
+            left.open = {std::string(lib::kLibPrefix), std::string(lib::kLibPrefix) + "/Samples"};
         visited = true;
         if (path.empty() && left.open.empty())
         {
@@ -660,7 +677,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     void preview(int i)
     {
         auto& pv = host()->preview();
-        if (! validRow(i) || nodes[static_cast<std::size_t>(i)].folder || nodes[static_cast<std::size_t>(i)].message)
+        if (! validRow(i) || nodes[static_cast<std::size_t>(i)].folder || nodes[static_cast<std::size_t>(i)].message ||
+            nodes[static_cast<std::size_t>(i)].instrument)
         {
             pv.stop();
             pv.focus({});
@@ -787,6 +805,47 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             sh.endPick();
         refreshPick();
     }
+    void selectFiles()
+    {
+        lib::BrowseFiles next;
+        if (picking)
+        {
+            for (const auto& type : sh.pick->types)
+            {
+                next.sf2 |= type == "sf2";
+                next.sfz |= type == "sfz";
+            }
+            if (next.sf2 || next.sfz)
+                next.audio = std::ranges::any_of(sh.pick->types, [](const auto& type) {
+                    return type != "sf2" && type != "sfz";
+                });
+        }
+        if (next.sf2 || next.sfz)
+        {
+            cancelScan();
+            audioBrowser.emplace(AudioBrowser {std::move(nodes), std::move(folderTree), std::move(query),
+                                                std::move(title), focus, visited});
+            nodes.clear();
+            query.clear();
+            title.clear();
+            focus = -1;
+            visited = false;
+        }
+        else if (audioBrowser)
+        {
+            cancelScan();
+            nodes = std::move(audioBrowser->nodes);
+            folderTree = std::move(audioBrowser->tree);
+            query = std::move(audioBrowser->query);
+            title = std::move(audioBrowser->title);
+            focus = audioBrowser->focus;
+            visited = audioBrowser->visited;
+            audioBrowser.reset();
+        }
+        files = next;
+        values[kFilterType] = query.empty() ? 0 : 1;
+    }
+
     // The rows, title and assigned mark follow sh.pick.
     void refreshPick()
     {
@@ -794,6 +853,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (now != picking)
         {
             picking = now;
+            selectFiles();
             rowsDirty = true;
             pickTitle.clear();
             pickOnly.clear();
@@ -857,7 +917,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     bool load(int track, int row, int to)
     {
-        if (! validRow(row))
+        if (picking || ! validRow(row))
             return false;
         const auto& n = nodes[static_cast<std::size_t>(row)];
         if (n.folder || n.message || ! n.readable)
@@ -906,7 +966,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (! validRow(row) || pendingLoads != 0 || ! sh.ctx.nameSample)
             return false;
         const auto& node = nodes[static_cast<std::size_t>(row)];
-        if (node.folder || node.message)
+        if (node.folder || node.message || node.instrument)
             return false;
         host()->preview().stop();
         return sh.ctx.nameSample({node.file, false, {}, {}});
@@ -943,7 +1003,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (! validRow(row) || pendingLoads != 0 || ! sh.ctx.trashSample)
             return false;
         const auto& node = nodes[static_cast<std::size_t>(row)];
-        if (node.folder || node.message)
+        if (node.folder || node.message || node.instrument)
             return false;
         const auto file = node.file;
         host()->preview().stop();
@@ -977,7 +1037,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (! validRow(row) || ! sh.ctx.openChop)
             return false;
         const auto& node = nodes[static_cast<std::size_t>(row)];
-        if (node.folder || node.message || ! node.readable)
+        if (node.folder || node.message || node.instrument || ! node.readable)
             return false;
         host()->preview().stop();
         return sh.ctx.openChop(node.file);
@@ -1008,7 +1068,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             const bool file = ! n.folder && ! n.message;
             const bool otherType = file && ! takes(n);
             r.disabled = ! n.readable || otherType;
-            info[i] = {file && ! r.disabled, n.seconds, otherType};
+            info[i] = {file && ! r.disabled, n.seconds, otherType, n.instrument};
         }
         view.rows = rows;
         view.info = info;
@@ -1027,6 +1087,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             rebuildRows(assigned);
         view.title = picking && title.empty() ? pickTitle : title;
         view.onlyTypes = pickOnly;
+        view.instrumentsOnly = ! files.audio;
         view.freeSpace = freeSpace;
         view.assignedEmpty = assigned.empty();
         view.canRename = static_cast<bool>(sh.ctx.nameSample) && pendingLoads == 0;
