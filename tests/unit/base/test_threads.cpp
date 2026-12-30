@@ -29,6 +29,14 @@ TEST_CASE("ThreadMap: unit default follows the plan's core map")
     REQUIRE(m[Role::Clock].priority > m[Role::Audio].priority);
     REQUIRE(m[Role::Audio].priority > m[Role::Dsp].priority);
     REQUIRE(m[Role::Dsp].priority > m[Role::MidiIn].priority);
+    // The boot film shares the workers' cores while they load a project's samples: ahead of them, behind the UI, and
+    // never in the way of what is real-time. These are nice values, so the lower one goes first.
+    REQUIRE_FALSE(m[Role::Film].realtime);
+    REQUIRE(m[Role::Film].cores == m[Role::Worker].cores);
+    REQUIRE((m[Role::Film].cores & (m[Role::Audio].cores | m[Role::Dsp].cores)) == 0);
+    REQUIRE(m[Role::Film].priority < m[Role::Worker].priority);
+    REQUIRE(m[Role::Film].priority > m[Role::Ui].priority);
+    REQUIRE(roleFromName("film") == Role::Film);
     for (std::size_t i = 0; i < kRoleCount; ++i)
         REQUIRE(m[static_cast<Role>(i)].priority < 99); // never 99 in user space
 }
