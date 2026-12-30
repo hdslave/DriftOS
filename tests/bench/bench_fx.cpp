@@ -264,6 +264,17 @@ BENCH(bench_fx_kernel_osc, 600)
     });
 }
 
+// A silent channel strip and a hit on the last frame both need the full scan.
+BENCH(fx_silence_scan, 500)
+{
+    alignas(16) float l[N]{}, r[N]{};
+    state.run([&] {
+        r[N - 1] = r[N - 1] == 0.0f ? 0.25f : 0.0f;
+        bench::clobberMemory();
+        bench::doNotOptimize(dsp::vec::silent(l, r, N));
+    });
+}
+
 // Every registered effect, alone and through its processor in each slot kind (one line each).
 BENCH(fx_effects_off_insert, 200)
 {

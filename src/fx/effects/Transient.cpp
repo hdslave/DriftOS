@@ -3,6 +3,7 @@
 
 #include "base/NearMath.h"
 #include "dsp/kernels/filter_fdlibm.h"
+#include "dsp/Vec.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
@@ -107,7 +108,7 @@ float Transient::soft(float x) noexcept // rational tanh-like, |y| ≤ 1
 void Transient::process(float* left, float* right, const ProcessContext&) noexcept
 {
     constexpr int n = base::kBlockFrames;
-    if (dsp::strip::silent(left, right, n) && pk_ < 1.0e-9f && e1_ < 1.0e-9f && e2_ < 1.0e-9f && e3_ < 1.0e-9f)
+    if (dsp::vec::silent(left, right, n) && pk_ < 1.0e-9f && e1_ < 1.0e-9f && e2_ < 1.0e-9f && e3_ < 1.0e-9f)
     {
         live_ = false;
         e1_ = e2_ = e3_ = pk_ = 0.0f; // idle: nothing left to shape

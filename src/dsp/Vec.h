@@ -7,6 +7,8 @@
 #include "base/simd/F32x4.h"
 #include "dsp/Numerics.h"
 
+#include <bit>
+#include <cstdint>
 #include <cstring>
 
 namespace dsp::vec
@@ -72,6 +74,27 @@ inline void mixv(float* x, const float* c, const float* d, const float* w, int n
         const float b = c[i] * w[i];
         x[i] = a + b;
     }
+}
+
+// Keep the first-frame exit for playing tracks. For sparse blocks, OR the
+// sample bits so a late hit in either channel survives the reduction.
+inline bool silent(const float* l, const float* r, int n) noexcept
+{
+    if (n > 0 && (l[0] != 0.0f || r[0] != 0.0f))
+        return false;
+    std::uint32_t bits = 0;
+    for (int i = 0; i < n; ++i)
+        bits |= std::bit_cast<std::uint32_t>(l[i]) | std::bit_cast<std::uint32_t>(r[i]);
+    if ((bits & 0x7fffffffu) == 0) // signed zeros only
+        return true;
+    if ((bits & 0x7f800000u) != 0) // at least one normal, infinity or NaN
+        return false;
+    // Only subnormals and zeros remain. Use the original float comparisons
+    // so the thread's flush-to-zero mode decides which samples count.
+    for (int i = 0; i < n; ++i)
+        if (l[i] != 0.0f || r[i] != 0.0f)
+            return false;
+    return true;
 }
 
 inline float peakAbs(const float* x, int n) noexcept

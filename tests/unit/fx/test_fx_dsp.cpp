@@ -1,6 +1,7 @@
 // The effects DSP kit (dsp/): every vector kernel (base::simd: NEON, SSE2 or scalar) against a plain scalar loop (bit
 // for bit, every length 0…67, aligned and unaligned), the shell's high-pass coefficients (FX-028), ramps (N_shell, N_mute, accumulated
 // steps), the delay ring (reads, wrap, O(1) logical clear), filters and the oscillator.
+#include "base/Limits.h"
 #include "base/os/Fpu.h"
 #include "dsp/DelayLine.h"
 #include "dsp/Filters.h"
@@ -13,6 +14,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <vector>
@@ -99,6 +101,41 @@ TEST_CASE("fx.dsp: the vector kernels equal plain scalar loops bit for bit", "[f
                 peak = std::fabs(x[off + i]) > peak ? std::fabs(x[off + i]) : peak;
             CHECK(bitsOf(peak) == bitsOf(vec::peakAbs(x.data() + off, n)));
         }
+}
+
+TEST_CASE("fx.dsp: silence detection covers both channels and the last frame", "[fx][dsp][silence][contract]")
+{
+    constexpr int n = base::kBlockFrames;
+    float left[n]{}, right[n]{};
+    for (int i = 0; i < n; ++i)
+        right[i] = -0.0f;
+    REQUIRE(vec::silent(left, right, n));
+    for (float* channel : {left, right})
+        for (int i = 0; i < n; ++i)
+        {
+            CAPTURE(i);
+            for (float sample : {0.25f, -0.125f, std::numeric_limits<float>::min(),
+                                 std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()})
+            {
+                channel[i] = sample;
+                REQUIRE(vec::silent(left, right, i));
+                REQUIRE_FALSE(vec::silent(left, right, n));
+            }
+            channel[i] = 0.0f;
+        }
+
+    // Compare against the original scalar decision in both thread modes.
+    // Read the tiny sample at runtime so it cannot be folded to a constant.
+    const base::os::KeepFpuMode restore;
+    volatile float tiny = std::numeric_limits<float>::denorm_min();
+    for (bool flush : {false, true})
+    {
+        CAPTURE(flush);
+        base::os::setDenormalsFlushToZero(flush);
+        right[n - 1] = tiny;
+        const bool scalar = tiny == 0.0f;
+        CHECK(vec::silent(left, right, n) == scalar);
+    }
 }
 
 TEST_CASE("fx.dsp: the mix is two separately rounded products (FX-030)", "[fx][dsp]")

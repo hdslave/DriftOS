@@ -2,6 +2,7 @@
 #include "fx/effects/ChannelEq.h"
 
 #include "dsp/kernels/chorus_params.h"
+#include "dsp/Vec.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
@@ -231,7 +232,7 @@ template <bool Vector> void ChannelEq::run(float* left, float* right) noexcept
 {
     using dsp::strip::Svf;
     constexpr int n = base::kBlockFrames;
-    if (dsp::strip::silent(left, right, n) && idleTail())
+    if (dsp::vec::silent(left, right, n) && idleTail())
         return; // idle: zeros in, zeros out
     if (Vector && (filtersSettled_ || settled()))
     {

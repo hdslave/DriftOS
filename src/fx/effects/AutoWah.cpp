@@ -1,6 +1,7 @@
 // AUTO WAH — see AutoWah.h. Ported from tristantinus's SP-16 APP.
 #include "fx/effects/AutoWah.h"
 
+#include "dsp/Vec.h"
 #include "dsp/kernels/dynamics_math.h"
 #include "dsp/kernels/modlfo_kernels.h"
 #include "fx/EffectRegistryOrder.h"
@@ -23,13 +24,6 @@ constexpr float kStableMargin = 0.9f;
 float unit(float x) noexcept
 {
     return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
-}
-bool allZero(const float* l, const float* r) noexcept
-{
-    for (int i = 0; i < base::kBlockFrames; ++i)
-        if (l[i] != 0.0f || r[i] != 0.0f)
-            return false;
-    return true;
 }
 } // namespace
 
@@ -89,13 +83,14 @@ void AutoWah::process(float* left, float* right, const ProcessContext&) noexcept
 {
     if (dirty_)
         derive();
-    const bool zero = allZero(left, right);
+    const bool zero = dsp::vec::silent(left, right, base::kBlockFrames);
     const bool skip = quiet_ && zero;
     for (int s = 0; s < base::kBlockFrames; s += kCtl)
     {
         float pk = 0.0f;
-        for (int i = s; i < s + kCtl; ++i)
-            pk = std::max(pk, std::max(std::fabs(left[i]), std::fabs(right[i])));
+        if (! skip)
+            for (int i = s; i < s + kCtl; ++i)
+                pk = std::max(pk, std::max(std::fabs(left[i]), std::fabs(right[i])));
         env_ += (pk > env_ ? atk_ : rel_) * static_cast<float>(kCtl) * (pk - env_);
         env_ = env_ < 0.0f ? 0.0f : (env_ > 4.0f ? 4.0f : env_);
         if (skip)

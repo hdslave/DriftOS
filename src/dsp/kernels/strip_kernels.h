@@ -50,14 +50,6 @@ inline float dbToGain(float db) noexcept
     return powerOfTen(db * 0.05f);
 }
 
-inline bool silent(const float* l, const float* r, int n) noexcept
-{
-    for (int i = 0; i < n; ++i)
-        if (l[i] != 0.0f || r[i] != 0.0f)
-            return false;
-    return true;
-}
-
 struct Glide
 {
     float cur = 0.0f, target = 0.0f;

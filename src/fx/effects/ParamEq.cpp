@@ -1,6 +1,7 @@
 #include "fx/effects/ParamEq.h"
 
 #include "base/Limits.h"
+#include "dsp/Vec.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
@@ -104,7 +105,7 @@ template <bool Vector> void ParamEq::run(float* left, float* right) noexcept
 {
     using dsp::strip::Svf;
     constexpr int frames = base::kBlockFrames;
-    if (dsp::strip::silent(left, right, frames) && idleTail())
+    if (dsp::vec::silent(left, right, frames) && idleTail())
         return;
     const auto moving = [](const Band& b) { return b.frequency.moving() || b.gain.moving() || b.q.moving(); };
     if (Vector && (filtersSettled_ || std::ranges::none_of(bands_, moving)))
