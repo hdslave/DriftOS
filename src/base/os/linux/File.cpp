@@ -123,10 +123,10 @@ Result<std::vector<std::byte>> readFile(const std::string& path, std::size_t max
 
 Result<void> copyFile(const std::string& from, const std::string& to, void (*between)() noexcept)
 {
-    const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    const int in = ::open64(from.c_str(), O_RDONLY | O_CLOEXEC);
     if (in < 0)
         return ioError("Could not read a file", from);
-    const int out = ::open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    const int out = ::open64(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (out < 0)
     {
         const auto err = ioError("Could not write a file", to);
@@ -156,11 +156,11 @@ Result<void> copyFile(const std::string& from, const std::string& to, void (*bet
 Result<std::uint64_t> readThrough(const std::string& path, std::size_t chunkBytes,
                                   const std::function<bool(std::uint64_t done, std::uint64_t total)>& between)
 {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    const int fd = ::open64(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return ioError("Could not read a file", path);
-    struct stat st {};
-    if (::fstat(fd, &st) != 0)
+    struct stat64 st {};
+    if (::fstat64(fd, &st) != 0)
     {
         const auto err = ioError("Could not read a file", path);
         ::close(fd);
@@ -194,7 +194,7 @@ Result<std::uint64_t> readThrough(const std::string& path, std::size_t chunkByte
 
 Result<void> syncFile(const std::string& path)
 {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    const int fd = ::open64(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return ioError("Could not save to the medium", path);
     const bool ok = ::fdatasync(fd) == 0;
@@ -243,7 +243,7 @@ Result<void> makeDirectories(const std::string& path)
 Result<void> syncRenamed(const std::string& path)
 {
     constexpr long kFat = 0x4d44; // MSDOS_SUPER_MAGIC
-    const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    const int fd = ::open64(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0)
         return errno == EACCES ? Result<void> {} : ioError("Could not save to the medium", path); // as syncDirectory()
     struct statfs info {};

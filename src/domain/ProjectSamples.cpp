@@ -231,11 +231,12 @@ public:
             name = numbered(file, n);
             if (! taken(name))
                 return write(audio, tempo, name);
-            if (const auto there = existing(name); ! there.empty() && same(audio, tempo, there))
-            {
-                name = spelled(there);
-                return Written::Yes;
-            }
+            if (const auto there = existing(name); ! there.empty())
+                if (auto real = spelled(there); ! real.empty() && same(audio, tempo, there))
+                {
+                    name = std::move(real);
+                    return Written::Yes;
+                }
             if (stopped())
                 break;
         }
@@ -308,7 +309,8 @@ private:
                 return folder / name;
         return {};
     }
-    // Its name as its folder has it. FAT finds it by other letters too, and a disk that the project goes to may not.
+    // Its name as its folder has it. FAT finds it by other letters too, and a disk that the project goes to may not. "": by
+    // its short name, which is another one in another folder.
     static std::string spelled(const fs::path& file)
     {
         const auto name = file.filename().string();
@@ -322,7 +324,7 @@ private:
             if (lower(there) == lower(name))
                 other = there;
         }
-        return other.empty() ? name : other;
+        return other;
     }
     bool same(Audio& audio, std::span<const std::byte> tempo, const fs::path& file) const
     {
@@ -561,8 +563,10 @@ std::vector<std::string> notFound(const model::Project& project, const Sources& 
     return find(project, sources, {bundle}).missing;
 }
 
-Collected collect(const model::Project& project, const Sources& sources, const fs::path& staging, const fs::path& kept,
-                  const std::atomic<bool>* stop)
+namespace
+{
+Collected copy(const model::Project& project, const Sources& sources, const fs::path& staging, const fs::path& kept,
+               const std::atomic<bool>* stop)
 {
     Collected out;
     auto [items, missing, needed] = find(project, sources, {staging, kept});
@@ -601,7 +605,28 @@ Collected collect(const model::Project& project, const Sources& sources, const f
     out.samples = project.samples;
     for (auto& ref : out.samples)
         if (const auto it = out.paths.find({ref.id, ref.path}); it != out.paths.end())
+        {
             ref.path = it->second;
+            ref.elsewhere = false;
+        }
+    return out;
+}
+} // namespace
+
+Collected collect(const model::Project& project, const Sources& sources, const fs::path& staging, const fs::path& kept,
+                  const std::atomic<bool>* stop)
+{
+    auto out = sources.copy ? copy(project, sources, staging, kept, stop) : Collected {};
+    const auto marks = [&](const model::SampleRef& ref) {
+        return ! ref.elsewhere && ! ref.path.starts_with(lib::kBundlePrefix) && sources.elsewhere.contains(ref.id);
+    };
+    const auto& now = out.samples.empty() ? project.samples : out.samples;
+    if (std::none_of(now.begin(), now.end(), marks))
+        return out;
+    if (out.samples.empty())
+        out.samples = project.samples;
+    for (auto& ref : out.samples)
+        ref.elsewhere = ref.elsewhere || marks(ref);
     return out;
 }
 } // namespace domain::projectSamples

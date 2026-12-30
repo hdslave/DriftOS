@@ -4,6 +4,7 @@
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/PluginHost.h"
+#include "app/SampleHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 #include "base/os/Paths.h"
@@ -13,11 +14,14 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/screens/project/ProjectSource.h"
+#include "hal/Platform.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "plugin/clap/DsoRegistry.h"
 #include "plugin/clap/StateFiles.h"
 #include "plugin/scan/Scanner.h"
+#include "HeldWorkers.h"
+#include "StickPlatform.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -64,8 +68,10 @@ struct Scratch
 // An SP-16: its data folder, its plug-ins, the open project and the PROJECT screens' source.
 struct Machine
 {
-    explicit Machine(fs::path root, bool withSynth) : dir(std::move(root))
+    explicit Machine(fs::path root, bool withSynth, const fs::path& pluginFolder = {}) : dir(std::move(root))
     {
+        if (! pluginFolder.empty())
+            plugins = pluginFolder;
         fs::create_directories(plugins);
         if (withSynth)
             fs::copy_file(fs::path(CLAP_FIXTURE_DIR) / "clap_behaviour_fixture.clap", plugins / "Synth.clap");
@@ -194,6 +200,62 @@ TEST_CASE("DriftOS package: a project moves to another machine with its plug-in,
 
     REQUIRE(b.document->save()); // an ordinary project from here on
     CHECK(fs::exists(b.document->bundle() / "plugins" / plugin::clap::StateStore::fileNameOf(state)));
+}
+
+TEST_CASE("DriftOS package: a plug-in is installed on the stick that has the Plugins folder, or not at all",
+          "[drift-package]")
+{
+    Scratch tmp {"app-drift-package-stick"};
+    const auto stick = tmp.dir() / "usb1", emptied = tmp.dir() / "pulled";
+    {
+        Machine a(tmp.dir() / "A", true);
+        a.makePlugin(2, kSynth);
+        REQUIRE(a.package({SaveTarget::SaveAs, "Set"}).saved);
+        fs::create_directories(tmp.dir() / "B" / "data" / "Projects");
+        fs::copy_file(a.document->projectsDir() / "Set.driftos", tmp.dir() / "B" / "data" / "Projects" / "Set.driftos");
+    }
+    enum class Stick { In, OutBefore, OutDuring };
+    const auto when = GENERATE(Stick::In, Stick::OutBefore, Stick::OutDuring);
+    CAPTURE(static_cast<int>(when));
+    Machine b(tmp.dir() / "B", false, stick / "Plugins");
+    auto base = hal::createPlatform({{"data_root", (tmp.dir() / "root").string()}});
+    REQUIRE(base.ok());
+    StickPlatform platform(std::move(base.value()), {stick}, false);
+    app::SampleHost samples(base::threads::ThreadMap {}, tmp.dir() / "B" / "data", [&] { return b.document->bundle(); });
+    b.context.platform = &platform;
+    b.context.samples = &samples; // file operations on its workers
+    app::UiRouter router;
+    app::registerFrameArea(router, b.context);
+    auto& source = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    bool open = false;
+    source.open(b.listed("Set"), {}, [&](bool ok, std::string, std::vector<std::string>) { open = ok; });
+    samples.workers().drain();
+    REQUIRE(open);
+    bool there = true; // as the platform has it
+    b.host->findInstallFolder = [&] { return there ? (stick / "Plugins").string() : std::string {}; };
+    const auto pull = [&] { // its mount point stays, and what is written there is lost
+        fs::rename(stick, emptied);
+        fs::create_directories(stick / "Plugins");
+        there = false;
+    };
+    if (when == Stick::OutBefore)
+        pull();
+    bool installed = false;
+    std::string message = "nothing happened";
+    {
+        HeldWorkers held(samples.workers());
+        source.installPlugins([&](bool ok, std::string text) { installed = ok, message = std::move(text); });
+        if (when == Stick::OutDuring)
+            pull();
+    }
+    samples.workers().drain();
+    INFO(message);
+    CHECK(installed == (when == Stick::In));
+    CHECK(fs::exists(stick / "Plugins" / "Synth.clap") == (when == Stick::In));
+    CHECK_FALSE(message.empty());
+    CHECK(message != "nothing happened");
+    if (when != Stick::In)
+        CHECK(fs::is_empty(stick / "Plugins"));
 }
 
 TEST_CASE("DriftOS package: a plug-in that is not installed is named, and SAVE ANYWAY leaves it out", "[drift-package]")

@@ -46,11 +46,13 @@ struct Sources
     services::library::SampleRoots roots; // but its bundle: that is what the save says
     std::map<std::string, Loaded> loaded; // by sample id (SampleRef::id): only the project's own recordings
     std::set<std::string> verify;         // the ids of those that are missing when their file has another content
+    std::set<std::string> elsewhere;      // and of those to mark so (SampleRef::elsewhere) unless they are copied
+    bool copy = true;                     // false: they all stay where they are
 };
 
 struct Collected
 {
-    std::vector<model::SampleRef> samples; // the pool as the save has it; empty: nothing was copied
+    std::vector<model::SampleRef> samples; // the pool as the save has it; empty: as it was
     services::library::SavedPaths paths;   // where the copies are
     std::vector<std::string> missing;      // names: neither the file nor the sample in memory was there
     int noRoom = 0;                        // samples that were not copied, because the disk has no room for them

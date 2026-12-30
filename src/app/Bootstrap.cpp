@@ -455,15 +455,11 @@ int run(hal::PlatformSettings settings)
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));
         document->setSamples(
-            {.sources = [&samples, &utility](const model::Project& p)
-                 -> std::optional<domain::projectSamples::Sources>
-             {
-                 if (utility.get(SavePlace::kCopySamples, 1) < 0.5f)
-                     return std::nullopt;
-                 return samples.sources(p);
-             },
+            {.sources = [&samples, &utility](const model::Project& p, const std::filesystem::path& bundle)
+             { return samples.sources(p, bundle, utility.get(SavePlace::kCopySamples, 1) >= 0.5f); },
              .saved = [&samples](const model::Project& p, const services::library::SavedPaths& copied)
              { samples.saved(p, copied); }});
+        samples.projectAway = [&document] { return document && document->projectAway(); };
         samples.tracks().placeBefore = [&bus = document->bus()](const model::SampleRef& ref) { return bus.adoptedFrom(ref); };
         syncAutosave();
     }
@@ -532,6 +528,10 @@ int run(hal::PlatformSettings settings)
         plugins = std::make_unique<PluginHost>(
             clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
             [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
+        if (unit && ! shared.empty())
+            plugins->findInstallFolder = [&platform, &host = *plugins, own = (shared / "Plugins").string()] {
+                return pluginInstallFolder(platform.storage(), own, host.searchPaths());
+            };
         if (get(settings, "plugin_scan", unit ? "boot" : "lazy") == "boot")
             plugins->scanAtBoot();
     }
@@ -964,7 +964,7 @@ int run(hal::PlatformSettings settings)
             if (busy && standby.requested())
             {
                 if (standby.byPower())
-                    document->stopFileEdit();
+                    document->finishSoon();
                 const auto traffic = base::os::diskTraffic();
                 activity = traffic.read + traffic.written;
             }
@@ -1081,9 +1081,8 @@ int run(hal::PlatformSettings settings)
                 if (samples.setVolumes(volumeLocations(), &bus.project()))
                     decks->retry();
                 samples.followPlace();
-                if (unit && plugins && ! shared.empty()) // the stick can be out, or in again
-                    plugins->setInstallFolder(
-                        pluginInstallFolder(platform.storage(), (shared / "Plugins").string(), plugins->searchPaths()));
+                if (plugins)
+                    plugins->followInstallFolder();
             }
             if (audio)
             {
@@ -1114,7 +1113,7 @@ int run(hal::PlatformSettings settings)
     crashContext = "shut-down";
     if (document)
     {
-        document->stopFileEdit();
+        document->finishSoon();
         document->waitForSave(true); // a SAVE in flight first (the GUI is still there for its completion)
     }
     if (plugins && ! powerOff)

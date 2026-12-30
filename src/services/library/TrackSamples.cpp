@@ -90,12 +90,23 @@ void TrackSamples::sync(const model::Project& project, SceneIndex s, TrackIndex 
     if (keepsFileLoad(sl, wanted))
         return;
     auto file = ref != nullptr ? resolveSamplePath(ref->path, roots_).value_or(fs::path {}) : fs::path {};
-    if (sl.request != 0 ? (sl.pending == wanted && sl.pendingFile == file && sameRate(sl.pendingRate, engineRate))
-                        : (sl.path == wanted && sl.file == file && sameRate(sl.rate, engineRate)))
-        return;
     const auto content = ref != nullptr ? contentOf(ref->id) : std::string {};
-    const bool compare = ! content.empty() && verify && verify(ref->path);
+    // Another project, or an undo, can have another recording at the same place.
+    const auto& held = sl.request != 0 ? sl.pendingContent : sl.content;
+    const bool other = ! content.empty() && ! held.empty() && held != content;
+    if (! other &&
+        (sl.request != 0 ? (sl.pending == wanted && sl.pendingFile == file && sameRate(sl.pendingRate, engineRate))
+                         : (sl.path == wanted && sl.file == file && sameRate(sl.rate, engineRate))))
+        return;
+    const bool compare = other || (! content.empty() && verify && verify(*ref));
     start(s, t, wanted, std::move(file), engineRate, false, std::move(done), content, compare);
+}
+
+// The project's own recording can be back: the file is not the one that was loaded.
+bool TrackSamples::replaced(const Slot& sl) const
+{
+    const auto was = pool_.stamp(sl.file, sl.rate, sl.buffer.get()), now = FileStamp::of(sl.file);
+    return now && ! (was && was->same(*now));
 }
 
 int TrackSamples::retryFailed(const model::Project& project, double engineRate, Done done)
@@ -105,7 +116,7 @@ int TrackSamples::retryFailed(const model::Project& project, double engineRate, 
         for (const auto t : base::all<TrackIndex>())
         {
             Slot& sl = slot(s, t);
-            if (sl.error.empty() || sl.request != 0 || sl.buffer)
+            if (sl.request != 0 || ! (sl.different ? replaced(sl) : ! sl.error.empty() && ! sl.buffer))
                 continue;
             sl.path.clear(); // not "the path it already holds": sync starts the load again
             sync(project, s, t, engineRate, done);
@@ -161,7 +172,7 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
     // An unresolvable path goes through the pool too (an empty path is never a file): the error then arrives on the
     // message thread like every other result.
     sl.request = pool_.request(
-        {std::move(file), engineRate, needContentId || compare},
+        {std::move(file), engineRate, needContentId || compare, true},
         [this, alive, at, generation, epoch = bundleEpoch_, needContentId, compare,
          done = std::move(done)](Result<SampleHandle> r, const LoadInfo& info)
         {

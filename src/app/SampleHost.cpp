@@ -65,25 +65,33 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     auto roots = browser_->roots();
     roots.library = library_;
     tracks_ = std::make_unique<lib::TrackSamples>(*pool_, std::move(roots));
-    tracks_->verify = [this](const std::string& path) {
-        return onOtherDisk(path) || (tracks_->roots().bundle == movedTo_ && fromElsewhere_.contains(path));
-    };
+    tracks_->verify = [this](const model::SampleRef& ref) { return canDiffer(ref); };
     tracks_->onDifferent = [this](const std::string& name) { different_.insert(name); };
     pool_->onReplaced = [t = tracks_.get()](const dsp::SampleBuffer* o, const dsp::SampleBuffer* n)
     { t->replace(o, n); };
     preview_ = std::make_unique<lib::PreviewService>(*pool_, *workers_, base::kEngineRate);
 }
 
-// Whether the file that a project names can be another recording than the one it used, by the same name. Each stick can
-// have a "Kick.wav", takes are numbered in the same folders on each, and a project on a stick goes to other units. Only
-// what is on the project's own disk goes with it.
-bool SampleHost::onOtherDisk(const std::string& sample) const
+bool SampleHost::canDiffer(const model::SampleRef& ref) const
+{
+    // One that was never saved is kept where DriftOS was started from.
+    const auto& bundle = tracks_->roots().bundle;
+    const auto& project = ! bundle.empty() ? bundle : bootUsbRoot_.empty() ? library_ : bootUsbRoot_;
+    if (! away_ || away_->first != project)
+    {
+        std::error_code ec;
+        away_.emplace(project,
+                      (projectAway && projectAway()) || (! project.empty() && ! std::filesystem::exists(project, ec)));
+    }
+    return away_->second ||
+           (! ref.path.starts_with(lib::kBundlePrefix) && (ref.elsewhere || onOtherDisk(ref.path, project)));
+}
+
+bool SampleHost::onOtherDisk(const std::string& sample, const std::filesystem::path& project) const
 {
     const auto& roots = tracks_->roots();
-    // One that was never saved is kept where DriftOS was started from.
-    const auto& project = ! roots.bundle.empty() ? roots.bundle : bootUsbRoot_.empty() ? library_ : bootUsbRoot_;
     const auto file = lib::resolveSamplePath(sample, roots);
-    if (project.empty() || ! file || sample.starts_with(lib::kBundlePrefix))
+    if (project.empty() || ! file)
         return false;
     std::vector<std::filesystem::path> disks {place_->stickRoot(), place_->inside().parent_path()};
     for (const auto& [name, root] : roots.externals)
@@ -98,9 +106,7 @@ bool SampleHost::onOtherDisk(const std::string& sample) const
                     found = disk;
         return found;
     };
-    std::error_code ec;
-    return diskOf(pathOnStick(*file)) != diskOf(project) ||
-           ! std::filesystem::exists(project, ec); // its stick is out: another one can be where it was
+    return diskOf(pathOnStick(*file)) != diskOf(project);
 }
 
 // An alias keeps its folder for good, so the references of every earlier version still resolve: $Lib is the data
@@ -151,9 +157,18 @@ std::string SampleHost::differentSamples()
                              : std::to_string(names.size()) + " samples are not the recordings this project used";
 }
 
-domain::projectSamples::Sources SampleHost::sources(const model::Project& project) const
+domain::projectSamples::Sources SampleHost::sources(const model::Project& project, const std::filesystem::path& bundle,
+                                                    bool copy) const
 {
     domain::projectSamples::Sources out;
+    out.copy = copy;
+    away_.reset();
+    for (const auto& ref : project.samples)
+        if (! ref.elsewhere && ! ref.path.starts_with(lib::kBundlePrefix) &&
+            (bundle.empty() || canDiffer(ref) || onOtherDisk(ref.path, bundle)))
+            out.elsewhere.insert(ref.id);
+    if (! copy)
+        return out;
     out.roots = tracks_->roots();
     out.roots.bundle.clear();
     for (const auto s : base::all<base::SceneIndex>())
@@ -174,7 +189,7 @@ domain::projectSamples::Sources SampleHost::sources(const model::Project& projec
         }
     const auto played = domain::projectSamples::played(project);
     for (const auto& ref : project.samples)
-        if (played.contains(ref.id) && ! out.loaded.contains(ref.id) && tracks_->verify(ref.path))
+        if (played.contains(ref.id) && ! out.loaded.contains(ref.id) && canDiffer(ref))
             out.verify.insert(ref.id);
     return out;
 }
@@ -183,15 +198,6 @@ void SampleHost::saved(const model::Project& project, const services::library::S
 {
     auto roots = tracks_->roots();
     roots.bundle = bundle_ ? bundle_() : std::filesystem::path {};
-    if (roots.bundle != tracks_->roots().bundle) // SAVE AS: a stick's own "Kick.wav" is no more the project's for that
-    {
-        std::set<std::string> still;
-        for (const auto& ref : project.samples)
-            if (tracks_->verify(ref.path))
-                still.insert(ref.path);
-        fromElsewhere_ = std::move(still);
-        movedTo_ = roots.bundle;
-    }
     tracks_->saved(std::move(roots), project, paths);
     if (paths.empty())
         return;
@@ -460,6 +466,7 @@ bool SampleHost::setVolumes(std::vector<lib::Location> volumes, const model::Pro
 {
     if (! browser_->setRemovable(std::move(volumes)))
         return false;
+    away_.reset();
     if (place_->startedInside()) // another stick can name its folders in other letters
         addOwnLocations();
     auto roots = browser_->roots();
@@ -485,6 +492,7 @@ lib::Workers& SampleHost::edits()
 
 void SampleHost::frame()
 {
+    away_.reset();
     if (edits_)
         edits_->pump();
     workers_->pump();

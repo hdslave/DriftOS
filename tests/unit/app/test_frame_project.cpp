@@ -1089,10 +1089,10 @@ TEST_CASE("Frame area: SAVE names the samples it could not take once")
 {
     UsbRig rig("save-missing-samples", {});
     const auto library = rig.dir / "Lib";
-    rig.doc->setSamples({.sources = [&](const model::Project&) {
+    rig.doc->setSamples({.sources = [&](const model::Project&, const fs::path&) {
                              domain::projectSamples::Sources from;
                              from.roots.library = library;
-                             return std::optional(from);
+                             return from;
                          }});
     const auto use = [&](int count) {
         auto project = model::newProject();

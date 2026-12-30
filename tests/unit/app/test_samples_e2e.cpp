@@ -417,8 +417,8 @@ TEST_CASE("app: pad playback and the library queue remain usable during a Paul S
 
 TEST_CASE("app: OPEN holds PLAY until workers and the audio queue finish", "[project-ready]")
 {
-    enum class Action { Play, Stop, Cancel, Stalled };
-    const auto action = GENERATE(Action::Play, Action::Stop, Action::Cancel, Action::Stalled);
+    enum class Action { Play, Stop, Cancel, Stalled, Power };
+    const auto action = GENERATE(Action::Play, Action::Stop, Action::Cancel, Action::Stalled, Action::Power);
     CAPTURE(static_cast<int>(action));
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "project-ready";
     fs::remove_all(dir);
@@ -482,9 +482,11 @@ TEST_CASE("app: OPEN holds PLAY until workers and the audio queue finish", "[pro
     REQUIRE(rig.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0}));
     gui.router().frame(120);
     CHECK_FALSE(finished); // decoded, but no block has consumed the new project
-    if (action == Action::Stalled)
+    if (action == Action::Power)
+        doc.finishSoon();
+    if (action == Action::Stalled || action == Action::Power)
     {
-        gui.router().frame(31000);
+        gui.router().frame(action == Action::Power ? 130 : 31000);
         CHECK(finished);
         CHECK_FALSE(warning.empty());
         CHECK_FALSE(doc.fileEditInProgress());
@@ -568,13 +570,8 @@ struct SavingRig
         doc->bus().setApplyHook([this](const edit::ChangeSet& change, const model::Project& p) {
             rig->engine.sync().apply(change, p);
         });
-        doc->setSamples({.sources = [this](const model::Project& p)
-                             -> std::optional<domain::projectSamples::Sources>
-                         {
-                             if (! copies)
-                                 return std::nullopt;
-                             return rig->samples.sources(p);
-                         },
+        doc->setSamples({.sources = [this](const model::Project& p, const fs::path& bundle)
+                         { return rig->samples.sources(p, bundle, copies); },
                          .saved = [this](const model::Project& p, const services::library::SavedPaths& paths)
                          { rig->samples.saved(p, paths); }});
     }

@@ -203,6 +203,11 @@ bool isShortName(std::string_view name)
            stem.find_first_not_of("0123456789", tilde + 1) == std::string_view::npos;
 }
 
+bool hasShortName(const fs::path& relative)
+{
+    return std::any_of(relative.begin(), relative.end(), [](const auto& part) { return isShortName(part.string()); });
+}
+
 std::string safeFileName(std::string_view name)
 {
     std::string s;

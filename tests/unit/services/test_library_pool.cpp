@@ -724,12 +724,61 @@ TEST_CASE("lib.tracks: a load that the player asked for goes on through a save",
     CHECK(f.tracks.current(sc(0), tr(0))->frames == 700);
 }
 
+TEST_CASE("lib.tracks: another recording at a sample's place is not played from what was loaded there", "[library][tracks]")
+{
+    Fixture f;
+    f.tracks.verify = [](const model::SampleRef&) { return false; }; // the project's own disk, as far as anyone knows
+    const auto file = writeSample(f.samples() / "kick.wav", 700);
+    const auto first = contentIdOfFile(file);
+    REQUIRE(first);
+    const auto one = projectWith({{0, {first.value(), "$Lib/Samples/kick.wav", "kick", {}}}});
+    f.tracks.sync(*one, sc(0), tr(0), 44100);
+    f.workers.drain();
+    REQUIRE(f.tracks.current(sc(0), tr(0)) != nullptr);
+    const bool here = GENERATE(true, false); // the other stick has the other project's sample, or one of that name only
+    CAPTURE(here);
+    writeSample(file, 900); // another stick is in its place
+    const auto second = contentIdOfFile(file);
+    REQUIRE(second);
+    const int track = GENERATE(0, 1);
+    CAPTURE(track);
+    const auto two =
+        projectWith({{track, {here ? second.value() : "sha256:0123", "$Lib/Samples/kick.wav", "kick", {}}}});
+    f.tracks.sync(*two, sc(0), tr(track), 44100);
+    f.workers.drain();
+    REQUIRE(f.tracks.current(sc(0), tr(track)) != nullptr);
+    CHECK(f.tracks.current(sc(0), tr(track))->frames == 900);
+    CHECK(f.tracks.different(sc(0), tr(track)) == (! here && track == 0)); // on track 2 it was not asked for
+}
+
+TEST_CASE("lib.tracks: retryFailed looks again for the project's recording where another one was", "[library][tracks]")
+{
+    Fixture f;
+    f.tracks.verify = [](const model::SampleRef&) { return true; };
+    const auto file = writeSample(f.samples() / "kick.wav", 700);
+    const auto id = contentIdOfFile(file);
+    REQUIRE(id);
+    fs::rename(file, f.tmp.dir() / "own.wav");
+    writeSample(file, 900);
+    const auto project = projectWith({{0, {id.value(), "$Lib/Samples/kick.wav", "kick", {}}}});
+    f.tracks.sync(*project, sc(0), tr(0), 44100);
+    f.workers.drain();
+    REQUIRE(f.tracks.different(sc(0), tr(0)));
+    CHECK(f.tracks.retryFailed(*project, 44100) == 0); // the same file still
+    fs::rename(f.tmp.dir() / "own.wav", file);
+    CHECK(f.tracks.retryFailed(*project, 44100) == 1);
+    f.workers.drain();
+    CHECK_FALSE(f.tracks.different(sc(0), tr(0)));
+    REQUIRE(f.tracks.current(sc(0), tr(0)) != nullptr);
+    CHECK(f.tracks.current(sc(0), tr(0))->frames == 700);
+}
+
 TEST_CASE("lib.tracks: a slot knows that it holds another recording than the project's", "[library][tracks]")
 {
     Fixture f;
     std::string told;
     f.tracks.onDifferent = [&](const std::string& name) { told = name; };
-    f.tracks.verify = [](const std::string&) { return true; };
+    f.tracks.verify = [](const model::SampleRef&) { return true; };
     const auto file = writeSample(f.samples() / "kick.wav");
     const auto id = contentIdOfFile(file);
     REQUIRE(id);
@@ -888,6 +937,9 @@ TEST_CASE("lib.locations: aliases split, join and resolve; unsafe paths never le
         CHECK(isShortName(name));
     for (const char* name : {"", "Kick.wav", "~", "KICKDR~.WAV", "Long name~1.wav", "KICK~1.WAVE", "KICK~1.WAV.dat", "a~b.wav"})
         CHECK_FALSE(isShortName(name));
+    CHECK(hasShortName("samples/KICKDR~1.WAV"));
+    CHECK(hasShortName("DRUMPA~1/Kick.wav"));
+    CHECK_FALSE(hasShortName("samples/Kick.wav"));
 }
 
 TEST_CASE("lib.locations: a volume's reference is also looked for in the folders its name stood for before",

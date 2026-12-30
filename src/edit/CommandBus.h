@@ -21,6 +21,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -108,7 +109,8 @@ public:
     DirtyChunks takeDirtyChunks() noexcept;
     // A save has put samples into the project's folder: the pool it was given names them where `saved` does, not where
     // `before` does (the same samples, in the same order). No edit: nothing is to save and there is no step to undo, and
-    // a pool that an undo or a redo brings back names them there too. The engine is not told: it plays what is loaded.
+    // a pool that an undo or a redo brings back names them there too. So for SampleRef::elsewhere. The engine is not told:
+    // it plays what is loaded.
     void adoptSamplePaths(const std::vector<model::SampleRef>& before, const std::vector<model::SampleRef>& saved);
     // Where a sample of the open project was before a save put it into the project's folder; null: not since it was opened.
     const std::string* adoptedFrom(const model::SampleRef& sample) const;
@@ -163,6 +165,7 @@ private:
     BeforeHistory beforeHistory_;
     ChangeSet scratch_, batch_, delivering_;
     std::map<std::pair<std::string, std::string>, std::string> adopted_; // (sample id, its path before) → its path
+    std::set<std::string> elsewhere_; // the ids of those a save marked so
     DirtyChunks chunks_ {};
     std::array<SceneRevision, base::kScenes> sceneRevisions_ {};
     std::uint64_t changeRevision_ = 0;

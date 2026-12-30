@@ -316,7 +316,13 @@ void SamplePool::enqueue(RequestId id, const Request& r, Done done)
     requests_[id] = key;
     if (joinable)
         return; // joins the decode in flight (deliver() hashes afterwards if this one needs the id)
-    const auto it = files_.find(key);
+    auto it = files_.find(key);
+    if (it != files_.end() && r.fresh)
+        if (const auto now = FileStamp::of(r.file); now && ! now->same({it->second.modified, it->second.size}))
+        {
+            files_.erase(it); // whoever plays it goes on
+            it = files_.end();
+        }
     if (it == files_.end())
         return start(key, r, false, false);
     if (r.needContentId && it->second.info.contentId.empty())
@@ -621,10 +627,13 @@ void SamplePool::copied(const fs::path& source, const fs::path& target)
     const auto from = source.lexically_normal().string(), to = target.lexically_normal().string();
     if (from == to || to.empty())
         return;
+    const auto stamp = FileStamp::of(target);
     for (auto it = files_.lower_bound({from, 0}); it != files_.end() && it->first.first == from; ++it)
     {
         auto entry = it->second;
         entry.info.file = target;
+        if (stamp)
+            entry.modified = stamp->modified, entry.size = stamp->size;
         files_.insert_or_assign({to, it->first.second}, std::move(entry));
     }
 }

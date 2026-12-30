@@ -47,6 +47,9 @@ public:
                std::function<std::filesystem::path()> bundle, std::filesystem::path bootUsbRoot = {},
                std::vector<std::filesystem::path> olderLibraries = {}, std::shared_ptr<const SavePlace> place = {});
     ~SampleHost();
+    // Asks whether the open project's stick is out (Document::projectAway): what is at its samples' places then, in the
+    // project or beside it, can be another stick's. Asked once a frame at most.
+    std::function<bool()> projectAway;
     // Where new files go (SAVE TO, app/SavePlace.h). Empty while the stick they go to is out.
     const std::filesystem::path& samplesDirectory() const noexcept { return samplesFolder_; }
     std::filesystem::path recordingsDirectory() const;
@@ -86,7 +89,9 @@ public:
 
     // COPY SAMPLES INTO PROJECT (domain/ProjectSamples.h): what a save of `project` copies from, and, once the project
     // names the copies (Collected::paths; also after a SAVE AS without any), what the tracks hold follows it.
-    domain::projectSamples::Sources sources(const model::Project& project) const;
+    // For the project that is to be at `bundle` ({}: on any disk). `copy` false: its samples stay where they are.
+    domain::projectSamples::Sources sources(const model::Project& project, const std::filesystem::path& bundle,
+                                            bool copy = true) const;
     void saved(const model::Project& project, const services::library::SavedPaths& paths);
 
     // What to tell the player when the stick has other recordings by the names of the project's samples; once, when they
@@ -115,7 +120,12 @@ public:
 private:
     void installSlices(int scene, int track);
     void addOwnLocations();
-    bool onOtherDisk(const std::string& sample) const;
+    // Whether the file that a project at `project` names can be another recording than the one it used, by the same name.
+    // Each stick can have a "Kick.wav", takes are numbered in the same folders on each, and a project on a stick goes to
+    // other units. Only what is on the project's own disk goes with it.
+    bool onOtherDisk(const std::string& sample, const std::filesystem::path& project) const;
+    // Whether the file at the sample's place need not be the project's recording.
+    bool canDiffer(const model::SampleRef&) const;
     void ownFolders();
     enum class Places
     {
@@ -146,10 +156,8 @@ private:
     int liveScene_ = -1, liveTrack_ = -1;
     std::string liveReplacement_;
     std::set<std::string> different_; // names, until differentSamples()
-    // The samples that were on another disk than the project before SAVE AS made it `movedTo_`: a file that is there by
-    // that name is compared as before.
-    std::set<std::string> fromElsewhere_; // model paths
-    std::filesystem::path movedTo_;
+    // Whether the stick of the project there is out. Asked anew each frame.
+    mutable std::optional<std::pair<std::filesystem::path, bool>> away_;
     // Per scene × track (scene · kTracks + track): the slice settings of the last sync and the table last installed.
     std::vector<model::SliceSettings> sliceSettings_;
     std::vector<model::slice::SliceTable> slicesSent_;

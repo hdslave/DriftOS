@@ -143,6 +143,7 @@ public:
         std::filesystem::path file;
         double engineRate = 44100;
         bool needContentId = false; // also hash the file (LoadInfo::contentId) — for a new SampleRef
+        bool fresh = false; // what is resident will not do when the file has changed: another stick can be in its place
     };
 
     SamplePool(Workers&, Config);

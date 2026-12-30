@@ -82,6 +82,8 @@ struct PlaceRig
     ~PlaceRig() { stop(); }
     void stop()
     {
+        if (doc)
+            doc->setSamples({});
         router.reset();
         context = {};
         samples.reset();
@@ -113,11 +115,30 @@ struct PlaceRig
         router = std::make_unique<app::UiRouter>();
         app::registerFrameArea(*router, context);
         src = static_cast<const gui::screens::ProjectView*>(router->view("project"))->source;
+        samples->projectAway = [this] { return doc->projectAway(); };
     }
     void volumes() // what the program's loop does every two seconds
     {
         samples->setVolumes(app::sampleLocations(platform->storage().volumes(), doc->dataDir(), place->stickRoot()), nullptr);
         samples->followPlace();
+    }
+    // As the program has it: SAVE copies the samples into the project (COPY SAMPLES INTO PROJECT), or leaves them.
+    void follow(bool copy = true)
+    {
+        doc->setSamples({.sources = [this, copy](const model::Project& p, const fs::path& bundle)
+                         { return samples->sources(p, bundle, copy); },
+                         .saved = [this](const model::Project& p, const services::library::SavedPaths& paths)
+                         { samples->saved(p, paths); }});
+        auto roots = samples->tracks().roots();
+        roots.bundle = doc->bundle();
+        samples->tracks().setRoots(std::move(roots));
+    }
+    std::string load() // the first track's sample; what is said of it
+    {
+        samples->tracks().sync(doc->bus().project(), base::SceneIndex(0), base::TrackIndex(0), base::kEngineRate);
+        samples->workers().drain();
+        samples->frame();
+        return samples->differentSamples();
     }
     void insert(std::vector<fs::path> sticks)
     {
@@ -1093,10 +1114,7 @@ TEST_CASE("SAVE TO: a project on one stick never takes another recording from a 
     rig.save("Set");
     REQUIRE(rig.ok);
     REQUIRE(rig.doc->bundle() == rig.project(rig.stick, "Set"));
-    auto roots = tracks.roots();
-    roots.bundle = rig.doc->bundle(); // as the engine's sample hook sets it
-    tracks.setRoots(std::move(roots));
-    rig.doc->setSamples({.sources = [&](const model::Project& p) { return std::optional(rig.samples->sources(p)); }});
+    rig.follow();
 
     const bool loaded = GENERATE(false, true); // else SAVE comes before the load has ended
     CAPTURE(loaded);
@@ -1120,8 +1138,9 @@ TEST_CASE("SAVE TO: a project on one stick never takes another recording from a 
 TEST_CASE("SAVE TO: SAVE AS to a stick does not make its other recording of a sample's name the project's", "[save-to]")
 {
     PlaceRig rig("saved-as-there");
-    const bool different = GENERATE(true, false), loaded = GENERATE(false, true), song = GENERATE(false, true);
-    CAPTURE(different, loaded, song);
+    const bool different = GENERATE(true, false), loaded = GENERATE(false, true), song = GENERATE(false, true),
+               copies = GENERATE(true, false);
+    CAPTURE(different, loaded, song, copies);
     const auto kick = rig.stick / kPlayer / "Samples" / "Kick.wav";
     fs::create_directories(kick.parent_path());
     writeWav(kick, 441);
@@ -1146,36 +1165,78 @@ TEST_CASE("SAVE TO: SAVE AS to a stick does not make its other recording of a sa
     rig.doc->bus().replaceProject(std::move(project));
     rig.save("Set"); // samples stay where they are: the hooks come after it
     REQUIRE(rig.ok);
-    auto& tracks = rig.samples->tracks();
-    const auto follow = [&] { // as the program's loop does it after each save
-        auto roots = tracks.roots();
-        roots.bundle = rig.doc->bundle();
-        tracks.setRoots(std::move(roots));
-    };
-    follow();
-    rig.doc->setSamples({.sources = [&](const model::Project& p) { return std::optional(rig.samples->sources(p)); },
-                         .saved = [&](const model::Project& p, const services::library::SavedPaths& paths) {
-                             rig.samples->saved(p, paths);
-                         }});
+    rig.follow(copies);
+    const std::string said = different && ! song ? "Not the recording this project used: Kick" : "";
     if (loaded)
-    {
-        tracks.sync(rig.doc->bus().project(), base::SceneIndex(0), base::TrackIndex(0), base::kEngineRate);
-        rig.samples->workers().drain();
-        rig.samples->frame();
-    }
+        CHECK(rig.load() == said);
     rig.internal = false;
+    const auto check = [&](bool copied) {
+        INFO(rig.why);
+        REQUIRE(rig.ok);
+        rig.follow(copied);
+        REQUIRE(rig.doc->bundle() == rig.project(rig.stick, "Set 2"));
+        const bool there = copied && ! different;
+        CHECK(rig.doc->missingInLastSave() ==
+              (copied && different ? std::vector<std::string> {"Kick"} : std::vector<std::string> {}));
+        CHECK(rig.doc->bus().project().samples.at(0).path == (there ? "$Bundle/Kick.wav" : path));
+        CHECK(fs::exists(rig.doc->bundle() / "samples" / "Kick.wav") == there);
+    };
     for (const auto target : {SaveTarget::SaveAs, SaveTarget::Save, SaveTarget::Save})
     {
         rig.save(target == SaveTarget::SaveAs ? "Set 2" : "", target);
-        INFO(rig.why);
-        REQUIRE(rig.ok);
-        follow();
-        REQUIRE(rig.doc->bundle() == rig.project(rig.stick, "Set 2"));
-        CHECK(rig.doc->missingInLastSave() == (different ? std::vector<std::string> {"Kick"} : std::vector<std::string> {}));
-        CHECK(rig.doc->bus().project().samples.at(0).path == (different ? path : "$Bundle/Kick.wav"));
-        CHECK(fs::exists(rig.doc->bundle() / "samples" / "Kick.wav") == ! different);
+        check(copies);
     }
-    rig.doc->setSamples({});
+    CHECK_FALSE(rig.doc->bus().dirty());
+
+    // The next day, from that stick: the project says itself that the file beside it need not be its own.
+    rig.start(false);
+    rig.open("Set 2");
+    REQUIRE(rig.ok);
+    rig.follow();
+    if (loaded && ! song)
+        CHECK(rig.load() == said);
+    rig.save({}, SaveTarget::Save);
+    check(true);
+}
+
+TEST_CASE("SAVE TO: a sample that a DriftOS package lacks is not taken from the other machine by its name",
+          "[save-to][drift-package]")
+{
+    PlaceRig rig("package-lacks");
+    const bool different = GENERATE(true, false);
+    CAPTURE(different);
+    const auto kick = rig.stick / kPlayer / "Samples" / "Kick.wav";
+    fs::create_directories(kick.parent_path());
+    writeWav(kick, 441);
+    const auto id = services::library::contentIdOfFile(kick);
+    REQUIRE(id);
+    rig.start(false);
+    const auto path = services::library::modelPathOf(kick, rig.samples->library().roots());
+    auto project = model::newProject();
+    project->samples.push_back({id.value(), path, "Kick", {}});
+    project->scenes[0].tracks[0].playback.sample = id.value();
+    rig.doc->bus().replaceProject(std::move(project));
+    rig.save("Set");
+    REQUIRE(rig.ok);
+    rig.follow();
+    fs::remove(kick);
+    gui::screens::PackageResult result;
+    rig.src->saveDriftPackage({SaveTarget::SaveAs, "One", {}, true}, [&](gui::screens::PackageResult r) { result = std::move(r); });
+    rig.samples->workers().drain();
+    INFO(result.message);
+    REQUIRE(result.saved);
+    CHECK_FALSE(rig.doc->bus().project().samples.at(0).elsewhere); // the open project stays where it is
+
+    writeWav(kick, different ? 882 : 441); // the other machine's own
+    rig.start(false);
+    rig.open("One");
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    rig.follow();
+    rig.save({}, SaveTarget::Save);
+    REQUIRE(rig.ok);
+    CHECK(rig.doc->missingInLastSave() == (different ? std::vector<std::string> {"Kick"} : std::vector<std::string> {}));
+    CHECK(rig.doc->bus().project().samples.at(0).path == (different ? path : "$Bundle/Kick.wav"));
 }
 
 TEST_CASE("SAVE TO: a DriftOS package that is cancelled, or cut short by POWER, is not made", "[save-to][drift-package]")
@@ -1199,7 +1260,7 @@ TEST_CASE("SAVE TO: a DriftOS package that is cancelled, or cut short by POWER, 
         if (stop == Stop::Player)
             rig.src->cancelPackage();
         if (stop == Stop::Power)
-            rig.doc->stopFileEdit();
+            rig.doc->finishSoon();
         go.set_value();
         rig.samples->workers().drain();
         INFO(result.message);
@@ -1208,6 +1269,71 @@ TEST_CASE("SAVE TO: a DriftOS package that is cancelled, or cut short by POWER, 
         CHECK(result.missing.empty());
         CHECK(fs::exists(file) == (stop == Stop::None));
     }
+}
+
+TEST_CASE("SAVE TO: another stick with a project of the same name does not lend it its samples", "[save-to]")
+{
+    PlaceRig rig("same-project-name");
+    const auto kick = rig.dir / "Kick.wav";
+    writeWav(kick, 441);
+    rig.start(true, true);
+    auto project = model::newProject();
+    project->samples.push_back({services::library::contentIdOfFile(kick).value(), kick.string(), "Kick", {}});
+    project->scenes[0].tracks[0].playback.sample = project->samples.front().id;
+    rig.doc->bus().replaceProject(std::move(project));
+    rig.follow();
+    rig.save("Set");
+    REQUIRE(rig.ok);
+    REQUIRE(rig.doc->bus().project().samples.at(0).path == "$Bundle/Kick.wav");
+    fs::remove(kick);
+    rig.tempo(150);
+    REQUIRE(rig.doc->prepareStandby());
+    rig.pull();
+    const auto theirs = rig.project(rig.stick, "Set") / "samples" / "Kick.wav";
+    REQUIRE(services::store::saveBundle(*model::newProject(), rig.project(rig.stick, "Set")));
+    fs::create_directories(theirs.parent_path());
+    writeWav(theirs, 882);
+    rig.insert({rig.stick});
+    rig.start(true, true);
+    REQUIRE(rig.tempo() == 150); // from the recovery copy
+    REQUIRE(rig.doc->projectAway());
+    rig.follow();
+    CHECK(rig.load() == "Not the recording this project used: Kick");
+    rig.save("Set", SaveTarget::Internal);
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    CHECK(rig.doc->missingInLastSave() == std::vector<std::string> {"Kick"});
+    CHECK_FALSE(fs::exists(rig.doc->bundle() / "samples" / "Kick.wav"));
+}
+
+TEST_CASE("SAVE TO: POWER does not wait until a SAVE has copied every sample", "[save-to]")
+{
+    PlaceRig rig("power-save");
+    rig.start(false);
+    auto project = model::newProject();
+    constexpr int kSamples = 6;
+    for (int i = 0; i < kSamples; ++i)
+    {
+        const auto name = "Long " + std::to_string(i);
+        const auto file = rig.dir / (name + ".wav");
+        writeWav(file, 2'000'000 + static_cast<std::size_t>(i));
+        project->samples.push_back({services::library::contentIdOfFile(file).value(), file.string(), name, {}});
+        project->scenes[0].tracks[static_cast<std::size_t>(i)].playback.sample = project->samples.back().id;
+    }
+    rig.doc->bus().replaceProject(std::move(project));
+    rig.follow();
+    rig.src->save(SaveTarget::SaveAs, "Set", {}, rig.result());
+    rig.doc->finishSoon();
+    rig.doc->waitForSave();
+    INFO(rig.why);
+    REQUIRE(rig.ok); // the project itself is there
+    const auto& saved = rig.doc->bus().project().samples;
+    REQUIRE(saved.size() == kSamples);
+    CHECK_FALSE(saved.back().path.starts_with("$Bundle/"));
+    int found = 0;
+    for (const auto& ref : saved)
+        found += ref.path.starts_with("$Bundle/") ? fs::exists(rig.doc->bundle() / "samples" / ref.path.substr(8)) : fs::exists(ref.path);
+    CHECK(found == kSamples); // each is where the project says
 }
 
 TEST_CASE("SAVE TO: a sample is compared with the project's when it is on another disk than the project", "[save-to]")
@@ -1229,11 +1355,15 @@ TEST_CASE("SAVE TO: a sample is compared with the project's when it is on anothe
         auto roots = tracks.roots();
         roots.bundle = bundle;
         tracks.setRoots(std::move(roots));
-        CHECK_FALSE(tracks.verify("$Bundle/Kick.wav"));
+        // What is in the project goes with it, but not when its stick is out.
+        CHECK(tracks.verify({"", "$Bundle/Kick.wav", "", true}) == (! bundle.empty() && ! fs::exists(bundle)));
         std::vector<std::string> out;
         for (const auto& path : {stick, ownStick, other, inside, library})
-            if (tracks.verify(path))
+        {
+            CHECK(tracks.verify({"", path, "", true}));
+            if (tracks.verify({"", path, ""}))
                 out.push_back(path);
+        }
         return out;
     };
     using Paths = std::vector<std::string>;

@@ -70,7 +70,8 @@ public:
     // file and rate is left alone. An unknown sample id or unresolvable path reports kNotFound.
     void sync(const model::Project&, base::SceneIndex, base::TrackIndex, double engineRate, Done done = {});
     void syncAll(const model::Project&, double engineRate, Done done = {});
-    // Syncs again every slot whose last load failed (new roots: a volume came back); the number tried.
+    // Syncs again every slot whose last load failed (new roots: a volume came back) or found another recording, when
+    // there is another file now; the number tried.
     int retryFailed(const model::Project&, double engineRate, Done done = {});
     // A bundle save completed. Retry failed reads, including reads that report failure after the save.
     void retryBundleLoads(const model::Project&, double engineRate);
@@ -125,9 +126,9 @@ public:
                             const model::Project* project = nullptr) const;
 
     std::function<void(base::SceneIndex, base::TrackIndex, const dsp::SampleBuffer*)> onInstalled;
-    // True: compare the file at this model path with the content id that the project has of the sample. It costs a read
-    // of the file. One that differs is loaded all the same (the player may have changed it) and named to onDifferent.
-    std::function<bool(const std::string& modelPath)> verify;
+    // True: compare the sample's file with the content id that the project has of it. It costs a read of the file. One
+    // that differs is loaded all the same (the player may have changed it) and named to onDifferent.
+    std::function<bool(const model::SampleRef&)> verify;
     std::function<void(const std::string& name)> onDifferent;
     // Where a sample of the open project was before a save put it into the project's folder (edit::CommandBus::adoptedFrom).
     std::function<const std::string*(const model::SampleRef&)> placeBefore;
@@ -152,6 +153,7 @@ private:
         std::uint64_t generation = 0;
         std::string error;
     };
+    bool replaced(const Slot&) const;
     static constexpr int kSlots = base::kScenes * base::kTracks;
     static int index(base::SceneIndex s, base::TrackIndex t) noexcept
     {

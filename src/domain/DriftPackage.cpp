@@ -583,12 +583,9 @@ base::Result<void> extract(const sp::ZipFileReader& zip, std::size_t index, cons
     return {};
 }
 
-// FAT gives a long name a short one too: a file that is really called so ("KICKDR~1.WAV") has to be there before the others.
 void shortNamesFirst(std::vector<std::size_t>& indices, const std::vector<sp::ZipFileReader::EntryInfo>& entries)
 {
-    std::stable_partition(indices.begin(), indices.end(), [&](std::size_t i) {
-        return lib::isShortName(std::string_view(entries[i].name).substr(entries[i].name.rfind('/') + 1));
-    });
+    std::stable_partition(indices.begin(), indices.end(), [&](std::size_t i) { return lib::hasShortName(entries[i].name); });
 }
 
 base::Result<void> syncFolders(const fs::path& folder) // and those in it

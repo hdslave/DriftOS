@@ -215,6 +215,7 @@ private:
         std::vector<model::DeckPadValue> padValues;
         bool padTouched = false; // by a finger
         bool again = false; // its file is back: it is opened anew once the song stops
+        bool retry = false; // the same while it was being opened: once more, should that fail
         services::decks::SongData data; // as the store has it, or will in …
         int unsaved = 0;                // … so many UI frames (0: it has)
         bool owed = false;              // … or could not: with the next change

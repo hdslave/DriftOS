@@ -112,7 +112,7 @@ struct Document::SaveJob
     std::uint32_t stamp = 0; // Autosave::stampOf the bundle written
     fs::path openBundle;
     Companions companions;
-    std::optional<domain::projectSamples::Sources> samples; // COPY SAMPLES INTO PROJECT
+    std::optional<domain::projectSamples::Sources> samples; // the hook's
     domain::projectSamples::Collected collected;
     store::SaveOptions options;
     edit::DirtyChunks chunks {}; // taken from the bus: marked again when the save fails
@@ -516,7 +516,7 @@ void Document::frame(double nowMs, bool playing)
     playing_ = playing;
     if (job_)
     {
-        job_->pace.hurry(! playing);
+        job_->pace.hurry(! playing || job_->leaving.load(std::memory_order_relaxed));
         if (job_->finished.load(std::memory_order_acquire))
             (void) finishSave(true);
     }
@@ -746,7 +746,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     // The states the project names, each from where it is now (the session store, else the open bundle).
     job->companions = companions_;
     if (samples_.sources)
-        job->samples = samples_.sources(bus_.project());
+        job->samples = samples_.sources(bus_.project(), job->bundle);
     // A restored recording may exist only in the autosave. Finish its write before handing the paths to the worker.
     autosave_.waitForWrite();
     job->options.recordingsFrom = {autosave_.file(), restoredFrom_};
@@ -951,10 +951,12 @@ void Document::writeRecovery(std::function<void(const base::Result<void>&)> done
             nothing({});
 }
 
-void Document::stopFileEdit()
+void Document::finishSoon()
 {
     if (stopEdit_)
         stopEdit_->store(true, std::memory_order_relaxed);
+    if (job_)
+        job_->leaving.store(true, std::memory_order_relaxed);
 }
 
 void Document::setFileEditInProgress(bool active, std::shared_ptr<std::atomic<bool>> stop)

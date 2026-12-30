@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <latch>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -358,6 +359,24 @@ TEST_CASE("app: a deck moves with its track, leaves with its type and with its p
     rig.bus.replaceProject(model::newProject());
     rig.run(8);
     CHECK(rig.engine.engine().instrument(0, 6) == nullptr);
+}
+
+TEST_CASE("app: a song whose file comes back while it is being opened is opened again", "[app][deck]")
+{
+    Rig rig("decks-back");
+    const auto file = rig.lib / "Samples" / "one.wav";
+    fs::rename(file, rig.lib / "away.wav");
+    rig.project({{1, "one"}});
+    const auto feed = rig.engine.feed();
+    rig.decks->follow(feed.scene, feed.pendingScene); // it is opened
+    const auto opened = std::make_shared<std::latch>(rig.samples.workers().threads() + 1);
+    for (int i = 0; i < rig.samples.workers().threads(); ++i)
+        rig.samples.workers().run([opened] { opened->arrive_and_wait(); });
+    opened->arrive_and_wait(); // every worker is past it: it was not there, and nobody has heard yet
+    REQUIRE(rig.status(1).load == Load::Loading);
+    fs::rename(rig.lib / "away.wav", file);
+    rig.decks->retry();
+    CHECK(rig.ready(1));
 }
 
 TEST_CASE("app: a song whose file is missing says so and is opened once it is back", "[app][deck]")

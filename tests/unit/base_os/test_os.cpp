@@ -652,6 +652,28 @@ TEST_CASE("File: readThrough reads a file to its end in pieces, keeping none; th
     CHECK_FALSE(readThrough(scratch("missing").string(), 4096, {}).ok());
 }
 
+TEST_CASE("File: a file of more than 2 GB is synced, and read to be copied or sent ahead")
+{
+    // What a plain open() refuses on a 32-bit system. Without its data: only its length is there.
+    const auto path = scratch("large.bin").string();
+    {
+        std::ofstream(path) << "x";
+        std::error_code ec;
+        std::filesystem::resize_file(path, (std::uint64_t {1} << 31) + 1, ec);
+        if (ec)
+            SKIP("no such file here: " << ec.message());
+    }
+    CHECK(syncFile(path).ok());
+    CHECK(syncRenamed(path).ok());
+    std::uint64_t length = 0;
+    CHECK(readThrough(path, 4096, [&](std::uint64_t, std::uint64_t total) { length = total; return false; }).ok());
+    CHECK(length == (std::uint64_t {1} << 31) + 1);
+    const auto full = copyFile(path, "/dev/full"); // it could be read: what fails is the writing
+    REQUIRE_FALSE(full.ok());
+    CHECK(full.error().code == ENOSPC);
+    ::unlink(path.c_str());
+}
+
 TEST_CASE("Memory: moduleSegments gives a loaded library's segments in whole pages")
 {
     auto lib = DynLib::open("libm.so.6");

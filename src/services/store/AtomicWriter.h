@@ -26,16 +26,16 @@
 //
 // FAT has no hard links either, and copying every sample of a project at each SAVE would take minutes on a stick. There a
 // save of a bundle over itself does not copy the files in its folders that stay as they are: the new bundle lists them
-// (kMoving; a folder that stays whole is one entry). Its step 2 comes first and renames B to B.rest, and one step follows
-// the install:
-//   3a. move:    rename each entry B.rest/x → B/x and sync it, sync the folders now and then, rename B.rest → B.bak, sync
-//                <parent>, delete the list, sync B
+// (kMoving; a folder that stays whole is one entry, and the new files for it wait in kAdding). Its step 2 comes first and
+// renames B to B.rest, and one step follows the install:
+//   3a. move:    rename each entry B.rest/x → B/x and sync it, then each new file B/.adding/x → B/x, sync the folders now
+//                and then, delete B/.adding, rename B.rest → B.bak, sync <parent>, delete the list, sync B
 // Until then B and B.rest are the project together.
 // B.rest has files that are nowhere else, so nothing deletes it: neither recover() nor an earlier version of the app,
 // which deletes a B.bak that has a B beside it. Such a version takes any B.new for a whole bundle and deletes the B that
 // it replaces, so there is no B.new with a list while B has its name. recover() finishes the moves first, and so does a
 // writer before it writes over B or copies from it. When a file is found under both names or under none, B.rest becomes
-// an orphan.
+// an orphan (B/.adding, when it is a new file).
 //
 // Before installation, a failed commit rolls back or leaves recovery files if rollback fails. A sync failure
 // after installation keeps the new bundle and any backup or journal. Single files use writeFileAtomically:
@@ -143,7 +143,7 @@ public:
     // The name that recovery gives what may share clusters with a bundle or file ("Song.sixteen.orphan-1"). To delete it
     // before the disk is checked can destroy that.
     static bool isOrphan(std::string_view name);
-    // kMoving, or what is in a folder of that name, in any letters: FAT does not tell them apart.
+    // kMoving, kAdding or what is in a folder of that name, in any letters: FAT does not tell them apart.
     static bool isMoving(const Path& relativePath);
 
     static Path sealedOf(const Path& bundle);
@@ -153,6 +153,7 @@ public:
     // Bundles recoverLeftovers() looks after (B.new / B.bak / B.rest / B.commit are only touched for these).
     static constexpr const char* kBundleExtension = ".sixteen";
     static constexpr const char* kMoving = ".moving"; // in a bundle: what it still has to get from B.rest
+    static constexpr const char* kAdding = ".adding"; // … and the folder with new files for what it gets
     // A package under construction in a projects folder (domain/DriftPackage): a power cut leaves it.
     static constexpr const char* kPackageWork = ".package.tmp";
 
@@ -167,6 +168,7 @@ private:
                                  Stage how);
     base::Result<void> stageFiles(const Path& from, const Path& prefix, const std::function<bool(const Path&)>& skip,
                                   Stage how);
+    base::Result<void> addLater();
     std::set<std::string> moves() const; // kMoving's entries
     base::Result<void> syncTree(const Path& folder);
     base::Result<void> writeJournal(Step);

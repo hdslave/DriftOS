@@ -362,6 +362,8 @@ public:
         auto& job = *preparing_;
         if (doc_.bus().generation() != job.generation)
             return finishOpen(true, false);
+        if (stopReading_ && stopReading_->load(std::memory_order_relaxed)) // POWER: it is open, and nobody will play it
+            return finishOpen(false, true);
 
         auto& bridge = context_.engine->bridge();
         const auto pending = samples_->pool().pendingCount();
@@ -783,7 +785,7 @@ public:
         auto project = std::make_shared<const model::Project>(doc_.bus().project());
         source.bundle = held->bundle;
         if (samples_ != nullptr)
-            source.samples = samples_->sources(*project);
+            source.samples = samples_->sources(*project, {});
         source.recordings = {doc_.autosaveCopy()};
         source.version = APP_VERSION;
         source.anyway = request.anyway;
@@ -870,6 +872,8 @@ public:
     void installPlugins(std::function<void(bool, std::string)> done) override
     {
         const auto* scanner = context_.plugins != nullptr ? context_.plugins->scanner() : nullptr;
+        if (context_.plugins != nullptr)
+            context_.plugins->followInstallFolder(); // a stick can have gone a moment ago
         if (! package_ || scanner == nullptr || context_.plugins->installFolder().empty())
             return done(false, "There is no Plugins folder");
         if (auto why = fileBusy(); ! why.empty())
@@ -883,20 +887,43 @@ public:
         {
             std::vector<std::string> names, errors;
         };
+        const fs::path folder = context_.plugins->installFolder();
+        std::optional<UsbStick> usb; // that the folder is on
+        if (context_.platform != nullptr)
+            for (auto& stick : usbSticks(context_.platform->storage().volumes()))
+                if (services::library::sampleUnderRoot(folder.string(), stick.root.string()))
+                    usb = std::move(stick);
         stopPackage_ = std::make_shared<std::atomic<bool>>(false);
         runFileJob<Installed>("Could not install the plug-ins",
             [plugins = std::move(plugins), stop = stopPackage_, package = package_->file, seen = package_->seen,
              playing = context_.engine != nullptr && context_.engine->playing(),
-             folder = fs::path(context_.plugins->installFolder()), abi = context_.plugins->abi()]() -> base::Result<Installed> {
+             folder, usb, abi = context_.plugins->abi()]() -> base::Result<Installed> {
                 services::store::Pace pace {{.restNs = 1'200'000}};
                 pace.hurry(! playing);
                 const services::store::Pace::Scope paced(pace);
                 if (Document::seenAt(package) != seen)
                     return base::Result<Installed>::failure("The package is no longer there. Open it again.");
+                auto to = folder;
+                std::optional<base::os::OpenDirectory> directory;
+                if (usb)
+                {
+                    auto mounted = openStick(*usb);
+                    if (! mounted)
+                        return mounted.error();
+                    to = fs::path(mounted->path()) / folder.lexically_relative(usb->root);
+                    directory = std::move(mounted).value(); // nothing is written to its empty place once it is out
+                }
                 Installed out;
                 for (const auto& p : plugins)
                 {
-                    if (const auto r = drift::install(package, p, folder, abi, stop.get()); r)
+                    const auto r = drift::install(package, p, to, abi, stop.get());
+                    if (usb)
+                        if (const auto still = openStick(*usb); ! still)
+                        {
+                            out.errors.push_back(still.error().message);
+                            break;
+                        }
+                    if (r)
                         out.names.push_back(p.name);
                     else if (stop->load(std::memory_order_relaxed))
                         break;

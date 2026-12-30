@@ -229,14 +229,17 @@ fs::path bundleWithSamples(const fs::path& dir)
 
 bool isChunk(const fs::path& rel) { return rel.string().starts_with("chunk-"); }
 
-// SAVE: new chunks, and the rest as it is.
+constexpr const char* kNew = "snare.wav";       // a sample more: its folder goes whole, and gets it then
+constexpr const char* kAgain = "kick.wav.dat"; // written again: its folder goes file by file
+
+// SAVE: new chunks, a file in samples/, and the rest as it is.
 base::Result<void> saveInPlace(int version, const fs::path& bundle, Step at = Step::Seal, Fault f = Fault::None,
                                const std::string& added = {})
 {
     AtomicWriter w(bundle, Mode::Fat);
     stage(w, version);
     if (! added.empty())
-        REQUIRE(w.writeFile("samples/" + added, added).ok());
+        REQUIRE(w.writeFile("samples/" + added, added == kAgain ? "tempo" : added).ok());
     if (auto r = w.carryOver(bundle, isChunk); ! r)
         return r;
     w.setFaultHook([=](Step s) { return s == at ? f : Fault::None; });
@@ -252,6 +255,7 @@ void checkWhole(const fs::path& bundle, int version)
         CHECK(readText(bundle / file) == text);
     }
     CHECK_FALSE(fs::exists(bundle / AtomicWriter::kMoving));
+    CHECK_FALSE(fs::exists(bundle / AtomicWriter::kAdding));
 }
 } // namespace
 
@@ -298,7 +302,7 @@ TEST_CASE("store: a FAT save of a project over itself moves its samples, without
 TEST_CASE("store: a fault at any step of a FAT save over itself loses no sample", "[services][store]")
 {
     int cases = 0;
-    for (const bool added : {false, true}) // the samples folder moves whole, or file by file
+    for (const std::string added : {"", kNew, kAgain})
         for (const auto step : {Step::Seal, Step::MoveOld, Step::Install, Step::Move, Step::Clean})
             for (const auto fault : {Fault::Crash, Fault::Torn, Fault::Fail, Fault::SyncFail})
             {
@@ -306,10 +310,10 @@ TEST_CASE("store: a fault at any step of a FAT save over itself loses no sample"
                     continue; // not one rename
                 if (fault == Fault::SyncFail && (step == Step::Move || step == Step::Clean))
                     continue; // no fault there
-                INFO("added " << added << ", step " << static_cast<int>(step) << ", fault " << static_cast<int>(fault));
+                INFO("added \"" << added << "\", step " << static_cast<int>(step) << ", fault " << static_cast<int>(fault));
                 const auto dir = scratch("in-place-fault");
                 const auto bundle = bundleWithSamples(dir);
-                const auto r = saveInPlace(2, bundle, step, fault, added ? "snare.wav" : "");
+                const auto r = saveInPlace(2, bundle, step, fault, added);
                 CHECK(r.ok() == (step == Step::Clean && fault == Fault::Fail));
                 const bool undone = step < Step::Install ? fault == Fault::Fail || fault == Fault::SyncFail
                                                          : step == Step::Install && fault == Fault::Fail;
@@ -321,13 +325,15 @@ TEST_CASE("store: a fault at any step of a FAT save over itself loses no sample"
                 if (step < Step::Install) // an earlier version of the app deletes what it replaces by a Song.sixteen.new
                     CHECK_FALSE((fs::exists(AtomicWriter::sealedOf(bundle)) && fs::exists(bundle)));
                 AtomicWriter::recoverLeftovers(dir);
-                checkWhole(bundle, step < Step::Install || undone ? 1 : 2);
+                const bool older = step < Step::Install || undone;
+                checkWhole(bundle, older ? 1 : 2);
+                CHECK(readText(bundle / "samples" / kNew) == (added == kNew && ! older ? kNew : ""));
                 CHECK(leftovers(dir, "Song.sixteen", false) == 0);
                 REQUIRE(saveInPlace(3, bundle).ok());
                 checkWhole(bundle, 3);
                 ++cases;
             }
-    CHECK(cases == 32);
+    CHECK(cases == 48);
 }
 
 TEST_CASE("store: a save cut off while it moves the samples is finished before anything else", "[services][store]")
@@ -335,11 +341,20 @@ TEST_CASE("store: a save cut off while it moves the samples is finished before a
     const auto dir = scratch("in-place-cut");
     const auto bundle = bundleWithSamples(dir);
     const auto previous = AtomicWriter::restOf(bundle);
-    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, "snare.wav").ok());
+    const std::string added = GENERATE(kNew, kAgain);
+    const int moved = added == kNew ? GENERATE(1, 2, 3) : 1; // the folder, then the new file, then where that waited is gone
+    CAPTURE(added, moved);
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, added).ok());
     REQUIRE(fs::exists(bundle / AtomicWriter::kMoving));
     REQUIRE_FALSE(fs::exists(AtomicWriter::backupOf(bundle))); // which an earlier version of the app would delete
     REQUIRE(fs::exists(previous / "samples" / "kick.wav"));
-    fs::rename(previous / "samples" / "kick.wav", bundle / "samples" / "kick.wav"); // one was moved
+    REQUIRE(fs::exists(bundle / AtomicWriter::kAdding / "samples" / kNew) == (added == kNew));
+    const auto what = added == kNew ? fs::path("samples") : fs::path("samples") / "kick.wav";
+    fs::rename(previous / what, bundle / what);
+    if (moved > 1)
+        fs::rename(bundle / AtomicWriter::kAdding / "samples" / kNew, bundle / "samples" / kNew);
+    if (moved > 2)
+        fs::remove_all(bundle / AtomicWriter::kAdding);
     SECTION("the start")
     {
         AtomicWriter::recoverLeftovers(dir);
@@ -368,9 +383,10 @@ TEST_CASE("store: a save cut off while it moves the samples is finished before a
         REQUIRE(w.copyFolder(bundle, "samples").ok());
         CHECK(readText(w.stagingFolder() / "samples" / "kick.wav") == "kick");
         CHECK(readText(w.stagingFolder() / "samples" / "kick.wav.dat") == "tempo");
+        CHECK(readText(w.stagingFolder() / "samples" / kNew) == (added == kNew ? kNew : ""));
     }
     CHECK_FALSE(fs::exists(previous));
-    CHECK(readText(bundle / "samples" / "snare.wav") == (fs::exists(bundle / "samples" / "snare.wav") ? "snare.wav" : ""));
+    CHECK(readText(bundle / "samples" / kNew) == (added == kNew ? kNew : ""));
 }
 
 TEST_CASE("store: samples that cannot be moved stay in the previous version until they can", "[services][store]")
@@ -380,8 +396,11 @@ TEST_CASE("store: samples that cannot be moved stay in the previous version unti
     const auto dir = scratch("in-place-refused");
     const auto bundle = bundleWithSamples(dir);
     const auto previous = AtomicWriter::restOf(bundle);
-    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, "snare.wav").ok());
-    SECTION("nor read")
+    const std::string added = GENERATE(kNew, kAgain);
+    const bool read = GENERATE(true, false);
+    CAPTURE(added, read);
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, added).ok());
+    if (! read)
     {
         fs::permissions(previous / "samples", fs::perms::none); // a file that cannot be asked about is not one that is gone
         AtomicWriter::recoverLeftovers(dir);
@@ -415,10 +434,11 @@ TEST_CASE("store: samples that cannot be moved stay in the previous version unti
                 REQUIRE(w.copyFolder(bundle, folder).ok());
         REQUIRE(w.commit().ok());
         CHECK(versionOf(w.bundle()) == 4);
-        for (const char* file : {"samples/kick.wav", "samples/kick.wav.dat", "frozen/a/b.wav", "samples/snare.wav"})
-            CHECK(readText(w.bundle() / file) == readText(fs::exists(bundle / file) ? bundle / file : previous / file));
-        CHECK(readText(w.bundle() / "samples" / "kick.wav") == "kick");
+        for (const auto& [file, text] : kKept)
+            CHECK(readText(w.bundle() / file) == (folders && ! fs::path(file).has_parent_path() ? "" : text));
+        CHECK(readText(w.bundle() / "samples" / kNew) == (added == kNew ? kNew : ""));
         CHECK_FALSE(fs::exists(w.bundle() / AtomicWriter::kMoving));
+        CHECK_FALSE(fs::exists(w.bundle() / AtomicWriter::kAdding));
     }
     CHECK(versionOf(bundle) == 2);
     fs::permissions(previous / "samples", fs::perms::owner_all);
@@ -432,7 +452,7 @@ TEST_CASE("store: a sample that is nowhere after a cut keeps the previous versio
 {
     const auto dir = scratch("in-place-lost");
     const auto bundle = bundleWithSamples(dir);
-    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, "snare.wav").ok());
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, kAgain).ok());
     fs::remove(AtomicWriter::restOf(bundle) / "samples" / "kick.wav"); // as a disk loses a name: its clusters are there
     const auto recovery = AtomicWriter::recover(bundle);
     CHECK(recovery.needsDiskCheck);
@@ -447,10 +467,11 @@ TEST_CASE("store: an earlier version of the app may save over a project that is 
 {
     const auto dir = scratch("in-place-earlier");
     const auto bundle = bundleWithSamples(dir);
-    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, "snare.wav").ok());
+    const std::string added = GENERATE(kNew, kAgain);
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, added).ok());
     // That save can be cut off too: with this in its journal, or without a journal.
     const std::string cut = GENERATE("", "none", "seal Song.sixteen.tmp-1-0123abcd", "move-old");
-    CAPTURE(cut);
+    CAPTURE(added, cut);
     const auto next = cut.empty() ? bundle : AtomicWriter::sealedOf(bundle);
     fs::remove(AtomicWriter::journalOf(bundle)); // its recovery does that before it saves
     if (! cut.empty()) // it copies the files it finds, the list among them
@@ -461,19 +482,30 @@ TEST_CASE("store: an earlier version of the app may save over a project that is 
         writeText(next / ("chunk-" + std::to_string(f) + ".cbor"), chunk(3, f, 64));
     AtomicWriter::recoverLeftovers(dir);
     checkWhole(bundle, 3);
-    CHECK(readText(bundle / "samples" / "snare.wav") == "snare.wav");
-    CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+    CHECK(readText(bundle / "samples" / kNew) == (added == kNew ? kNew : ""));
+    CHECK(leftovers(dir, "Song.sixteen", false) == 0);
+    // The new sample is there twice then, which a torn rename looks like as well: the second one is kept aside.
+    CHECK(leftovers(dir, "Song.sixteen", true) == (added == kNew && ! cut.empty() ? 1 : 0));
 }
 
-TEST_CASE("store: a sample with both names after a torn move keeps the previous version", "[services][store]")
+TEST_CASE("store: a sample with both names after a torn move is deleted under neither", "[services][store]")
 {
     const auto dir = scratch("in-place-torn");
     const auto bundle = bundleWithSamples(dir);
-    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, "snare.wav").ok());
-    fs::copy_file(AtomicWriter::restOf(bundle) / "samples" / "kick.wav", bundle / "samples" / "kick.wav");
+    const std::string added = GENERATE(kNew, kAgain);
+    CAPTURE(added);
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, added).ok());
+    if (added == kNew) // the new one: the folder has come over, and it
+    {
+        fs::rename(AtomicWriter::restOf(bundle) / "samples", bundle / "samples");
+        fs::copy_file(bundle / AtomicWriter::kAdding / "samples" / kNew, bundle / "samples" / kNew);
+    }
+    else
+        fs::copy_file(AtomicWriter::restOf(bundle) / "samples" / "kick.wav", bundle / "samples" / "kick.wav");
     const auto recovery = AtomicWriter::recover(bundle);
     CHECK(recovery.needsDiskCheck);
     checkWhole(bundle, 2);
+    CHECK(readText(bundle / "samples" / kNew) == (added == kNew ? kNew : ""));
     CHECK_FALSE(fs::exists(AtomicWriter::restOf(bundle)));
     CHECK(leftovers(dir, "Song.sixteen", false) == 0);
     CHECK(leftovers(dir, "Song.sixteen", true) == 1); // never deleted
@@ -484,7 +516,7 @@ TEST_CASE("store: a recovery that is cut off after a torn rename still brings ev
     const auto dir = scratch("in-place-torn-twice");
     const auto bundle = bundleWithSamples(dir);
     const auto rest = AtomicWriter::restOf(bundle);
-    REQUIRE_FALSE(saveInPlace(2, bundle, Step::MoveOld, Fault::Torn, "snare.wav").ok()); // B has both its names
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::MoveOld, Fault::Torn, kNew).ok()); // B has both its names
     REQUIRE((fs::exists(bundle) && fs::exists(rest)));
     // What the recovery does first. Its next steps, up to the power cut:
     writeText(AtomicWriter::journalOf(bundle), "move-old\ntorn");
@@ -506,14 +538,14 @@ TEST_CASE("store: a SAVE over a project that is still in its parts puts them tog
     const auto dir = scratch("in-place-parts");
     const auto bundle = bundleWithSamples(dir);
     const auto step = GENERATE(Step::Seal, Step::Install); // only B.rest there, or B.new with it
-    REQUIRE_FALSE(saveInPlace(2, bundle, step, Fault::Crash, "snare.wav").ok());
+    REQUIRE_FALSE(saveInPlace(2, bundle, step, Fault::Crash, kNew).ok());
     REQUIRE_FALSE(fs::exists(bundle));
     REQUIRE(AtomicWriter::finish(bundle).ok());
     checkWhole(bundle, step == Step::Seal ? 1 : 2);
     fs::remove_all(dir);
     fs::create_directories(dir);
     bundleWithSamples(dir);
-    REQUIRE_FALSE(saveInPlace(2, bundle, step, Fault::Crash, "snare.wav").ok());
+    REQUIRE_FALSE(saveInPlace(2, bundle, step, Fault::Crash, kNew).ok());
     REQUIRE(saveInPlace(3, bundle).ok()); // it carries over what B has
     checkWhole(bundle, 3);
     CHECK(leftovers(dir, "Song.sixteen", true) == 0);
@@ -611,13 +643,82 @@ TEST_CASE("store: a leftover that can be a finished file under its first name is
         CHECK_FALSE(AtomicWriter::isOrphan(name));
 }
 
-TEST_CASE("store: many samples are moved one by one", "[services][store]")
+TEST_CASE("store: a FAT save that adds more samples than there are, or some in a folder of the samples", "[services][store]")
+{
+    const auto dir = scratch("in-place-more");
+    const auto bundle = bundleWithSamples(dir);
+    writeText(bundle / "samples" / "Pack" / "one.wav", "one");
+    writeText(bundle / "samples" / "Pack" / "two.wav", "two");
+    const bool more = GENERATE(false, true);
+    std::vector<std::string> added {"samples/Pack/new.wav", "samples/Other/new.wav", "samples/new.wav"};
+    for (int i = 0; more && i < 10; ++i)
+        added.push_back("samples/" + std::to_string(i) + ".wav");
+    AtomicWriter w(bundle, Mode::Fat);
+    stage(w, 2);
+    for (const auto& file : added)
+        REQUIRE(w.writeFile(file, file).ok());
+    REQUIRE(w.carryOver(bundle, isChunk).ok());
+    REQUIRE(w.commit().ok());
+    checkWhole(bundle, 2);
+    for (const auto& file : added)
+        CHECK(readText(bundle / file) == file);
+    CHECK(readText(bundle / "samples" / "Pack" / "one.wav") == "one");
+    CHECK(readText(bundle / "samples" / "Pack" / "two.wav") == "two");
+    CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+}
+
+// By hand, as root:  mkfs.vfat an image, mount it, APP_FAT_DIR=<there> tests_services "[.fat]"
+TEST_CASE("store: a FAT disk mixes up no two samples by a short name", "[.fat]")
+{
+    const char* disk = std::getenv("APP_FAT_DIR");
+    if (disk == nullptr)
+        SKIP("APP_FAT_DIR is not set");
+    const auto dir = fs::path(disk) / "short-names";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string real = "KICKDR~1.WAV", longer = "Kickdrum one.wav";
+    {
+        writeText(dir / "alias" / longer, "x");
+        REQUIRE(fs::exists(dir / "alias" / real)); // else this disk makes up no such names
+    }
+    SECTION("SAVE AS: the one that is really called so comes first")
+    {
+        const auto from = scratch("short-names") / "Song.sixteen"; // where both can be
+        const bool copies = GENERATE(false, true), longerFirst = GENERATE(false, true); // some disks list the last one first
+        CAPTURE(copies, longerFirst);
+        for (const bool isLonger : {longerFirst, ! longerFirst})
+            writeText(from / "samples" / (isLonger ? longer : real), isLonger ? "long" : "short");
+        AtomicWriter w(dir / "Copy.sixteen", Mode::Fat);
+        stage(w, 1);
+        REQUIRE((copies ? w.copyOver(from, isChunk) : w.carryOver(from, isChunk)).ok());
+        REQUIRE(w.commit().ok());
+        CHECK(readText(w.bundle() / "samples" / longer) == "long");
+        CHECK(readText(w.bundle() / "samples" / real) == "short");
+    }
+    SECTION("SAVE AS: two whose names differ in letters only are not made one")
+    {
+        const auto from = scratch("short-names") / "Song.sixteen";
+        writeText(from / "samples" / "a.wav", "small");
+        writeText(from / "samples" / "A.wav", "large");
+        REQUIRE(readText(from / "samples" / "a.wav") == "small"); // else the test's own folder has one file for both
+        AtomicWriter w(dir / "Copy.sixteen", Mode::Fat);
+        stage(w, 1);
+        const auto r = w.copyOver(from, isChunk);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.starts_with("Could not save: this disk cannot tell "));
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("store: many samples are moved, their folder or one by one", "[services][store]")
 {
     const auto dir = scratch("in-place-many");
     const auto bundle = bundleWithSamples(dir);
     for (int i = 0; i < 50; ++i)
         writeText(bundle / "samples" / (std::to_string(i) + ".wav"), std::to_string(i));
-    REQUIRE(saveInPlace(2, bundle, Step::Seal, Fault::None, "snare.wav").ok());
+    const std::string added = GENERATE(kNew, kAgain);
+    REQUIRE(saveInPlace(2, bundle, Step::Seal, Fault::None, added).ok());
+    CHECK(readText(bundle / "samples" / kNew) == (added == kNew ? kNew : ""));
     checkWhole(bundle, 2);
     for (int i = 0; i < 50; ++i)
         CHECK(readText(bundle / "samples" / (std::to_string(i) + ".wav")) == std::to_string(i));
@@ -628,7 +729,7 @@ TEST_CASE("store: the previous version with two names after a torn rename is not
 {
     const auto dir = scratch("in-place-torn-rest");
     const auto bundle = bundleWithSamples(dir);
-    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, "snare.wav").ok());
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, kNew).ok());
     fs::copy(AtomicWriter::restOf(bundle), AtomicWriter::backupOf(bundle), fs::copy_options::recursive);
     const auto recovery = AtomicWriter::recover(bundle);
     CHECK(recovery.needsDiskCheck);

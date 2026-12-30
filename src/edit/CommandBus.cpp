@@ -27,6 +27,7 @@ std::unique_ptr<model::Project> CommandBus::replaceProject(std::unique_ptr<model
 {
     group_.reset();
     adopted_.clear();
+    elsewhere_.clear();
     auto old = std::exchange(project_, project ? std::move(project) : model::newProject());
     ++generation_;
     history_.clear();
@@ -44,7 +45,8 @@ std::unique_ptr<Command> CommandBus::run(Command& cmd)
     auto inverse = applyAndInvert(cmd, *project_);
     scratch_.clear();
     cmd.collectChanges(scratch_);
-    if (! adopted_.empty() && (scratch_.touches(Structure::Sample) || scratch_.touches(Structure::SamplePoolAppend)))
+    if ((! adopted_.empty() || ! elsewhere_.empty()) &&
+        (scratch_.touches(Structure::Sample) || scratch_.touches(Structure::SamplePoolAppend)))
         (void) followAdopted();
     publish(scratch_);
     return inverse;
@@ -54,11 +56,16 @@ bool CommandBus::followAdopted() const
 {
     bool any = false;
     for (auto& ref : project_->samples)
+    {
         if (const auto it = adopted_.find({ref.id, ref.path}); it != adopted_.end())
         {
             ref.path = it->second;
+            ref.elsewhere = false;
             any = true;
         }
+        if (! ref.elsewhere && elsewhere_.contains(ref.id))
+            ref.elsewhere = any = true;
+    }
     return any;
 }
 
@@ -68,15 +75,21 @@ void CommandBus::adoptSamplePaths(const std::vector<model::SampleRef>& before,
     for (std::size_t i = 0; i < before.size() && i < saved.size(); ++i)
     {
         const auto& [id, from, to] = std::tie(before[i].id, before[i].path, saved[i].path);
-        if (from == to || id != saved[i].id)
+        if (id != saved[i].id)
             continue;
+        if (saved[i].elsewhere)
+            elsewhere_.insert(id);
+        if (from == to)
+            continue;
+        if (! saved[i].elsewhere)
+            elsewhere_.erase(id);
         for (auto& [key, path] : adopted_) // an earlier save's
             if (key.first == id && path == from)
                 path = to;
         adopted_.erase({id, to});
         adopted_.insert_or_assign({id, from}, to);
     }
-    if (adopted_.empty() || ! followAdopted())
+    if (! followAdopted())
         return;
     ++changes_;
     batch_.add(StructuralChange {Structure::Sample, base::Scope::project(), {}});

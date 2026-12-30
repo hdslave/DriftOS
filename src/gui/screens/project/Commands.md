@@ -14,7 +14,8 @@ SCENES counts named scenes, loaded tracks and populated patterns once per scene.
 The selection follows the path across sorts and refreshes. OPEN exposes the selector shortcut's actions on the touchscreen.
 SAVE writes the open project without a question. Without a file it asks for a name and a place, as SAVE AS does, and asks
 again only where a project of that name is in the way. A save copies the samples the project uses into it (setting
-`storage.copySamples`), and its message names those not found and says when some did not fit.
+`storage.copySamples`), and its message names those not found and says when some did not fit. A file that is another
+recording than the project's, as another stick can have by the same name, counts as not found.
 CREATE NEW opens an untitled project at once and writes nothing. It asks first only when there are unsaved changes.
 CREATE NEW, OPEN and IMPORT SCENE check for a take in the way before their question (`ProjectSource::blocked`,
 `importBlocked`) and show the reason instead. With unsaved changes, the question before CREATE NEW and OPEN names what

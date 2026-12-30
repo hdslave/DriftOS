@@ -162,7 +162,7 @@ public:
     // File moves and Trash check recovery copies before changing paths or saved references.
     // `stop`: set to true, it ends the operation early.
     void setFileEditInProgress(bool active, std::shared_ptr<std::atomic<bool>> stop = {});
-    void stopFileEdit(); // POWER: no one waits for its result
+    void finishSoon(); // POWER: a file operation is given up, and a save copies no further samples (waitForSave)
     bool fileEditInProgress() const noexcept { return fileEditInProgress_; }
     // A file move already rewrote project.cbor and reported its replacements in the review.
     void sampleLinksUpdated(const std::filesystem::path& bundle, const std::string& before, const std::string& after);
@@ -172,11 +172,11 @@ public:
     void setCompanions(Companions hook) { companions_ = std::move(hook); }
 
     // COPY SAMPLES INTO PROJECT (empty: they stay where they are), both on the UI thread. `sources`, as a save begins:
-    // what its samples are copied from, or nothing when they are to stay where they are. `saved`, once the bundle is the
+    // what its samples are copied from, for the project that is to be at `bundle`. `saved`, once the bundle is the
     // document's file and the project names the copies: model path → its path in the project.
     struct Samples
     {
-        std::function<std::optional<domain::projectSamples::Sources>(const model::Project&)> sources {};
+        std::function<domain::projectSamples::Sources(const model::Project&, const std::filesystem::path& bundle)> sources {};
         std::function<void(const model::Project&, const services::library::SavedPaths&)> saved {};
     };
     void setSamples(Samples hooks) { samples_ = std::move(hooks); }
@@ -193,6 +193,8 @@ public:
         std::shared_ptr<const base::os::OpenDirectory> stick;
     };
     base::Result<Held> holdSourceBundle() const;
+    // The open project's stick is out. Another one can be in its place, with a project of that name too.
+    bool projectAway() const { return usbVolume_ && ! openUsbProject(); }
     bool isCurrentBundle(const std::filesystem::path& bundle) const;
     // The autosave copy a restore of unsaved changes came from, until the next SAVE: a recording frozen since the
     // last one may be there alone (a rename since moves where copies are written, not that copy). Otherwise where this

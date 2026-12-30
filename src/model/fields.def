@@ -594,6 +594,7 @@ APP_MODEL_STRUCT(SampleRef)
 APP_FIELD(SampleRef, id,   1, "")
 APP_FIELD(SampleRef, path, 2, "")
 APP_FIELD(SampleRef, name, 3, "")
+APP_FIELD(SampleRef, elsewhere, 4, "")
 APP_MODEL_END(SampleRef)
 
 APP_MODEL_STRUCT(ProjectOrigin)

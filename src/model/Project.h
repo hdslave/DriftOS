@@ -135,6 +135,7 @@ struct SampleRef // a sample of the pool: tracks refer to it by id
     std::string id {};   // content hash
     std::string path {}; // "$Lib/…", "$Bundle/…", "$Ext:<name>/…" or absolute
     std::string name {};
+    bool elsewhere = false; // the project was saved to another disk than its file: only the same recording stands in for it
     Unknown unknown {};
     friend bool operator== (const SampleRef&, const SampleRef&) = default;
 };

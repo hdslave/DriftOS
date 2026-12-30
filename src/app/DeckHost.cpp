@@ -139,6 +139,7 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
 void DeckHost::start(Deck& deck)
 {
     deck.load = DeckStatus::Load::Loading;
+    deck.retry = false;
     deck.error.clear();
     deck.kept = deck.song;
     deck.ticket = ++tickets_;
@@ -174,6 +175,8 @@ void DeckHost::opened(Deck& deck, Opened result)
 {
     if (result.feed == nullptr)
     {
+        if (deck.retry)
+            return start(deck);
         deck.load = DeckStatus::Load::Failed;
         deck.error = result.error.message;
         APP_LOG_WARN("decks", "track %d: %s: %s (%s)", deck.track + 1, deck.file.string().c_str(),
@@ -652,6 +655,7 @@ void DeckHost::retry()
     {
         if (deck->owed)
             deck->unsaved = 1;
+        deck->retry = deck->load == DeckStatus::Load::Loading;
         if (! broken(*deck))
             continue;
         if (deck->feed != nullptr)

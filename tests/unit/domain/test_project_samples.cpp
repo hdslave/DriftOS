@@ -9,6 +9,7 @@
 #include "services/interop/sp16/StockDisk.h"
 #include "services/library/AudioFile.h"
 #include "services/library/Workers.h"
+#include "services/store/AtomicWriter.h"
 #include "unit/services/LibraryTestAudio.h"
 
 #include <catch_amalgamated.hpp>
@@ -17,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -367,6 +369,74 @@ TEST_CASE("project samples: a file with a short name goes first, before FAT give
     CHECK(readText(rig.copy("KICKDR~1.WAV")) == "KICKDR~1.WAV");
 }
 
+// By hand, as root:  mkfs.vfat an image, mount it, APP_FAT_DIR=<there> tests_domain "[.fat]"
+TEST_CASE("project samples: on a FAT disk a short name is one file's, the one that is called so", "[.fat]")
+{
+    const char* disk = std::getenv("APP_FAT_DIR");
+    if (disk == nullptr)
+        SKIP("APP_FAT_DIR is not set");
+    const auto dir = fs::path(disk) / "project-samples";
+    const std::string real = "KICKDR~1.WAV", longer = "Kickdrum one.wav";
+    const bool realFirst = GENERATE(true, false);
+    const auto &first = realFirst ? real : longer, &second = realFirst ? longer : real;
+    const bool same = GENERATE(false, true);
+    CAPTURE(first, same);
+    const std::string text = same ? first : second;
+    fs::remove_all(dir);
+    Rig rig;
+    rig.kept = dir / "Song.sixteen";
+    writeText(rig.kept / "samples" / first, first);
+    REQUIRE(fs::exists(rig.kept / "samples" / real));
+    services::store::AtomicWriter writer(rig.kept, services::store::AtomicWriter::Mode::Fat);
+    rig.staging = writer.stagingFolder();
+    fs::create_directories(rig.staging);
+    rig.use(0, "first", "$Bundle/" + first);
+    writeText(rig.library(second), text);
+    rig.use(1, "second", "$Lib/" + second);
+    const auto copy = copyOf(rig.run(), "$Lib/" + second);
+    REQUIRE(copy.starts_with("$Bundle/"));
+    CHECK((copy == "$Bundle/" + second) == realFirst); // else the longer one has that name as well
+    const auto r = writer.carryOver(rig.kept);
+    INFO((r ? "" : r.error().message));
+    REQUIRE(r.ok());
+    REQUIRE(writer.commit().ok());
+    CHECK(readText(rig.kept / "samples" / first) == first);
+    CHECK(readText(rig.kept / "samples" / copy.substr(8)) == text);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("project samples: what stays on another disk is marked, copied or not", "[project-samples]")
+{
+    Rig rig;
+    writeText(rig.library("a.wav"), "a");
+    rig.use(0, "a", "$Lib/a.wav");
+    rig.use(1, "gone", "$Lib/gone.wav");
+    rig.use(2, "near", "$Lib/near.wav");
+    rig.use(3, "in", "$Bundle/in.wav");
+    rig.sources.elsewhere = {"a", "gone", "in"};
+    const auto marked = [](const domain::projectSamples::Collected& out) {
+        std::vector<std::string> ids;
+        for (const auto& ref : out.samples)
+            if (ref.elsewhere)
+                ids.push_back(ref.id);
+        return ids;
+    };
+    rig.sources.copy = false;
+    auto out = rig.run();
+    CHECK(marked(out) == std::vector<std::string> {"a", "gone"});
+    CHECK(out.paths.empty());
+    CHECK(out.missing.empty()); // nobody looked
+    CHECK(rig.copies().empty());
+    rig.sources.copy = true;
+    out = rig.run();
+    CHECK(marked(out) == std::vector<std::string> {"gone"}); // the other one is in the project now
+    CHECK(copyOf(out, "$Lib/a.wav") == "$Bundle/a.wav");
+    for (auto& ref : rig.project->samples)
+        ref.elsewhere = ref.id == "a" || ref.id == "gone";
+    rig.sources.copy = false;
+    CHECK(rig.run().samples.empty()); // as it was: no reason to write the project again
+}
+
 TEST_CASE("project samples: a save that is cut short leaves the samples where they are, and names none", "[project-samples]")
 {
     Rig rig;
@@ -484,9 +554,27 @@ TEST_CASE("project samples: the open project follows the copies through undo and
     REQUIRE(bus.adoptedFrom(*bus.project().sample("a")) != nullptr);
     CHECK(*bus.adoptedFrom(*bus.project().sample("a")) == "$Lib/a.wav");
 
+    // A save marks one that stays on another disk. That too holds for each step.
+    const auto elsewhere = [&](const char* id) { return bus.project().sample(id) != nullptr && bus.project().sample(id)->elsewhere; };
+    REQUIRE(bus.redo());
+    {
+        auto saved = bus.project().samples;
+        for (auto& ref : saved)
+            ref.elsewhere = ref.id == "b";
+        bus.adoptSamplePaths(bus.project().samples, saved);
+    }
+    CHECK(elsewhere("b"));
+    CHECK_FALSE(elsewhere("a"));
+    REQUIRE(bus.undo());
+    CHECK(pathOf("b") == "none");
+    REQUIRE(bus.redo());
+    CHECK(elsewhere("b"));
+
     // Another project's sample of that id and path is its own.
     bus.replaceProject(model::newProject());
     use(0, "a", "$Lib/a.wav");
     CHECK(pathOf("a") == "$Lib/a.wav");
     CHECK(bus.adoptedFrom(*bus.project().sample("a")) == nullptr);
+    use(1, "b", "$Lib/b.wav");
+    CHECK_FALSE(elsewhere("b"));
 }
