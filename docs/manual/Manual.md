@@ -1502,7 +1502,7 @@ Two machines can agree on tempo and still disagree about beat one. Set one leade
 
 | INTERNAL | DriftOS sets tempo. Enable MIDI OUT CLOCK and START/STOP/CONTINUE if another device should follow. |
 | MIDI CLOCK | Enable MIDI IN CLOCK and match transport and SONG POSITION settings. Turn off return clock on the other machine. |
-| PRO DJ LINK | Connect compatible players by LAN and choose AUTO or a MASTER PLAYER. Select BPM, BEAT or BAR to control alignment. |
+| PRO DJ LINK | Connect compatible players by LAN. No router is needed: on a plain switch DriftOS gives itself an address in about ten seconds. AUTO announces DriftOS to the players and follows the tempo master. MASTER PLAYER 1–4 follows one player and sends nothing. Select BPM, BEAT or BAR to control alignment. |
 | AUDIO IN | Choose AUDIO IN SOURCE, play a steady beat and watch AUDIO INPUT BPM. Tap **BEAT 1** on a downbeat. AUDIO IN OFFSET moves DriftOS up to 50 ms early or late. |
 | ABLETON LINK | Connect to a shared IPv4 network. Choose start and stop sync under LINK SETTING if you want transport to be shared too. |
 

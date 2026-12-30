@@ -248,6 +248,110 @@ TEST_CASE("pdjl follower: BPM SYNC follows the tempo from status alone; BEAT / B
     CHECK(f.grid().mode == BeatGrid::Beat);
 }
 
+TEST_CASE("pdjl follower: a tempo no player can have is ignored")
+{
+    pdjl::ProDjLinkFollower f;
+    f.setMaster(MasterChoice::Player1);
+    REQUIRE(f.onPacket(parse(beat(1, "CDJ-3000", 12000, pdjl::kPitchNormal, 1), pdjl::kPortBeat), 0));
+    const auto before = f.grid();
+    CHECK_FALSE(f.onPacket(parse(beat(1, "CDJ-3000", 12000, 0xffffffffu, 2), pdjl::kPortBeat), 10 * kMs));
+    CHECK_FALSE(f.onPacket(parse(cdjStatus(1, "CDJ-3000", kMasterPlaying, 65000, pdjl::kPitchNormal * 2),
+                                 pdjl::kPortStatus), 20 * kMs));
+    CHECK(f.grid().valid);
+    CHECK(f.grid().bpm == before.bpm);
+    CHECK(f.grid().beatNs == before.beatNs);
+    CHECK(f.tick(pdjl::ProDjLinkFollower::kLossNs + kMs)); // nor does such a packet stand for the master
+    CHECK_FALSE(f.grid().valid);
+    // The fastest a player goes: 200 % pitch. The slowest: the pitch down to a stop, which holds the last tempo.
+    REQUIRE(f.onPacket(parse(beat(1, "CDJ-3000", 30000, pdjl::kPitchNormal * 2, 1), pdjl::kPortBeat), 3000 * kMs));
+    CHECK(f.grid().bpm == 600.0);
+    CHECK(f.onPacket(parse(cdjStatus(1, "CDJ-3000", kMasterPlaying, 12000, pdjl::kPitchNormal / 100),
+                           pdjl::kPortStatus), 3010 * kMs));
+    CHECK_FALSE(f.grid().valid);
+}
+
+TEST_CASE("pdjl follower: AUTO lets a master go when its status packets stop")
+{
+    pdjl::ProDjLinkFollower f;
+    f.onPacket(parse(cdjStatus(1, "CDJ-3000", kMasterPlaying, 12000, pdjl::kPitchNormal), pdjl::kPortStatus), 0);
+    std::int64_t t = 0;
+    for (; t < 5000 * kMs; t += 500 * kMs) // beats alone keep the player on the list, not its role
+    {
+        f.onPacket(parse(beat(1, "CDJ-3000", 12000, pdjl::kPitchNormal, 1), pdjl::kPortBeat), t);
+        f.tick(t);
+        if (t <= 2000 * kMs)
+            CHECK(f.master() == 1);
+    }
+    CHECK(f.master() == 0);
+    CHECK_FALSE(f.grid().valid);
+    // Another player has taken over meanwhile.
+    f.onPacket(parse(cdjStatus(2, "CDJ-3000", kMasterPlaying, 12800, pdjl::kPitchNormal), pdjl::kPortStatus), t);
+    CHECK(f.master() == 2);
+}
+
+TEST_CASE("pdjl packets: our keep-alive names the port it came from")
+{
+    const std::array<std::uint8_t, 6> mac {0xc8, 0x3d, 0xfc, 1, 2, 3};
+    const std::array<std::uint8_t, 4> ip {169, 254, 9, 9};
+    const auto a = pdjl::keepAlive(pdjl::Announce::Player, 9, 3, mac, ip);
+    const auto p = pdjl::parse(a, pdjl::kPortAnnounce);
+    CHECK(p.kind == PacketKind::KeepAlive);
+    CHECK(p.device == 9);
+    CHECK(p.deviceName() == "DriftOS");
+    CHECK(p.mac == mac);
+    CHECK(p.ip == ip);
+    CHECK(a[0x25] == std::byte {1});
+    CHECK(a[0x30] == std::byte {3});
+    CHECK(a[0x34] == std::byte {1});
+    CHECK(a[0x35] == std::byte {0x64}); // a CDJ-3000 set to player 5 or 6 stays on the network
+    CHECK(pdjl::keepAlive(pdjl::Announce::Mixer, 33, 1, mac, ip)[0x34] == std::byte {2});
+}
+
+TEST_CASE("pdjl listener: AUTO announces the unit so that players say who the master is, PLAYER n stays silent")
+{
+    using namespace base::os;
+    const auto ip = Ipv4::loopback();
+    auto player = UdpSocket::bind(ip, 0);
+    REQUIRE(player.ok());
+    const auto port = player->localPort();
+    engine::midi_rt::MidiHub hub;
+    const auto map = base::threads::desktopThreadMap();
+    pdjl::ProDjLinkListener l(hub, map);
+    REQUIRE(l.start(ip, {0, 0, 0, port}).ok());
+    auto hello = keepAlive(1, "CDJ-3000");
+    hello.u32(0x2c, 0x7f000001);
+    // The number of the next announcement within `ms`, 0 = none.
+    const auto heard = [&](std::int64_t ms)
+    {
+        std::array<std::byte, 256> bytes {};
+        Datagram info;
+        for (const auto until = monotonicNs() + ms * kMs; monotonicNs() < until; sleepForNs(kMs))
+            if (player->receive(bytes, info) && info.size == 54)
+                return pdjl::parse(std::span(bytes).first(info.size), pdjl::kPortAnnounce).device;
+        return 0;
+    };
+    CHECK(heard(2600) == 0); // nobody on the link: nothing to say
+    REQUIRE(player->sendTo(ip, l.boundPorts()[0], hello.b));
+    const int number = heard(4000);
+    CHECK(number >= 7);
+    CHECK(number <= 15);
+    // As a player does, answer the announcement with the status that names the master.
+    REQUIRE(player->sendTo(ip, l.boundPorts()[2], cdjStatus(1, "CDJ-3000", kMasterPlaying, 12600, pdjl::kPitchNormal).b));
+    for (const auto until = monotonicNs() + 1000 * kMs; l.followedMaster() != 1 && monotonicNs() < until;)
+        sleepForNs(kMs);
+    CHECK(l.followedMaster() == 1);
+    // Another device with our number: we move.
+    hello.u8(0x24, static_cast<unsigned>(number));
+    REQUIRE(player->sendTo(ip, l.boundPorts()[0], hello.b));
+    const int moved = heard(4000);
+    CHECK(moved >= 7);
+    CHECK(moved <= 15);
+    CHECK(moved != number);
+    l.setMaster(MasterChoice::Player1);
+    heard(300); // one may be on its way
+    CHECK(heard(2000) == 0);
+}
+
 TEST_CASE("pdjl listener: packets over UDP reach the hub's grid")
 {
     engine::midi_rt::MidiHub hub;

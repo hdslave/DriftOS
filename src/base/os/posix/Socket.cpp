@@ -89,7 +89,17 @@ std::vector<NetInterface> networkInterfaces()
 #endif
     }
     ::freeifaddrs(list);
+    shareHardwareAddresses(out);
     return out;
+}
+
+void shareHardwareAddresses(std::vector<NetInterface>& interfaces)
+{
+    for (auto& label : interfaces)
+        if (const auto colon = label.name.find(':'); colon != std::string::npos && label.mac == decltype(label.mac) {})
+            for (const auto& port : interfaces)
+                if (label.name.compare(0, colon, port.name) == 0)
+                    label.mac = port.mac;
 }
 
 Result<UdpSocket> UdpSocket::bind(Ipv4 address, std::uint16_t port, bool reuse)
