@@ -463,7 +463,7 @@ Use SCENE MANAGER when you need to move a larger piece of music. Make a second p
 ### What the clipboard carries
 
 | PATTERN | At scene level, name or colour a scene, choose SCENE BPM, or copy a whole scene. Inside, copy a pattern. SHIFT + PASTE swaps like items. DELETE resets the chosen item. |
-| SEQ. | Set the pattern and range with the knobs or grid. Push the selector to alternate between moving across bars and down tracks. COPY, PASTE or DELETE affects that range. A paste can wrap. A line marks the step being played in the pattern that is playing. |
+| SEQ. | Set the pattern and range with the knobs or grid. BAR LENGTH takes any number of bars from 1 to the pattern's length, or to 4 in a shorter pattern. Push the selector to alternate between moving across bars and down tracks. COPY, PASTE or DELETE affects that range. A paste can wrap. A line marks the step being played in the pattern that is playing. |
 | TRACK | Pick a scene and a pad. Choose one track or ALL, then decide on INCLUDE SEQUENCE before copying. Paste into the same number of tracks. |
 
 **PROJECT > COPY CURRENT SCENE TO** is the quick route for a whole scene. Confirm the destination. One undo restores it. Your clipboard remains available.
