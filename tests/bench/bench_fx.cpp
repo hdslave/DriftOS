@@ -41,6 +41,7 @@
 #include "fx/effects/Effects.h"
 #include "fx/effects/Flanger.h"
 #include "fx/effects/InsertDelay.h"
+#include "fx/effects/Limiter.h"
 #include "fx/effects/LoFi.h"
 #include "fx/effects/PingPong.h"
 #include "fx/effects/PlateReverb.h"
@@ -798,6 +799,35 @@ BENCH(fx_compressor_sc_hpf_peak, 12000) { compressorBench(state, 0, 0.53f, false
 BENCH(fx_compressor_sc_hpf_rms, 14000) { compressorBench(state, 1, 0.53f, false, false); }
 BENCH(fx_compressor_metered, 8000) { compressorBench(state, 0, 0.0f, true, false); }
 BENCH(fx_compressor_idle_below_thr, 8000) { compressorBench(state, 0, 0.0f, false, true); }
+
+// Four independent stereo limiters. Keep the input hot while GAIN moves.
+BENCH(fx_limiter_driven_four, 32000)
+{
+    std::array<::fx::Limiter, 4> limiters;
+    for (auto& lim : limiters)
+    {
+        lim.prepare(44100, N);
+        lim.setParam(0, 0.75f);
+        lim.setParam(1, 0.5f);
+        lim.reset();
+    }
+    const auto ctx = context();
+    const Signal signal;
+    unsigned block = 0;
+    state.run([&] {
+        for (auto& lim : limiters)
+        {
+            const auto index = block % 4;
+            alignas(16) float l[N], r[N];
+            std::memcpy(l, signal.l[index], sizeof l);
+            std::memcpy(r, signal.r[index], sizeof r);
+            lim.setParam(0, (block & 8u) ? 0.75f : 0.5f);
+            lim.process(l, r, ctx);
+            bench::doNotOptimize(l[3]);
+        }
+        ++block;
+    });
+}
 
 BENCH(fx_delay_digital_sweep, 6000)
 {
