@@ -822,7 +822,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 
 - **TWO TONE waveforms.** WAVEFORM STYLE draws peaks in a muted tone and loudness in a strong one.
 - **Draw motion with a finger.** On AUTOMATION, turn the selector to scroll through the four visible lanes. Tap a name to select a lane or drag across its graph to draw step locks. Push the selector to zoom a lockable lane. ADD PARAMETER opens a lane for a parameter that has no motion yet.
-- **CPU TEMP and DSP USAGE.** Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.
+- **CPU TEMP, DSP USAGE and RAM USAGE.** Optional readouts in the status row: processor temperature, where there is a sensor, audio load, and on main the memory in use.
 - **AUTOSAVE.** UTILITY › SYSTEM › AUTOSAVE writes a recovery copy and leaves your project file alone. On main, choose OFF, 1 min or 5 min. While music plays, it waits at least 5 minutes. In 0.0.7 the choice has no effect: a copy is made after 1 minute, or 5 while music plays.
 - **MUTE LED BRIGHTNESS.** A muted track's pad can stay lit, at a level you choose.
 - **PAD PALETTE.** On main, the pads light in the stock unit's colours. In UTILITY › PADS & STRIP, SOFT brings back the paler colours of 0.0.7 and AMBER lights every pad in one colour. The screen keeps its own colours.

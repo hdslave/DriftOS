@@ -1,4 +1,4 @@
-// Fractions of a sequencer step. Keep the original six native indices stable in saved tracks and locks.
+// Fractions of a sequencer step. Saved tracks and locks hold the index, so new rates go at the end.
 #pragma once
 
 #include <algorithm>
@@ -10,11 +10,13 @@ struct Rate
 {
     int numerator, denominator;
 };
-inline constexpr Rate kRates[] = {{1, 8}, {1, 6}, {1, 4}, {1, 3}, {1, 2}, {1, 1}, {1, 16}, {1, 12}, {2, 3}};
+inline constexpr Rate kRates[] = {{1, 8},  {1, 6},  {1, 4}, {1, 3}, {1, 2}, {1, 1}, {1, 16},
+                                  {1, 12}, {2, 3}, {4, 3}, {2, 1}, {8, 3}, {4, 1}};
 inline constexpr int kCount = static_cast<int>(std::size(kRates));
 // The encoder and stock lock words use increasing durations, independent of native storage order.
-inline constexpr int kByDuration[] = {6, 7, 0, 1, 2, 3, 4, 8, 5};
-inline constexpr int kPosition[] = {2, 3, 4, 5, 6, 8, 0, 1, 7};
+inline constexpr int kByDuration[] = {6, 7, 0, 1, 2, 3, 4, 8, 5, 9, 10, 11, 12};
+inline constexpr int kPosition[] = {2, 3, 4, 5, 6, 8, 0, 1, 7, 9, 10, 11, 12};
+static_assert(std::size(kByDuration) == std::size(kRates) && std::size(kPosition) == std::size(kRates));
 constexpr Rate rate(int index) noexcept { return kRates[std::clamp(index, 0, kCount - 1)]; }
 constexpr double divisor(int index) noexcept
 {

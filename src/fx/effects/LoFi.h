@@ -154,6 +154,7 @@ private:
     Gate posGate_;
     int posPending_ = 1, posCur_ = 1;
     std::uint32_t quirks_ = 0;
+    bool paramsPending_ = true;
     bool pristine_ = true; // nothing processed since prepare / kClearState
     bool typeSet_ = false, posSet_ = false;
     bool scalar_ = false;

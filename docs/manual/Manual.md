@@ -463,7 +463,7 @@ Use SCENE MANAGER when you need to move a larger piece of music. Make a second p
 ### What the clipboard carries
 
 | PATTERN | At scene level, name or colour a scene, choose SCENE BPM, or copy a whole scene. Inside, copy a pattern. SHIFT + PASTE swaps like items. DELETE resets the chosen item. |
-| SEQ. | Set the pattern and range with the knobs or grid. Push the selector to alternate between moving across bars and down tracks. COPY, PASTE or DELETE affects that range. A paste can wrap. |
+| SEQ. | Set the pattern and range with the knobs or grid. Push the selector to alternate between moving across bars and down tracks. COPY, PASTE or DELETE affects that range. A paste can wrap. A line marks the step being played in the pattern that is playing. |
 | TRACK | Pick a scene and a pad. Choose one track or ALL, then decide on INCLUDE SEQUENCE before copying. Paste into the same number of tracks. |
 
 **PROJECT > COPY CURRENT SCENE TO** is the quick route for a whole scene. Confirm the destination. One undo restores it. Your clipboard remains available.
@@ -1109,7 +1109,7 @@ In TRACK MENU tap a slot once for its knobs and again to open the page. Choose *
 CLAP and LV2 add instruments and effects. Each platform needs builds made for its architecture and operating system.
 
 1. Drop the plug-in's ZIP, unopened, into **updates/** on the stick. The launcher puts the plug-in in **Plugins/** at the next start. If the ZIP has no **package.txt** in it, extract it on the computer and copy the **.clap** file or the complete LV2 bundle into **Plugins/** by hand. If it holds a **Plugins** folder, copy only what is inside it, because a Mac would replace your whole folder. Keep an LV2 bundle's **manifest.ttl** and its referenced files together. Restart DriftOS to rescan.
-2. Set an empty track to **PLUGIN**. In TRACK MENU choose **SELECT PLUGIN**, pick an instrument, then strike its pad. An audio effect belongs under SELECT FX > PLUGIN instead.
+2. Set an empty track to **PLUGIN**. In TRACK MENU choose **SELECT PLUGIN**, open a category or **ALL**, pick an instrument, then strike its pad. An audio effect belongs under SELECT FX > PLUGIN instead.
 3. Open the **PLUGIN** card for its controls or canvas. Choose **SET SCALE** in TRACK MENU to set the pad register and starting note. SHIFT gives fine steps or parameters 7 and 8 where supported. LV2 uses the encoders.
 4. A plug-in that plays your own files can open **BROWSE** for them. Push the selector to load a file into the plug-in. Tap the on-screen BACK button to return to it. Files it cannot read are greyed out.
 5. A plug-in that listens to other tracks, such as a vocoder, lets you choose the track in its own controls. Turn that track down with its fader to hear it through the plug-in alone. Do not mute it: a muted track gives the plug-in nothing. FREEZE and stems print the plug-in without the other track, so render the mix instead.
@@ -1502,7 +1502,7 @@ Two machines can agree on tempo and still disagree about beat one. Set one leade
 
 | INTERNAL | DriftOS sets tempo. Enable MIDI OUT CLOCK and START/STOP/CONTINUE if another device should follow. |
 | MIDI CLOCK | Enable MIDI IN CLOCK and match transport and SONG POSITION settings. Turn off return clock on the other machine. |
-| PRO DJ LINK | Connect compatible players by LAN and choose AUTO or a MASTER PLAYER. Select BPM, BEAT or BAR to control alignment. |
+| PRO DJ LINK | Connect compatible players by LAN. No router is needed: on a plain switch DriftOS gives itself an address in about ten seconds. AUTO announces DriftOS to the players and follows the tempo master. MASTER PLAYER 1–4 follows one player and sends nothing. Select BPM, BEAT or BAR to control alignment. |
 | AUDIO IN | Choose AUDIO IN SOURCE, play a steady beat and watch AUDIO INPUT BPM. Tap **BEAT 1** on a downbeat. AUDIO IN OFFSET moves DriftOS up to 50 ms early or late. |
 | ABLETON LINK | Connect to a shared IPv4 network. Choose start and stop sync under LINK SETTING if you want transport to be shared too. |
 
@@ -1648,13 +1648,15 @@ Choose a screen theme, adjust the touch response and set the pads to suit your p
 
 **Touch.** TOUCH BUTTON RESPONSE at ON RELEASE lets you drag off a button to cancel.
 
+**Readouts.** DSP USAGE, RAM USAGE and CPU TEMP show the audio load, the memory in use and the processor temperature at the top of the screen. CPU TEMP appears where a sensor is reported.
+
 **Start.** The launcher's VHS static fades directly into HOME. Your first press, turn or touch works as usual.
 
 ### Pads and clock
 
 **Feel.** Compare LINEAR, harder and softer pad curves and FIXED. Adjust threshold and sensitivity against light and firm taps. Use OVER 1sec to require a hold for mode changes. MUTE LED BRIGHTNESS keeps muted pads visible. PAD PALETTE lights the pads in STOCK colours, paler ones (SOFT) or all in AMBER.
 
-**Time.** In SYSTEM > DATE & TIME choose clock display and offset, then set time or enable NETWORK TIME. SYNC NOW requests one update. CPU TEMP appears where a sensor is reported. The boot stick inhibits AUTO STANDBY.
+**Time.** In SYSTEM > DATE & TIME choose clock display and offset, then set time or enable NETWORK TIME. SYNC NOW requests one update. The boot stick inhibits AUTO STANDBY.
 
 ## Find a missing sound {silent}
 

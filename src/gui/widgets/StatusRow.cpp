@@ -13,7 +13,8 @@ constexpr std::string_view kChevron = "\xE2\x80\xBA";  // ›
 constexpr std::string_view kEllipsis = "\xE2\x80\xA6"; // …
 // A 12 lpx (glyph size) chevron with 8 lpx gaps on both sides (frame.md Breadcrumb), as the mockups place it.
 constexpr float kGap = tk::space[2];
-constexpr float kDspGap = tk::space[1]; // between the DSP label and its value
+constexpr float kReadoutGap = tk::space[1]; // between a readout's label (DSP, RAM, CPU) and its value
+constexpr float kApart = tk::space[5];      // between the readouts, the badge and the strip's takers
 constexpr TextStyleId kCrumb = TextStyleId::Title; // the breadcrumb, large enough to read from a distance
 
 float chevronW(const TextMeasure& m)
@@ -94,6 +95,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         dl.fill({x, cy - 15, w, 30}, p.accent, tk::radiusXs);
         dl.text(x + w / 2, CapMid{cy}, Align::Centre, kCrumb, p.onAccent, source.view());
         dl.text(x + w + 16, CapMid{cy}, Align::Left, kCrumb, p.text1, destination.view());
+        crumbsEnd = x + w + 16 + (ctx.measure ? ctx.measure(kCrumb, destination.view()) : 160.0f);
     }
     for (int i = 0; i < n; ++i)
     {
@@ -170,61 +172,93 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
                 model_.syncBadge);
         ix -= layout::indicatorPitch;
     }
-    // Reserve fixed fields for DSP usage and CPU temperature.
-    if (! model_.cpuTemp.empty())
+    // What stands left of the readouts: the MUTE / SOLO badge, then the touch strip's takers.
+    using View = UiState::PadMuteView;
+    const auto view = model_.padMute;
+    const bool solo = view == View::Solo, armed = view == View::Armed; // warn: SOLO, MUTES ARMED
+    const std::string_view badge = view == View::None    ? ""
+                                   : solo                ? "SOLO"
+                                   : armed               ? "MUTES ARMED"
+                                   : view == View::Latch ? "MUTE LATCH"
+                                                         : "MUTE";
+    const float badgeW = badge.empty() ? 0.0f : labelW(badge) + 2 * static_cast<float>(tk::space[4]);
+    const float stripPad = static_cast<float>(tk::space[3]), stripGap = static_cast<float>(tk::space[2]);
+    const auto takerW = [&](std::string_view owner) { return stripGap + width(owner) + 2 * stripPad; };
+    auto takers = model_.stripOwners;
+    float stripW = takers.empty() ? 0.0f : width("STRIP");
+    for (const auto owner : takers)
+        stripW += takerW(owner);
+    // The readouts, right to left, each in a field as wide as its longest value, so none moves when a number changes.
+    struct Readout
     {
-        const float field = width("100\xC2\xB0" "C");
-        dl.text(ix - field, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text2, model_.cpuTemp);
-        dl.text(ix - field - kDspGap, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text3, "CPU");
-        ix -= field + kDspGap + width("CPU") + tk::space[5];
+        std::string_view label, value, widest;
+        bool high;
+        float w = 0;
+    };
+    std::array<Readout, 3> readouts{{{"CPU", model_.cpuTemp, "100\xC2\xB0" "C", false},
+                                     {"RAM", model_.ram, "100%", model_.ramHigh},
+                                     {"DSP", model_.dsp, "100%", model_.dspHigh}}};
+    // Each thing takes its width and the space to the next one; the leftmost has no next one, only the page's name.
+    float room = ix + kApart - (crumbsEnd + kGap) - (badge.empty() ? 0.0f : badgeW + kApart) -
+                 (takers.empty() ? 0.0f : stripW + kApart);
+    for (auto& r : readouts)
+        if (! r.value.empty())
+        {
+            r.w = width(r.widest) + kReadoutGap + width(r.label) + kApart;
+            room -= r.w;
+        }
+    const auto detail = view == View::Mute ? model_.muteMode : std::string_view{};
+    const float detailW = labelW(detail) + static_cast<float>(tk::space[3]);
+    const bool detailed = ! detail.empty() && room >= detailW;
+    // The page's name and the badge come first. Without room for all, the badge's detail goes, then RAM, CPU and DSP,
+    // then the takers that wait for the strip, and last the one that has it.
+    for (const std::size_t i : {std::size_t{1}, std::size_t{0}, std::size_t{2}})
+        if (room < 0)
+        {
+            room += readouts[i].w;
+            readouts[i].value = {};
+        }
+    for (; room < 0 && ! takers.empty(); takers = takers.first(takers.size() - 1))
+    {
+        const float w = takers.size() > 1 ? takerW(takers.back()) : stripW + kApart; // STRIP goes with the last one
+        room += w;
+        stripW -= w;
     }
-    if (! model_.dsp.empty())
+    for (const auto& r : readouts)
     {
-        const float field = width("100%");
-        dl.text(ix - field, CapMid{cy}, Align::Left, TextStyleId::Caption, model_.dspHigh ? p.warn : p.text2,
-                model_.dsp);
-        dl.text(ix - field - kDspGap, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text3, "DSP");
-        ix -= field + kDspGap + width("DSP") + tk::space[5];
+        if (r.value.empty())
+            continue;
+        const float valueX = ix - width(r.widest);
+        dl.text(valueX, CapMid{cy}, Align::Left, TextStyleId::Caption, r.high ? p.warn : p.text2, r.value);
+        dl.text(valueX - kReadoutGap, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text3, r.label);
+        ix -= r.w;
     }
     // MUTE / SOLO: a filled badge, right-aligned before the indicators, the MUTE MODE detail after it.
-    if (model_.padMute != UiState::PadMuteView::None)
+    if (! badge.empty())
     {
-        using View = UiState::PadMuteView;
-        const auto view = model_.padMute;
-        const bool solo = view == View::Solo, armed = view == View::Armed; // warn: SOLO, MUTES ARMED
-        const std::string_view label = solo                  ? "SOLO"
-                                       : armed               ? "MUTES ARMED"
-                                       : view == View::Latch ? "MUTE LATCH"
-                                                             : "MUTE";
-        const auto detail = view == View::Mute ? model_.muteMode : std::string_view{};
-        const float w = labelW(label) + 2 * static_cast<float>(tk::space[4]), h = 30;
+        const float h = 30;
         float right = ix;
-        // With every readout on, a take's chip can leave no room for the detail: the page's name comes first.
-        if (const float room = labelW(detail) + static_cast<float>(tk::space[3]);
-            ! detail.empty() && right - room - w >= crumbsEnd + kGap)
+        if (detailed)
         {
             dl.text(right, CapMid{cy}, Align::Right, TextStyleId::Label, p.text1, detail);
-            right -= room;
+            right -= detailW;
         }
-        dl.fill({right - w, cy - h / 2, w, h}, solo || armed ? p.warn : p.accent, tk::radiusXs);
-        dl.text(right - w / 2, CapMid{cy}, Align::Centre, TextStyleId::Label, p.onAccent, label);
-        ix = right - w - static_cast<float>(tk::space[5]);
+        dl.fill({right - badgeW, cy - h / 2, badgeW, h}, solo || armed ? p.warn : p.accent, tk::radiusXs);
+        dl.text(right - badgeW / 2, CapMid{cy}, Align::Centre, TextStyleId::Label, p.onAccent, badge);
+        ix = right - badgeW - kApart;
     }
     // STRIP: the touch strip's takers, left to right in the engine's order (the first has it: filled).
-    if (! model_.stripOwners.empty())
+    if (! takers.empty())
     {
-        const float h = 24, padX = static_cast<float>(tk::space[3]), gap = static_cast<float>(tk::space[2]);
-        float total = width("STRIP");
-        for (const auto owner : model_.stripOwners)
-            total += gap + width(owner) + 2 * padX;
-        float sx = ix - total;
+        const float h = 24;
+        float sx = ix - stripW;
         dl.text(sx, cy, Align::Left, TextStyleId::Caption, p.accent, "STRIP");
         sx += width("STRIP");
         bool first = true;
-        for (const auto owner : model_.stripOwners)
+        for (const auto owner : takers)
         {
-            sx += gap;
-            const RectF chip{sx, cy - h / 2, width(owner) + 2 * padX, h};
+            sx += stripGap;
+            const RectF chip{sx, cy - h / 2, width(owner) + 2 * stripPad, h};
             if (first)
                 dl.fill(chip, p.accent, tk::radiusXs);
             else

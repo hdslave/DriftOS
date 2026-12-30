@@ -154,8 +154,12 @@ bool SmoothFloat::tryMixBlock(SmoothFloat& dry, SmoothFloat& wet, float* l, floa
         const auto gd = F32x4::set(a.lo(), b.lo(), c.lo(), d.lo());
         const auto gw = F32x4::set(a.hi(), b.hi(), c.hi(), d.hi());
 #endif
-        (F32x4::load(l + i) * gd + F32x4::load(cl + i) * gw).store(l + i);
-        (F32x4::load(r + i) * gd + F32x4::load(cr + i) * gw).store(r + i);
+        // Spread uses the opposite channel as the wet input. Finish
+        // both reads before replacing either half of the stereo pair.
+        const auto left = F32x4::load(l + i) * gd + F32x4::load(cl + i) * gw;
+        const auto right = F32x4::load(r + i) * gd + F32x4::load(cr + i) * gw;
+        left.store(l + i);
+        right.store(r + i);
     }
     dry.cur_ = gain.lo();
     wet.cur_ = gain.hi();

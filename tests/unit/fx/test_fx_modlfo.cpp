@@ -227,3 +227,23 @@ TEST_CASE("fx.modlfo: SYNC follows the tempo; retrigger restarts the LFO; zero i
     CHECK(std::all_of(l.begin(), l.end(), [](float x) { return x == 0.0f; }));
     CHECK(std::all_of(r.begin(), r.end(), [](float x) { return x == 0.0f; }));
 }
+
+TEST_CASE("fx.modlfo: RING MOD interpolates through both carrier peaks independently", "[fx][modlfo]")
+{
+    // At 5 kHz and 40 kHz each step spans one eighth of a cycle. A second
+    // instance running in between calls must have no effect on the phase.
+    constexpr double rate = 40000.0;
+    RingMod fast, slow;
+    for (auto* m : {&fast, &slow})
+        m->prepare(rate, N);
+    fast.setParam(0, 1.0f);
+    slow.setParam(0, 0.0f);
+    std::vector<float> l, r;
+    runConst(slow, 1, 0.4f, l, r, rate);
+    runConst(fast, 2, 1.0f, l, r, rate);
+    for (std::size_t i = 0; i < l.size(); ++i)
+    {
+        CHECK(l[i] == Approx(std::cos(0.7853981633974483 * static_cast<double>(i))).margin(1e-6));
+        CHECK(r[i] == l[i]);
+    }
+}

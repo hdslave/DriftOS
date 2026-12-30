@@ -9,6 +9,8 @@
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 
+#include <algorithm>
+
 namespace fx
 {
 namespace
@@ -19,6 +21,7 @@ constexpr float kSilentTail = 1.0e-6f;    // −120 dBFS: a wet tail below this 
 constexpr int kLowTail = 8 * 64;          // samples of a gone tail (after 0.5 s of silent input) before sleeping
 constexpr float kSizeGlide = 1.0f / 1.5f; // ROOM SIZE slew: the full range in ≈ 1.5 s
 constexpr float kBaseRate = 29761.0f;     // the rate of Dattorro's published lengths
+constexpr float kMinScale = 0.4f;         // ROOM SIZE 0
 constexpr float kMaxScale = 1.2f;         // ROOM SIZE 100: 0.4 + 0.8
 constexpr int kExcursion = 16;            // the modulated allpasses' ± excursion, samples
 
@@ -77,7 +80,17 @@ template <bool Guard> inline float rdf(const Ring& b, std::uint32_t t, float len
 {
     const int i = static_cast<int>(len);
     const float f = len - static_cast<float>(i);
-    const float a = rd<Guard>(b, t, static_cast<std::uint32_t>(i)), c = rd<Guard>(b, t, static_cast<std::uint32_t>(i + 1));
+    const std::uint32_t age = static_cast<std::uint32_t>(i);
+    if constexpr (Guard)
+        if (age >= t)
+        {
+            if (age > t)
+                return 0.0f;
+            const float first = b.p[0];
+            return first + f * (0.0f - first);
+        }
+    const auto at = t - age;
+    const float a = b.p[at & b.mask], c = b.p[(at - 1) & b.mask];
     return a + f * (c - a);
 }
 // Schroeder allpass, integer length (the original's ap)
@@ -97,17 +110,76 @@ template <bool Guard> inline float apf(const Ring& b, std::uint32_t t, float len
     return bo + g * v;
 }
 
+// The fractional reads of a gliding room, as multiples of the scale: each branch's delays and second allpass, the
+// output taps, and last the two modulated allpasses, which also swing with the LFO.
+constexpr int kTaps = 7; // lint-ok: the output taps of a side, not a knob count
+enum : int
+{
+    kAgeD1L,
+    kAgeAp2L,
+    kAgeD2L,
+    kAgeD1R,
+    kAgeAp2R,
+    kAgeD2R,
+    kAgeTapL,
+    kAgeTapR = kAgeTapL + kTaps,
+    kAgeMapL = kAgeTapR + kTaps,
+    kAgeMapR,
+    kAges
+};
+constexpr float kAgeOf[kAges] = {
+    kD1L,     kAp2L,    kD2L,     kD1R,     kAp2R,    kD2R,     kTapL[0], kTapL[1], kTapL[2], kTapL[3], kTapL[4],
+    kTapL[5], kTapL[6], kTapR[0], kTapR[1], kTapR[2], kTapR[3], kTapR[4], kTapR[5], kTapR[6], // lint-ok: seven taps
+    kMapL,    kMapR};
+
 using base::simd::F32x4;
 constexpr int kGroup = 4; // frames taken together by runBlockVector()
 
-// The four samples at ring positions first … first + 3 (one load unless they cross the ring's end).
-APP_ALWAYS_INLINE F32x4 take4(const Ring& b, std::uint32_t first) noexcept
+// During the first few thousand frames after a logical clear, a
+// subtraction that wraps below zero addresses unwritten history.
+// A group straddling sample zero has at most three valid lanes.
+APP_NOINLINE F32x4 firstGroup(const Ring& b, std::int32_t first) noexcept
 {
-    const std::uint32_t i = first & b.mask;
-    APP_PREFETCH_AHEAD(b.p + i, 64); // 26 reads in as many places, none of them still in the first-level cache
-    if (i + (kGroup - 1) <= b.mask)
+    const auto lane = [&](int i) { return first + i < 0 ? 0.0f : b.p[first + i]; };
+    return F32x4::set(0.0f, lane(1), lane(2), lane(3));
+}
+
+// Each diffuser and tank line mirrors its last samples in the gap before it.
+// Index the newest sample so a read straddling the wrap starts in that gap.
+constexpr int kHistory = kGroup + 1; // two neighbours plus a possible one-sample step
+template <int Back> APP_ALWAYS_INLINE const float* endingAt(const Ring& b, std::uint32_t last) noexcept
+{
+    static_assert(Back <= kHistory);
+    const float* const from = b.p + (last & b.mask) - Back;
+    APP_PREFETCH_AHEAD(from, 64);
+    return from;
+}
+
+// PRE DELAY is first in the allocation and has no gap.
+APP_NOINLINE F32x4 wrappedGroup(const Ring& b, std::uint32_t i) noexcept
+{
+    return F32x4::set(b.p[i], b.p[(i + 1) & b.mask], b.p[(i + 2) & b.mask], b.p[(i + 3) & b.mask]);
+}
+
+// The four samples at ring positions first … first + 3.
+template <bool Guard, bool Pre = false> APP_ALWAYS_INLINE F32x4 take4(const Ring& b, std::uint32_t first) noexcept
+{
+    if constexpr (Guard)
+    {
+        const auto offset = static_cast<std::int32_t>(first);
+        if (offset < 0)
+            return offset <= -kGroup ? F32x4::zero() : firstGroup(b, offset);
+    }
+    if constexpr (Pre)
+    {
+        const std::uint32_t i = first & b.mask;
+        APP_PREFETCH_AHEAD(b.p + i, 64);
+        if (i + (kGroup - 1) > b.mask)
+            return wrappedGroup(b, i);
         return F32x4::load(b.p + i);
-    return F32x4::set(b.p[i], b.p[(first + 1) & b.mask], b.p[(first + 2) & b.mask], b.p[(first + 3) & b.mask]);
+    }
+    else
+        return F32x4::load(endingAt<kGroup - 1>(b, first + (kGroup - 1)));
 }
 // Writes v's lanes at ring positions t … t + 3. t is a multiple of four (fourAtATime()), so in a ring of a power
 // of two they never cross its end.
@@ -115,28 +187,80 @@ APP_ALWAYS_INLINE void put4(const Ring& b, std::uint32_t t, F32x4 v) noexcept
 {
     v.store(b.p + (t & b.mask));
 }
+// An allpass for the four frames from sample t on, with what its line gave back for them.
+APP_ALWAYS_INLINE F32x4 ap4From(const Ring& b, std::uint32_t t, F32x4 bo, float g, F32x4 in) noexcept
+{
+    const F32x4 v = in - bo * g;
+    put4(b, t, v);
+    return addProduct(bo, v, F32x4::splat(g));
+}
 // ap() for the four frames from sample t on, each `len` behind its own frame (len ≥ 4: no frame reads what another
 // of the four writes).
-APP_ALWAYS_INLINE F32x4 ap4(const Ring& b, std::uint32_t t, int len, float g, F32x4 in) noexcept
+template <bool Guard> APP_ALWAYS_INLINE F32x4 ap4(const Ring& b, std::uint32_t t, int len, float g, F32x4 in) noexcept
 {
-    const F32x4 bo = take4(b, t - static_cast<std::uint32_t>(len));
-    const F32x4 v = in - bo * g;
-    put4(b, t, v);
-    return bo + v * g;
+    return ap4From(b, t, take4<Guard>(b, t - static_cast<std::uint32_t>(len)), g, in);
 }
-// The same with a length per frame (the modulated allpasses; the lengths differ only where the LFO steps).
-APP_ALWAYS_INLINE F32x4 ap4(const Ring& b, std::uint32_t t, const int* len, float g, F32x4 in) noexcept
+
+// The ages of one fractional read for four frames: whole samples, and the part of a sample beyond them.
+struct Ages
 {
-    const auto at = [&](int k) noexcept
+    alignas(16) int whole[kGroup];
+    alignas(16) float part[kGroup];
+    APP_ALWAYS_INLINE void set(F32x4 len) noexcept
     {
-        return b.p[(t + static_cast<std::uint32_t>(k) - static_cast<std::uint32_t>(len[k])) & b.mask];
+        const auto i = truncToInt(len);
+        i.store(whole);
+        (len - toFloat(i)).store(part);
+    }
+};
+// rdf() for four frames whose ages can turn or whose samples cross the last clear.
+template <bool Guard> APP_NOINLINE F32x4 lerpApart(const Ring& b, std::uint32_t t, const Ages& ages) noexcept
+{
+    alignas(16) float newer[kGroup], older[kGroup];
+    for (int k = 0; k < kGroup; ++k)
+    {
+        const auto at = t + static_cast<std::uint32_t>(k), age = static_cast<std::uint32_t>(ages.whole[k]);
+        newer[k] = rd<Guard>(b, at, age);
+        older[k] = rd<Guard>(b, at, age + 1);
+    }
+    const F32x4 a = F32x4::load(newer);
+    return addProduct(a, F32x4::load(ages.part), F32x4::load(older) - a);
+}
+// rdf() for the four frames from sample t on, whose ages only grow or only shrink from frame to frame, by far less
+// than a sample each (a moving ROOM SIZE). The first and the last frame's whole ages mostly agree, and then so do the
+// two between them: both neighbours of the four frames lie side by side. Else they step once by one sample.
+template <bool Guard> APP_ALWAYS_INLINE F32x4 lerp4(const Ring& b, std::uint32_t t, const Ages& ages) noexcept
+{
+    const int age = ages.whole[0], lastAge = ages.whole[kGroup - 1];
+    const int nearer = age < lastAge ? age : lastAge;
+    // The oldest sample any lane can need: one more for a step, one for the older neighbour.
+    const std::uint32_t first = t - static_cast<std::uint32_t>(nearer) - 2;
+    if constexpr (Guard)
+        if (static_cast<std::int32_t>(first) < 0) [[unlikely]]
+            return static_cast<std::int32_t>(first) < -(kGroup + 1) ? F32x4::zero() // all from before the last clear
+                                                                    : lerpApart<Guard>(b, t, ages);
+    const float* const from = endingAt<kHistory>(b, first + kHistory);
+    F32x4 older = F32x4::load(from + 1), newer = F32x4::load(from + 2);
+    if (age != lastAge)
+    {
+        const auto near = equal(base::simd::I32x4::load(ages.whole), base::simd::I32x4::splat(nearer));
+        newer = select(near, newer, older);
+        older = select(near, older, F32x4::load(from));
+    }
+    return addProduct(newer, F32x4::load(ages.part), older - newer);
+}
+// Only a block crossing an integer excursion needs different tap ages.
+// Keep the two allpasses on the same clock, even at a triangle reversal.
+template <bool Guard> APP_NOINLINE F32x4 modulated(const Ring& b, std::uint32_t t, int len,
+                                                  const int* offsets, F32x4 in) noexcept
+{
+    const auto at = [&](int k) {
+        return rd<Guard>(b, t + static_cast<std::uint32_t>(k), static_cast<std::uint32_t>(len + offsets[k]));
     };
-    const F32x4 bo = len[0] == len[1] && len[1] == len[2] && len[2] == len[3]
-                         ? take4(b, t - static_cast<std::uint32_t>(len[0]))
-                         : F32x4::set(at(0), at(1), at(2), at(3));
-    const F32x4 v = in - bo * g;
+    const auto bo = F32x4::set(at(0), at(1), at(2), at(3));
+    const auto v = in - bo * 0.7f;
     put4(b, t, v);
-    return bo + v * g;
+    return addProduct(bo, v, F32x4::splat(0.7f));
 }
 } // namespace
 
@@ -164,28 +288,28 @@ void PlateReverb::prepare(double sampleRate, int)
     const std::uint32_t d2 = pow2Above(widest(kD2L));
     const std::uint32_t sizes[kLines] = {pre, in, in, in, in, map, d1, ap2, d2, map, d1, ap2, d2};
     floats_ = 0;
-    guardUntil_ = 0;
+    guardUntil_ = pre;
     for (const auto s : sizes)
-    {
         floats_ += s;
-        guardUntil_ = s > guardUntil_ ? s : guardUntil_;
-    }
-    mem_ = std::make_unique<float[]>(floats_); // rt-ok: message thread, prepare()
+    // Power-of-two rings share a write clock. Stagger the heads one
+    // Cortex-A9 cache line apart so they do not evict one another.
+    mem_ = std::make_unique<float[]>(storageFloats()); // rt-ok: message thread, prepare()
     std::size_t at = 0;
     for (int i = 0; i < kLines; ++i)
     {
         line_[i] = {mem_.get() + at, sizes[i] - 1};
-        at += sizes[i];
+        at += sizes[i] + kGap;
     }
+    for (int j = 0; j < 4; ++j)
+        inLen_[j] = scl(k_, kInLen[j], line_[kIn0 + j].mask + 1);
+    vectorGlide_ = movesFourAtATime();
+    lfoInc_ = 1.0f / fs_;
     hpC_ = 6.2831853f * 60.0f / fs_; // the tank's one-pole high-pass, ≈ 60 Hz
     reset();
 }
 
 void PlateReverb::tune() noexcept // the original's rv_tune
 {
-    for (int j = 0; j < 4; ++j)
-        inLen_[j] = scl(k_, kInLen[j], line_[kIn0 + j].mask + 1);
-    lfoInc_ = 1.0f / fs_; // ≈ 1 Hz modulation
     dampC_ = 1.0f - 0.9f * v_[3];
     bw_ = 0.15f + 0.85f * v_[4];
     int p = static_cast<int>(v_[0] * 0.08f * fs_);
@@ -213,6 +337,8 @@ void PlateReverb::setLengths(float s) noexcept // integer lengths at scale s (th
         tapL_[i] = scl(s, kTapL[i], caps[kOn[i]]);
         tapR_[i] = scl(s, kTapR[i], caps[kOn[i]]);
     }
+    lengthsDirty_ = false;
+    vectorLengths_ = fourAtATime();
 }
 
 void PlateReverb::clear() noexcept // the original's rv_clear, with a logical clear of the lines
@@ -243,7 +369,8 @@ void PlateReverb::setParam(int index, float value01) noexcept
     if (v_[index] == v)
         return;
     v_[index] = v;
-    tune(); // ROOM SIZE glides in process()
+    if (index != 1 && index != 2)
+        tune(); // ROOM SIZE and DECAY glide in process()
 }
 
 void PlateReverb::setOption(int which, int value) noexcept
@@ -257,9 +384,9 @@ void PlateReverb::setOption(int which, int value) noexcept
     }
 }
 
-template <bool Guard>
+template <bool Guard, bool Moving>
 float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, float* outR, float fb, float dfb,
-                            bool mv, float sc, float ds) noexcept
+                            float sc, float ds) noexcept
 {
     constexpr int n = base::kBlockFrames;
     const Ring pre{line_[kPre].p, line_[kPre].mask};
@@ -306,12 +433,12 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
             lfo -= 1.0f;
         const float tri = lfo < 0.5f ? (4.0f * lfo - 1.0f) : (3.0f - 4.0f * lfo);
         const int exc = static_cast<int>(static_cast<float>(kExcursion) * tri);
-        if (mv)
+        if constexpr (Moving)
             sc += ds;
 
         // LEFT branch (fed by the input + the right branch × decay)
         float lin = x + tankR * fb, e1l, e2l, dl;
-        if (mv)
+        if constexpr (Moving)
         {
             float len = sc * kMapL + static_cast<float>(exc);
             if (len < 1.0f)
@@ -331,7 +458,7 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
         dampL += dampc * (e1l - dampL);
         hpL += hpc * (dampL - hpL); // a low-frequency follower: subtracting it is the 60 Hz high-pass
         dl = (dampL - hpL) * fb;
-        if (mv)
+        if constexpr (Moving)
         {
             dl = apf<Guard>(ap2L, t, sc * kAp2L, 0.5f, dl);
             d2L.p[t & d2L.mask] = dl;
@@ -346,7 +473,7 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
 
         // RIGHT branch (fed by the input + the left branch × decay)
         float rin = x + tankL * fb, e1r, e2r, dr;
-        if (mv)
+        if constexpr (Moving)
         {
             float len = sc * kMapR + static_cast<float>(exc);
             if (len < 1.0f)
@@ -366,7 +493,7 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
         dampR += dampc * (e1r - dampR);
         hpR += hpc * (dampR - hpR);
         dr = (dampR - hpR) * fb;
-        if (mv)
+        if constexpr (Moving)
         {
             dr = apf<Guard>(ap2R, t, sc * kAp2R, 0.5f, dr);
             d2R.p[t & d2R.mask] = dr;
@@ -386,7 +513,7 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
         // write index did)
         const std::uint32_t t1 = t + 1;
         float yl, yr;
-        if (mv)
+        if constexpr (Moving)
         {
             yl = rdf<Guard>(d1R, t, sc * kTapL[0]) + rdf<Guard>(d1R, t, sc * kTapL[1]) -
                  rdf<Guard>(ap2R, t1, sc * kTapL[2]) + rdf<Guard>(d2R, t, sc * kTapL[3]) -
@@ -409,9 +536,15 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
         }
         yl *= 0.6f;
         yr *= 0.6f;
-        const float a = absf(yl), b = absf(yr);
-        pwet = a > pwet ? a : pwet;
-        pwet = b > pwet ? b : pwet;
+        // clear() resets both clocks. At every supported rate the pre-delay ring
+        // spans at most 160 ms and the longest tank tap less than 181 ms.
+        // Even the last guarded block ends before the 500 ms sleep check.
+        if constexpr (! Guard)
+        {
+            const float a = absf(yl), b = absf(yr);
+            pwet = a > pwet ? a : pwet;
+            pwet = b > pwet ? b : pwet;
+        }
         outL[s] = yl;
         outR[s] = yr;
         fb += dfb;
@@ -436,20 +569,19 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
 // give (blocks are 64 frames and a clear restarts the position at 0); this is the guard for that.
 bool PlateReverb::fourAtATime() const noexcept
 {
-    if ((w_ & static_cast<std::uint32_t>(kGroup - 1)) != 0) // the write position: put4() relies on it
-        return false;
+    static_assert(base::kBlockFrames % kGroup == 0); // the write clock starts at zero
     for (const int len : inLen_)
         if (len < kGroup)
             return false;
     for (int c = 0; c < 2; ++c)
-        if (mapLen_[c] - kExcursion < kGroup || d1Len_[c] < kGroup || ap2Len_[c] < kGroup || d2Len_[c] < kGroup)
+        if (mapLen_[c] - kExcursion < kGroup ||
+            static_cast<std::uint32_t>(mapLen_[c] + kExcursion) > line_[kMapLeft].mask ||
+            d1Len_[c] < kGroup || ap2Len_[c] < kGroup || d2Len_[c] < kGroup)
             return false;
     const auto wraps = [](int age, std::uint32_t mask) noexcept
     {
         return static_cast<std::uint32_t>(age) + (kGroup - 1) > mask;
     };
-    if (wraps(preLen_, line_[kPre].mask) || wraps(preCur_, line_[kPre].mask))
-        return false;
     // taps 0, 1, 4 read the d1 lines, 2 and 5 the ap2 lines, 3 and 6 the d2 lines (each side's lines are one size).
     // Every tap is at least 1 (scl()), so the ap2 lines, read one sample on, are never read ahead of their frame.
     constexpr int kOn[7] = {kD1Left, kD1Left, kAp2Left, kD2Left, kD1Left, kAp2Left, kD2Left};
@@ -459,13 +591,37 @@ bool PlateReverb::fourAtATime() const noexcept
     return true;
 }
 
-// runBlock<false> with ROOM SIZE at rest, four frames at a time. What steps from frame to frame is stepped frame by
-// frame, in the reference's order: the input low-pass, the LFO, the DECAY ramp, and each branch's damping low-pass
-// and 60 Hz follower. Everything between those is a delay line read far behind its write (fourAtATime()), so the
-// four frames' allpasses, delays, cross-feeds and output taps are computed together, each value by the reference's
-// operations in the reference's order.
+// fourAtATime() for a gliding ROOM SIZE: the same three conditions at the ends of its range, with a sample for the
+// older neighbour of each fractional read and one for the rounding of the glide.
+bool PlateReverb::movesFourAtATime() const noexcept
+{
+    constexpr int kMargin = 2;
+    const float least = k_ * kMinScale, most = k_ * kMaxScale;
+    for (const int len : inLen_)
+        if (len < kGroup)
+            return false;
+    const auto fits = [&](int base, int around, Line line) noexcept
+    {
+        return static_cast<int>(least * static_cast<float>(base)) - around >= kGroup + kMargin &&
+               static_cast<std::uint32_t>(static_cast<int>(most * static_cast<float>(base)) + around + kMargin +
+                                          (kGroup - 1)) <= line_[line].mask;
+    };
+    // The output taps read shorter ages on the same lines, all at least a sample back.
+    return fits(kMapL, kExcursion, kMapLeft) && fits(kMapR, kExcursion, kMapRight) && fits(kD1L, 0, kD1Left) &&
+           fits(kD1R, 0, kD1Right) && fits(kAp2L, 0, kAp2Left) && fits(kAp2R, 0, kAp2Right) &&
+           fits(kD2L, 0, kD2Left) && fits(kD2R, 0, kD2Right) &&
+           least * static_cast<float>(kTapR[6]) >= 2.0f; // lint-ok: the seventh output tap, the shortest
+}
+
+// runBlock with ROOM SIZE at rest or (Moving) gliding, four frames at a time. What steps from frame to frame is
+// stepped frame by frame, in the reference's order: the input low-pass, the LFO, the DECAY ramp, a gliding room's
+// scale, and each branch's damping low-pass and 60 Hz follower. Everything between those is a delay line read far
+// behind its write (fourAtATime()), so the four frames' allpasses, delays, cross-feeds and output taps are computed
+// together, each value by the reference's operations in the reference's order. The 22 fractional ages of a gliding room
+// are worked out for four frames together, before the first of them is used as an address.
+template <bool Guard, bool Moving>
 float PlateReverb::runBlockVector(const float* inL, const float* inR, float* outL, float* outR, float fb,
-                                  float dfb) noexcept
+                                  float dfb, float sc, float ds) noexcept
 {
     constexpr int n = base::kBlockFrames;
     static_assert(n % kGroup == 0);
@@ -478,7 +634,6 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
         ap2L{line_[kAp2Left].p, line_[kAp2Left].mask}, d2L{line_[kD2Left].p, line_[kD2Left].mask};
     const Ring mapR{line_[kMapRight].p, line_[kMapRight].mask}, d1R{line_[kD1Right].p, line_[kD1Right].mask},
         ap2R{line_[kAp2Right].p, line_[kAp2Right].mask}, d2R{line_[kD2Right].p, line_[kD2Right].mask};
-    const int mapCap = static_cast<int>(mapL.mask);
     const float dampc = dampC_, bw = bw_, hpc = hpC_, lfoInc = lfoInc_;
     const auto prel = static_cast<std::uint32_t>(preLen_);
     const bool preMoves = preCur_ != preLen_;
@@ -486,41 +641,87 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
     float lfo = lfo_, band = band_, dampL = dampL_, hpL = hpL_, dampR = dampR_, hpR = hpR_, tankL = tankL_,
           tankR = tankR_;
     std::uint32_t t = w_;
-    float pwet = 0.0f;
+    auto peaks = F32x4::zero();
     const F32x4 denorm = F32x4::splat(kDenorm);
-    const auto magnitude = [](F32x4 x) noexcept // absf(): x < 0 ? −x : x
-    {
-        return select(lessThan(x, F32x4::zero()), F32x4::zero() - x, x);
-    };
+    Ages ages[Moving ? kAges : 1];
 
-    for (int s = 0; s < n; s += kGroup, t += kGroup)
-    {
-        // The DECAY ramp and the modulated allpasses' lengths, frame by frame.
-        alignas(16) float fbs[kGroup];
-        int lenL[kGroup], lenR[kGroup];
-        for (int k = 0; k < kGroup; ++k)
+    // Advance by the original single-precision additions. Within one
+    // monotone half-cycle, equal end taps guarantee the same tap throughout.
+    const auto excursion = [](float phase) {
+        const float tri = phase < 0.5f ? (4.0f * phase - 1.0f) : (3.0f - 4.0f * phase);
+        return static_cast<int>(static_cast<float>(kExcursion) * tri);
+    };
+    const float first = lfo + lfoInc;
+    float last = first;
+    for (int i = 1; i < n; ++i)
+        last += lfoInc;
+    const int offset = excursion(first);
+    const bool fixed = last < 1.0f && (first < 0.5f) == (last < 0.5f) && offset == excursion(last);
+    int offsets[n];
+    if (fixed)
+        lfo = last;
+    else
+        for (int& v : offsets)
         {
-            fbs[k] = fb;
-            fb += dfb;
             lfo += lfoInc;
             if (lfo >= 1.0f)
                 lfo -= 1.0f;
-            const float tri = lfo < 0.5f ? (4.0f * lfo - 1.0f) : (3.0f - 4.0f * lfo);
-            const int exc = static_cast<int>(static_cast<float>(kExcursion) * tri);
-            int len = mapLen_[0] + exc;
-            lenL[k] = len < 1 ? 1 : (len > mapCap ? mapCap : len);
-            len = mapLen_[1] + exc;
-            lenR[k] = len < 1 ? 1 : (len > mapCap ? mapCap : len);
+            v = excursion(lfo);
+        }
+
+    for (int s = 0; s < n; s += kGroup, t += kGroup)
+    {
+        // Even on a modulation step, only groups that straddle it need separate reads.
+        // Check both middle lanes too in case the triangle turns inside the group.
+        const int shift = fixed ? offset : offsets[s];
+        const bool together = fixed || (shift == offsets[s + 1] && shift == offsets[s + 2] && shift == offsets[s + 3]);
+        alignas(16) float fbs[kGroup];
+        for (float& gain : fbs)
+        {
+            gain = fb;
+            fb += dfb;
         }
         const F32x4 vfb = F32x4::load(fbs);
+        if constexpr (Moving)
+        {
+            alignas(16) float scales[kGroup], around[kGroup];
+            for (int k = 0; k < kGroup; ++k)
+                scales[k] = (sc += ds);
+            const F32x4 scale = F32x4::load(scales);
+            for (int j = 0; j < kAgeMapL; ++j)
+                ages[j].set(scale * kAgeOf[j]);
+            for (int k = 0; k < kGroup; ++k)
+                around[k] = static_cast<float>(fixed ? offset : offsets[s + k]);
+            const F32x4 swing = F32x4::load(around);
+            for (const int j : {kAgeMapL, kAgeMapR}) // never as short as the reference's floor (movesFourAtATime())
+                ages[j].set(scale * kAgeOf[j] + swing);
+        }
+        // One read of a line, `len` back at rest and ages[at] back in a gliding room.
+        const auto back = [&](const Ring& b, std::uint32_t from, [[maybe_unused]] int len,
+                              [[maybe_unused]] int at) noexcept
+        {
+            if constexpr (Moving)
+                return lerp4<Guard>(b, from, ages[at]);
+            else
+                return take4<Guard>(b, from - u(len));
+        };
+        // The modulated allpasses, whose ages can turn round within a block.
+        const auto swung = [&](const Ring& b, [[maybe_unused]] int len, [[maybe_unused]] int at,
+                               F32x4 in) noexcept
+        {
+            if constexpr (Moving)
+                return ap4From(b, t, together ? lerp4<Guard>(b, t, ages[at]) : lerpApart<Guard>(b, t, ages[at]), 0.7f, in);
+            else
+                return together ? ap4<Guard>(b, t, len + shift, 0.7f, in) : modulated<Guard>(b, t, len, offsets + s, in);
+        };
 
         // PRE DELAY, the input bandwidth low-pass (TONE) and the four series diffusers
         put4(pre, t, (F32x4::load(inL + s) + F32x4::load(inR + s)) * 0.5f);
         alignas(16) float fed[kGroup];
-        take4(pre, t - prel).store(fed);
+        take4<Guard, true>(pre, t - prel).store(fed);
         if (preMoves)
         {
-            const F32x4 old = take4(pre, t - u(preCur_));
+            const F32x4 old = take4<Guard, true>(pre, t - u(preCur_));
             const F32x4 mix = (F32x4::splat(static_cast<float>(s)) + F32x4::set(0.0f, 1.0f, 2.0f, 3.0f)) *
                               (1.0f / static_cast<float>(n));
             (old + (F32x4::load(fed) - old) * mix).store(fed);
@@ -532,18 +733,18 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
         }
         F32x4 x = F32x4::load(fed);
         for (int j = 0; j < 4; ++j)
-            x = ap4(ina[j], t, inLen_[j], kInGain[j], x);
+            x = ap4<Guard>(ina[j], t, inLen_[j], kInGain[j], x);
 
         // Each branch's read of its second delay: what the other branch is fed with a frame later.
         alignas(16) float tl[kGroup], tr[kGroup];
-        (take4(d2L, t - u(d2Len_[0])) + denorm).store(tl);
-        (take4(d2R, t - u(d2Len_[1])) + denorm).store(tr);
+        (back(d2L, t, d2Len_[0], kAgeD2L) + denorm).store(tl);
+        (back(d2R, t, d2Len_[1], kAgeD2R) + denorm).store(tr);
 
         // LEFT branch (fed by the input + the right branch × decay)
         alignas(16) float e[kGroup], d[kGroup];
-        F32x4 lin = x + F32x4::set(tankR, tr[0], tr[1], tr[2]) * vfb;
-        lin = ap4(mapL, t, lenL, 0.7f, lin);
-        take4(d1L, t - u(d1Len_[0])).store(e);
+        F32x4 lin = addProduct(x, F32x4::set(tankR, tr[0], tr[1], tr[2]), vfb);
+        lin = swung(mapL, mapLen_[0], kAgeMapL, lin);
+        back(d1L, t, d1Len_[0], kAgeD1L).store(e);
         put4(d1L, t, lin);
         for (int k = 0; k < kGroup; ++k)
         {
@@ -551,12 +752,12 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
             hpL += hpc * (dampL - hpL); // a low-frequency follower: subtracting it is the 60 Hz high-pass
             d[k] = (dampL - hpL) * fbs[k];
         }
-        put4(d2L, t, ap4(ap2L, t, ap2Len_[0], 0.5f, F32x4::load(d)));
+        put4(d2L, t, ap4From(ap2L, t, back(ap2L, t, ap2Len_[0], kAgeAp2L), 0.5f, F32x4::load(d)));
 
         // RIGHT branch (fed by the input + the left branch × decay)
-        F32x4 rin = x + F32x4::set(tankL, tl[0], tl[1], tl[2]) * vfb;
-        rin = ap4(mapR, t, lenR, 0.7f, rin);
-        take4(d1R, t - u(d1Len_[1])).store(e);
+        F32x4 rin = addProduct(x, F32x4::set(tankL, tl[0], tl[1], tl[2]), vfb);
+        rin = swung(mapR, mapLen_[1], kAgeMapR, rin);
+        back(d1R, t, d1Len_[1], kAgeD1R).store(e);
         put4(d1R, t, rin);
         for (int k = 0; k < kGroup; ++k)
         {
@@ -564,26 +765,26 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
             hpR += hpc * (dampR - hpR);
             d[k] = (dampR - hpR) * fbs[k];
         }
-        put4(d2R, t, ap4(ap2R, t, ap2Len_[1], 0.5f, F32x4::load(d)));
+        put4(d2R, t, ap4From(ap2R, t, back(ap2R, t, ap2Len_[1], kAgeAp2R), 0.5f, F32x4::load(d)));
         tankL = tl[kGroup - 1];
         tankR = tr[kGroup - 1];
 
         // Dattorro's decorrelated output taps (the ap2 lines are read one sample on, as the original's advanced
         // write index did)
         const std::uint32_t t1 = t + 1;
-        F32x4 yl = take4(d1R, t - u(tapL_[0])) + take4(d1R, t - u(tapL_[1])) - take4(ap2R, t1 - u(tapL_[2])) +
-                   take4(d2R, t - u(tapL_[3])) - take4(d1L, t - u(tapL_[4])) - take4(ap2L, t1 - u(tapL_[5])) -
-                   take4(d2L, t - u(tapL_[6])); // lint-ok: the seventh output tap, not a knob count
-        F32x4 yr = take4(d1L, t - u(tapR_[0])) + take4(d1L, t - u(tapR_[1])) - take4(ap2L, t1 - u(tapR_[2])) +
-                   take4(d2L, t - u(tapR_[3])) - take4(d1R, t - u(tapR_[4])) - take4(ap2R, t1 - u(tapR_[5])) -
-                   take4(d2R, t - u(tapR_[6])); // lint-ok: the seventh output tap, not a knob count
+        const auto tapL = [&](const Ring& b, std::uint32_t from, int i) noexcept
+        { return back(b, from, tapL_[i], kAgeTapL + i); };
+        F32x4 yl = tapL(d1R, t, 0) + tapL(d1R, t, 1) - tapL(ap2R, t1, 2) + tapL(d2R, t, 3) -
+                   tapL(d1L, t, 4) - tapL(ap2L, t1, 5) - tapL(d2L, t, 6);
+        const auto tapR = [&](const Ring& b, std::uint32_t from, int i) noexcept
+        { return back(b, from, tapR_[i], kAgeTapR + i); };
+        F32x4 yr = tapR(d1L, t, 0) + tapR(d1L, t, 1) - tapR(ap2L, t1, 2) + tapR(d2L, t, 3) -
+                   tapR(d1R, t, 4) - tapR(ap2R, t1, 5) - tapR(d2R, t, 6);
         yl = yl * 0.6f;
         yr = yr * 0.6f;
-        // The output peak (the sleep gate's wet level): the largest lane magnitude, exact however it is
-        // reduced, so the vector max is the value the former per-sample scan produced.
-        const F32x4 peak = max(magnitude(yl), magnitude(yr));
-        const float lane = horizontalMax(peak);
-        pwet = lane > pwet ? lane : pwet;
+        // As in runBlock(), the sleep gate cannot close during guarded reads.
+        if constexpr (! Guard)
+            peaks = max(peaks, max(abs(yl), abs(yr)));
         yl.store(outL + s);
         yr.store(outR + s);
     }
@@ -597,7 +798,7 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
     tankL_ = tankL;
     tankR_ = tankR;
     w_ = t;
-    return pwet;
+    return horizontalMax(peaks);
 }
 
 template <bool Vector> void PlateReverb::run(float* left, float* right) noexcept
@@ -606,7 +807,10 @@ template <bool Vector> void PlateReverb::run(float* left, float* right) noexcept
     constexpr float invN = 1.0f / static_cast<float>(n);
 
     float pin = 0.0f;
-    if (Vector) // the largest of the same magnitudes: four running peaks, then the largest of those
+    // The gate only asks whether any input reaches the wake threshold.
+    if (absf(left[0]) >= kSilentIn)
+        pin = kSilentIn;
+    else if (Vector)
     {
         const auto magnitude = [](F32x4 x) noexcept // absf(): x < 0 ? −x : x
         {
@@ -658,6 +862,19 @@ template <bool Vector> void PlateReverb::run(float* left, float* right) noexcept
         quiet_ = 0;
         lowTail_ = 0;
     }
+    // At 8 kHz even the shortest line has 128 samples. All lengths are powers of two,
+    // so a wrap always starts a block and also wraps the shortest line. Refresh on
+    // scalar blocks too, since the next read may be vectorized. Guard still masks
+    // unwritten history after a clear.
+    static_assert(kGap >= kHistory && 128 % n == 0);
+    if ((w_ & line_[kIn0].mask) == 0)
+        for (int i = kIn0; i < kLines; ++i)
+        {
+            const auto& line = line_[i];
+            if ((w_ & line.mask) == 0)
+                std::copy_n(line.p + line.mask + 1 - kHistory, kHistory, line.p - kHistory);
+        }
+
     const float dfb = (fb1 - fb0) * invN;
 
     // ROOM SIZE glide: the scale ramps across the block toward its target, at most kSizeGlide of the range a second
@@ -671,19 +888,35 @@ template <bool Vector> void PlateReverb::run(float* left, float* right) noexcept
     const float ds = (s1 - s0) * invN;
     sCur_ = s1;
 
-    // Four frames at a time once every line is written and ROOM SIZE rests; the reference's loop otherwise.
+    // A moving room reads fractional ages directly. Only rebuild the
+    // integer taps when they will be used, including a reversed glide.
+    if (mv)
+        lengthsDirty_ = true;
+    else if (lengthsDirty_)
+        setLengths(s1);
+    const auto preFits = [&](int age) { return static_cast<std::uint32_t>(age) + (kGroup - 1) <= line_[kPre].mask; };
     float pwet;
-    if (! primed_)
-        pwet = runBlock<true>(left, right, left, right, fb0, dfb, mv, s0, ds);
-    else if (Vector && ! mv && fourAtATime())
-        pwet = runBlockVector(left, right, left, right, fb0, dfb);
+    if (Vector && ! mv && vectorLengths_ && preFits(preLen_) && preFits(preCur_))
+        pwet = primed_ ? runBlockVector<false, false>(left, right, left, right, fb0, dfb, s0, ds)
+                       : runBlockVector<true, false>(left, right, left, right, fb0, dfb, s0, ds);
+    else if (Vector && mv && vectorGlide_ && preFits(preLen_) && preFits(preCur_))
+        pwet = primed_ ? runBlockVector<false, true>(left, right, left, right, fb0, dfb, s0, ds)
+                       : runBlockVector<true, true>(left, right, left, right, fb0, dfb, s0, ds);
+    else if (mv)
+        pwet = primed_ ? runBlock<false, true>(left, right, left, right, fb0, dfb, s0, ds)
+                       : runBlock<true, true>(left, right, left, right, fb0, dfb, s0, ds);
     else
-        pwet = runBlock<false>(left, right, left, right, fb0, dfb, mv, s0, ds);
+        pwet = primed_ ? runBlock<false, false>(left, right, left, right, fb0, dfb, s0, ds)
+                       : runBlock<true, false>(left, right, left, right, fb0, dfb, s0, ds);
     preCur_ = preLen_;
     if (! primed_ && w_ >= guardUntil_)
-        primed_ = true;
-    if (mv)
-        setLengths(s1); // the integer lengths for when the glide stops
+    {
+        // All possible pre-delay taps are covered. The longest tank
+        // delay grows by less than one sample per frame at maximum
+        // room slew, so it cannot catch the advancing write clock.
+        const float longest = s1 * kD1L + 4.0f;
+        primed_ = static_cast<float>(w_) >= longest;
+    }
 
     // idle gate: 0.5 s of silent input and a wet tail under −120 dBFS for kLowTail samples → clear and sleep
     if (pin < kSilentIn)

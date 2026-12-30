@@ -692,6 +692,14 @@ TEST_CASE("PluginHost: SELECT PLUGIN lists the scanned instruments; a choice mou
     REQUIRE(synth >= 0);
     // What the plug-in says it is: the first line of it.
     CHECK(view->plugins[static_cast<std::size_t>(synth)].description == "A test synth with CLAP notes");
+    // Its category, from the tags it declares.
+    const auto category = [&](std::string_view id) {
+        const auto at = std::ranges::find(view->plugins, id, &gui::popups::PluginChoice::id);
+        REQUIRE(at != view->plugins.end());
+        return at->category;
+    };
+    CHECK(category("test.synth.clap") == gui::PluginCategory::Other);
+    CHECK(category("test.live.clap") == gui::PluginCategory::SynthFx);
 
     // SELECT PLUGIN on the empty track is one undo step, and the host mounts it.
     REQUIRE(router.command({"plugin.select", 0, 0, synth}));

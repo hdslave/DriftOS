@@ -1000,9 +1000,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   or PLUGIN track only names, are left out.
 - **Stock projects, packages and scenes** recognise mixed-case names on copied disks, including sample tempo
   files. If the original sample path is missing and two files share the name, OPEN leaves the sample missing
-  instead of guessing. All nine stock retrigger speeds, including 1/16, 1/12 and 2/3 of a step, carry through
-  track settings and step locks. To recover speeds rounded or missed by an earlier import, reopen the original
-  stock file. Keep a separate save of any edits first.
+  instead of guessing. All nine stock retrigger speeds carry through track settings and step locks and play as
+  stock plays them, from a quarter step to four steps apart. Earlier versions played them four times too fast. A
+  project they imported is corrected when it opens, unless it was changed since. To correct a changed one, reopen the
+  original stock file. Keep a separate save of any edits first.
 - **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
   copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
@@ -1077,6 +1078,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   24-hour display and check CLOCK STATUS. On the SP-16, set the UTC offset and time manually or enable
   NETWORK TIME. SYNC NOW requests the time once, even when automatic sync is off.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
+- **RAM USAGE** (UTILITY › DISPLAY, OFF by default) shows how much of the memory is in use in the status row, between
+  DSP USAGE and CPU TEMP. It turns to the warning color at 90 %, when little is left. Where the readouts would push
+  something over the page's name, RAM is left out first, then CPU, then DSP.
 - **TRACK MENU**: the envelope thumbnail keeps each knob on its own scale, so it no longer jumps while you turn.
 - **Live takes**: an edit, undo, swap or IMPORT SCENE that would replace the track of an unsaved take or one still
   recording is refused, with a message, and UNLOAD puts back the track's sample from before the take. OPEN, CREATE NEW
@@ -1780,6 +1784,7 @@ Cirrus works as a granular effect and as an instrument you can play from the pad
 Smooth Drive adds Tube or Tape saturation to a stereo track. Drag across the curve to adjust Drive.
 Spirals shifts the frequency of each echo. Smear sounds different in 0.2.1. Keep a copy of projects made with
 Spirals 0.1.x before saving them.
+Kerf 0.7.0 has a new panel with every setting over its knob, two filters, a modulation matrix and 31 more presets.
 An update replaces a plug-in only if it matches an unchanged copy from an earlier DriftOS ZIP or release.
 The launcher keeps that copy in `data/bootmenu/replaced/` until the next update. Other plug-ins stay as they are.
 A bundled plug-in that you delete stays deleted. To get it back, put its own ZIP in `updates/`.
@@ -1812,7 +1817,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Echelon | [0.4.14](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.14) | Synth and sequencer |
 | Fonic | [0.2.2](https://github.com/hdslave/Fonic/releases/tag/v0.2.2) | Monophonic drum synth with Morph and 462 presets |
 | Foundry | [0.8.0-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.4) | 16-voice 808/909/606 drum machine with WAV playback |
-| Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
+| Kerf | [0.7.0](https://github.com/hdslave/kerf/releases/tag/v0.7.0) | Monophonic subtractive synth with stereo unison and 50 presets |
 | Late Night FM | [0.2.4](https://github.com/hdslave/LateNightFM/releases/tag/v0.2.4) | Eight-voice, four-operator FM synth with 1991 Bass |
 | Machine | [0.2.18-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.18-sp16.1) | 18-engine synthesizer and drum kit |
 | Mist | [0.7.0](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.7.0) | Eight-voice Super Saw with an XY oscillator pad |
@@ -1830,7 +1835,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 
 The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`, which lists the versions. Nothing of
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
-[Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
+[Kerf](https://github.com/hdslave/kerf/blob/v0.7.0/release-docs/LICENSES.txt) uses the MIT license for its code.
 Cirrus, Fonic and Zilla include their own notices.
 [PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining sixteen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
@@ -1867,7 +1872,10 @@ on the UI thread before the audio thread first uses a CLAP instance. Warm-up can
 internal state before the first note. Paced loading and warm-up both default to 0. LV2 skips the paced reads and warm-up.
 
 Choose **PLUGIN** as the track type, use **TRACK MENU › SELECT PLUGIN**, then open the **PLUGIN** card
-to edit the instrument. **SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
+to edit the instrument. SELECT PLUGIN opens on categories, each card showing how many plug-ins it holds: MONO SYNTH,
+POLY SYNTH, DRUM SYNTH, SYNTH + FX (an instrument that is an effect too), OTHER and ALL. BACK in a category's list
+returns to them. A plug-in's own tags place it; one they say too little about is under OTHER.
+**SET SCALE** adjusts the scale pads' root note and range. Focus **NOTE** and turn
 **Chord Lock** on to play the selected chord set while editing the instrument.
 For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
 A second STOP silences it as it does DriftOS's own effects, its tail and a frozen sound included, and so does letting go
@@ -2095,7 +2103,7 @@ connections that use the old client name.
 | `window_scale` | `1` (800 × 480) or `1.6` (1280 × 768); by default the largest that fits the screen |
 | `render` | `soft` (default) or `gles2` (OpenGL ES 2 through EGL) |
 | `audio_device` | a device id from `--list_audio`, `jack`, or `file:<path.wav>` to record the output in real time |
-| `boot_film` | `1` previews the [archived film](resources/film/README.md) with the source resources in an 800 × 480 desktop window. The SP-16 ignores this option. |
+| `boot_film` | `1` previews the [boot film](resources/film/README.md) in an 800 × 480 desktop window. The SP-16 ignores `1` and goes straight to HOME by default. Its test setting `preview` requires the separate film file. |
 | `screenshot` | write the last frame (PPM) when the app quits |
 
 On the desktop, **Ctrl + mouse wheel** plays the touch strip (releasing Ctrl lifts the finger), **F11** is the strip's

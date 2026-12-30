@@ -46,7 +46,7 @@ public:
     void setOption(int which, int value) noexcept override; // kClearState
     void process(float* left, float* right, const ProcessContext&) noexcept override;
     // The reference: the original's loop for every block. process() gives the same bits, four frames at a time
-    // whenever the lines are written and ROOM SIZE rests (tests/unit/fx/test_fx_platereverb.cpp).
+    // whenever the tap lengths allow it, also while ROOM SIZE glides (tests/unit/fx/test_fx_platereverb.cpp).
     void processScalar(float* left, float* right) noexcept;
 
     static float preDelayMs(float v) noexcept { return 80.0f * (v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v)); }
@@ -55,9 +55,11 @@ public:
     bool asleep() const noexcept { return asleep_; }
     float roomScale() const noexcept { return sCur_; } // the gliding ROOM SIZE scale (k·(0.4 + 0.8·size))
     int preDelaySamples() const noexcept { return preLen_; }
-    std::size_t lineFloats() const noexcept { return floats_; } // the allocated delay memory, in floats
+    std::size_t lineFloats() const noexcept { return floats_; } // usable delay capacity, excluding gaps
+    std::size_t storageFloats() const noexcept { return floats_ ? floats_ + kGap * (kLines - 1) : 0; }
 
 private:
+    static constexpr std::size_t kGap = 32 / sizeof(float); // 384 extra bytes across the 13 lines
     enum Line : int
     {
         kPre,
@@ -84,10 +86,15 @@ private:
     void tune() noexcept;
     void setLengths(float s) noexcept;
     void clear() noexcept;
-    template <bool Guard> float runBlock(const float* inL, const float* inR, float* outL, float* outR, float fb,
-                                         float dfb, bool gliding, float sc, float ds) noexcept;
-    float runBlockVector(const float* inL, const float* inR, float* outL, float* outR, float fb, float dfb) noexcept;
+    template <bool Guard, bool Moving>
+    float runBlock(const float* inL, const float* inR, float* outL, float* outR, float fb,
+                   float dfb, float sc, float ds) noexcept;
+    template <bool Guard, bool Moving>
+    float runBlockVector(const float* inL, const float* inR, float* outL, float* outR, float fb, float dfb, float sc,
+                         float ds) noexcept;
     bool fourAtATime() const noexcept;
+    bool movesFourAtATime() const noexcept;
+    bool vectorLengths_ = false, vectorGlide_ = false, lengthsDirty_ = false;
     template <bool Vector> void run(float* left, float* right) noexcept;
 
     float fs_ = 44100.0f, k_ = 44100.0f / 29761.0f;
@@ -112,6 +119,6 @@ private:
     Buf line_[kLines];
     std::size_t floats_ = 0;
     std::uint32_t w_ = 0, guardUntil_ = 0;
-    bool primed_ = false; // every line has been written since the last clear (no read can reach older data)
+    bool primed_ = false; // no read can reach data from before the last clear
 };
 } // namespace fx

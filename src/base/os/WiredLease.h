@@ -6,6 +6,9 @@
 
 namespace base::os
 {
+// The labels of our own addresses on eth0. An interface label has at most 15 characters.
+inline constexpr char kLeaseLabel[] = "eth0:driftnet", kLinkLocalLabel[] = "eth0:link";
+
 bool randomCookie(std::uint64_t& value) noexcept;
 
 class WiredLease

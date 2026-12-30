@@ -15,6 +15,7 @@
 #include "gui/widgets/StatusRow.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -376,7 +377,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
          {"BUFFER SIZE", "FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER",
           "AUDIO DIAGNOSTICS"}},
         {"utility.display",
-         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
+         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "RAM USAGE", "CPU TEMP",
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "COPY SAMPLES INTO PROJECT", "DATE & TIME", "LIBRARY LOCATIONS", "SONG DATA",
@@ -415,7 +416,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     CHECK(displayRows.back() == "TOUCH PANEL CALIBRATION");
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
-          List {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",
+          List {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "RAM USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",
                 "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
 }
 
@@ -448,13 +449,13 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     namespace u = gui::screens::utility;
     u::forgetUtilityFocus();
     snapshot::ShellFixture fx;
-    u::UtilityView view; // a computer with a sensor: THEME, AMP ENV AUTO ZOOM, DSP USAGE, CPU TEMP
+    u::UtilityView view; // a computer with a sensor: THEME, AMP ENV AUTO ZOOM, DSP USAGE, RAM USAGE, CPU TEMP
     view.temperature = true;
     fx.views[std::string(u::kUtilityView)] = &view;
     REQUIRE(fx.shell->open("utility.display"));
     fx.settle();
     CHECK(fx.values.get("ui.showCpuTemp", 0) == 0); // OFF by default
-    turn(fx, 3);
+    turn(fx, 4);
     push(fx);
     turn(fx, 1);
     push(fx);
@@ -483,21 +484,63 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     view.temperature = false; // no sensor: the row is not offered
     snapshot::TableSource values;
     CHECK(u::rowLabels("utility.display", values, &view) ==
-          std::vector<std::string> {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE",
+          std::vector<std::string> {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "RAM USAGE", "WAVEFORM STYLE",
                                     "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES",
                                     "TOUCH BUTTON RESPONSE"});
 }
 
-TEST_CASE("snapshot.utility: DSP usage and CPU temperature are independent in the status row", "[snapshot]")
+TEST_CASE("snapshot.utility: RAM USAGE sits beside DSP USAGE and switches the status row's memory readout",
+          "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    u::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("utility.display")); // THEME, AMP ENV AUTO ZOOM, DSP USAGE, RAM USAGE
+    fx.settle();
+    CHECK(fx.values.get("ui.showRam", 0) == 0); // OFF by default
+    turn(fx, 3);
+    push(fx);
+    turn(fx, 1);
+    push(fx);
+    CHECK(fx.values.get("ui.showRam", 0) == 1);
+
+    // The app's readout (app/RamReadout) fills UiState::ram; the row shows it on every screen and redraws on a change.
+    CHECK(count(statusTexts(fx.settle()), "RAM") == 0);
+    CHECK_FALSE(fx.shell->dirty(fx.now)); // still, until the number changes
+    fx.shell->state().ram.set("63%");
+    CHECK(fx.shell->dirty(fx.now));
+    auto texts = statusTexts(fx.settle());
+    CHECK(count(texts, "RAM") == 1);
+    CHECK(count(texts, "63%") == 1);
+    REQUIRE(fx.shell->open("home"));
+    CHECK(count(statusTexts(fx.settle()), "63%") == 1);
+    const auto ink = [&] {
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == fx.shell->state().ram.view())
+                return c.argb;
+        return std::uint32_t {0};
+    };
+    const auto calm = ink();
+    fx.shell->state().ram.set("93%"); // little left: in the warning colour
+    fx.shell->state().ramHigh = true;
+    fx.settle();
+    CHECK(calm != 0);
+    CHECK(ink() != calm);
+    fx.shell->state().ram.set({});
+    CHECK(count(statusTexts(fx.settle()), "RAM") == 0);
+}
+
+TEST_CASE("snapshot.utility: DSP usage, RAM usage and CPU temperature are independent in the status row", "[snapshot]")
 {
     gui::FocusState focus;
     const gui::TextMeasure measure = &snapshot::measure;
     const gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
     const std::string_view deg = "47\xC2\xB0" "C";
-    const auto draw = [&](std::string_view load, std::string_view heat) {
+    const auto draw = [&](std::string_view load, std::string_view heat, std::string_view memory = {}) {
         gui::StatusRowModel m;
         m.dsp = load;
         m.cpuTemp = heat;
+        m.ram = memory;
         gui::StatusRow row;
         row.set(m);
         gui::DrawList dl;
@@ -521,6 +564,121 @@ TEST_CASE("snapshot.utility: DSP usage and CPU temperature are independent in th
     CHECK(xOf(both, "DSP") < xOf(both, "7%"));
     CHECK(xOf(both, "7%") < xOf(both, "CPU"));
     CHECK(xOf(both, "CPU") < xOf(both, deg));
+
+    // DSP, RAM, CPU from left to right, and no number moves another when it changes.
+    const auto memory = draw({}, {}, "29%"), all = draw("7%", deg, "29%"), full = draw("7%", deg, "100%");
+    CHECK(count(none, "RAM") == 0);
+    CHECK(count(both, "RAM") == 0);
+    CHECK(count(memory, "RAM") == 1);
+    CHECK(count(memory, "DSP") + count(memory, "CPU") == 0);
+    CHECK(xOf(all, "7%") < xOf(all, "RAM"));
+    CHECK(xOf(all, "RAM") < xOf(all, "29%"));
+    CHECK(xOf(all, "29%") < xOf(all, "CPU"));
+    CHECK(xOf(all, deg) == Catch::Approx(xOf(heat, deg)));
+    CHECK(xOf(full, "7%") == Catch::Approx(xOf(all, "7%")));
+}
+
+TEST_CASE("snapshot.utility: the status row leaves something out only where it would stand over the page's name",
+          "[snapshot]")
+{
+    using View = gui::UiState::PadMuteView;
+    gui::FocusState focus;
+    const gui::TextMeasure measure = &snapshot::measure;
+    const gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
+    const auto view = GENERATE(View::None, View::Mute, View::Armed);
+    const int takers = GENERATE(0, 1, 2, 3); // of the touch strip
+    const bool take = GENERATE(false, true);
+    CAPTURE(static_cast<int>(view), takers, take);
+    constexpr std::string_view strip[] = {"DECK", "XFADER", "XY FX"};
+
+    struct Shown
+    {
+        bool dsp = false, ram = false, cpu = false;
+        int takers = 0;
+        bool detail = false; // MUTE's
+        bool operator==(const Shown&) const = default;
+    };
+    struct Row
+    {
+        float nameEnd = 0, left = gui::layout::canvasW; // the name's last pixel, and the first one of what stands right
+        Shown shown;
+        bool label = false, first = false; // STRIP, and the one that has it
+    };
+    const auto draw = [&](std::string_view name, const Shown& on, int copy = 0) {
+        const std::string_view crumbs[] = {name};
+        gui::StatusRowModel m;
+        m.breadcrumb = crumbs;
+        m.dsp = on.dsp ? "7%" : "";
+        m.ram = on.ram ? "29%" : "";
+        m.cpuTemp = on.cpu ? "47 C" : "";
+        m.padMute = view;
+        m.muteMode = on.detail ? "STOP STEPS" : "";
+        m.stripOwners = {strip, static_cast<std::size_t>(on.takers)};
+        m.copySource = copy;
+        if (take)
+            m.take = {2, 16, false};
+        gui::StatusRow row;
+        row.set(m);
+        gui::DrawList dl;
+        row.build(dl, ctx);
+        Row out;
+        for (const auto& c : dl.commands())
+        {
+            if (c.op != gui::DrawCmd::Op::Text)
+                continue;
+            const auto text = dl.textOf(c);
+            const float w = measure(c.style, text);
+            const float x = c.rect.x - (c.align == gui::Align::Right ? w : c.align == gui::Align::Centre ? w / 2 + 16 : 0);
+            if (text == name || (copy != 0 && (text.starts_with("COPY") || text.starts_with("TAP"))))
+                out.nameEnd = std::max(out.nameEnd, x + w);
+            else
+                out.left = std::min(out.left, x);
+            out.shown.dsp |= text == "DSP";
+            out.shown.ram |= text == "RAM";
+            out.shown.cpu |= text == "CPU";
+            out.shown.detail |= text == "STOP STEPS";
+            out.shown.takers += std::ranges::count(strip, text) != 0;
+            out.label |= text == "STRIP";
+            out.first |= text == strip[0];
+        }
+        return out;
+    };
+    // What may stay, best first: MUTE's detail goes first, then RAM, CPU and DSP, then the takers that wait, last the
+    // one that has the strip. Drawn beside a short name, each shows where its leftmost thing stands.
+    const auto check = [&](const Shown& on, const Row& drawn) {
+        std::vector<Shown> choices {on, {on.dsp, on.ram, on.cpu, on.takers}, {on.dsp, false, on.cpu, on.takers},
+                                    {on.dsp, false, false, on.takers}};
+        for (int n = on.takers; n >= 0; --n)
+            choices.push_back({false, false, false, n});
+        for (std::size_t i = 0; i < choices.size(); ++i)
+        {
+            const auto alone = draw("A", choices[i]);
+            REQUIRE(alone.shown == choices[i]); // room for all of it beside a short name
+            if (alone.left < drawn.nameEnd + 8 && i + 1 < choices.size())
+                continue;
+            CHECK(drawn.shown == choices[i]);
+            CHECK(drawn.left == Catch::Approx(alone.left));
+            CHECK(drawn.label == (drawn.shown.takers > 0));
+            CHECK(drawn.first == (drawn.shown.takers > 0));
+            return i;
+        }
+        return choices.size();
+    };
+    std::set<std::size_t> steps;
+    const bool detail = view == View::Mute;
+    for (const Shown on : {Shown {true, true, true, takers, detail}, Shown {true, false, true, takers, detail},
+                           Shown {false, true, true, takers, detail}, Shown {false, true, false, takers, detail},
+                           Shown {true, false, false, takers, detail}, Shown {false, false, false, takers, detail}})
+        for (std::size_t letters = 1; letters <= 60; ++letters)
+        {
+            CAPTURE(on.dsp, on.ram, on.cpu, letters);
+            steps.insert(check(on, draw(std::string(letters, 'N'), on)));
+        }
+    CHECK(steps.size() >= 4); // with and without each
+    // COPY STEP and where to paste stand in the name's place.
+    const auto copying = draw("A", {true, true, true, takers, detail}, 3);
+    CHECK(copying.nameEnd > 200);
+    check({true, true, true, takers, detail}, copying);
 }
 
 TEST_CASE("snapshot.utility: AUDIO hides setup until opened, BACK returns to the child page's entry", "[snapshot]")

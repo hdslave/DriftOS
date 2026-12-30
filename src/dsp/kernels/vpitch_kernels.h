@@ -421,15 +421,15 @@ template <> struct Rng2<true>
 struct Rng
 {
     std::uint32_t s = 0x9E3779B9u;
-    void seed(std::uint32_t v) noexcept { s = v != 0u ? v : 0x9E3779B9u; }
-    std::uint32_t next() noexcept
+    constexpr void seed(std::uint32_t v) noexcept { s = v != 0u ? v : 0x9E3779B9u; }
+    constexpr std::uint32_t next() noexcept
     {
         s ^= s << 13;
         s ^= s >> 17;
         s ^= s << 5;
         return s;
     }
-    float bipolar() noexcept { return static_cast<float>(static_cast<std::int32_t>(next())) * kUnit; }
+    constexpr float bipolar() noexcept { return static_cast<float>(static_cast<std::int32_t>(next())) * kUnit; }
 };
 
 // ------------------------------------------------------------------------------------------------ filters

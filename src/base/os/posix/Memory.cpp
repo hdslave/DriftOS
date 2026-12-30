@@ -2,6 +2,7 @@
 
 #include "base/os/PagedFile.h"
 
+#include <algorithm>
 #include <alloca.h>
 #include <array>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <mutex>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -65,32 +67,54 @@ bool lockAllButPagedFiles() noexcept
 }
 } // namespace
 
+std::uint64_t totalMemory() noexcept
+{
+    static const std::uint64_t bytes = [] {
+        const long pages = ::sysconf(_SC_PHYS_PAGES);
+        return pages > 0 ? static_cast<std::uint64_t>(pages) * pageSize() : std::uint64_t {0};
+    }();
+    return bytes;
+}
+
+std::uint64_t availableIn(std::string_view meminfo) noexcept
+{
+    std::uint64_t left = 0; // kB
+    while (! meminfo.empty())
+    {
+        const auto end = meminfo.find('\n');
+        const auto line = meminfo.substr(0, end);
+        meminfo.remove_prefix(end == std::string_view::npos ? meminfo.size() : end + 1);
+        const auto colon = line.find(':');
+        const auto name = line.substr(0, colon);
+        const bool all = name == "MemAvailable"; // since Linux 3.14: the kernel's own answer
+        // Before that, what is free and the files' pages. Locked pages and memory files are in neither list.
+        if (! all && name != "MemFree" && name != "Active(file)" && name != "Inactive(file)")
+            continue;
+        std::uint64_t kib = 0;
+        for (const char c : line.substr(std::min(line.size(), colon)))
+            if (c >= '0' && c <= '9')
+                kib = kib * 10 + static_cast<std::uint64_t>(c - '0');
+        if (all && kib != 0)
+            return kib * 1024;
+        left += kib;
+    }
+    return left * 1024;
+}
+
 void assumeAvailableMemory(std::uint64_t bytes) noexcept { gAssumedAvailable = bytes; }
 
 std::uint64_t availableMemory() noexcept
 {
     if (const auto assumed = gAssumedAvailable.load(); assumed != 0)
         return assumed;
-    std::FILE* f = std::fopen("/proc/meminfo", "r");
-    if (f == nullptr)
+    // The kernel makes the text anew for a read and gives it whole to one that has the room (about 1.5 KB).
+    const int fd = ::open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
         return 0;
-    std::uint64_t free = 0, files = 0, available = 0;
-    char line[128];
-    while (std::fgets(line, sizeof line, f) != nullptr)
-    {
-        char name[32] {};
-        unsigned long long kib = 0;
-        if (std::sscanf(line, "%31[^:]: %llu", name, &kib) != 2)
-            continue;
-        if (std::strcmp(name, "MemAvailable") == 0) // since Linux 3.14
-            available = kib;
-        else if (std::strcmp(name, "MemFree") == 0)
-            free = kib;
-        else if (std::strcmp(name, "Active(file)") == 0 || std::strcmp(name, "Inactive(file)") == 0)
-            files += kib; // locked pages and memory files are in neither
-    }
-    std::fclose(f);
-    return (available != 0 ? available : free + files) * 1024;
+    char text[4096];
+    const auto got = ::read(fd, text, sizeof text);
+    ::close(fd);
+    return got > 0 ? availableIn({text, static_cast<std::size_t>(got)}) : 0;
 }
 
 std::size_t pageSize() noexcept

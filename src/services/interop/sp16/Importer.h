@@ -12,6 +12,7 @@
 #include "services/interop/sp16/MigrationReport.h"
 #include "services/interop/sp16/StockIR.h"
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -38,7 +39,10 @@ inline constexpr int kStockCompressorOptionsImporterVersion = 16;
 // EMBER16's patterns of more than 64 steps, and the options of its FX3 and bus effects. Earlier importers left them out:
 // updateTristanExtras leaves what EMBER16 saved there alone in the packages of a project they imported.
 inline constexpr int kEmberSequenceImporterVersion = 17;
-inline constexpr int kImporterVersion = kEmberSequenceImporterVersion;
+// RETRIGGER SPEED as the unit plays it, a fraction of a beat. Earlier importers took it for a fraction of a step, four
+// times as fast (StockRetrigLayout::Steps).
+inline constexpr int kStockRetrigImporterVersion = 18;
+inline constexpr int kImporterVersion = kStockRetrigImporterVersion;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path
@@ -50,6 +54,8 @@ enum class StockSequencerLayout { Stock, Legacy };
 enum class StockMixerLockLayout { Stock, Legacy }; // Legacy: SAMPLE track slot 13 SEND AMOUNT, 15 VOLUME
 enum class StockOffsetLayout { Stock, Halved };    // Halved: OFF SET in 1/24 step, as importers before 13 read it
 enum class StockTransportLayout { Stock, Legacy }; // Legacy: SWING and QUANTIZE as importers before 14 read them
+// RETRIGGER SPEED, Steps: as importers before 18 read it. SixSteps: as they did when this app had six rates.
+enum class StockRetrigLayout { Stock, Steps, SixSteps };
 
 // Legacy readings are used to verify and restore sidecars written by earlier releases (the mixer and offset ones only
 // verify: a restored project keeps the unit's VOLUME and SEND AMOUNT, and OFF SET in 1/48 step).
@@ -60,7 +66,7 @@ struct StockProjectLayout
     StockMixerLockLayout mixer = StockMixerLockLayout::Stock;
     StockOffsetLayout offsets = StockOffsetLayout::Stock;
     StockTransportLayout transport = StockTransportLayout::Stock;
-    bool legacyRetrig = false; // six rates, only to verify older project sidecars
+    StockRetrigLayout retrig = StockRetrigLayout::Stock;
     bool legacyCompressorOptions = false; // importers before 16 ignored the named options
     bool delayOption = false; // read a delay's second option, as 0.0.7 did: only to write and verify the sidecar's hash
 };
@@ -95,14 +101,25 @@ enum class LockCodec : std::uint8_t
     Fx,             // value22 / 2^21−1, 0–1
     QuarterSteps,   // value22 / 4 steps (MIDI LENGTH, as MidiNoteData.length)
     Offset,         // 1/48 step, as the unit and the native model count it
-    RetrigSpeed,    // stock 0–8 rate → native index
+    RetrigSpeed,    // stock rate 0–8 → native index
     MidiVelocity,   // MIDI VELOCITY lock, 0 (OFF) to 127
 };
 
-// Stock rates: 1/16, 1/12, 1/8, 1/6, 1/4, 1/3, 1/2, 2/3 and 1 step.
-inline constexpr auto& kRetrigFromStock = base::retrig::kByDuration;
-inline constexpr auto& kRetrigToStock = base::retrig::kPosition;
-inline constexpr int kLegacyRetrigFromStock[] = {0, 0, 0, 1, 2, 3, 4, 4, 5};
+// Stock rates 0–8: 1/16, 1/12, 1/8, 1/6, 1/4, 1/3, 1/2, 2/3 and 1 beat, that is a quarter step to four steps. This app
+// has the same nine, and four faster ones that the unit does not.
+inline constexpr int kStockRetrigRates = 9;
+inline constexpr int kFasterThanStock = base::retrig::kCount - kStockRetrigRates;
+constexpr int retrigFromStock(int word) noexcept
+{
+    return base::retrig::kByDuration[std::clamp(word, 0, kStockRetrigRates - 1) + kFasterThanStock];
+}
+// The stock rate nearest to a native one: rate 0 for the four faster ones.
+constexpr int retrigToStock(int index) noexcept
+{
+    return std::max(0, base::retrig::kPosition[std::clamp(index, 0, base::retrig::kCount - 1)] - kFasterThanStock);
+}
+constexpr bool stockHoldsRetrig(int index) noexcept { return retrigFromStock(retrigToStock(index)) == index; }
+inline constexpr int kLegacyRetrigFromStock[] = {0, 0, 0, 1, 2, 3, 4, 4, 5}; // StockRetrigLayout::SixSteps
 
 struct LockRule
 {

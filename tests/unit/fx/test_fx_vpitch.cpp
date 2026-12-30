@@ -435,3 +435,96 @@ TEST_CASE("fx.vpitch: the read tap's jumps with the clocks nearly together, at e
         CHECK(jumps >= 10);
     }
 }
+
+TEST_CASE("fx.vpitch: live AGE sweeps preserve stereo feedback and converter state", "[fx][vpitch][simd]")
+{
+    auto ref = make(9, 14, 7, -64, 0);
+    auto simd = make(9, 14, 7, -64, 0);
+    Noise noise;
+    alignas(16) float l[N], r[N], vl[N], vr[N];
+    for (int block = 0; block < 404; ++block)
+    {
+        const int age = block % 101;
+        const float knob = static_cast<float>(block < 202 ? age : 100 - age) / 100.0f;
+        ref->setParam(4, knob);
+        simd->setParam(4, knob);
+        for (int i = 0; i < N; ++i)
+        {
+            l[i] = vl[i] = noise.next(0.6f);
+            r[i] = vr[i] = noise.next(0.18f);
+        }
+        ref->processScalar(l, r);
+        simd->processVector(vl, vr);
+        CAPTURE(block, age);
+        REQUIRE(std::memcmp(l, vl, sizeof l) == 0);
+        REQUIRE(std::memcmp(r, vr, sizeof r) == 0);
+    }
+}
+
+TEST_CASE("fx.vpitch: partial clock groups preserve jitter and delayed echoes through splices", "[fx][vpitch][simd]")
+{
+    for (const double fs : {44100.0, 48000.0, 96000.0})
+    {
+        auto ref = make(0, 0, 0, 49, 25, fs);
+        auto simd = make(0, 0, 0, 49, 25, fs);
+        Noise noise;
+        alignas(16) float l[N], r[N], vl[N], vr[N];
+        for (int block = 0; block < 768; ++block)
+        {
+            for (auto* effect : {ref.get(), simd.get()})
+            {
+                if (block == 128 || block == 480)
+                    effect->setParam(2, block == 128 ? 0.75f : 0.125f);
+                if (block >= 192 && block < 384)
+                {
+                    effect->setParam(0, pitchV((block % 25) - 12));
+                    effect->setParam(4, static_cast<float>(block % 101) / 100.0f);
+                }
+            }
+            for (int i = 0; i < N; ++i)
+            {
+                l[i] = vl[i] = block < 448 ? noise.next(0.3f) : 0.0f;
+                r[i] = vr[i] = block < 448 ? noise.next(0.6f) : 0.0f;
+            }
+            ref->processScalar(l, r);
+            simd->processVector(vl, vr);
+            CAPTURE(fs, block);
+            REQUIRE(std::memcmp(l, vl, sizeof l) == 0);
+            REQUIRE(std::memcmp(r, vr, sizeof r) == 0);
+            REQUIRE(ref->pointerDelay() == simd->pointerDelay());
+            REQUIRE(ref->splices() == simd->splices());
+        }
+    }
+}
+
+TEST_CASE("fx.vpitch: stored echo survives idle clocks, deferred splices and feedback reversals", "[fx][vpitch][simd][automation]")
+{
+    auto ref = make(0, 0, 0, 75, 68);
+    auto simd = make(0, 0, 0, 75, 68);
+    Noise noise;
+    alignas(16) float l[N], r[N], vl[N], vr[N];
+    for (int block = 0; block < 384; ++block)
+    {
+        // Leave several echo windows at unison, then move DELAY again during the first fade.
+        for (auto* effect : {ref.get(), simd.get()})
+        {
+            if (block == 96 || block == 100)
+                effect->setParam(2, block == 96 ? 0.125f : 0.25f);
+            if (block == 100 || block == 192 || block == 224)
+                effect->setParam(3, fbV(block == 100 ? -90 : block == 192 ? 0 : 80));
+        }
+        for (int i = 0; i < N; ++i)
+        {
+            l[i] = vl[i] = block < 240 ? noise.next(0.8f) : 0.0f;
+            r[i] = vr[i] = block < 240 ? noise.next(0.2f) : 0.0f;
+        }
+        ref->processScalar(l, r);
+        simd->processVector(vl, vr);
+        CAPTURE(block);
+        REQUIRE(std::memcmp(l, vl, sizeof l) == 0);
+        REQUIRE(std::memcmp(r, vr, sizeof r) == 0);
+        REQUIRE(ref->splices() == simd->splices());
+        REQUIRE(ref->limitHits() == simd->limitHits());
+    }
+    CHECK(simd->splices() >= 2);
+}

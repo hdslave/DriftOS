@@ -34,6 +34,8 @@ struct NetInterface
 };
 
 std::vector<NetInterface> networkInterfaces();
+// The system reports a labelled address ("eth0:driftnet") without its port's hardware address. Copies it over.
+void shareHardwareAddresses(std::vector<NetInterface>& interfaces);
 
 // One datagram of a batch for a single destination address.
 struct Outgoing

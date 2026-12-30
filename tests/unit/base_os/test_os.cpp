@@ -241,6 +241,37 @@ bool touchFreshPages(std::size_t pages)
 }
 } // namespace
 
+TEST_CASE("Memory: what is left, from the kernel's text")
+{
+    // A kernel before 3.14 does not say it: what is free and the files' pages, and nothing else that looks like them.
+    constexpr std::string_view old = "MemTotal:        1000000 kB\n"
+                                     "MemFree:          600000 kB\n"
+                                     "Buffers:            7000 kB\n"
+                                     "Cached:           150000 kB\n"
+                                     "SwapCached:            0 kB\n"
+                                     "Active:           130000 kB\n"
+                                     "Inactive:          90000 kB\n"
+                                     "Active(anon):      70000 kB\n"
+                                     "Inactive(anon):    11000 kB\n"
+                                     "Active(file):      60000 kB\n"
+                                     "Inactive(file):    50000 kB\n"
+                                     "Unevictable:       40000 kB\n"
+                                     "Shmem:             11000 kB\n"
+                                     "VmallocTotal:     900000 kB\n";
+    CHECK(base::os::availableIn(old) == 710000ull * 1024);
+    // From 3.14 the kernel's own answer, whatever else it lists.
+    constexpr std::string_view now = "MemTotal:        8000000 kB\n"
+                                     "MemFree:          500000 kB\n"
+                                     "MemAvailable:    6200000 kB\n"
+                                     "Active(file):    3000000 kB\n"
+                                     "Inactive(file):  2900000 kB\n";
+    CHECK(base::os::availableIn(now) == 6200000ull * 1024); // more than 32 bits hold
+    CHECK(base::os::availableIn("MemAvailable: 12 kB") == 12 * 1024); // no line end
+    CHECK(base::os::availableIn("") == 0);
+    CHECK(base::os::availableIn("MemFree") == 0);
+    CHECK(base::os::availableIn("\n\nMemTotal: 5 kB\n") == 0);
+}
+
 TEST_CASE("Memory: the calling thread's page faults, not the process's")
 {
     constexpr std::int64_t kPages = 96;
@@ -801,6 +832,22 @@ TEST_CASE("Socket: UDP over loopback, interfaces listed")
     for (const auto& ni : networkInterfaces())
         loopbackSeen |= ni.loopback && ni.running && ni.address == Ipv4::loopback();
     REQUIRE(loopbackSeen);
+}
+
+TEST_CASE("Network interfaces: a labelled address has its port's hardware address")
+{
+    std::vector<NetInterface> n(5);
+    n[0].name = "eth0:driftnet"; // the order the system reports them in is not fixed
+    n[1].name = "eth0";
+    n[1].mac = {0xc8, 0x3d, 0xfc, 1, 2, 3};
+    n[2].name = "eth0:link";
+    n[3].name = "eth";
+    n[3].mac = {9, 9, 9, 9, 9, 9};
+    n[4].name = "usb0:1"; // no such port
+    shareHardwareAddresses(n);
+    CHECK(n[0].mac == n[1].mac);
+    CHECK(n[2].mac == n[1].mac);
+    CHECK(n[4].mac == decltype(n[4].mac) {});
 }
 
 TEST_CASE("Paths: XDG variables are honoured")

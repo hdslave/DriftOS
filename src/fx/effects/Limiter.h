@@ -21,6 +21,7 @@
 #include "base/Limits.h"
 #include "fx/EffectBase.h"
 
+#include <cstdint>
 #include <vector>
 
 namespace fx
@@ -55,7 +56,9 @@ private:
     double fs_ = 44100.0;
     // GAIN 0 dB, CEILING −0.3 dB, RELEASE 100 ms (the original's defaults)
     float v_[base::kKnobs] = {0.0f, 117.0f / 120.0f, 95.0f / 995.0f, 0.0f, 0.0f, 0.0f};
-    bool dirty_ = true;
+    // GAIN, CEILING and RELEASE are independent. Keep every edit until the next block.
+    static constexpr std::uint8_t kAll = 0x07;
+    std::uint8_t dirty_ = kAll;
     float in_ = 1.0f, inCur_ = 1.0f, ceil_ = 0.966f, rel_ = 0.99f;
     std::vector<float> lineL_, lineR_; // power-of-two rings, allocated in prepare()
     std::vector<float> invHold_;       // 1/h for h = 1 … la_ (built in prepare(); the fall path divides by hold)

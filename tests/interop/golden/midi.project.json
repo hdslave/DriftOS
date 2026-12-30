@@ -10,7 +10,7 @@
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 17
+    "importer": 18
   },
   "scenes": {
     "0": {
@@ -26,6 +26,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "speed": 127,
             "destination": "playback.pitch",
@@ -39,6 +42,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "midiScale": {
             "rootNote": 63,
@@ -70,6 +76,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "midiScale": {
             "type": 1,
             "rootNote": 63,
@@ -93,6 +102,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "destination": "send.amount",
@@ -104,6 +116,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -117,6 +132,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -127,6 +145,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -140,6 +161,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -150,6 +174,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -162,6 +189,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -172,6 +202,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -184,6 +217,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -194,6 +230,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -206,6 +245,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -217,6 +259,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -227,6 +272,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -406,6 +454,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -416,6 +467,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -428,6 +482,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -438,6 +495,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -450,6 +510,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -460,6 +523,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -472,6 +538,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -482,6 +551,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -494,6 +566,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -504,6 +579,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -516,6 +594,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -526,6 +607,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -538,6 +622,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -548,6 +635,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -560,6 +650,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -570,6 +663,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -595,6 +691,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -605,6 +704,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -617,6 +719,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -627,6 +732,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -639,6 +747,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -649,6 +760,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -661,6 +775,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -671,6 +788,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -683,6 +803,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -693,6 +816,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -705,6 +831,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -715,6 +844,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -727,6 +859,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -737,6 +872,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -749,6 +887,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -759,6 +900,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -784,6 +928,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -794,6 +941,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -806,6 +956,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -816,6 +969,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -828,6 +984,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -838,6 +997,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -850,6 +1012,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -860,6 +1025,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -872,6 +1040,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -882,6 +1053,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -894,6 +1068,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -904,6 +1081,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -916,6 +1096,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -926,6 +1109,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -938,6 +1124,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -948,6 +1137,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -973,6 +1165,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -983,6 +1178,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -995,6 +1193,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1005,6 +1206,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1017,6 +1221,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1027,6 +1234,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1039,6 +1249,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1049,6 +1262,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1061,6 +1277,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1071,6 +1290,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1083,6 +1305,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1093,6 +1318,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1105,6 +1333,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1115,6 +1346,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1127,6 +1361,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1137,6 +1374,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1162,6 +1402,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1172,6 +1415,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1184,6 +1430,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1194,6 +1443,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1206,6 +1458,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1216,6 +1471,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1228,6 +1486,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1238,6 +1499,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1250,6 +1514,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1260,6 +1527,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1272,6 +1542,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1282,6 +1555,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1294,6 +1570,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1304,6 +1583,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1316,6 +1598,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1326,6 +1611,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1351,6 +1639,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1361,6 +1652,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1373,6 +1667,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1383,6 +1680,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1395,6 +1695,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1405,6 +1708,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1417,6 +1723,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1427,6 +1736,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1439,6 +1751,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1449,6 +1764,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1461,6 +1779,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1471,6 +1792,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1483,6 +1807,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1493,6 +1820,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1505,6 +1835,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1515,6 +1848,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1540,6 +1876,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1550,6 +1889,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1562,6 +1904,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1572,6 +1917,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1584,6 +1932,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1594,6 +1945,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1606,6 +1960,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1616,6 +1973,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1628,6 +1988,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1638,6 +2001,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1650,6 +2016,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1660,6 +2029,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1672,6 +2044,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1682,6 +2057,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1694,6 +2072,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1704,6 +2085,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1729,6 +2113,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1739,6 +2126,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1751,6 +2141,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1761,6 +2154,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1773,6 +2169,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1783,6 +2182,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1795,6 +2197,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1805,6 +2210,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1817,6 +2225,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1827,6 +2238,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1839,6 +2253,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1849,6 +2266,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1861,6 +2281,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1871,6 +2294,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1883,6 +2309,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1893,6 +2322,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1918,6 +2350,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1928,6 +2363,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1940,6 +2378,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1950,6 +2391,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1962,6 +2406,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1972,6 +2419,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -1984,6 +2434,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -1994,6 +2447,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2006,6 +2462,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2016,6 +2475,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2028,6 +2490,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2038,6 +2503,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2050,6 +2518,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2060,6 +2531,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2072,6 +2546,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2082,6 +2559,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2107,6 +2587,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2117,6 +2600,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2129,6 +2615,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2139,6 +2628,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2151,6 +2643,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2161,6 +2656,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2173,6 +2671,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2183,6 +2684,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2195,6 +2699,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2205,6 +2712,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2217,6 +2727,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2227,6 +2740,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2239,6 +2755,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2249,6 +2768,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2261,6 +2783,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2271,6 +2796,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2296,6 +2824,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2306,6 +2837,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2318,6 +2852,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2328,6 +2865,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2340,6 +2880,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2350,6 +2893,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2362,6 +2908,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2372,6 +2921,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2384,6 +2936,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2394,6 +2949,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2406,6 +2964,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2416,6 +2977,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2428,6 +2992,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2438,6 +3005,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2450,6 +3020,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2460,6 +3033,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2485,6 +3061,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2495,6 +3074,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2507,6 +3089,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2517,6 +3102,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2529,6 +3117,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2539,6 +3130,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2551,6 +3145,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2561,6 +3158,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2573,6 +3173,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2583,6 +3186,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2595,6 +3201,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2605,6 +3214,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2617,6 +3229,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2627,6 +3242,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2639,6 +3257,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2649,6 +3270,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2674,6 +3298,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2684,6 +3311,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2696,6 +3326,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2706,6 +3339,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2718,6 +3354,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2728,6 +3367,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2740,6 +3382,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2750,6 +3395,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2762,6 +3410,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2772,6 +3423,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2784,6 +3438,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2794,6 +3451,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2806,6 +3466,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2816,6 +3479,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2828,6 +3494,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2838,6 +3507,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2863,6 +3535,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2873,6 +3548,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2885,6 +3563,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2895,6 +3576,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2907,6 +3591,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2917,6 +3604,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2929,6 +3619,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2939,6 +3632,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2951,6 +3647,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2961,6 +3660,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2973,6 +3675,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -2983,6 +3688,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -2995,6 +3703,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3005,6 +3716,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -3017,6 +3731,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3027,6 +3744,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -3052,6 +3772,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3062,6 +3785,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -3074,6 +3800,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3084,6 +3813,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -3096,6 +3828,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3106,6 +3841,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -3118,6 +3856,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3128,6 +3869,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -3140,6 +3884,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3150,6 +3897,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -3162,6 +3912,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3172,6 +3925,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -3184,6 +3940,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3194,6 +3953,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,
@@ -3206,6 +3968,9 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "seq": {
+            "retriggerSpeed": 5
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
@@ -3216,6 +3981,9 @@
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "seq": {
+            "retriggerSpeed": 5
           },
           "lfo": {
             "depth": 64,

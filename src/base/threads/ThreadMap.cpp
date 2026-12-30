@@ -174,6 +174,9 @@ ThreadMap unitThreadMap()
     m[Role::DriftNet] = fifo(60, c2);
     m[Role::Watchdog] = fifo(90, c0 | c2 | c3);
     m[Role::BeatSync] = normal(0, c2); // ~1 % of a core; its beats are time-stamped, so lateness costs nothing
+    // The film has a clock to keep while the workers load the project's samples on the same cores: ahead of them, behind
+    // the UI, which puts its pictures on the screen.
+    m[Role::Film] = normal(0, c0 | c2);
     return m;
 }
 

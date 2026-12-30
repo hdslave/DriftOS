@@ -236,7 +236,8 @@ template <bool Vec> void SendDelay::run(float* left, float* right, float bpm) no
                 }
             }
         }
-        else
+        else if (! Vec || c != base::kBlockFrames ||
+                 ! dsp::SmoothFloat::tryMixBlock(direct_, cross_, a, b, b, a))
         {
             float* xa = s2_ + pos; // cross · (yL, yR)
             float* xb = s3_ + pos;
@@ -247,8 +248,13 @@ template <bool Vec> void SendDelay::run(float* left, float* right, float bpm) no
             add<Vec>(a, xb, c);               // L' = d·yL + x·yR
             add<Vec>(b, xa, c);               // R' = d·yR + x·yL
         }
-        hiCut_.process<Vec>(a, b, c);
-        loCut_.process<Vec>(a, b, c);
+        if (Vec && ! hiCut_.gliding() && ! loCut_.gliding())
+            SteppedIir1::runCuts(hiCut_, loCut_, a, b, c);
+        else
+        {
+            hiCut_.process<Vec>(a, b, c);
+            loCut_.process<Vec>(a, b, c);
+        }
         colour_.process(a, b, c);
         inputGain_.apply(left + pos, right + pos, c); // KILL INPUT: the lines hear no new input
         mod_.finish<Vec>(fb_, left + pos, right + pos, a, b, c);

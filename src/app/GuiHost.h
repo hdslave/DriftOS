@@ -63,6 +63,7 @@ public:
     // does nothing else, like the one that ends the screen saver, and a pad makes no sound. Everything behind it goes
     // on. Before the first frame.
     void playFilm(std::unique_ptr<gui::film::Player> film);
+    void filmPresented(double nowMs);
     void endFilm(double nowMs);
     // Check again after draining input, before saving and leaving for the launcher.
     bool allowBootmenuExit();

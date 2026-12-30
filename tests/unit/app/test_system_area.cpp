@@ -9,6 +9,7 @@
 #include "app/StripLive.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
+#include "base/os/Memory.h"
 #include "domain/LibraryFiles.h"
 #include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
@@ -501,6 +502,45 @@ TEST_CASE("FILES: TRASH AUTO-EMPTY (UTILITY > SYSTEM) empties old Trash entries 
     REQUIRE(app.router().command({"system.files"})); // a second pass keeps the recent one
     CHECK(settle(1) == 1);
     fs::remove_all(root);
+}
+
+TEST_CASE("SystemArea: RAM USAGE and CPU TEMP each switch their own readout in the status row")
+{
+    struct Quarter // of the memory is left
+    {
+        Quarter() { base::os::assumeAvailableMemory(base::os::totalMemory() / 4); }
+        ~Quarter() { base::os::assumeAvailableMemory(0); }
+    } quarter;
+    REQUIRE(base::os::totalMemory() > 0);
+    struct Warm final : hal::Sensors
+    {
+        std::optional<float> socTemperatureC() override { return 47.0f; }
+    } warm;
+    auto created =
+        hal::createPlatform({{"data_root", (std::filesystem::path(APP_ARTIFACT_DIR) / "app" / "readouts-root").string()}});
+    REQUIRE(created.ok());
+    StickPlatform platform(std::move(created.value()), {}, false);
+    platform.thermometer = &warm;
+    edit::CommandBus bus;
+    app::AppContext context;
+    context.platform = &platform;
+    app::GuiHost app(bus, nullptr, "", {}, context);
+    auto& settings = *app.context().settings;
+    const auto& state = app.shell().state();
+    double now = 1000;
+    app.router().frame(now += 16);
+    CHECK(state.ram.view().empty()); // both OFF by default
+    CHECK(state.cpuTemp.view().empty());
+    settings.set("ui.showRam", 0, 1);
+    app.router().frame(now += 16);
+    CHECK(state.ram.view() == "75%");
+    CHECK_FALSE(state.ramHigh);
+    CHECK(state.cpuTemp.view().empty());
+    settings.set("ui.showRam", 0, 0);
+    settings.set("ui.showCpuTemp", 0, 1);
+    app.router().frame(now += 16);
+    CHECK(state.ram.view().empty());
+    CHECK(state.cpuTemp.view() == "47\xC2\xB0" "C");
 }
 
 TEST_CASE("SystemArea: the strip preview omits duplicate and out-of-range pitches and respects AS-1 mono", "[ribbon]")

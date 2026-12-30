@@ -125,10 +125,9 @@ CodecBuffer codecBuffer(float setting) noexcept
 
 bool previewBootFilm(const hal::PlatformSettings& settings, bool unit)
 {
-    if (unit)
-        return false;
     const auto film = settings.find("boot_film"), gui = settings.find("gui");
-    return film != settings.end() && film->second == "1" && (gui == settings.end() || gui->second != "0");
+    return film != settings.end() && film->second == (unit ? "preview" : "1") &&
+           (gui == settings.end() || gui->second != "0");
 }
 
 const char* usage() noexcept
@@ -170,7 +169,8 @@ const char* usage() noexcept
            "  console=1             developer console on standard input (type help)\n"
            "  render=soft|gles2     the renderer (default gles2 on SP-16, soft elsewhere)\n"
            "  ui_idle=0|1          slow the native SP-16 UI when idle, with panel wake-up (default 1)\n"
-           "  boot_film=1           preview the film from source resources (desktop only, 800 x 480)\n"
+           "  boot_film=1           desktop film preview from source resources (800 x 480)\n"
+           "  boot_film=preview     SP-16 test only, requires a separately supplied film\n"
            "  gui=0                 no GUI (a plain frame; the engine and the document still run)\n"
            "  screenshot=<file>     write the last GUI frame (PPM) at quit\n"
            "  resources=<dir>       where atlas/ is (default: next to or above the program)\n"

@@ -12,6 +12,7 @@
 #include "gui/screens/sampling/SamplingView.h"
 #include "gui/screens/setslice/SliceView.h"
 #include "gui/widgets/Dialog.h"
+#include "gui/widgets/GridPopup.h"
 #include "gui/widgets/ListPopup.h"
 
 #include <catch_amalgamated.hpp>
@@ -622,6 +623,146 @@ TEST_CASE("track popups: SELECT PLUGIN lists NONE and the scanned instruments, t
             hint = true;
     CHECK(hint);
     CHECK(fx.list()->focusedItem() == 0); // NONE: the hint row is not a choice
+}
+
+TEST_CASE("track popups: SELECT PLUGIN opens on the plug-ins' categories; a card lists its own, BACK returns",
+          "[popups][plugin-categories]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    using enum gui::PluginCategory;
+    PopupFixture fx;
+    const std::vector<gui::popups::PluginChoice> plugins {{"a", "Acid", "", "", "", Mono},
+                                                          {"b", "Bongo", "", "", "", Drum},
+                                                          {"c", "Choir", "", "", "", Poly},
+                                                          {"d", "Drone", "", "", "", Mono},
+                                                          {"e", "Else", "", "", "", Other}};
+    gui::popups::PluginSelectView view;
+    view.plugins = plugins;
+    view.current = 3; // Drone
+    view.currentName = "Drone";
+    fx.views["plugin.select"] = &view;
+    fx.shell->state().selectedTrack = 5;
+    const auto grid = [&] { return dynamic_cast<gui::GridPopup*>(fx.shell->topPopup()); };
+    const auto count = [&](std::string_view text) {
+        return std::ranges::count_if(fx.dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == text;
+        });
+    };
+    const auto back = [&] {
+        fx.shell->dispatch({Kind::Press, hal::Control::Back, 1}, fx.now);
+        fx.settle();
+    };
+    constexpr int kMono = 0, kPoly = 1, kDrum = 2, kOther = 4, kAll = 5; // the cards; 3 = SYNTH + FX has none here
+
+    REQUIRE(fx.shell->open("plugin.select"));
+    fx.settle();
+    REQUIRE(fx.sent == std::vector<std::string> {"plugin.scan 0 0 0"});
+    REQUIRE(grid() != nullptr);
+    CHECK(grid()->focusedItem() == kMono); // the category of the track's plug-in
+    for (const auto* label : {"MONO SYNTH", "POLY SYNTH", "DRUM SYNTH", "OTHER", "ALL", "2 PLUG-INS", "5 PLUG-INS"})
+    {
+        INFO(label);
+        CHECK(count(label) == 1);
+    }
+    CHECK(count("1 PLUG-IN") == 3);
+    CHECK(count("SYNTH + FX") == 0); // nothing in it: hidden
+    // The note stands clear of the title.
+    const auto text = [&](std::string_view wanted) {
+        const gui::DrawCmd* found = nullptr; // HOME behind the popup comes first
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == wanted)
+                found = &c;
+        REQUIRE(found != nullptr);
+        return *found;
+    };
+    const auto title = text("SELECT PLUGIN"), note = text("TRACK 5");
+    const float gap = note.rect.x - (title.rect.x + snapshot::measure(title.style, "SELECT PLUGIN"));
+    CHECK(gap >= 12);
+    CHECK(gap <= 20);
+
+    // Its own category opens on the track's plug-in.
+    fx.selector(Kind::Press);
+    REQUIRE(fx.shell->popupDepth() == 1);
+    REQUIRE(fx.list() != nullptr);
+    CHECK(fx.list()->rowCount() == 3); // NONE, Acid, Drone
+    CHECK(fx.list()->focusedItem() == 2);
+    CHECK(count("SELECT PLUGIN \xC2\xB7 MONO SYNTH") == 1);
+    CHECK(count("Acid") == 1);
+    CHECK(count("Choir") == 0);
+    fx.selector(Kind::Turn, -1);
+    fx.selector(Kind::Press);
+    CHECK(fx.shell->popupDepth() == 0);
+    REQUIRE(fx.sent.size() == 2);
+    CHECK(fx.sent.back() == "plugin.select 0 4 0"); // its place in the whole list
+
+    // Another category opens on its first plug-in; BACK returns to its card, and BACK there closes the picker.
+    REQUIRE(fx.shell->open("plugin.select"));
+    fx.settle();
+    fx.selector(Kind::Turn, 2);
+    REQUIRE(grid() != nullptr);
+    CHECK(grid()->focusedItem() == kDrum);
+    fx.selector(Kind::Press);
+    REQUIRE(fx.list() != nullptr);
+    CHECK(fx.list()->rowCount() == 2);
+    CHECK(fx.list()->focusedItem() == 1);
+    back();
+    REQUIRE(grid() != nullptr);
+    CHECK(fx.shell->popupDepth() == 1);
+    CHECK(grid()->focusedItem() == kDrum);
+    fx.selector(Kind::Turn, 1);
+    CHECK(grid()->focusedItem() == kOther);
+    back();
+    CHECK(fx.shell->popupDepth() == 0);
+    CHECK(fx.sent.back() == "plugin.scan 0 0 0"); // nothing chosen
+
+    // ALL is the whole list; NONE is the first row of every list.
+    REQUIRE(fx.shell->open("plugin.select"));
+    fx.settle();
+    fx.selector(Kind::Turn, -1);
+    REQUIRE(grid() != nullptr);
+    CHECK(grid()->focusedItem() == kAll);
+    fx.selector(Kind::Press);
+    REQUIRE(fx.list() != nullptr);
+    CHECK(fx.list()->rowCount() == 6);
+    CHECK(fx.list()->focusedItem() == 4); // Drone
+    fx.selector(Kind::Turn, -9);
+    fx.selector(Kind::Press);
+    CHECK(fx.sent.back() == "plugin.select 0 4 -1");
+
+    // The choice stays with the track the picker was opened for.
+    REQUIRE(fx.shell->open("plugin.select"));
+    fx.settle();
+    fx.shell->state().selectedTrack = 9;
+    fx.selector(Kind::Turn, 1);
+    REQUIRE(grid() != nullptr);
+    CHECK(grid()->focusedItem() == kPoly);
+    CHECK(count("TRACK 5") >= 1);
+    fx.selector(Kind::Press);
+    fx.selector(Kind::Press);
+    CHECK(fx.sent.back() == "plugin.select 0 4 2");
+    fx.shell->state().selectedTrack = 5;
+
+    // No plug-in on the track: the first card, whose list opens on a plug-in with NONE marked.
+    view.current = -1;
+    view.currentName = {};
+    REQUIRE(fx.shell->open("plugin.select"));
+    fx.settle();
+    REQUIRE(grid() != nullptr);
+    CHECK(grid()->focusedItem() == kMono);
+    fx.selector(Kind::Press);
+    REQUIRE(fx.list() != nullptr);
+    CHECK(fx.list()->focusedItem() == 1);
+    back();
+    back();
+
+    // One category has nothing to sort: the list alone, and BACK closes it.
+    view.plugins = std::span(plugins).first(1);
+    REQUIRE(fx.shell->open("plugin.select"));
+    fx.settle();
+    REQUIRE(fx.list() != nullptr);
+    CHECK(count("SELECT PLUGIN") >= 1);
+    back();
+    CHECK(fx.shell->popupDepth() == 0);
 }
 
 TEST_CASE("track menu: a PLUGIN track shows its instrument and SELECT PLUGIN", "[popups][trackmenu]")

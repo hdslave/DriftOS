@@ -35,6 +35,7 @@ public:
     // apply() leaves, except for the sign of a zero.
     float steady() const noexcept;
     // Mix one full block when both ramps continue past it. False leaves all buffers and state untouched.
+    // The wet pair may also be the dry pair in reverse order.
     static bool tryMixBlock(SmoothFloat& dry, SmoothFloat& wet, float* l, float* r,
                             const float* cl, const float* cr) noexcept;
 

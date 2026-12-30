@@ -11,9 +11,11 @@
 
 #include "base/Result.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -33,10 +35,14 @@ public:
     int firstView() const noexcept { return firstView_; }
     float reach(int picture) const noexcept { return views_[static_cast<std::size_t>(picture - firstView_)].reach; }
 
-    // Reads a picture's data, or that of its view. False when the medium fails. One thread at a time: a second reader
-    // opens the file for itself.
+    // Single-reader file access before preload.
     bool readPicture(int picture, std::vector<std::uint8_t>& to);
     bool readView(int picture, std::vector<std::uint8_t>& to);
+
+    // On a worker before playback. A successful read closes the file and both decoders can use these spans at once.
+    bool preload(const std::atomic<bool>& stop);
+    std::span<const std::uint8_t> pictureData(int picture) const noexcept;
+    std::span<const std::uint8_t> viewData(int picture) const noexcept;
 
 private:
     struct Part
@@ -51,6 +57,7 @@ private:
     bool read(const Part& part, std::vector<std::uint8_t>& to);
 
     std::unique_ptr<std::FILE, Close> file_;
+    std::unique_ptr<std::uint8_t[]> data_;
     int width_ = 0, height_ = 0, rate_ = 0, still_ = 0, firstView_ = 0;
     std::vector<Part> pictures_, views_;
 };

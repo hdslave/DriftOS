@@ -908,12 +908,14 @@ TEST_CASE("snapshot.theme: the MUTE badge never covers the page's name, and its 
           "[snapshot][theme]")
 {
     const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
-    const bool take = GENERATE(false, true), readouts = GENERATE(false, true);
-    CAPTURE(static_cast<int>(skin), take, readouts);
+    const bool take = GENERATE(false, true), readouts = GENERATE(false, true), ram = GENERATE(false, true);
+    CAPTURE(static_cast<int>(skin), take, readouts, ram);
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();
     state.skin = skin;
-    if (readouts) // all of them
+    if (ram)
+        state.ram.set("100%");
+    if (readouts) // all the others
     {
         state.wallClock.set("12:59 PM");
         state.cpuTemp.set("100C");
@@ -934,7 +936,64 @@ TEST_CASE("snapshot.theme: the MUTE badge never covers the page's name, and its 
     REQUIRE(mute != nullptr);
     const float width = snapshot::measure(name->style, "SAMPLING/EDIT") + 12 * name->tracking;
     CHECK(name->rect.x + width + 4 <= (mute - 1)->rect.x);
-    CHECK((textCmd(dl, "SOUND 6 \xC2\xB7 STEPS 10") != nullptr) == ! (take && readouts));
+    CHECK((textCmd(dl, "SOUND 6 \xC2\xB7 STEPS 10") != nullptr) == ! (readouts && (take || ram)));
+}
+
+TEST_CASE("snapshot.theme: with everything on, the readouts and STRIP labels give way to the page's name on every page",
+          "[snapshot][theme]")
+{
+    using View = gui::UiState::PadMuteView;
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
+    const auto view = GENERATE(View::None, View::Mute, View::Armed); // MUTES ARMED is the widest badge
+    const bool take = GENERATE(false, true);
+    const gui::TouchStripView strip{{"DECK", "XFADER", "XY FX"}, GENERATE(0, 1, 2, 3)};
+    snapshot::ShellFixture fx;
+    fx.views[std::string(gui::kTouchStripView)] = &strip;
+    auto& state = fx.shell->state();
+    state.skin = skin;
+    state.wallClock.set("12:59 PM"); // the first thing right of the name, as drawn
+    state.cpuTemp.set("100C");
+    state.ram.set("100%");
+    state.syncBadge = "MIDI";
+    fx.values.set("ui.showDsp", 0, 1);
+    state.padMuteView = view;
+    if (take)
+        state.take = {state.scene % 16 + 1, 16, false};
+    int pages = 0, without = 0;
+    for (const auto& screen : fx.screens.all())
+    {
+        if (! screen.featureFlag.empty() || ! fx.shell->open(screen.id))
+            continue;
+        CAPTURE(static_cast<int>(skin), static_cast<int>(view), take, strip.count, screen.id);
+        const auto& dl = fx.settle();
+        float nameEnd = 0, left = L::canvasW;
+        bool indicators = false;
+        for (const auto& c : dl.commands())
+        {
+            if (c.op != DrawCmd::Op::Text || c.rect.y >= L::statusH)
+                continue;
+            const auto text = dl.textOf(c);
+            const float w = snapshot::measure(c.style, text) + c.tracking * static_cast<float>(text.size());
+            indicators |= text == "12:59 PM";
+            if (! indicators)
+                nameEnd = std::max(nameEnd, c.rect.x + w);
+            else
+                left = std::min(left, c.rect.x - (c.align == gui::Align::Right    ? w
+                                                  : c.align == gui::Align::Centre ? w / 2 + 16 // the badge's edge
+                                                                                  : 0.0f));
+        }
+        if (! indicators) // a page without the row
+            continue;
+        ++pages;
+        CHECK(nameEnd + 4 <= left);
+        const auto *ram = textCmd(dl, "RAM"), *cpu = textCmd(dl, "CPU"), *dsp = textCmd(dl, "DSP");
+        without += ram == nullptr;
+        CHECK((ram == nullptr || cpu != nullptr)); // RAM goes first, DSP last
+        CHECK((cpu == nullptr || dsp != nullptr));
+    }
+    CHECK(pages > 80);
+    if (view == View::None && ! take && strip.count == 0)
+        CHECK(without == 0); // room for all three
 }
 
 TEST_CASE("snapshot.theme: Classic scroll uses even steps at the display rate", "[snapshot][theme]")

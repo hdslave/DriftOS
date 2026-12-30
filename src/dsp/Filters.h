@@ -8,7 +8,7 @@
 //            lanes of base::simd::F32x2; the scalar reference is bit-equal (tests/unit/dsp/test_fx_dsp.cpp).
 //   Biquad2  direct form 1, L/R in two F32x2 lanes (scalar reference bit-equal); RBJ cookbook designs.
 //   OnePole  topology-preserving one-pole (low-pass and high-pass outputs), scalar.
-//   Svf      topology-preserving state-variable filter (Simper/Zavalishin), low/band/high/notch outputs, scalar.
+//   Svf      topology-preserving state-variable filter (Simper/Zavalishin), low/band/high/notch outputs, stereo lanes.
 #pragma once
 
 #include "dsp/Numerics.h"

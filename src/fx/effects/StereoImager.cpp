@@ -60,9 +60,16 @@ void StereoImager::Biquad::set(const dsp::BiquadCoefs& c, bool snap) noexcept
         moving = b0 != c.b0 || b1 != c.b1 || b2 != c.b2 || a1 != c.a1 || a2 != c.a2;
 }
 
-void StereoImager::Biquad::run(float* x, int n) noexcept
+inline float StereoImager::Biquad::tick(float x) noexcept
 {
-    float s1 = z1, s2 = z2;
+    const float y = b0 * x + z1;
+    z1 = b1 * x - a1 * y + z2;
+    z2 = b2 * x - a2 * y;
+    return y;
+}
+
+void StereoImager::Biquad::run(float* APP_RESTRICT x, int n) noexcept
+{
     // Interpolate only on a cutoff/shelf edit. Both stable denominator
     // endpoints lie in the convex second-order stability region.
     if (moving)
@@ -72,26 +79,14 @@ void StereoImager::Biquad::run(float* x, int n) noexcept
         const float e1 = (target.a1 - a1) * inv, e2 = (target.a2 - a2) * inv;
         for (int i = 0; i < n; ++i)
         {
-            const float in = x[i];
-            const float y = b0 * in + s1;
-            s1 = b1 * in - a1 * y + s2;
-            s2 = b2 * in - a2 * y;
-            x[i] = y;
+            x[i] = tick(x[i]);
             b0 += d0; b1 += d1; b2 += d2; a1 += e1; a2 += e2;
         }
         set(target, true);
     }
     else
         for (int i = 0; i < n; ++i)
-        {
-            const float in = x[i];
-            const float y = b0 * in + s1;
-            s1 = b1 * in - a1 * y + s2;
-            s2 = b2 * in - a2 * y;
-            x[i] = y;
-        }
-    z1 = s1;
-    z2 = s2;
+            x[i] = tick(x[i]);
 }
 
 // ---------------------------------------------------------------------------------------------------- set-up
@@ -221,7 +216,13 @@ void StereoImager::process(float* left, float* right, const ProcessContext&) noe
         spaceX_ = x1;
         spaceY_ = y;
     }
-    if (space0 != 0.0f || dSpace != 0.0f)
+    if (dSpace == 0.0f && space0 != 0.0f)
+    {
+        const F gain = F::splat(space0);
+        for (int i = 0; i < kN; i += 4)
+            (F::load(s_ + i) + F::load(d_ + i) * gain).store(s_ + i);
+    }
+    else if (dSpace != 0.0f)
     {
         const F ramp = F::set(0.0f, 1.0f, 2.0f, 3.0f) * dSpace;
         for (int i = 0; i < kN; i += 4)
@@ -243,18 +244,35 @@ void StereoImager::process(float* left, float* right, const ProcessContext&) noe
             s_[i] = d_[i] + (s_[i] - d_[i]) * g;
         }
     };
-    if (mono_ || monoWas_)
+    // Fixed filters can run in sample order. Keep the side before each
+    // crossfade, and retain the coefficient ramps when the knobs move.
+    const bool fixedBass = !hp1_.moving && !hp2_.moving;
+    const bool cascadeAir = mono_ && monoWas_ && fixedBass && air_ && airWas_ && !shelf_.moving;
+    if (cascadeAir)
+    {
+        for (int i = 0; i < kN; ++i)
+            s_[i] = shelf_.tick(hp2_.tick(hp1_.tick(s_[i])));
+    }
+    else if (mono_ || monoWas_)
     {
         if (mono_ != monoWas_)
             for (int i = 0; i < kN; ++i)
                 d_[i] = s_[i];
-        hp1_.run(s_, kN);
-        hp2_.run(s_, kN);
+        if (fixedBass)
+        {
+            for (int i = 0; i < kN; ++i)
+                s_[i] = hp2_.tick(hp1_.tick(s_[i]));
+        }
+        else
+        {
+            hp1_.run(s_, kN);
+            hp2_.run(s_, kN);
+        }
         if (mono_ != monoWas_)
             fadeSide(mono_);
     }
     monoWas_ = mono_;
-    if (air_ || airWas_)
+    if (!cascadeAir && (air_ || airWas_))
     {
         if (air_ != airWas_)
             for (int i = 0; i < kN; ++i)
@@ -271,6 +289,17 @@ void StereoImager::process(float* left, float* right, const ProcessContext&) noe
     width_ = widthTgt_;
     gl_ = glTgt_;
     gr_ = grTgt_;
+    if (dw == 0.0f && dl == 0.0f && dr == 0.0f)
+    {
+        const F w = F::splat(w0), gl = F::splat(l0), gr = F::splat(r0);
+        for (int i = 0; i < kN; i += 4)
+        {
+            const F m = F::load(m_ + i), s = F::load(s_ + i) * w;
+            ((m + s) * gl).store(left + i);
+            ((m - s) * gr).store(right + i);
+        }
+        return;
+    }
     const F step = F::set(0.0f, 1.0f, 2.0f, 3.0f);
     for (int i = 0; i < kN; i += 4)
     {

@@ -44,7 +44,7 @@ private:
     void clearState() noexcept;
     void design(unsigned mask = 0x1fu, bool snap = false) noexcept;
     bool idleTail() noexcept;
-    void designCut(int stage, bool on, dsp::strip::Svf::Shape shape, float logHz, bool snap) noexcept;
+    void designCut(int stage, bool on, dsp::strip::Svf::Shape shape, bool snap) noexcept;
     unsigned changedCuts() const noexcept;
     bool settled() const noexcept;
     template <bool Vector> void run(float* left, float* right) noexcept;
@@ -57,6 +57,8 @@ private:
     float cutMix_[2]{}; // LO/HI cut fade over one engine block, only at on/off boundaries
     dsp::strip::Glide gain_[3], frequency_[5], midQ_; // frequency in log2 Hz, Q in log2 Q
     dsp::strip::GainRamp out_;
+    dsp::strip::EqDesign design_[3];
     mutable base::Memo<float, bool> loCutOn_, hiCutOn_; // LO CUT's and HI CUT's on / off for the knob's value
+    bool filtersSettled_ = false; // valid until the next filter edit
 };
 } // namespace fx

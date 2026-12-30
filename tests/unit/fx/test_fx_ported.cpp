@@ -175,6 +175,37 @@ TEST_CASE("fx.imager: MONO BASS takes the low side content out, keeps the high",
     CHECK(db(level(high.l, 2000.0, from, len) / 0.5) == Catch::Approx(0.0).margin(0.5));
 }
 
+TEST_CASE("fx.imager: a steady cascade and live edits match separate bass and air stages", "[fx][imager][automation]")
+{
+    // An anti-phase input isolates the side. At unity width and centre balance
+    // the second instance recovers the first stage's side exactly.
+    auto both = make<fx::StereoImager>({0.5f, 0.0f, 0.6f, 0.4f, 0.5f, 1.0f});
+    auto bass = make<fx::StereoImager>({0.5f, 0.0f, 0.6f, 0.0f, 0.5f, 1.0f});
+    auto air = make<fx::StereoImager>({0.5f, 0.0f, 0.0f, 0.4f, 0.5f, 1.0f});
+    Noise noise;
+    Stereo input(N);
+    constexpr float cutoffs[] = {0.6f, 0.9f, 0.0f}, shelves[] = {0.4f, 0.7f, 0.0f};
+    for (int block = 0; block < 96; ++block)
+    {
+        CAPTURE(block);
+        const float cutoff = cutoffs[(block / 7) % 3];
+        const float shelf = shelves[(block / 5) % 3];
+        both->setParam(2, cutoff);
+        bass->setParam(2, cutoff);
+        both->setParam(3, shelf);
+        air->setParam(3, shelf);
+        for (int i = 0; i < N; ++i)
+        {
+            input.l[i] = noise.next(0.3f);
+            input.r[i] = -input.l[i];
+        }
+        const auto combined = run(*both, input);
+        const auto separate = run(*air, run(*bass, input));
+        REQUIRE(combined.l == separate.l);
+        REQUIRE(combined.r == separate.r);
+    }
+}
+
 TEST_CASE("fx.imager: live MONO BASS and AIR edits start from the previous side signal", "[fx][imager][automation]")
 {
     auto e = make<fx::StereoImager>({0.5f, 0.0f, 0.0f, 0.0f, 0.5f, 1.0f});
@@ -361,6 +392,34 @@ TEST_CASE("fx.resonator: an impulse rings at the chord's pitches, in tune with t
     CHECK(db(level(out.l, 311.13, from, len) / level(out.l, 329.63, from, len)) > 20.0);
 }
 
+TEST_CASE("fx.resonator: damping first changes the impulse at the shorter fractional tap",
+          "[fx][resonator][automation]")
+{
+    // The excitation is identical until the first string returns. In OCTAVES
+    // the highest voice has the shortest period. Compute its phase delay independently.
+    for (int note : {48, 69, 81, 93, 96})
+    {
+        auto dark = make<fx::Resonator>({noteV(note), chordV(1), 0.5f, 0.0f, 0.0f, 1.0f});
+        auto bright = make<fx::Resonator>({noteV(note), chordV(1), 0.5f, 1.0f, 0.0f, 1.0f});
+        const double period = dark->period(0, fx::Resonator::kVoices - 1);
+        const double w = 2.0 * kPi / period;
+        const auto tap = [&](double hz) {
+            const double a = std::exp(-2.0 * kPi * hz / kFs);
+            const double phase = std::atan2(a * std::sin(w), 1.0 - a * std::cos(w));
+            return std::floor(std::max(1.0, period - phase / w));
+        };
+        const auto first = static_cast<std::size_t>(std::min(tap(500.0), tap(16000.0)));
+        Stereo hit(N);
+        hit.l[0] = 0.5f;
+        const auto low = run(*dark, hit), high = run(*bright, hit);
+        CAPTURE(note, first);
+        REQUIRE(first < low.size());
+        for (std::size_t i = 0; i < first; ++i)
+            REQUIRE(low.l[i] == high.l[i]);
+        REQUIRE(low.l[first] != high.l[first]);
+    }
+}
+
 TEST_CASE("fx.resonator: four samples of a string at a time are its samples one by one, bit for bit", "[fx][resonator]")
 {
     const base::os::ScopedDenormalsOff ftz; // as on the audio thread
@@ -439,4 +498,33 @@ TEST_CASE("fx.resonator: a NOTE change glides to the new pitch", "[fx][resonator
     for (int b = 0; b < 100; ++b)
         e->process(in.l.data(), in.r.data(), ctx);
     CHECK(e->period(0, 0) == Catch::Approx(p0 / 2.0).epsilon(1e-6));
+}
+
+TEST_CASE("fx.resonator: returning spread to zero preserves the glide and independent stereo rings", "[fx][resonator]")
+{
+    auto live = make<fx::Resonator>({noteV(69), chordV(3), 0.8f, 0.6f, 1.0f, 1.0f});
+    auto parked = make<fx::Resonator>({noteV(69), chordV(4), 0.8f, 0.6f, 0.0f, 1.0f});
+    live->setParam(4, 0.0f);
+    Stereo hit(N);
+    hit.l[0] = 0.5f;
+    const auto first = run(*live, hit);
+    CHECK(live->period(0, 0) != live->period(1, 0));
+    CHECK(first.l[0] != 0.0f);
+    CHECK(first.r[0] == 0.0f);
+    live->setParam(1, chordV(4)); // two shared intervals and one new third, plus the root
+    const auto tail = run(*live, Stereo(40 * N));
+    CHECK(std::all_of(tail.r.begin(), tail.r.end(), [](float s) { return s == 0.0f; }));
+    CHECK(std::any_of(tail.l.begin(), tail.l.end(), [](float s) { return s != 0.0f; }));
+    for (int ch = 0; ch < 2; ++ch)
+        for (int v = 0; v < fx::Resonator::kVoices; ++v)
+            REQUIRE(live->period(ch, v) == parked->period(ch, v));
+
+    // Clear only the delay rings. The live tuning must already match the reset design.
+    live->setOption(fx::kClearState, 1);
+    Stereo stereo(16 * N);
+    stereo.l[0] = 0.25f;
+    stereo.r[2] = -0.5f;
+    const auto a = run(*live, stereo), b = run(*parked, stereo);
+    REQUIRE(a.l == b.l);
+    REQUIRE(a.r == b.r);
 }

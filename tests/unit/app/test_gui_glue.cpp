@@ -9,6 +9,7 @@
 #include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "gui/core/PluginCategory.h"
 #include "gui/core/PluginLabel.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Timing.h"
@@ -661,6 +662,26 @@ TEST_CASE("plug-in pickers: the order is A to Z by the names they show", "[plugi
     for (const auto& [id, name] : rows)
         shown.append(gui::pluginName(id, name)).append(" ");
     CHECK(shown == "Anvil bass Fonic Kerf Mist Zilla ");
+}
+
+TEST_CASE("plug-in pickers: SELECT PLUGIN's category comes from the list of synths, then the plug-in's own tags",
+          "[plugin][names]")
+{
+    using enum gui::PluginCategory;
+    using Tags = std::vector<std::string>;
+    const Tags synth {"instrument", "synthesizer", "stereo"};
+    CHECK(gui::pluginCategory("com.hdslave.kerf", synth) == Mono);
+    CHECK(gui::pluginCategory("com.hdslave.slink", synth) == Mono);
+    CHECK(gui::pluginCategory("com.hdslave.reverie", synth) == Poly);
+    CHECK(gui::pluginCategory("com.hdslave.latenightfm", synth) == Poly);
+    CHECK(gui::pluginCategory("com.hdslave.kerf.presets", synth) == Other); // the whole id
+    CHECK(gui::pluginCategory("org.other.kick", Tags {"instrument", "drum", "stereo"}) == Drum);
+    CHECK(gui::pluginCategory("org.other.kit", Tags {"instrument", "synthesizer", "drum-machine"}) == Drum);
+    CHECK(gui::pluginCategory("org.other.vocoder", Tags {"instrument", "audio-effect"}) == SynthFx);
+    CHECK(gui::pluginCategory("org.other.beatbox", Tags {"audio-effect", "instrument", "drum"}) == Drum);
+    CHECK(gui::pluginCategory("org.other.synth", synth) == Other);
+    CHECK(gui::pluginCategory("org.other.synth", Tags {"instrument", "mono"}) == Other); // one output, not one voice
+    CHECK(gui::pluginCategory("org.other.untagged", {}) == Other);
 }
 
 TEST_CASE("plug-in pickers: what a plug-in is, in the app's words or its own first line", "[plugin][names]")

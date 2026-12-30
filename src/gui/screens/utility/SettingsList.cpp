@@ -231,6 +231,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kInfo, "BROWSER ADDRESS", {}, {}, "web.address"},
     {kValue, "AMP ENV AUTO ZOOM", "ui.envAutoZoom"},
     {kValue, "DSP USAGE", "ui.showDsp"},
+    {kValue, "RAM USAGE", "ui.showRam"},
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
     {kValue, "WAVEFORM STYLE", "ui.waveStyle"},
     {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},

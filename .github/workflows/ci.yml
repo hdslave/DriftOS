@@ -85,6 +85,11 @@ jobs:
       - name: Focused app, plug-in and sync tests
         if: env.FULL_TEST_SUITE != 'true'
         run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin|sync)$'
+      - name: Effect slot contracts, live edits and wet mix
+        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless'
+        run: |
+          cmake --build --preset headless --target tests_fx
+          build/headless/tests/tests_fx '[contract],[automation],[ring],[wet-mix]'
       - name: Project recovery, interchange, audio file and queue regressions
         if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless'
         run: |

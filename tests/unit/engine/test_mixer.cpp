@@ -6,12 +6,14 @@
 #include "engine/mix/Xfader.h"
 
 #include "dsp/GainLaw.h"
+#include "base/os/Fpu.h"
 #include "base/rt/RealtimeContract.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -908,5 +910,75 @@ TEST_CASE("mixer: each bus adds its strips in track order, whatever run of neigh
             CHECK(std::memcmp(assigned.l, xy.in.l, sizeof assigned.l) == 0);
             CHECK(std::memcmp(assigned.r, xy.in.r, sizeof assigned.r) == 0);
         }
+    }
+}
+
+TEST_CASE("mixer: settled sends use post-insert samples and keep the track feed dry of send gain", "[engine][mixer]")
+{
+    using engine::mix::MeterDetail;
+    for (const auto detail : {MeterDetail::Peaks, MeterDetail::Full})
+        for (bool post : {false, true})
+        {
+            CAPTURE(post);
+            mixertest::Rig rig;
+            Scale effect(2.0f);
+            rig.hooks.insert[0] = &effect;
+            auto p = strip(100, 0, 100);
+            p.sendPostFader = post;
+            rig.m().setStrip(0, 0, p, 0);
+            rig.m().prepare(44100.0, kN, detail);
+            auto& feed = rig.b->trackFeed;
+            feed.want(0);
+            feed.beginBlock();
+            auto& in = rig.b->track[0];
+            for (int i = 0; i < kN; ++i)
+            {
+                in.l[i] = static_cast<float>(i + 1) / 128.0f;
+                in.r[i] = -0.25f;
+            }
+            in.r[7] = std::numeric_limits<float>::infinity();
+            rig.b->activeTracks = 1u;
+            rig.m().process(*rig.b, rig.hooks);
+            REQUIRE(effect.calls == 1);
+            REQUIRE(rig.m().sendBusUsed());
+            REQUIRE(rig.m().meters().peak[0][0] == 1.0f);
+            REQUIRE(rig.m().meters().peak[0][1] == 0.5f);
+            REQUIRE((rig.m().meters().clip & 1u) != 0);
+            REQUIRE(rig.m().meters().sumSq[0][1] == (detail == MeterDetail::Full ? 15.75f : 0.0f));
+            feed.beginBlock();
+            const auto* captured = feed.sound(0);
+            REQUIRE(captured != nullptr);
+            for (int i = 0; i < kN; ++i)
+            {
+                const float l = static_cast<float>(i + 1) / 64.0f;
+                const float r = i == 7 ? 0.0f : -0.5f;
+                CHECK(captured->l[i] == l);
+                CHECK(captured->r[i] == r);
+                CHECK(rig.b->sendBus.l[i] == l * 0.5f);
+                CHECK(rig.b->sendBus.r[i] == r * 0.5f);
+                CHECK(rig.b->mainBus.l[i] == l);
+                CHECK(rig.b->mainBus.r[i] == r);
+            }
+        }
+}
+
+TEST_CASE("mixer: settled sends flush subnormal strip samples in audio mode", "[engine][mixer]")
+{
+    base::os::ScopedDenormalsOff flush;
+    for (const auto detail : {engine::mix::MeterDetail::Peaks, engine::mix::MeterDetail::Full})
+    {
+        mixertest::Rig rig;
+        rig.m().setStrip(0, 0, strip(100, 0, 100), 0);
+        rig.m().prepare(44100.0, kN, detail);
+        auto& in = rig.b->track[0];
+        in.clear();
+        in.l[13] = std::numeric_limits<float>::denorm_min();
+        in.r[29] = -std::numeric_limits<float>::denorm_min();
+        in.l[33] = 0.25f;
+        rig.b->activeTracks = 1u;
+        rig.m().process(*rig.b, rig.hooks);
+        CHECK(std::bit_cast<std::uint32_t>(in.l[13]) == 0u);
+        CHECK(std::bit_cast<std::uint32_t>(in.r[29]) == 0x80000000u);
+        CHECK(rig.b->sendBus.l[33] == 0.125f);
     }
 }
