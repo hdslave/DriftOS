@@ -2162,6 +2162,35 @@ BENCH(engine_16_wave_busy, 600000)
     waveVoices(state, true);
 }
 
+// Settled pre- and post-fader sends with the engine's peak-only meters.
+BENCH(mixer_unity_sends, 50000)
+{
+    constexpr int count = base::kTracks;
+    auto mixer = std::make_unique<engine::mix::Mixer>();
+    auto buffers = std::make_unique<engine::BlockBuffers>();
+    for (int t = 0; t < count; ++t)
+    {
+        engine::mix::StripParams strip;
+        strip.send = static_cast<std::uint8_t>(80 + t);
+        strip.sendPostFader = (t & 1) != 0;
+        mixer->setStrip(0, t, strip, 0);
+        auto& input = buffers->track[static_cast<std::size_t>(t)];
+        for (int i = 0; i < base::kBlockFrames; ++i)
+        {
+            input.l[i] = static_cast<float>(i + t) * 0.001f;
+            input.r[i] = -input.l[i];
+        }
+    }
+    buffers->activeTracks = (1u << count) - 1u;
+    mixer->prepare(base::kEngineRate, base::kBlockFrames, engine::mix::MeterDetail::Peaks);
+    const engine::mix::Hooks hooks {};
+    state.run([&] {
+        mixer->processTracks(*buffers, hooks);
+        bench::doNotOptimize(buffers->sendBus.l[3]);
+        bench::doNotOptimize(mixer->meters().peak[0][1]);
+    });
+}
+
 BENCH(mixer_strip_edits, 15000)
 {
     using engine::mix::Mixer;
