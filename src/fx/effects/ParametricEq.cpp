@@ -34,7 +34,7 @@ float ParametricEq::freqOf(float v, bool parityMaths) noexcept
 {
     APP_FX_NOFUSE
     const float p = parityMaths ? dsp::fdlibm::powf(1000.0f, v)
-                                : dsp::dynamics::scaledPowF(1.0, 1000.0, v);
+                                : dsp::dynamics::scaledPowF(1.0, 1000.0, static_cast<double>(v));
     return p * 20.0f;
 }
 float ParametricEq::gainDbOf(float v) noexcept

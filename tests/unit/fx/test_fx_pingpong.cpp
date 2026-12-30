@@ -288,7 +288,7 @@ TEST_CASE("fx.pingpong: the playing tap reaches TIME after long and short change
         for (int ms : {1000, 999, 10})
         {
             CAPTURE(fs, ms);
-            const double start = p.delaySamples();
+            const double start = static_cast<double>(p.delaySamples());
             p.setParam(0, timeV(ms));
             for (int b = 0; b * N < static_cast<int>(2 * fs); ++b)
             {
@@ -297,7 +297,7 @@ TEST_CASE("fx.pingpong: the playing tap reaches TIME after long and short change
                 ++ctx.blockIndex;
                 if (b == 0)
                 {
-                    const double target = p.delayTarget();
+                    const double target = static_cast<double>(p.delayTarget());
                     const double predicted = target + (start - target) * std::exp(-N / (0.050 * fs));
                     CHECK(p.delaySamples() == Catch::Approx(predicted).margin(0.01));
                 }

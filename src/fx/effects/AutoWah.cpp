@@ -76,7 +76,7 @@ void AutoWah::setOption(int which, int value) noexcept
 void AutoWah::derive() noexcept
 {
     sens_ = dsp::dynamics::scaledPowF(1.0, 10.0, static_cast<double>(unit(v_[0])) * 36.0 / 20.0); // 0 … +36 dB
-    fLo_ = dsp::dynamics::scaledPowF(100.0, 10.0, unit(v_[1])); // 100 Hz … 1 kHz
+    fLo_ = dsp::dynamics::scaledPowF(100.0, 10.0, static_cast<double>(unit(v_[1]))); // 100 Hz … 1 kHz
     range_ = unit(v_[2]) * 5.0f; // octaves
     const float q = 0.7f + 9.3f * unit(v_[3]);
     damp_ = 1.0f / q;

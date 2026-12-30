@@ -243,14 +243,14 @@ void Reverb::targets(bool snap) noexcept
         if (p_[3] != lastP_[3])
         {
             lastP_[3] = p_[3];
-            damping_.set(dampingHz(p_[3], fs_), fs_);
+            damping_.set(static_cast<double>(dampingHz(p_[3], fs_)), fs_);
         }
         for (int i = 0; i < kLines; ++i)
         {
             float a = 0.0f, b = 0.0f;
             if (gainChanged)
-                lineGain_[i] = dsp::reverb::decayGain(dTgt_[i], fs_, decaySeconds_);
-            dsp::reverb::absorbent(lineGain_[i], damping_, kDampRatio, a, b);
+                lineGain_[i] = dsp::reverb::decayGain(static_cast<double>(dTgt_[i]), fs_, static_cast<double>(decaySeconds_));
+            dsp::reverb::absorbent(lineGain_[i], damping_, static_cast<double>(kDampRatio), a, b);
             aTgt_[i] = a;
             bTgt_[i] = b * kInvSqrt8;
         }

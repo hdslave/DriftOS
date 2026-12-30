@@ -111,7 +111,7 @@ void ChannelEq::setParam(int index, float value01) noexcept
         gain_[0].target = gainDb(value01);
         break;
     case 2:
-        frequency_[2].target = EqDesign::logTarget(100.0, 100.0, unit(value01));
+        frequency_[2].target = EqDesign::logTarget(100.0, 100.0, static_cast<double>(unit(value01)));
         break;
     case 3:
         gain_[1].target = gainDb(value01);
@@ -123,13 +123,13 @@ void ChannelEq::setParam(int index, float value01) noexcept
         frequency_[4].target = EqDesign::logTarget(1000.0, 20.0, highCutPosition(value01));
         break;
     case 7:
-        frequency_[1].target = EqDesign::logTarget(25.0, 16.0, unit(value01));
+        frequency_[1].target = EqDesign::logTarget(25.0, 16.0, static_cast<double>(unit(value01)));
         break;
     case 8:
-        midQ_.target = EqDesign::logTarget(0.1, 100.0, unit(value01));
+        midQ_.target = EqDesign::logTarget(0.1, 100.0, static_cast<double>(unit(value01)));
         break;
     case 9:
-        frequency_[3].target = EqDesign::logTarget(1000.0, 16.0, unit(value01));
+        frequency_[3].target = EqDesign::logTarget(1000.0, 16.0, static_cast<double>(unit(value01)));
         break;
     }
 }

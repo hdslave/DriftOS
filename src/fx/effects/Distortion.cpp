@@ -35,14 +35,14 @@ const float k005 = std::bit_cast<float>(0x3d4ccccdu);     // 0.05
 
 float expf32(float x) noexcept // glibc expf in the reference; exp in double rounded once here (crmath.expf)
 {
-    return dsp::dynamics::expF(x);
+    return dsp::dynamics::expF(static_cast<double>(x));
 }
 
 float freqOf(float v) noexcept // slot 14 indices 1..3: f32(20 · pow(10, f32(3v))) in double
 {
     APP_FX_NOFUSE
     const float e = v * 3.0f;
-    return dsp::dynamics::scaledPowF(20.0, 10.0, e);
+    return dsp::dynamics::scaledPowF(20.0, 10.0, static_cast<double>(e));
 }
 
 using base::simd::F32x4;

@@ -37,7 +37,7 @@ int refDbOf(int appSlope) noexcept // 12 dB → FilterOrder2 (1), 24 dB → Filt
 float MultiModeFilter::cutoffOf(float v) noexcept
 {
     APP_FX_NOFUSE
-    return dsp::dynamics::scaledPowF(1.0, 1000.0, v) * 20.0f;
+    return dsp::dynamics::scaledPowF(1.0, 1000.0, static_cast<double>(v)) * 20.0f;
 }
 float MultiModeFilter::qOf(float v) noexcept
 {

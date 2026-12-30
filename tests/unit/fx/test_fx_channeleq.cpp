@@ -473,7 +473,7 @@ TEST_CASE("fx.channeleq, fx.parameq: high shelf fades in from flat and settles a
                 eq.prepare(fs, N);
                 eq.setParam(knob, gainV(0));
                 eq.reset();
-                eq.setParam(knob, gainV(db));
+                eq.setParam(knob, gainV(static_cast<double>(db)));
                 // At Nyquist the shelf reaches its full gain. Even at maximum
                 // boost the first sample should take only one small step.
                 constexpr float level = 0.125f;
@@ -500,7 +500,7 @@ TEST_CASE("fx.channeleq, fx.parameq: high shelf fades in from flat and settles a
                 {
                     // A fast reversal must stay within the level of the
                     // original boost, including the first sub-block.
-                    eq.setParam(knob, gainV(-db));
+                    eq.setParam(knob, gainV(static_cast<double>(-db)));
                     for (int i = 0; i < N; ++i)
                     {
                         l[i] = i % 2 == 0 ? level : -level;
@@ -513,14 +513,14 @@ TEST_CASE("fx.channeleq, fx.parameq: high shelf fades in from flat and settles a
                         REQUIRE(std::fabs(l[i]) <= target + 1.0e-5f);
                         REQUIRE(std::fabs(r[i]) <= target + 1.0e-5f);
                     }
-                    eq.setParam(knob, gainV(db));
+                    eq.setParam(knob, gainV(static_cast<double>(db)));
                 }
 
                 // A reused instance must design exactly the same filter as a
                 // fresh one after a sample-rate change, including on reset.
                 std::remove_reference_t<decltype(eq)> fresh;
                 fresh.prepare(fs, N);
-                fresh.setParam(knob, gainV(db));
+                fresh.setParam(knob, gainV(static_cast<double>(db)));
                 fresh.reset();
                 eq.reset();
                 float a[N]{}, b[N]{};

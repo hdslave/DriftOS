@@ -51,7 +51,7 @@ void ParamEq::setParam(int index, float value01) noexcept
     switch (index % kParamsPerBand)
     {
     case 0:
-        band.frequency.target = dsp::strip::EqDesign::logTarget(20.0, 1000.0, std::clamp(value01, 0.0f, 1.0f));
+        band.frequency.target = dsp::strip::EqDesign::logTarget(20.0, 1000.0, static_cast<double>(std::clamp(value01, 0.0f, 1.0f)));
         break;
     case 1: band.gain.target = gainDb(value01); break;
     case 2: band.q.target = q(value01); break;
@@ -73,7 +73,7 @@ void ParamEq::design(int index) noexcept
     const bool on = band.gain.cur != 0.0f;
     if (on)
         design_[static_cast<std::size_t>(index)].apply(band.filter, shape, sampleRate_, band.frequency,
-                                                       shape == Svf::Bell ? band.q.cur : std::min(band.q.cur, 2.0f),
+                                                       static_cast<double>(shape == Svf::Bell ? band.q.cur : std::min(band.q.cur, 2.0f)),
                                                        band.gain);
     if (on != band.filter.on)
         band.filter.clear();

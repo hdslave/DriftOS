@@ -149,7 +149,7 @@ void PingPong::init() noexcept
     lastBlock_ = 0;
     clearHistory();
     applyParams(bpm_);
-    d_ = dTarget_;
+    d_ = static_cast<double>(dTarget_);
     g_ = gTarget_;
     wid_ = widTarget_;
 }
@@ -212,7 +212,7 @@ void PingPong::reset() noexcept // activation / type change: the stored values a
         a = -1.0f;
     bpmApplied_ = -1.0f;
     applyParams(bpm_);
-    d_ = dTarget_;
+    d_ = static_cast<double>(dTarget_);
     g_ = gTarget_;
     wid_ = widTarget_;
     lastBlock_ = 0;
@@ -242,7 +242,7 @@ void PingPong::process(float* left, float* right, const ProcessContext& ctx) noe
     // Land exactly on the requested tap, even on a downward glide where a
     // tiny leftover fraction can still put a trace into the next sample.
     if (std::abs(d_ - static_cast<double>(dTarget_)) < 1.0e-7)
-        d_ = dTarget_;
+        d_ = static_cast<double>(dTarget_);
     // A live mode change alters only the signal entering the two rings.
     // Fade the input routing over one block, leaving the feedback and
     // already recorded repeats intact. A new or cleared tap starts directly.

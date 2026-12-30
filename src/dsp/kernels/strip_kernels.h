@@ -472,7 +472,7 @@ struct EqDesign
     static double hz(const Glide& logHz) noexcept
     {
         if (logHz.moving() && logHz.cur >= 0.0f && logHz.cur <= 16.0f)
-            return dynamics::exp2Normal(logHz.cur);
+            return dynamics::exp2Normal(static_cast<double>(logHz.cur));
         return std::exp2(static_cast<double>(logHz.cur));
     }
 

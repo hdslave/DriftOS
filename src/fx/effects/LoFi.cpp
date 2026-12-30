@@ -424,14 +424,14 @@ void LoFi::applyParams() noexcept // 0xfb20c (order: PREAMP, BITDEPTH, REDUCTION
         }
         else
         {
-            const auto r = dsp::dynamics::scaledPowF(44.099998474121094, 1000.0000610351562, v);
+            const auto r = dsp::dynamics::scaledPowF(44.099998474121094, 1000.0000610351562, static_cast<double>(v));
             const int rate = rnd(static_cast<double>(r));
             shStep_ = (rate > fsInt_ || rate <= 0) ? 1.0f : static_cast<float>(fsInt_) / static_cast<float>(rate);
         }
     }
     if (p_[3].changed())
     {
-        filt_.cutT = dsp::dynamics::scaledPowF(20.0, 1000.0, p_[3].cur);
+        filt_.cutT = dsp::dynamics::scaledPowF(20.0, 1000.0, static_cast<double>(p_[3].cur));
         filt_.dirty41 = true;
     }
     if (p_[4].changed())
