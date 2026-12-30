@@ -263,14 +263,15 @@ TEST_CASE("fx.tapeecho: FLUTTER decorrelates L and R; zero in gives exactly zero
 namespace
 {
 // The same knobs, tempo and signal into two instances, one through process() and one through the reference.
-// Returns how many blocks ran awake, asleep, and with the ring's write position going back to its start.
+// Returns how many blocks ran awake and asleep. A knob moves every knobEvery blocks and the tape is cleared every
+// clearEvery.
 struct Parity
 {
     int awake = 0, asleep = 0;
     bool same = true;
     int firstDifference = -1;
 };
-Parity compare(double fs, int blocks, std::uint32_t seed, bool shortDelays)
+Parity compare(double fs, int blocks, std::uint32_t seed, bool shortDelays, int knobEvery = 37, int clearEvery = 1777)
 {
     const base::os::ScopedDenormalsOff ftz; // the audio thread's numerics
     TapeEcho vector, scalar;
@@ -287,7 +288,7 @@ Parity compare(double fs, int blocks, std::uint32_t seed, bool shortDelays)
     for (int b = 0; b < blocks; ++b)
     {
         // A knob, the SYNC option, a tape clear or the tempo now and then; FEEDBACK up to 110 %.
-        if (b % 37 == 5)
+        if (b % knobEvery == 5)
         {
             const int index = static_cast<int>(rnd() * 5.0f);
             float value = rnd();
@@ -304,7 +305,7 @@ Parity compare(double fs, int blocks, std::uint32_t seed, bool shortDelays)
             vector.setOption(TapeEcho::kOptSync, sync);
             scalar.setOption(TapeEcho::kOptSync, sync);
         }
-        if (b % 1777 == 1500)
+        if (b % clearEvery == clearEvery * 5 / 6)
         {
             vector.setOption(fx::kClearState, 1);
             scalar.setOption(fx::kClearState, 1);
@@ -351,6 +352,87 @@ TEST_CASE("fx.tapeecho: process gives the original loop's bits", "[fx][tapeecho]
         CHECK(p.awake > 5000); // across the seam more than twice
         CHECK(p.asleep > 100); // the idle path too
     }
+}
+
+TEST_CASE("fx.tapeecho: a tape still filling, or crossing the ring's end, gives the original loop's bits",
+          "[fx][tapeecho][simd]")
+{
+    // After each clear the heads pass from tape that is not recorded yet to its first samples, at any frame of a group.
+    // At the low rates the ring ends every few hundred blocks, at a frame that is not a multiple of four. At 1,024 Hz
+    // every eighth time round it ends with a block.
+    for (const double fs : {1024.0, 4000.0, 8000.0, 44100.0, 48000.0, 96000.0})
+        for (const int clearEvery : {61, 211, 100000})
+        {
+            const auto p = compare(fs, 5000, static_cast<std::uint32_t>(fs) + 3u, false, 11, clearEvery);
+            INFO("rate " << fs << ", a clear every " << clearEvery << " blocks: first difference at block "
+                         << p.firstDifference);
+            CHECK(p.same);
+            CHECK(p.awake > 2000);
+        }
+}
+
+TEST_CASE("fx.tapeecho: the first repeat starts on the original loop's frame", "[fx][tapeecho][simd]")
+{
+    // One click on a cleared tape, with the heads standing still: each TIME puts the edge of the recording at another
+    // place in its group of four, and the interpolation reaches one frame before it.
+    const base::os::ScopedDenormalsOff ftz; // the audio thread's numerics
+    const auto ctx = fxtest::context(44100.0, 120.0);
+    for (int step = 0; step <= 40; ++step)
+    {
+        INFO("TIME step " << step);
+        auto vector = make(freeStep(step), false, 0.3f, 1.0f, 0.2f, 0.0f);
+        auto scalar = make(freeStep(step), false, 0.3f, 1.0f, 0.2f, 0.0f);
+        float heard = 0.0f;
+        bool same = true;
+        for (int b = 0; b < 160; ++b)
+        {
+            float l[N] {}, r[N] {}, sl[N] {}, sr[N] {};
+            if (b == 0)
+                l[step % N] = r[step % N] = sl[step % N] = sr[step % N] = 0.5f;
+            vector.process(l, r, ctx);
+            scalar.processScalar(sl, sr, ctx);
+            for (int i = 0; i < N; ++i)
+            {
+                same = same && std::bit_cast<std::uint32_t>(l[i]) == std::bit_cast<std::uint32_t>(sl[i]) &&
+                       std::bit_cast<std::uint32_t>(r[i]) == std::bit_cast<std::uint32_t>(sr[i]);
+                heard = std::max(heard, std::fabs(l[i]));
+            }
+        }
+        CHECK(same);
+        CHECK(heard > 0.05f);
+    }
+}
+
+TEST_CASE("fx.tapeecho: a block whose newest read is the ring's first frame gives the original loop's bits",
+          "[fx][tapeecho][simd]")
+{
+    // The heads stand still, half a frame past 12,000 frames. The first time round the ring, block 2,409 starts 64
+    // frames short of that: all its taps lie at the ring's end but the last frame's newest, which is the ring's first.
+    const base::os::ScopedDenormalsOff ftz; // the audio thread's numerics
+    constexpr double fs = 48000.0, delay = 12000.5;
+    constexpr int kAt = 2409;
+    const auto ctx = fxtest::context(fs, 0.5 * 60.0 * fs / delay); // SYNC 1/8
+    auto vector = make(syncStep(5), true, 0.3f, 1.0f, 0.2f, 0.0f, fs), scalar = make(syncStep(5), true, 0.3f, 1.0f, 0.2f, 0.0f, fs);
+    REQUIRE(kAt * N - vector.tapeLength() + N == 12000);
+    std::uint32_t s = 11u;
+    int firstDifference = -1;
+    for (int b = 0; b <= kAt + 4; ++b)
+    {
+        float l[N], r[N], sl[N], sr[N];
+        for (int i = 0; i < N; ++i)
+        {
+            s = s * 1664525u + 1013904223u;
+            l[i] = r[i] = sl[i] = sr[i] = static_cast<float>(s >> 8) / 16777216.0f - 0.5f;
+        }
+        vector.process(l, r, ctx);
+        scalar.processScalar(sl, sr, ctx);
+        for (int i = 0; i < N; ++i)
+            if (firstDifference < 0 && (std::bit_cast<std::uint32_t>(l[i]) != std::bit_cast<std::uint32_t>(sl[i]) ||
+                                        std::bit_cast<std::uint32_t>(r[i]) != std::bit_cast<std::uint32_t>(sr[i])))
+                firstDifference = b;
+    }
+    CHECK(vector.delaySamples() == Approx(delay).margin(0.01));
+    CHECK(firstDifference == -1);
 }
 
 TEST_CASE("fx.tapeecho: it falls asleep in the original loop's block, whichever frame the sound ended on",
@@ -443,4 +525,50 @@ TEST_CASE("fx.tapeecho: a read next to the record head still gives the original 
     t.setOption(TapeEcho::kOptSync, 0);
     t.setParam(0, 0.0f);
     CHECK(t.timeMs() * 300.0f / 1000.0f == Approx(4.0f)); // the floor is what this case runs on
+}
+
+TEST_CASE("fx.tapeecho: live DRIVE and FLUTTER edits continue from the playing echo", "[fx][tapeecho][automation]")
+{
+    for (const double fs : {44100.0, 48000.0, 96000.0})
+        for (const int knob : {3, 4})
+        {
+            CAPTURE(fs, knob);
+            auto edited = make(0.0f, false, 0.25f, 0.6f, 0.0f, 0.0f, fs);
+            auto parked = make(0.0f, false, 0.25f, 0.6f, 0.0f, 0.0f, fs);
+            const auto ctx = fxtest::context(fs);
+            float difference = 0.0f;
+            for (int b = 0; b < 300; ++b)
+            {
+                float l[N], r[N], refL[N], refR[N];
+                for (int i = 0; i < N; ++i)
+                    l[i] = r[i] = refL[i] = refR[i] = 0.24f * std::sin(0.072f * static_cast<float>(b * N + i));
+                if (b == 256)
+                    edited.setParam(knob, 1.0f);
+                edited.process(l, r, ctx);
+                parked.process(refL, refR, ctx);
+                if (b == 256)
+                {
+                    CHECK(l[0] == refL[0]);
+                    CHECK(r[0] == refR[0]);
+                }
+                if (b >= 256)
+                    for (int i = 0; i < N; ++i)
+                        difference = std::max(difference, std::fabs(l[i] - refL[i]));
+            }
+            CHECK(difference > 0.01f);
+        }
+}
+
+TEST_CASE("fx.tapeecho: a quiet tape wakes at the stereo threshold on the last frame", "[fx][tapeecho]")
+{
+    auto tape = make(0.0f, false, 0.0f, 0.6f, 0.0f, 0.0f);
+    const auto ctx = fxtest::context(44100.0);
+    float l[N]{}, r[N]{};
+    l[N - 1] = 0.5e-6f;
+    tape.process(l, r, ctx);
+    REQUIRE(tape.asleep());
+    l[N - 1] = 0.5e-6f;
+    r[N - 1] = -0.5e-6f;
+    tape.process(l, r, ctx);
+    CHECK_FALSE(tape.asleep());
 }

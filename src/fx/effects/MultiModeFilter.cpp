@@ -6,6 +6,7 @@
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Effects.h"
 #include "fx/FxShell.h"
+#include "dsp/kernels/dynamics_math.h"
 #include "dsp/kernels/filter_fdlibm.h"
 
 #include <cmath>
@@ -36,7 +37,7 @@ int refDbOf(int appSlope) noexcept // 12 dB → FilterOrder2 (1), 24 dB → Filt
 float MultiModeFilter::cutoffOf(float v) noexcept
 {
     APP_FX_NOFUSE
-    return static_cast<float>(std::pow(1000.0, static_cast<double>(v))) * 20.0f;
+    return dsp::dynamics::scaledPowF(1.0, 1000.0, static_cast<double>(v)) * 20.0f;
 }
 float MultiModeFilter::qOf(float v) noexcept
 {
@@ -51,7 +52,7 @@ float MultiModeFilter::gainDbOf(float v) noexcept
 float MultiModeFilter::gainOf(float v) noexcept
 {
     APP_FX_NOFUSE
-    return static_cast<float>(std::pow(10.0, static_cast<double>(gainDbOf(v) * 0.05f)));
+    return dsp::dynamics::powF(10.0f, gainDbOf(v) * 0.05f);
 }
 float MultiModeFilter::glideOf(float v) noexcept
 {

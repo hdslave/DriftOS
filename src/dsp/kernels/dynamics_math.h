@@ -1,6 +1,7 @@
-// Double intermediates for compressor and ducker control points.
+// Double intermediates for audio-rate control calculations.
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -8,6 +9,33 @@
 
 namespace dsp::dynamics
 {
+// Evaluate tan(2x) for |x| <= 0.23 pi, as bounded by the EQs and resonator.
+inline double tanDoubleAngle(double x) noexcept
+{
+    // tan(2x) = 2 sin(x) cos(x) / (cos²(x) - sin²(x)).
+    // Through terms 17 and 16 the series remainders
+    // are below 5e-19, avoiding the unit's costly libm range reduction.
+    const double t = -x * x;
+    static constexpr auto coefficients = [] {
+        std::array<double, 18> c{};
+        double factorial = 1;
+        for (std::size_t i = 0; i < c.size(); ++i)
+        {
+            c[i] = 1.0 / factorial;
+            factorial *= static_cast<double>(i + 1);
+        }
+        return c;
+    }();
+    double sn = coefficients.back(), cs = coefficients[coefficients.size() - 2];
+    for (int i = 14; i >= 0; i -= 2)
+    {
+        sn = coefficients[i + 1] + t * sn;
+        cs = coefficients[i] + t * cs;
+    }
+    sn *= x;
+    return (2.0 * sn * cs) / (cs * cs - sn * sn);
+}
+
 // Positive normal float. Fold the mantissa into [1/sqrt(2), sqrt(2)].
 // Then |s| < 0.172, and the terms after s^17 in 2 atanh(s) sum to < 4e-16.
 // Keep the result in double until the final float rounding point.
@@ -52,6 +80,30 @@ inline bool roundsSafely(double x) noexcept
     // 8192 double ulps of a midpoint, well beyond the series error.
     const auto low = std::bit_cast<std::uint64_t>(x) & 0x1fffffffU;
     return std::abs(x) >= 1.0e-30 && std::abs(x) < 1.0e30 && (low < 0x0fffe000U || low > 0x10002000U);
+}
+
+// Fixed-base knob laws. Include the scale in the final rounding test.
+// std::log2 of the constant base folds at compile time on the unit.
+inline float scaledPowF(double scale, double baseValue, double exponent) noexcept
+{
+    if (baseValue >= 1.0 && baseValue <= 1024.0 && exponent >= -8.0 && exponent <= 3.0)
+    {
+        const double z = scale * exp2Normal(exponent * std::log2(baseValue));
+        if (roundsSafely(z))
+            return static_cast<float>(z);
+    }
+    return static_cast<float>(scale * std::pow(baseValue, exponent));
+}
+
+inline float expF(double x) noexcept
+{
+    if (x >= -60.0 && x <= 60.0)
+    {
+        const double z = exp2Normal(x * std::numbers::log2e);
+        if (roundsSafely(z))
+            return static_cast<float>(z);
+    }
+    return static_cast<float>(std::exp(x));
 }
 
 inline float powF(float x, float y) noexcept

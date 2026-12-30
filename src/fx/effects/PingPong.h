@@ -57,7 +57,7 @@ public:
     static float saturate(float x) noexcept;
 
     // Introspection (tests).
-    float delaySamples() const noexcept { return d_; }
+    float delaySamples() const noexcept { return static_cast<float>(d_); }
     float delayTarget() const noexcept { return dTarget_; }
     bool cross() const noexcept { return cross_; }
 
@@ -70,14 +70,16 @@ private:
     double fs_ = 44100.0;
     float v_[base::kKnobs] = {49.0f / 99.0f, 0.45f, 0.75f, 0.25f, 1.0f, 0.45f}; // stored knob fractions
     float applied_[base::kKnobs] = {-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
-    bool sync_ = false, cross_ = false, syncApplied_ = false;
+    bool sync_ = false, cross_ = false, syncApplied_ = false, previousCross_ = false;
     float bpmApplied_ = -1.0f, bpm_ = 120.0f; // the tempo last seen (SYNC)
 
     std::vector<float> ringL_, ringR_;
     std::uint32_t mask_ = 0, w_ = 0, written_ = 0, maxDelay_ = 0;
     std::uint64_t lastBlock_ = 0;
 
-    float d_ = 441.0f, dTarget_ = 441.0f, glide_ = 0.0005f; // delay in samples and its glide coefficient
+    // Keep the fractional position even when a glide step falls below a float ULP.
+    double d_ = 441.0, glide_ = 0.0005;
+    float dTarget_ = 441.0f;
     float g_ = 0.0f, gTarget_ = 0.0f, wid_ = 1.0f, widTarget_ = 1.0f, smooth_ = 0.002f;
     float lpA_ = 1.0f, hpA_ = 0.0f;
     float lpL_ = 0.0f, lpR_ = 0.0f, hpL_ = 0.0f, hpR_ = 0.0f; // filter states (the high-cut's, the low-cut's low)

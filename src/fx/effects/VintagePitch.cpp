@@ -5,12 +5,14 @@
 #include "base/Limits.h"
 #include "fx/effects/VintagePitch.h"
 
+#include "dsp/kernels/dynamics_math.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Effects.h"
 #include "fx/FxShell.h"
 #include "dsp/kernels/delay_kernels.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <iterator>
@@ -29,8 +31,9 @@ constexpr std::uint32_t kSeedDacA = 0xA7530A01u, kSeedDacB = 0xA7530B02u;
 // Bit-weight errors of an R-2R multiplying D/A, as a per-code table at unit error: lut(c) = c/512 + k·err(c), k in
 // LSBs of the MSB's relative error (equal relative error per bit, so the absolute error peaks at the MSB and the
 // worst step is the 511 ↔ 512 carry: the audio zero crossing).
-void buildDacError(float* err, std::uint32_t seed) noexcept
+constexpr std::array<float, 1024> buildDacError(std::uint32_t seed) noexcept
 {
+    std::array<float, 1024> err{};
     Rng rng;
     rng.seed(seed);
     double w[10];
@@ -42,9 +45,15 @@ void buildDacError(float* err, std::uint32_t seed) noexcept
         for (int b = 0; b < 10; ++b)
             if ((c & (1 << b)) != 0)
                 e += w[b];
-        err[c] = static_cast<float>(e);
+        err[static_cast<std::size_t>(c)] = static_cast<float>(e);
     }
+    return err;
 }
+
+// The converter errors depend only on two fixed seeds. Only the AGE
+// adjustment and its resulting playback tables belong to each instance.
+alignas(32) constexpr auto kErrorA = buildDacError(kSeedDacA);
+alignas(32) constexpr auto kErrorB = buildDacError(kSeedDacB);
 } // namespace
 
 // ------------------------------------------------------------------------------------------------ parameter laws
@@ -71,8 +80,15 @@ int VintagePitch::agePct(float v) noexcept
 }
 float VintagePitch::ratioOf(int st, int ct) noexcept
 {
-    const double r = std::exp2(static_cast<double>(100 * st + ct) / 1200.0);
-    return static_cast<float>(std::clamp(r, static_cast<double>(kRatioMin), static_cast<double>(kRatioMax)));
+    const double octaves = static_cast<double>(100 * st + ct) / 1200.0;
+    if (octaves >= -2.0 && octaves <= 2.0)
+    {
+        const double r = dsp::dynamics::exp2Normal(octaves);
+        if (dsp::dynamics::roundsSafely(r))
+            return std::clamp(static_cast<float>(r), kRatioMin, kRatioMax);
+    }
+    return static_cast<float>(std::clamp(std::exp2(octaves), static_cast<double>(kRatioMin),
+                                         static_cast<double>(kRatioMax)));
 }
 
 // ------------------------------------------------------------------------------------------------ lifecycle
@@ -113,8 +129,6 @@ void VintagePitch::prepare(double sampleRate, int)
     driftB_ = static_cast<float>(0.001 * std::sqrt(1.0 - a * a));
     fmInc_ = static_cast<float>(6.283185307179586 * 5.1 * dt); // supply-ripple FM at 5.1 Hz
     limitDecay_ = static_cast<float>(std::exp(-dt / 0.3));
-    buildDacError(errA_, kSeedDacA);
-    buildDacError(errB_, kSeedDacB);
     init();
 }
 
@@ -190,32 +204,45 @@ void VintagePitch::setAge(int pct) noexcept
     bow_ = 0.002f + 0.020f * nl;        // A/D current-sink bow (2nd order)
     acq_ = 1.0f - (0.01f + 0.05f * nl); // S&H acquisition per sample
     noiseLsb_ = 0.5f + 0.5f * nl;       // async count gating
-    clockDetune_ = -0.02f * a;          // the LC master clock runs slow: gain and asymmetric clip
-    adcGain_ = 1.0f + clockDetune_;
-    adcOffset_ = 0.5f * clockDetune_;
+    const float clockDetune = -0.02f * a;          // the LC master clock runs slow: gain and asymmetric clip
+    adcGain_ = 1.0f + clockDetune;
+    adcOffset_ = 0.5f * clockDetune;
     deadLsbs_ = pct < 60 ? 0 : (pct < 85 ? 1 : (pct < 97 ? 2 : 3));
     codeMask_ = ~((1 << deadLsbs_) - 1);
     inst_ = 0.15f + 0.85f * a;       // VCO drift, FM and period jitter
+    const float fs = static_cast<float>(fs_);
+    fref_ = kFrefHz * adcGain_;
+    incRef_ = fref_ / fs;
+    invIncRef_ = 1.0f / incRef_;
+    jitter_ = inst_ * 30.0e-9f * fs; // CD4046 period jitter, in host samples
     comp_.slope1 = 1.0f + 0.05f * a; // compander modules mistrack (the two outputs differently)
     comp_.slope2 = 1.0f - 0.025f * a;
     refBGain_ = 1.0f + 0.02f * a;                               // RA/RB trim: a DC thump under every crossfade
-    xfStart_ = 512 - static_cast<int>(std::lround(160.0f * a)); // crossfade phase trim drifts: B's jump peeks through
+    // AGE is an integer percent. Round 160 * pct / 100 to the nearest frame.
+    xfStart_ = 512 - (8 * pct + 2) / 5;
     const float k = 0.25f + 1.75f * nl;                         // D/A bit-weight error, LSBs at the MSB
     using base::simd::F32x4;
-    auto code = F32x4::set(0.0f, 1.0f, 2.0f, 3.0f);
-    for (int c = 0; c < 1024; c += 4, code = code + F32x4::splat(4.0f))
+    // Each step is an exact multiple of 1/512. Carry the scaled codes
+    // forward and process two vectors per 32-byte cache line on ARMv7.
+    auto ideal = F32x4::set(0.0f, 1.0f / 512, 2.0f / 512, 3.0f / 512);
+    const auto step = F32x4::splat(4.0f / 512);
+    const auto error = F32x4::splat(k);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+#pragma GCC unroll 2
+#endif
+    for (int c = 0; c < 1024; c += 4, ideal = ideal + step)
     {
-        const auto ideal = code * (1.0f / 512.0f);
-        (ideal + F32x4::load(errA_ + c) * k).store(lutA_ + c);
-        (ideal + F32x4::load(errB_ + c) * k).store(lutB_ + c);
+        addProduct(ideal, F32x4::load(kErrorA.data() + c), error).store(lutA_ + c);
+        addProduct(ideal, F32x4::load(kErrorB.data() + c), error).store(lutB_ + c);
     }
 }
 
-void VintagePitch::applyParams() noexcept
+APP_ALWAYS_INLINE void VintagePitch::applyParams() noexcept
 {
     const auto moved = [&](int k)
     {
-        if (applied_[k] == v_[k])
+        const auto bits = std::bit_cast<std::uint32_t>(v_[k]);
+        if (std::bit_cast<std::uint32_t>(applied_[k]) == bits)
             return false;
         applied_[k] = v_[k];
         return true;
@@ -225,8 +252,11 @@ void VintagePitch::applyParams() noexcept
     if (pitch || fine)
         ratio_ = ratioOf(semitones(v_[0]), cents(v_[1]));
     if (moved(2))
-        presetTarget_ =
-            static_cast<int>(std::lround(static_cast<double>(delayMs(v_[2])) * 0.001 * static_cast<double>(kFrefHz)));
+    {
+        constexpr int rate = static_cast<int>(kFrefHz);
+        static_assert(kFrefHz == static_cast<float>(rate));
+        presetTarget_ = (delayMs(v_[2]) * rate + 500) / 1000;
+    }
     if (moved(3))
         fbTarget_ = static_cast<float>(feedbackPct(v_[3])) * 0.01f * kFeedbackCeiling;
     if (moved(4))
@@ -234,12 +264,10 @@ void VintagePitch::applyParams() noexcept
             setAge(a);
 }
 
-void VintagePitch::control() noexcept
+APP_ALWAYS_INLINE void VintagePitch::control() noexcept
 {
     const float fs = static_cast<float>(fs_);
-    const float fref = kFrefHz * (1.0f + clockDetune_);
-    incRef_ = fref / fs;
-    invIncRef_ = 1.0f / incRef_;
+    const float fref = fref_;
     drift_ = driftA_ * drift_ + driftB_ * ctlRng_.bipolar();
     fmPhase_ += fmInc_;
     if (fmPhase_ > 6.2831853f)
@@ -249,7 +277,6 @@ void VintagePitch::control() noexcept
     const float fin = std::clamp(ratio_ * fref * wobble, kRatioMin * fref, kRatioMax * fref);
     incIn_ = fin / fs;
     invIncIn_ = 1.0f / incIn_;
-    jitter_ = inst_ * 30.0e-9f * fs; // CD4046 period jitter, in host samples
     // DELAY: the read tap jumps by the difference, hidden by a crossfade like any pointer jump — once the previous
     // crossfade is over, so a turning knob never restarts a running one.
     if (presetTarget_ != preset_ && xfade_.idle())
@@ -470,12 +497,18 @@ struct VintagePitch::Events
     static constexpr int kTicks = 3 * base::kBlockFrames; // of the pitch clock: two, and one for rounding
     struct Jump
     {
-        int tick, by; // of the read tap, before this tick
+        std::int16_t tick, by; // Clock index and signed window jump, bounded by kTicks and kWindow.
+        Jump() = default;
+        Jump(int at, int offset) noexcept
+            : tick(static_cast<std::int16_t>(at)), by(static_cast<std::int16_t>(offset)) {}
+        static_assert(kTicks <= 32767 && kWindow <= 32767);
     };
     int frames = 0, ticks = 0, jumps = 0;
     const float* frameAt[kFrames];               // between the middle two of these four host samples
     alignas(16) float frameTime[2 * kFrames + 2]; // twice each
-    alignas(16) float tickTime[kTicks + 4];
+    // Once all tick weights are known, reuse the clock times for the
+    // previous D/A level followed by one stereo level per tick.
+    alignas(16) float tickTime[2 + 2 * kTicks];
     int ticksUntil[base::kBlockFrames]; // each host sample's end
     Jump jump[kFrames + kTicks];
 };
@@ -483,7 +516,7 @@ struct VintagePitch::Events
 // digitalBoard() for a host sample no longer than an A/D frame, in parts that each have as few numbers as the processor
 // has registers and go through as many events side by side as they can: when everything is; the A/D's frames; what
 // each tick of the pitch clock weighs; what the D/As have then; and the sound of that.
-void VintagePitch::digitalBoardInPasses(Chain<true>& c) noexcept
+APP_SCHEDULE_AFTER_RELOAD void VintagePitch::digitalBoardInPasses(Chain<true>& c) noexcept
 {
     APP_FX_NOFUSE
     using V = V2<true>;
@@ -522,23 +555,37 @@ void VintagePitch::digitalBoardInPasses(Chain<true>& c) noexcept
     const int ticks = events.ticks;
     alignas(16) float weights[2 * (Events::kTicks + 4)];
     {
-        alignas(16) int noise[Events::kTicks + 4];
-        auto rng = jitRng_;
-#pragma GCC unroll 4
-        for (int k = 0; k < ticks; ++k)
-            noise[k] = static_cast<int>(rng.next());
-        jitRng_ = rng;
         const F32x4 jitter = F32x4::splat(jitter_), grid = F32x4::splat(finGrid_), inv = F32x4::splat(invFinGrid_);
-        for (int k = 0; k < ticks; k += 4) // re-timed to the system clock, as in Trims::update()
-        {
-            const F32x4 by = toFloat(base::simd::I32x4::load(noise + k)) * F32x4::splat(kUnit);
+        auto rng = jitRng_;
+        // Consume each group immediately. Advance jitter exactly once per clock,
+        // including when the last vector holds only one to three real ticks.
+        const auto group = [&](int k, base::simd::I32x4 random) {
+            const F32x4 by = toFloat(random) * F32x4::splat(kUnit);
             const F32x4 t = addProduct(F32x4::load(events.tickTime + k), by, jitter);
             const F32x4 in = min(max(t, F32x4::zero()), F32x4::splat(0.9999f));
             blepWeights(weights + 2 * k, toFloat(truncToInt(in * grid)) * inv);
+        };
+        int k = 0;
+        for (; k + 4 <= ticks; k += 4)
+        {
+            const int j0 = static_cast<int>(rng.next());
+            const int j1 = static_cast<int>(rng.next());
+            const int j2 = static_cast<int>(rng.next());
+            const int j3 = static_cast<int>(rng.next());
+            group(k, base::simd::I32x4::set(j0, j1, j2, j3));
         }
+        if (k < ticks)
+        {
+            int tail[4]{};
+            std::fill_n(events.tickTime + ticks, 3, 0.0f);
+            for (int i = k; i < ticks; ++i)
+                tail[i - k] = static_cast<int>(rng.next());
+            group(k, base::simd::I32x4::load(tail));
+        }
+        jitRng_ = rng;
     }
 
-    alignas(16) float levels[2 + 2 * Events::kTicks]; // the one before the block, then each tick's
+    float* const levels = events.tickTime;
     c.blep.level.storePair(levels);
     {
         auto xfade = xfade_;

@@ -72,7 +72,7 @@ float peakDb(float peak) noexcept
 
 // Split the bounded ±33 dB sum into a whole-dB factor and a residual.
 // |t| < ln(10)/40, so the degree-seven remainder is below 4e-15.
-double designGain(float db) noexcept
+APP_NOINLINE double designGain(float db) noexcept
 {
     constexpr int limit = 33;
     static constexpr auto factors = [] {
@@ -176,6 +176,7 @@ void DynamicEq::prepare(double sampleRate, int)
 void DynamicEq::reset() noexcept
 {
     states_ = {};
+    keysSettled_ = false;
     for (auto& b : bands_)
     {
         b.audio.clear();
@@ -248,15 +249,15 @@ APP_ALWAYS_INLINE void DynamicEq::setControl(Band& b, int k, int control, float 
     last = v;
     switch (control)
     {
-    case deq::Frequency: b.frequency.target = v; break;
+    case deq::Frequency: keysSettled_ = false; b.frequency.target = v; break;
     case deq::Gain: b.gain.target = deq::gain(v); break;
-    case deq::Q: b.q.target = deq::q(v); break;
+    case deq::Q: keysSettled_ = false; b.q.target = deq::q(v); break;
     case deq::Threshold: b.threshold = deq::threshold(v); break;
     case deq::Ratio: b.slope = 1.0f - 1.0f / deq::ratio(v); break;
     case deq::Attack: b.attack = coefficient(v, true); break;
     case deq::Release: b.release = coefficient(v, false); break;
     case deq::Mode: b.mode = static_cast<int>(v * 2.0f + 0.5f); break;
-    case deq::Shape: b.shape = static_cast<int>(v * 2.0f + 0.5f); break;
+    case deq::Shape: keysSettled_ = false; b.shape = static_cast<int>(v * 2.0f + 0.5f); break;
     }
 }
 
@@ -300,29 +301,7 @@ void DynamicEq::Band::tuneFrequency(double fs) noexcept
     retune = false;
     constexpr double octaves = 3 * std::numbers::log2e * std::numbers::ln10;
     const double hz = 20.0 * dsp::dynamics::exp2Normal(static_cast<double>(frequency.cur) * octaves);
-    // tan(x) = 2 sin(x/2) cos(x/2) / (cos²(x/2) - sin²(x/2)).
-    // x/2 <= 0.23 pi. Through terms 17 and 16 the series remainders
-    // are below 5e-19, avoiding the unit's costly libm range reduction.
-    const double x = (0.5 * std::numbers::pi) * std::min(hz, deq::kMaxCycles * fs) / fs;
-    const double t = -x * x;
-    static constexpr auto coefficients = [] {
-        std::array<double, 18> c{};
-        double factorial = 1;
-        for (std::size_t i = 0; i < c.size(); ++i)
-        {
-            c[i] = 1.0 / factorial;
-            factorial *= static_cast<double>(i + 1);
-        }
-        return c;
-    }();
-    double sn = coefficients.back(), cs = coefficients[coefficients.size() - 2];
-    for (int i = 14; i >= 0; i -= 2)
-    {
-        sn = coefficients[i + 1] + t * sn;
-        cs = coefficients[i] + t * cs;
-    }
-    sn *= x;
-    warped = (2.0 * sn * cs) / (cs * cs - sn * sn);
+    warped = dsp::dynamics::tanDoubleAngle((0.5 * std::numbers::pi) * std::min(hz, deq::kMaxCycles * fs) / fs);
     // Hold at least half a cycle between rectified peaks, including bass notes.
     const double low = currentShape == deq::LowShelf ? 20.0 : hz;
     // Round positive intervals up exactly without an ARMv7 libm call on retunes.
@@ -368,7 +347,7 @@ static bool nonzero(float v) noexcept
     return (std::bit_cast<std::uint32_t>(v) & 0x7fffffffu) != 0;
 }
 
-float DynamicEq::Band::targetDb() const noexcept
+APP_NOINLINE float DynamicEq::Band::targetDb() const noexcept
 {
     if (mode == deq::Off || currentShape != shape || ! nonzero(range) || ! nonzero(slope))
         return 0;
@@ -415,11 +394,11 @@ void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) n
     transpose4(l1, r1, l2, r2);
     const auto step = [&](F32x4& c1, F32x4& c2, F32x4 x) {
         const auto v3 = x - c2;
-        const auto v1 = a1 * c1 + a2 * v3;
-        const auto v2 = c2 + a2 * c1 + a3 * v3;
+        const auto v1 = addProduct(a1 * c1, a2, v3);
+        const auto v2 = addProduct(addProduct(c2, a2, c1), a3, v3);
         c1 = v1 + v1 - c1;
         c2 = v2 + v2 - c2;
-        return abs(x + m1 * v1 - v2);
+        return absDiff(addProduct(x, m1, v1), v2);
     };
     for (int w = 0; w < windows; ++w)
     {
@@ -450,18 +429,14 @@ void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) n
 void DynamicEq::detectKeys(const float* stereo, int windows, Peaks& peaks) noexcept
 {
     using namespace base::simd;
-    // Pair high-pass keys together when possible, so the other pair can
-    // skip the high-pass mix. Keep the histories in original band order.
+    // Keep detector pairs in band order even when a neighbouring key changes shape.
     static_assert(deq::kBands == 4);
     const auto highKey = [&](int k) { return bands_[k].currentShape == deq::HighShelf; };
     if (highKey(0) && highKey(1) && highKey(2) && highKey(3))
         return detectHighKeys(stereo, windows, peaks);
-    const bool regroup = highKey(0) != highKey(1) && highKey(2) != highKey(3);
-    const int partner = ! regroup ? 1 : (highKey(0) == highKey(2) ? 2 : 3);
-    const int order[] = {0, partner, partner == 2 ? 1 : 2, partner == 3 ? 1 : 3};
     for (int i = 0; i < deq::kBands; i += 2)
     {
-        const int p = order[i], q = order[i + 1];
+        const int p = i, q = i + 1;
         const auto& a = bands_[p].key;
         const auto& b = bands_[q].key;
         const auto pair = [](float x, float y) { return join(F32x2::splat(x), F32x2::splat(y)); };
@@ -481,10 +456,16 @@ void DynamicEq::detectKeys(const float* stereo, int windows, Peaks& peaks) noexc
                 {
                     const auto lr = F32x2::load(stereo + 2 * (w * kSub + j));
                     const auto x = join(lr, lr);
-                    const auto v3 = x - c2, v1 = a1 * c1 + a2 * v3, v2 = c2 + a2 * c1 + a3 * v3;
+                    const auto v3 = x - c2, v1 = addProduct(a1 * c1, a2, v3), v2 = addProduct(addProduct(c2, a2, c1), a3, v3);
                     c1 = v1 + v1 - c1;
                     c2 = v2 + v2 - c2;
-                    high = max(high, abs(key(x, v1, v2)));
+                    const auto magnitude = abs(key(x, v1, v2));
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+                    // Nonnegative magnitudes have the same order as their integer bits.
+                    high = fromBits(max(bitsOf(high), bitsOf(magnitude)));
+#else
+                    high = max(high, magnitude);
+#endif
                 }
                 if (scalePeak)
                     high = high * m1;
@@ -499,21 +480,23 @@ void DynamicEq::detectKeys(const float* stereo, int windows, Peaks& peaks) noexc
         // Without a high pass, the positive bell scale can follow the peak scan.
         if (first == deq::Bell && second == deq::Bell)
             scan([](F32x4, F32x4 v1, F32x4) { return v1; }, true);
-        else if (first == deq::HighShelf && second == deq::HighShelf)
-            scan([&](F32x4 x, F32x4 v1, F32x4 v2) { return x + m1 * v1 - v2; }, false);
         else if (first != deq::HighShelf && second != deq::HighShelf)
             scan([&](F32x4, F32x4 v1, F32x4 v2) { return select(low, v2, v1); }, true);
         else
+        {
+            // Only high pass has a dry term. Only low pass omits v1.
+            // m2 selects +v2, zero or -v2 without a second mix per lane.
+            const auto mid = select(low, F32x4::zero(), m1);
             scan([&](F32x4 x, F32x4 v1, F32x4 v2) {
-                const auto mid = m1 * v1;
-                return select(highPass, x + mid - v2, select(low, v2, mid));
+                return addProduct(addProduct(select(highPass, x, F32x4::zero()), mid, v1), m2, v2);
             }, false);
+        }
         firstState = {lowHalf(c1), lowHalf(c2)};
         secondState = {highHalf(c1), highHalf(c2)};
     }
 }
 
-void DynamicEq::Band::detect(float sample, bool refresh) noexcept
+APP_ALWAYS_INLINE void DynamicEq::Band::detect(float sample, bool refresh) noexcept
 {
     // Retain the previous window while filling the current one. Replacing an
     // expired peak with a single sub-block can land on a zero crossing.
@@ -557,7 +540,7 @@ static APP_NOINLINE bool advanceGlide(dsp::strip::Glide& g) noexcept
     return g.step();
 }
 
-void DynamicEq::Band::update() noexcept
+APP_ALWAYS_INLINE void DynamicEq::Band::update() noexcept
 {
     // Fade the band through unity when switching shape, without resetting other bands.
     const bool switching = currentShape != shape;
@@ -645,17 +628,17 @@ void DynamicEq::process(float* left, float* right, const ProcessContext&) noexce
         }
         return stable;
     };
-    const bool stable = tune();
+    // Frequency, Q and shape are the only controls that retune keys.
+    // Run all detector and audio windows even when the tuning is fixed.
+    const bool stable = keysSettled_ || tune();
+    keysSettled_ = stable;
     bool filtered = false;
     Peaks peaks; // detectKeys writes every peak consumed below
     // Pack once for both dry detector pairs and the serial audio passes.
     // A retune reads the next untouched window before filtering it in place.
     alignas(16) float stereo[base::kBlockFrames * 2];
-    for (int i = 0; i < base::kBlockFrames; ++i)
-    {
-        stereo[2 * i] = left[i];
-        stereo[2 * i + 1] = right[i];
-    }
+    for (int i = 0; i < base::kBlockFrames; i += 4)
+        base::simd::storePairs(stereo + 2 * i, base::simd::F32x4::load(left + i), base::simd::F32x4::load(right + i));
     detectKeys(stereo, stable ? kWindows : 1, peaks);
     for (int w = 0; w < kWindows; ++w)
     {
@@ -698,11 +681,18 @@ void DynamicEq::process(float* left, float* right, const ProcessContext&) noexce
     }
     if (filtered)
     {
-        for (int i = 0; i < base::kBlockFrames; ++i)
+        // At fixed gain, scale each channel as it is unpacked.
+        const bool settled = output_.cur == output_.target;
+        const auto gain = base::simd::F32x4::splat(settled ? output_.cur : 1.0f);
+        for (int i = 0; i < base::kBlockFrames; i += 4)
         {
-            left[i] = stereo[2 * i];
-            right[i] = stereo[2 * i + 1];
+            base::simd::F32x4 l, r;
+            base::simd::loadPairs(stereo + 2 * i, l, r);
+            (l * gain).store(left + i);
+            (r * gain).store(right + i);
         }
+        if (settled)
+            return;
     }
     output_.apply(left, right, base::kBlockFrames);
 }

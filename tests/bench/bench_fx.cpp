@@ -42,9 +42,13 @@
 #include "fx/effects/Flanger.h"
 #include "fx/effects/InsertDelay.h"
 #include "fx/effects/LoFi.h"
+#include "fx/effects/PingPong.h"
+#include "fx/effects/PlateReverb.h"
+#include "fx/effects/Resonator.h"
 #include "fx/effects/Reverb.h"
 #include "fx/effects/SendDelay.h"
 #include "fx/effects/TapeEcho.h"
+#include "fx/effects/Transient.h"
 
 #include <algorithm>
 #include <array>
@@ -427,7 +431,7 @@ BENCH(fx_live_edit_one_slot, 1000) { liveEditCost(state, false); }
 
 // CHANNEL EQ and PARAM EQ with every band working. The per-effect rows above leave their gains at 0 dB, where a
 // band is skipped, so they time one cut at most. Budgets: twice the insert envelope, until the unit measures them.
-void eqBusy(bench::State& state, std::string_view id, int params)
+void eqBusy(bench::State& state, std::string_view id, int params, int liveGain = -1)
 {
     const auto* d = ::fx::EffectRegistry::builtin().find(id);
     if (d == nullptr)
@@ -450,6 +454,8 @@ void eqBusy(bench::State& state, std::string_view id, int params)
     state.run([&] {
         std::memcpy(l, sig->l[b], sizeof l);
         std::memcpy(r, sig->r[b], sizeof r);
+        if (liveGain >= 0)
+            fx->setParam(liveGain, b % 2 == 0 ? 0.9f : 0.1f);
         fx->process(l, r, ctx);
         b = (b + 1) % Signal::kBlocks;
         bench::doNotOptimize(l[5]);
@@ -464,6 +470,16 @@ BENCH(fx_channeleq_busy, 16000)
 BENCH(fx_parameq_busy, 16000)
 {
     eqBusy(state, "parameq", 12); // lint-ok: PARAM EQ's four bands of three
+}
+
+BENCH(fx_channeleq_gain_sweep, 16000)
+{
+    eqBusy(state, "channeleq", 10, 4); // lint-ok: turn HIGH with all ten controls active
+}
+
+BENCH(fx_parameq_gain_sweep, 16000)
+{
+    eqBusy(state, "parameq", 12, 10); // lint-ok: turn band four gain with all four bands active
 }
 
 // Exercise actual step boundaries. The generic registry bench parks PPQ at zero.
@@ -647,6 +663,17 @@ template <class E> void liveKnobEdits(bench::State& state)
         const float value = static_cast<float>(block++ & 63u) / 63.0f;
         if constexpr (std::is_same_v<E, ::fx::LoFi>)
             effect->setParam(2, (block & 1u) ? 0.08f : 0.84f);
+        else if constexpr (std::is_same_v<E, ::fx::Transient>)
+        {
+            effect->setOption(::fx::Transient::kOptClip, static_cast<int>(block & 1u));
+            effect->setParam(0, value);
+        }
+        else if constexpr (std::is_same_v<E, ::fx::PingPong>)
+            effect->setOption(::fx::PingPong::kOptMode, static_cast<int>(block & 1u));
+        else if constexpr (std::is_same_v<E, ::fx::PlateReverb>)
+            effect->setParam(1, value);
+        else if constexpr (std::is_same_v<E, ::fx::Resonator>)
+            effect->setParam(0, value);
         else
             effect->setParam(drive ? 0 : 2, value);
         if constexpr (std::is_same_v<E, ::fx::Reverb>)
@@ -655,7 +682,11 @@ template <class E> void liveKnobEdits(bench::State& state)
         bench::doNotOptimize(l[5]);
     });
 }
+BENCH(fx_transient_clip_edits, 8000) { liveKnobEdits<::fx::Transient>(state); }
+BENCH(fx_pingpong_mode_edits, 6000) { liveKnobEdits<::fx::PingPong>(state); }
+BENCH(fx_plate_room_sweep, 19000) { liveKnobEdits<::fx::PlateReverb>(state); }
 BENCH(fx_distortion_drive_sweep, 14000) { liveKnobEdits<::fx::Distortion>(state); }
+BENCH(fx_resonator_note_sweep, 14000) { liveKnobEdits<::fx::Resonator>(state); }
 BENCH(fx_reverb_tail_edits, 40000) { liveKnobEdits<::fx::Reverb>(state); }
 BENCH(fx_chorus_phase_edits, 10000) { liveKnobEdits<::fx::Chorus>(state); }
 BENCH(fx_flanger_phase_edits, 10000) { liveKnobEdits<::fx::Flanger>(state); }
@@ -753,6 +784,33 @@ BENCH(fx_tapeecho_feedback_sweep, 9000)
         tape.process(l, r, ctx);
         bench::doNotOptimize(l[3]);
     });
+}
+
+// Simultaneous edits while both heads play recorded tape, including the
+// crossfade between two record curves. Keep the ordinary Tape Echo budget.
+BENCH(fx_tapeecho_drive_flutter, 9000)
+{
+    ::fx::TapeEcho tape;
+    tape.prepare(44100, N);
+    tape.setOption(::fx::TapeEcho::kOptSync, 0);
+    tape.setParam(0, 0.0f);
+    tape.reset();
+    const auto ctx = context();
+    const Signal signal;
+    unsigned block = 0;
+    auto process = [&] {
+        const auto index = block++ % Signal::kBlocks;
+        alignas(16) float l[N], r[N];
+        std::memcpy(l, signal.l[index], sizeof l);
+        std::memcpy(r, signal.r[index], sizeof r);
+        tape.setParam(3, static_cast<float>(block & 1u));
+        tape.setParam(4, static_cast<float>((block >> 4) & 1u));
+        tape.process(l, r, ctx);
+        bench::doNotOptimize(l[3]);
+    };
+    for (int b = 0; b < 32; ++b)
+        process();
+    state.run(process);
 }
 
 BENCH(fx_delay_tape_sweep, 6000)
