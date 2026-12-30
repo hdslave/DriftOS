@@ -50,7 +50,7 @@ enum class SaveTarget : std::uint8_t
     Save,    // the current file (an unsaved project takes `name`)
     SaveAs,  // `name` in the projects folder
     SaveTo,  // `name` on an external location (SAVE TO USB, PRJ-060)
-    Internal // `name` on the internal storage, whatever SAVE TO says: offered when saveProblem() has something to say
+    Internal // `name` on the internal storage, whatever SAVE TO says
 };
 
 enum class PackageTarget : std::uint8_t
@@ -61,6 +61,29 @@ enum class PackageTarget : std::uint8_t
     ReplaceUsb
 };
 
+// SAVE AS PACKAGE for DriftOS: the project in one file with its samples and plug-ins (domain/DriftPackage.h).
+struct PackageRequest
+{
+    SaveTarget place = SaveTarget::SaveAs; // SaveAs, SaveTo or Internal
+    std::string name;
+    bool replace = false; // the player said so
+    bool anyway = false;  // and that it is saved without what is missing
+};
+struct PackageResult
+{
+    bool saved = false;
+    std::string message {};              // what was written, or why nothing was
+    std::vector<std::string> missing {}; // nothing was written yet, because these would not be in it: the player decides
+};
+// How the plug-ins of a DriftOS package that was just opened stand to the ones that are installed.
+struct PackagePlugins
+{
+    std::vector<std::string> offered; // in the package and not installed: "Reverie 0.12.1"
+    std::vector<std::string> unknown; // those of them that did not come with DriftOS
+    std::vector<std::string> absent;  // neither installed nor in the package
+    std::vector<std::string> other;   // installed in another version, which stays
+};
+
 class ProjectSource
 {
 public:
@@ -69,7 +92,9 @@ public:
     virtual const std::string& currentName() const = 0; // a reference: the title band reads it every frame
     virtual std::string currentPath() const { return {}; }
     virtual bool dirty() const = 0;                     // unsaved changes
+    virtual void collectEdits() {} // before the player is asked about them: the latest turns of a plug-in's knobs count too
     virtual bool hasFile() const = 0;                   // saved at least once (else SAVE asks for a name)
+    virtual bool untitled() const { return ! hasFile(); } // a new project: currentName() is only what the screens show
     virtual bool exists(std::string_view name) = 0;
     // A different bundle is already at the destination of SAVE AS or SAVE TO USB.
     virtual bool wouldReplace(SaveTarget target, std::string_view name)
@@ -86,10 +111,13 @@ public:
     virtual void chooseUsbTarget(int index) { (void)index; }
     // Why nothing can be saved where UTILITY's SAVE TO points, and INTERNAL would do: no USB stick is in. Empty: it can.
     virtual std::string saveProblem() { return {}; }
+    // There is an internal storage to choose beside the USB stick (SaveTarget::Internal), and whether SAVE TO is on it.
+    virtual bool offersInternal() const { return false; }
+    virtual bool savesToInternal() const { return false; }
     // PRJ-004 (UTF-8 in): empty = valid, else the reason in UI wording.
     virtual std::string validateName(std::string_view utf8) const = 0;
     // Why the open project may not be replaced now (CREATE NEW, OPEN): a take still armed, recording or finishing.
-    // Empty = it may. The screens ask before their question; create() and open() check again.
+    // Empty = it may. The screens ask before their question; createNew() and open() check again.
     virtual std::string blocked() const { return {}; }
     // The same for IMPORT SCENE into one scene (-1 = the current one): an unsaved take there, or one on its way there.
     virtual std::string importBlocked(int scene = -1) const
@@ -99,13 +127,8 @@ public:
     }
     // The project has takes not saved yet. Replacing it leaves their files in Recordings/.
     virtual bool unsavedTakes() const { return false; }
-    virtual void create(const std::string& name, std::function<void(bool ok, std::string error)> done) = 0;
-    // The same, in SaveAs's place or in Internal's.
-    virtual void createIn(SaveTarget target, const std::string& name, std::function<void(bool ok, std::string error)> done)
-    {
-        (void)target;
-        create(name, std::move(done));
-    }
+    // An untitled project takes the place of the open one: its first save names it. Returns why not (empty: done).
+    virtual std::string createNew() = 0;
     virtual void open(const ProjectEntry&, std::function<void(float)> progress,
                       std::function<void(bool ok, std::string message, std::vector<std::string> missing)> done) = 0;
     // `done`: why it failed, or, when it saved, what the user should know (empty: nothing; the screen shows "Saved").
@@ -130,6 +153,14 @@ public:
         (void) target;
         done(false, "SAVE AS PACKAGE is not available yet");
     }
+    virtual bool wouldReplaceDriftPackage(SaveTarget, std::string_view) { return false; }
+    virtual void saveDriftPackage(const PackageRequest&, std::function<void(PackageResult)> done)
+    {
+        done({false, "SAVE AS PACKAGE is not available yet"});
+    }
+    // After open() has opened a package. installPlugins() installs those `offered`.
+    virtual PackagePlugins packagePlugins() { return {}; }
+    virtual void installPlugins(std::function<void(bool ok, std::string message)> done) { done(true, {}); }
     // Export or import a stock .scn. PROJECT defaults to the current scene. SCENE MANAGER passes its focused slot.
     virtual std::string sceneExportName(int scene = -1) const { return "SCENE " + std::to_string(scene < 0 ? 1 : scene + 1); }
     // One of that name stays unless `replace`: the screen asks first.
@@ -180,7 +211,8 @@ void importSceneWithProgress(ScreenHost&, const ProjectEntry&, int scene = -1);
 void exportSceneWithProgress(ScreenHost&, const std::string& name, int scene = -1);
 
 // The name a SAVE AS proposes: the current name with its trailing number incremented ("Groove_Sketch_03" →
-// "Groove_Sketch_04"), "<name>_2" without one; CREATE NEW proposes "Project_NNN" (the next free number).
+// "Groove_Sketch_04"), "<name>_2" without one. The first SAVE of a new project proposes "Project_NNN" (the next free
+// number).
 std::string nextName(std::string_view name);
 std::string newProjectName(ProjectSource&);
 } // namespace gui::screens

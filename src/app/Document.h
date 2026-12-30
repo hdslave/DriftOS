@@ -14,6 +14,9 @@
 // before removes what the hook wrote into it. Then the companions hook names the files a folder of the bundle holds for
 // this project (plugins/), which the save rebuilds from them.
 //
+// Then the worker copies the samples that the tracks play into the bundle (setSamples, domain/ProjectSamples.h), and the
+// project written names the copies. Once saved, the open project does too, without an edit.
+//
 // SAVE and SAVE AS from the PROJECT screen run in the background (saveInBackground): the hook, the dirty chunks and a
 // snapshot of the project are taken on the UI thread, and a worker writes the bundle and the resume copy while the UI
 // keeps running (the SAVING popup, the POWER key). While music plays, both go easy on the audio thread: frame() first
@@ -29,6 +32,7 @@
 #include "base/Result.h"
 #include "base/os/File.h"
 #include "base/threads/ThreadMap.h"
+#include "domain/ProjectSamples.h"
 #include "edit/CommandBus.h"
 #include "services/store/Autosave.h"
 #include "services/store/Bundle.h"
@@ -38,6 +42,7 @@
 #include <bitset>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -96,7 +101,9 @@ public:
     std::uint64_t snapshotSerial() const noexcept { return saveSerial_ + static_cast<std::uint64_t>(autosave_.writes()); }
     bool snapshotPending() const noexcept { return saving() || autosave_.busy(); }
     // Finishes a save in flight here (its completion runs).
-    void waitForSave();
+    // `leaving`: the player turns the unit off or exits. The project is saved, but no further samples are copied into it:
+    // the next SAVE does that.
+    void waitForSave(bool leaving = false);
     base::Result<void> open(const std::filesystem::path& bundle);
     // A folder that is removed, with everything in it, by its last owner.
     struct RemoveFolder
@@ -127,12 +134,11 @@ public:
     // by its content id. On the stick, only when the stick does not have it: a file of that name can be another one.
     static void samplesOfInsideStart(model::Project& project, const std::filesystem::path& bundle, const Disks& disks);
     base::Result<void> applyOpen(PreparedOpen prepared);
+    // CREATE NEW (PRJ-002): an untitled default project, which its first save names. The next start does not reopen the
+    // project before.
     void newProject();
     // Writes every chunk to `bundle` and makes it the document's file (SAVE AS; SAVE of a never-saved project).
     base::Result<void> saveAs(const std::filesystem::path& bundle);
-    // CREATE NEW (PRJ-002): a new default project, saved at once as `bundle`.
-    // `volume`: the stick it is made on, when that can come out while DriftOS runs.
-    base::Result<void> create(const std::filesystem::path& bundle, std::optional<UsbVolume> volume = {});
     // The document's bundle was renamed on disk: the document, the autosave and the resume state follow it.
     void moved(const std::filesystem::path& bundle);
     // Leaving: unsaved changes go to the autosave copy, the resume state keeps the selection, the watch ends.
@@ -162,6 +168,16 @@ public:
     using Companions = std::function<services::store::Folder(const model::Project&, const std::filesystem::path&)>;
     void setCompanions(Companions hook) { companions_ = std::move(hook); }
 
+    // COPY SAMPLES INTO PROJECT (empty: they stay where they are), both on the UI thread. `sources`, as a save begins:
+    // what its samples are copied from, or nothing when they are to stay where they are. `saved`, once the bundle is the
+    // document's file and the project names the copies: model path → its path in the project.
+    struct Samples
+    {
+        std::function<std::optional<domain::projectSamples::Sources>(const model::Project&)> sources {};
+        std::function<void(const model::Project&, const services::library::SavedPaths&)> saved {};
+    };
+    void setSamples(Samples hooks) { samples_ = std::move(hooks); }
+
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
     // Where the open project's source files are: bundle(), or an unsaved import's temporary one.
@@ -177,12 +193,21 @@ public:
     std::string recoveryWarning() const;
     // Why start() did not open the last project as it was, for the user ("" = it did, or there was none).
     const std::string& startNotice() const noexcept { return startNotice_; }
+    // start() found that a save was cut off in a way that can have damaged the disk: for the user (kCheckDisk).
+    bool diskNeedsCheck() const noexcept { return diskNeedsCheck_; }
+    static constexpr const char* kCheckDisk =
+        "The power went or a drive was pulled out during a save. Check that drive for errors on a computer. Until then, "
+        "leave what ends in .orphan-1 on it: it may share data with a project.";
     // How many values the last save replaced by their defaults (0 when it failed): values this build does not name (a
     // newer version's) that the file held in the chunks the save rewrote. SAVE says so.
     int replacedByLastSave() const noexcept { return replacedByLastSave_; }
     // The last save put a project whose stick is out on the internal storage: the samples, recordings and plug-in states
     // that only that stick holds are not in it. SAVE says so.
     bool leftByLastSave() const noexcept { return leftByLastSave_; }
+    // The samples that the last save did not put into the project. SAVE says so.
+    const std::vector<std::string>& missingInLastSave() const noexcept { return missingInLastSave_; } // names: not found
+    int withoutRoomInLastSave() const noexcept { return withoutRoomInLastSave_; }                    // how many
+    bool untitled() const noexcept { return bundle_.empty() && ! imported_; } // new: it has no name yet
     std::string describe() const;
 
     const std::filesystem::path& dataDir() const noexcept { return config_.dataDir; }
@@ -203,6 +228,7 @@ public:
 
 private:
     struct SaveJob;
+    void blank(); // an untitled default project
     void target(std::filesystem::path bundle, std::optional<UsbVolume> volume = {}, std::string manifest = {});
     std::optional<UsbVolume> externalVolume(const std::filesystem::path& bundle, bool available) const;
     base::Result<base::os::OpenDirectory> openUsbProject() const;
@@ -219,7 +245,7 @@ private:
         std::optional<UsbVolume> volume;
     };
     void startSave();                // the request: its UI-thread half, then the worker
-    void completeSave(bool notify);  // whatever is asked for or in flight, here
+    void completeSave(bool notify, bool leaving = false); // whatever is asked for or in flight, here
     void restored(std::filesystem::path copy); // the autosave copy unsaved changes came from ("" = none)
     // The project is an import never saved: `bundle`, in `folder`, has its name and its source files. The first save
     // takes them along, and the autosave copy holds them for the next start.
@@ -249,12 +275,16 @@ private:
     std::array<int, 1 + base::kScenes> unknownValues_ {};
     int replacedByLastSave_ = 0;
     bool leftByLastSave_ = false;
+    std::vector<std::string> missingInLastSave_;
+    int withoutRoomInLastSave_ = 0;
     bool fileEditInProgress_ = false;
     std::string startNotice_;
+    bool diskNeedsCheck_ = false;
     std::function<void(const base::Result<void>&)> recoveryDone_; // of writeRecovery, while its copy is written
     std::function<void(const base::Result<void>&)> recoveryNext_; // while an older copy is
     BeforeSave beforeSave_;
     Companions companions_;
+    Samples samples_;
     double startedMs_ = 0;
     bool settled_ = false;
     bool playing_ = false; // at the last frame

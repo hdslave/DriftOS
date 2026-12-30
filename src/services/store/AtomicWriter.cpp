@@ -2,12 +2,14 @@
 #include "services/store/InstallFile.h"
 #include "services/store/Pace.h"
 
+#include "base/Log.h"
 #include "base/os/File.h"
 #include "base/os/Process.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <iterator>
 #include <random>
 #include <optional>
 #include <set>
@@ -42,6 +44,13 @@ bool isPlainFile(const fs::path& p)
     std::error_code ec;
     return fs::is_regular_file(fs::symlink_status(p, ec));
 }
+// What is at `p`. Nothing: the disk does not say, which is not the same as nothing there.
+std::optional<fs::file_type> look(const fs::path& p)
+{
+    std::error_code ec;
+    const auto type = fs::symlink_status(p, ec).type();
+    return type == fs::file_type::none ? std::nullopt : std::optional(type);
+}
 void erase(const fs::path& p)
 {
     std::error_code ec;
@@ -54,6 +63,13 @@ std::error_code renamePath(const fs::path& from, const fs::path& to)
     return ec;
 }
 void syncFolder(const fs::path& folder) { static_cast<void>(base::os::syncDirectory(str(folder))); }
+// After the rename of `p` in its folder.
+Result<void> syncMoved(const fs::path& p)
+{
+    if (auto r = base::os::syncRenamed(str(p)); ! r)
+        return r;
+    return base::os::syncDirectory(str(p.parent_path()));
+}
 
 Result<void> failure(const std::string& what, const fs::path& p, std::error_code error)
 {
@@ -70,6 +86,46 @@ Result<void> makeFolders(const fs::path& folder)
     std::error_code ec;
     fs::create_directories(folder, ec);
     return ec ? failure("create", folder, ec) : Result<void> {};
+}
+
+// Renamed out of the way, for good: whatever shares its clusters with it keeps them. Its new name, or `f` if that failed.
+fs::path setAside(const fs::path& f, const fs::path& of, std::error_code& ec)
+{
+    for (int i = 1;; ++i)
+    {
+        auto target = of.parent_path() / (of.filename().string() + ".orphan-" + std::to_string(i));
+        if (present(target))
+            continue;
+        ec = renamePath(f, target);
+        if (ec)
+            return f;
+        static_cast<void>(base::os::syncRenamed(str(target)));
+        return target;
+    }
+}
+
+// Both can be names of one file: a rename was cut off, and to delete one would free the data of the other. They have the
+// same size and the same bytes at both ends.
+bool mayBeOneFile(const fs::path& a, const fs::path& b)
+{
+    if (! isPlainFile(a) || ! isPlainFile(b))
+        return false;
+    const auto x = base::os::InputFile::open(str(a)), y = base::os::InputFile::open(str(b));
+    if (! x || ! y)
+        return true; // who knows
+    if (x->size() != y->size() || x->size() == 0)
+        return false;
+    constexpr std::int64_t kEnd = 64 * 1024;
+    const auto bytes = static_cast<std::size_t>(std::min(x->size(), kEnd));
+    std::vector<std::byte> one(bytes), other(bytes);
+    for (const std::int64_t at : {std::int64_t {0}, x->size() - static_cast<std::int64_t>(bytes)})
+    {
+        if (x->read(at, one.data(), bytes) != bytes || y->read(at, other.data(), bytes) != bytes)
+            return true;
+        if (one != other)
+            return false;
+    }
+    return true;
 }
 
 // Copies contents, including on mounts without hard links.
@@ -114,10 +170,15 @@ const char* stepName(AtomicWriter::Step s)
         case AtomicWriter::Step::Seal: return "seal";
         case AtomicWriter::Step::MoveOld: return "move-old";
         case AtomicWriter::Step::Install: return "install";
+        case AtomicWriter::Step::Move: return "move";
         case AtomicWriter::Step::Clean: return "clean";
     }
     return "?";
 }
+
+constexpr std::size_t kMostMoving = 16u << 20;  // of kMoving: far more names than a project has files
+constexpr std::uint64_t kRoomToMove = 256u << 10; // for the folders that get more names; a cluster is 64 KB at most
+
 
 std::string readSmallFile(const fs::path& p)
 {
@@ -127,35 +188,163 @@ std::string readSmallFile(const fs::path& p)
     return {reinterpret_cast<const char*>(r.value().data()), r.value().size()};
 }
 
+// An entry of kMoving. The list is read from the volume: it must not lead out of the bundle.
+bool inside(const fs::path& relative)
+{
+    return relative.has_filename() && relative.is_relative() && relative == relative.lexically_normal() &&
+           *relative.begin() != ".." && *relative.begin() != ".";
+}
+
+std::string cannotRead(const fs::path& p) { return "Could not read " + str(p); }
+
+// A save was cut off before `bundle` had all of the files it lists: the folder that has the rest. It is B.rest, or B.bak
+// when all of it was moved and only the list was not deleted. {}: `bundle` is whole.
+Result<fs::path> restFor(const fs::path& bundle)
+{
+    const auto list = look(bundle / AtomicWriter::kMoving);
+    if (! list)
+        return Result<fs::path>::failure(cannotRead(bundle));
+    if (*list == fs::file_type::regular)
+        for (const auto& folder : {AtomicWriter::restOf(bundle), AtomicWriter::backupOf(bundle)})
+        {
+            const auto there = look(folder);
+            if (! there)
+                return Result<fs::path>::failure(cannotRead(folder));
+            if (*there == fs::file_type::directory)
+                return folder;
+        }
+    return fs::path {};
+}
+
+Result<std::vector<fs::path>> entriesOf(const fs::path& bundle)
+{
+    const auto text = base::os::readFile(str(bundle / AtomicWriter::kMoving), kMostMoving);
+    if (! text)
+        return text.error();
+    std::vector<fs::path> out;
+    std::string_view left(reinterpret_cast<const char*>(text->data()), text->size());
+    while (! left.empty())
+    {
+        const auto end = std::min(left.find('\n'), left.size());
+        if (fs::path entry(left.substr(0, end)); inside(entry))
+            out.push_back(std::move(entry));
+        left.remove_prefix(std::min(end + 1, left.size()));
+    }
+    return out;
+}
+
+// Brings what `bundle` lists over from `rest`. Any of it can be there already. The list stays.
+struct Moves
+{
+    std::string error;
+    bool keep = false; // an entry has both names, which may share clusters, or none: `rest` must not be deleted
+};
+Moves bringOver(const fs::path& bundle, const fs::path& rest)
+{
+    Moves out;
+    const auto entries = entriesOf(bundle);
+    if (! entries)
+    {
+        out.error = entries.error().message;
+        return out;
+    }
+    std::set<fs::path> into, outOf;
+    const auto touched = [](std::set<fs::path>& folders, fs::path folder, const fs::path& root) {
+        for (; folders.insert(folder).second && folder != root && folder.has_relative_path(); folder = folder.parent_path())
+        {
+        }
+    };
+    // The new names first: at no time may the disk have neither.
+    const auto syncFolders = [&]
+    {
+        for (auto* folders : {&into, &outOf})
+        {
+            for (const auto& folder : *folders)
+            {
+                const auto there = look(folder);
+                if (there == fs::file_type::not_found)
+                    continue;
+                if (const auto synced = there ? base::os::syncDirectory(str(folder))
+                                              : Result<void>::failure({}, cannotRead(folder));
+                    ! synced)
+                {
+                    out.error = synced.error().detail;
+                    return false;
+                }
+            }
+            folders->clear();
+        }
+        return true;
+    };
+    int moved = 0;
+    for (const auto& entry : entries.value())
+    {
+        const auto from = rest / entry, to = bundle / entry;
+        const auto there = look(from), here = look(to);
+        if (! there || ! here)
+        {
+            out.error = cannotRead(there ? to : from);
+            return out;
+        }
+        touched(outOf, from.parent_path(), rest);
+        touched(into, to.parent_path(), bundle);
+        const bool gone = *there == fs::file_type::not_found, arrived = *here != fs::file_type::not_found;
+        if (gone && arrived)
+            continue; // by the save that was cut off
+        if (gone || arrived || (*there != fs::file_type::regular && *there != fs::file_type::directory))
+        {
+            out.keep = true;
+            continue;
+        }
+        std::error_code ec;
+        fs::create_directories(to.parent_path(), ec);
+        if (! ec)
+            ec = renamePath(from, to);
+        if (ec)
+        {
+            out.error = str(from) + ": " + ec.message();
+            return out;
+        }
+        if (const auto synced = base::os::syncRenamed(str(to)); ! synced)
+        {
+            out.error = synced.error().detail;
+            return out;
+        }
+        Pace::point();
+        if (++moved % 16 == 0 && ! syncFolders()) // a cut leaves both names of no more than these
+            return out;
+    }
+    static_cast<void>(syncFolders());
+    return out;
+}
+
 // Recovery of one bundle (see AtomicWriter.h). `keep` = a staging folder name never touched (the caller's own).
 class Recoverer
 {
 public:
     Recoverer(const fs::path& bundle, std::string keep)
         : b_(bundle), n_(AtomicWriter::sealedOf(bundle)), k_(AtomicWriter::backupOf(bundle)),
-          j_(AtomicWriter::journalOf(bundle)), parent_(bundle.parent_path()), keep_(std::move(keep)),
-          fat_(AtomicWriter::detectMode(parent_) == AtomicWriter::Mode::Fat)
+          rest_(AtomicWriter::restOf(bundle)), j_(AtomicWriter::journalOf(bundle)), parent_(bundle.parent_path()),
+          keep_(std::move(keep)),
+          fat_(isPlainFile(j_) || AtomicWriter::detectMode(parent_) == AtomicWriter::Mode::Fat)
     {
     }
 
     AtomicWriter::Recovery run()
     {
         std::string phase, staged;
-        if (isPlainFile(j_))
+        const bool journaled = isPlainFile(j_);
+        if (journaled)
         {
+            // The step, a space and the staging folder, whose name can have more spaces. Then kTorn on a line of its own:
+            // a recovery that was cut off itself found it so.
             const auto text = readSmallFile(j_);
-            std::size_t pos = 0;
-            const auto word = [&]
-            {
-                while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\n' || text[pos] == '\r'))
-                    ++pos;
-                const auto start = pos;
-                while (pos < text.size() && text[pos] != ' ' && text[pos] != '\n' && text[pos] != '\r')
-                    ++pos;
-                return text.substr(start, pos - start);
-            };
-            phase = word();
-            staged = word();
+            const auto line = text.substr(0, text.find('\n'));
+            const auto space = std::min(line.find(' '), line.size());
+            phase = line.substr(0, space);
+            staged = line.substr(std::min(space + 1, line.size()));
+            torn_ = text.size() > line.size() && std::string_view(text).substr(line.size() + 1) == kTorn;
+            r_.needsDiskCheck = torn_; // whoever found it so had no time to say it
             // The journal is read from the volume (a USB stick can carry anything): only a staging folder of this
             // bundle, by its own name, may be set aside — never a path elsewhere ("seal ../../x") nor the bundle.
             if (staged.find_first_of("/\\") != std::string::npos || tmpBase(staged) != b_.filename().string())
@@ -168,11 +357,26 @@ public:
             orphan(n_);
             r_.needsDiskCheck = true;
         }
-        else if (phase == "move-old" && present(b_) && present(k_))
+        if (phase == kPublish && ! staged.empty() && present(parent_ / staged) && present(b_))
         {
-            orphan(b_);
-            orphan(k_);
+            orphan(parent_ / staged);
             r_.needsDiskCheck = true;
+        }
+        // B.rest beside a B that lists files is no torn rename: a save that was cut off left both, and then an earlier
+        // version of the app began to save over B.
+        const auto lists = look(b_ / AtomicWriter::kMoving);
+        if (! lists)
+            return failed("finish the interrupted save of " + str(b_), cannotRead(b_));
+        const bool unfinished = *lists == fs::file_type::regular && present(rest_) && ! present(k_);
+        if (phase == "move-old" && ! unfinished && present(b_) && (present(k_) || present(rest_)))
+        {
+            r_.needsDiskCheck = torn_ = true;
+            journal("move-old");
+            orphan(b_);
+            if (present(k_) && isFolder(n_))
+                orphan(k_);
+            // Without a B.new the previous version is all there is: it was on its way back, and gets its name below. B.rest
+            // keeps its name until B.new has got its files, wherever the next cut comes.
         }
         else if (phase == "install" && present(n_) && present(b_))
         {
@@ -190,48 +394,128 @@ public:
         }
         for (const auto& p : stale)
         {
+            if (isPlainFile(b_) && mayBeOneFile(p / b_.filename(), b_)) // of commitNewFile()
+            {
+                orphan(p);
+                r_.needsDiskCheck = true;
+                continue;
+            }
             erase(p);
             note("removed the incomplete staging " + str(p));
         }
 
         if (isFolder(n_))
         {
-            if (present(b_) && present(k_)) // impossible with atomic renames; a torn FAT rename without its journal
+            const auto list = look(n_ / AtomicWriter::kMoving);
+            if (! list)
+                return failed("install " + str(n_), cannotRead(n_));
+            if (unfinished)
             {
-                orphan(k_);
-                r_.needsDiskCheck = true;
+                journal("seal"); // no rename is in flight
+                if (auto why = finishMoves(); ! why.empty())
+                    return failed("bring over the files of " + str(b_), why);
+                erase(k_); // B is whole now, and the names are free
+            }
+            const auto& old = *list == fs::file_type::regular ? rest_ : k_;
+            if (present(b_) && present(old)) // impossible with atomic renames; a torn FAT rename without its journal
+            {
+                orphan(old);
+                r_.needsDiskCheck = torn_ = true;
             }
             if (present(b_))
             {
                 journal("move-old");
-                if (const auto e = renamePath(b_, k_))
+                if (const auto e = renamePath(b_, old))
                     return failed("move " + str(b_) + " aside", e.message());
-                syncFolder(parent_);
+                if (const auto synced = syncMoved(old); ! synced)
+                    return failed("move " + str(b_) + " aside", synced.error().detail);
             }
             journal("install");
             if (const auto e = renamePath(n_, b_))
                 return failed("install " + str(n_), e.message());
-            syncFolder(parent_);
+            if (const auto synced = syncMoved(b_); ! synced)
+                return failed("install " + str(n_), synced.error().detail);
             note("completed the interrupted save of " + str(b_));
+        }
+        if (auto why = finishMoves(); ! why.empty())
+            return failed("bring over the files of " + str(b_), why);
+        if (present(rest_))
+        {
+            if (present(b_)) // no list says what it is
+            {
+                orphan(rest_);
+                r_.needsDiskCheck = true;
+            }
+            else if (auto why = restore(rest_); ! why.empty())
+                return failed("restore " + str(rest_), why);
         }
         if (present(k_))
         {
-            if (present(b_))
+            if (present(b_) && torn_)
+                orphan(k_);
+            else if (present(b_))
             {
-                journal("clean");
                 erase(k_);
                 note("removed the previous version " + str(k_));
             }
-            else if (const auto e = renamePath(k_, b_))
-                return failed("restore " + str(k_), e.message());
-            else
-                note("restored the previous version of " + str(b_));
+            else if (auto why = restore(k_); ! why.empty())
+                return failed("restore " + str(k_), why);
         }
-        if (isPlainFile(j_))
+        if (journaled || ! r_.actions.empty()) // else there was nothing to put right
+        {
             fs::remove(j_, ec);
-        syncFolder(parent_);
+            syncFolder(parent_);
+        }
         return r_;
     }
+
+    // What the bundle lists comes over from where restFor() says, and the list goes. B.rest is B.bak then, which can be
+    // deleted. "", or why not: nothing is lost then, and the next one goes on.
+    std::string finishMoves()
+    {
+        const auto list = b_ / AtomicWriter::kMoving;
+        const auto found = restFor(b_);
+        if (! found)
+            return found.error().message;
+        const auto& rest = found.value();
+        if (rest.empty())
+            return {};
+        const auto moves = bringOver(b_, rest);
+        if (! moves.error.empty())
+            return moves.error;
+        // B.bak beside B.rest is what an earlier version of the app saved over: that has the list too, and nothing that is
+        // needed. Without a list it can be B.rest itself, whose rename was torn.
+        const bool both = rest == rest_ && present(k_);
+        const bool twins = both && ! isPlainFile(k_ / AtomicWriter::kMoving);
+        if (moves.keep || torn_ || twins)
+        {
+            r_.needsDiskCheck = true;
+            if ((twins && orphan(k_) == k_) || orphan(rest) == rest)
+                return "Could not set " + str(rest) + " aside";
+            if (const auto synced = base::os::syncDirectory(str(parent_)); ! synced)
+                return synced.error().detail;
+        }
+        else if (rest == rest_)
+        {
+            if (both)
+                erase(k_);
+            if (const auto e = renamePath(rest_, k_))
+                return str(rest_) + ": " + e.message();
+            if (const auto synced = syncMoved(k_); ! synced)
+                return synced.error().detail;
+        }
+        std::error_code ec;
+        if (! fs::remove(list, ec) || ec)
+            return str(list) + ": " + ec.message();
+        if (const auto synced = base::os::syncDirectory(str(b_)); ! synced)
+            return synced.error().detail;
+        note("brought over the files that " + str(b_) + " keeps");
+        return {};
+    }
+    bool needsDiskCheck() const noexcept { return r_.needsDiskCheck; }
+
+    static constexpr std::string_view kPublish = "publish"; // in the journal: commitNew()'s rename
+    static constexpr std::string_view kTorn = "torn";       // in the journal, after the step
 
 private:
     void note(std::string s) { r_.actions.push_back(std::move(s)); }
@@ -240,32 +524,74 @@ private:
         note("could not " + what + ": " + error);
         return r_;
     }
-    void journal(const char* phase)
+    void journal(std::string phase)
     {
+        if (torn_)
+            phase += "\n" + std::string(kTorn);
         if (fat_)
             static_cast<void>(base::os::writeFileSynced(str(j_), bytesOf(phase)));
     }
-    void orphan(const fs::path& f)
+    std::string restore(const fs::path& previous) // "", or why not
     {
-        for (int i = 1;; ++i)
-        {
-            const auto target = parent_ / (b_.filename().string() + ".orphan-" + std::to_string(i));
-            if (present(target))
-                continue;
-            if (const auto e = renamePath(f, target))
-                note("could not set " + str(f) + " aside: " + e.message());
-            else
-                note("kept " + str(f) + " as " + str(target) + " (possibly cross-linked: check the disk)");
-            return;
-        }
+        journal("move-old"); // between the same two names
+        if (const auto e = renamePath(previous, b_))
+            return e.message();
+        if (const auto synced = syncMoved(b_); ! synced)
+            return synced.error().detail;
+        note("restored the previous version of " + str(b_));
+        return {};
+    }
+    fs::path orphan(const fs::path& f) // its new name
+    {
+        std::error_code ec;
+        const auto target = setAside(f, b_, ec);
+        note(ec ? "could not set " + str(f) + " aside: " + ec.message()
+                : "kept " + str(f) + " as " + str(target) + " (possibly cross-linked: check the disk)");
+        return target;
     }
 
-    fs::path b_, n_, k_, j_, parent_;
+    fs::path b_, n_, k_, rest_, j_, parent_;
     std::string keep_;
     bool fat_;
+    bool torn_ = false; // B.rest and B.bak may share clusters with an orphan
     AtomicWriter::Recovery r_;
 };
 } // namespace
+
+bool AtomicWriter::isOrphan(std::string_view name)
+{
+    constexpr std::string_view kOrphan = ".orphan-";
+    const auto at = name.rfind(kOrphan);
+    return at != std::string_view::npos && at + kOrphan.size() < name.size() &&
+           name.find_first_not_of("0123456789", at + kOrphan.size()) == std::string_view::npos;
+}
+
+bool AtomicWriter::isMoving(const Path& relative)
+{
+    auto top = relative.empty() ? std::string {} : relative.begin()->string();
+    for (auto& c : top)
+        c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    return top == kMoving;
+}
+
+Result<void> AtomicWriter::finish(const Path& bundle)
+{
+    // Beside anything but a project, such names are the user's own.
+    const auto cutOff = [&]
+    {
+        return bundle.extension() == kBundleExtension &&
+               (present(sealedOf(bundle)) || present(restOf(bundle)) || present(backupOf(bundle)));
+    };
+    if (const auto rest = restFor(bundle); rest && rest->empty() && ! cutOff())
+        return {};
+    const auto recovery = recover(bundle);
+    const auto rest = restFor(bundle);
+    if (rest && rest->empty() && (isFolder(bundle) || ! cutOff())) // what is left beside a whole one is in no one's way here
+        return {};
+    return Result<void>::failure("An earlier save of " + bundle.stem().string() + " is not finished",
+                                 ! rest ? rest.error().message
+                                        : recovery.actions.empty() ? std::string {} : recovery.actions.back());
+}
 
 Result<void> linkOrCopyFile(const fs::path& source, const fs::path& dest)
 {
@@ -292,7 +618,23 @@ AtomicWriter::AtomicWriter(Path bundle, Mode mode) : bundle_(std::move(bundle)),
         initError_ = base::Error {"Could not save: " + why, why};
         return;
     }
+    if (auto r = finish(bundle_); ! r)
+    {
+        initError_ = r.error();
+        return;
+    }
     std::error_code ec;
+    if (isFolder(bundle_) && present(bundle_ / kMoving)) // no save of this app left it without the files that it lists
+    {
+        erase(bundle_ / kMoving);
+        if (present(bundle_ / kMoving))
+        {
+            const auto why = "Cannot delete " + str(bundle_ / kMoving);
+            initError_ = base::Error {"Could not save " + bundle_.stem().string(), why};
+            return;
+        }
+        syncFolder(bundle_);
+    }
     Pace::rest(); // the save was built in memory: from here on it writes
     if (! fs::create_directory(staging_, ec) && ! ec)
         ec = std::make_error_code(std::errc::file_exists);
@@ -311,6 +653,7 @@ AtomicWriter::~AtomicWriter()
 
 AtomicWriter::Path AtomicWriter::sealedOf(const Path& b) { return b.parent_path() / (b.filename().string() + ".new"); }
 AtomicWriter::Path AtomicWriter::backupOf(const Path& b) { return b.parent_path() / (b.filename().string() + ".bak"); }
+AtomicWriter::Path AtomicWriter::restOf(const Path& b) { return b.parent_path() / (b.filename().string() + ".rest"); }
 AtomicWriter::Path AtomicWriter::journalOf(const Path& b)
 {
     return b.parent_path() / (b.filename().string() + ".commit");
@@ -334,9 +677,16 @@ Result<void> AtomicWriter::writeFile(const Path& relativePath, std::span<const s
         return r;
     if (auto r = base::os::writeFileSynced(str(f), bytes); ! r)
         return failure("write", r.error());
-    synced_.push_back(f);
+    synced_.insert(f);
     Pace::rest();
     return {};
+}
+
+bool AtomicWriter::has(const Path& relativePath, std::uintmax_t bytes) const
+{
+    std::error_code ec;
+    const auto file = bundle_ / relativePath;
+    return isPlainFile(file) && fs::file_size(file, ec) == bytes && ! ec;
 }
 
 Result<void> AtomicWriter::writeFile(const Path& relativePath, std::string_view text)
@@ -346,23 +696,67 @@ Result<void> AtomicWriter::writeFile(const Path& relativePath, std::string_view 
 
 Result<void> AtomicWriter::carryOver(const Path& from, const std::function<bool(const Path&)>& skip)
 {
-    return stageFiles(from, {}, skip, true);
+    if (initError_)
+        return *initError_;
+    // Not after a save that was cut off: commit() finishes that one first, and the bundle is another one then.
+    const bool own = mode_ == Mode::Fat && from.lexically_normal() == bundle_.lexically_normal() &&
+                     ! present(sealedOf(bundle_)) && ! present(backupOf(bundle_)) && ! present(restOf(bundle_));
+    return stageFrom(from, {}, skip, own ? Stage::Move : Stage::Link);
 }
 
 Result<void> AtomicWriter::copyOver(const Path& from, const std::function<bool(const Path&)>& skip)
 {
-    return stageFiles(from, {}, skip, false);
+    return stageFrom(from, {}, skip, Stage::Copy);
 }
 
 Result<void> AtomicWriter::copyFolder(const Path& from, const Path& folder)
 {
     if (folder.empty() || folder.is_absolute() || folder.lexically_normal().string().starts_with(".."))
         return Result<void>::failure("Could not save: " + str(folder) + " is outside the bundle");
-    return stageFiles(from / folder, folder, {}, false);
+    return stageFrom(from, folder, {}, Stage::Copy);
+}
+
+// The files below `folder` of the bundle `from` ({}: all of it).
+Result<void> AtomicWriter::stageFrom(const Path& from, const Path& folder, const std::function<bool(const Path&)>& skip,
+                                     Stage how)
+{
+    const auto finished = finish(from);
+    if (auto r = stageFiles(folder.empty() ? from : from / folder, folder, skip, how); ! r || finished)
+        return r;
+    // Its disk takes no more writes, and this may be the player's way out: the rest is read where it is.
+    const auto rest = restFor(from);
+    const auto entries = entriesOf(from);
+    if (! rest || ! entries)
+        return finished;
+    for (const auto& entry : entries.value())
+    {
+        const auto below = entry.lexically_relative(folder);
+        if (! folder.empty() && (below.empty() || *below.begin() == ".."))
+            continue;
+        const auto source = rest.value() / entry, dest = staging_ / entry;
+        const auto there = look(source);
+        if (! there)
+            return finished;
+        std::function<bool(const Path&)> skipped;
+        if (skip)
+            skipped = [&skip, &entry](const Path& relative) { return skip(entry / relative); };
+        Result<void> staged;
+        if (*there == fs::file_type::directory)
+            staged = stageFiles(source, entry, skipped, how);
+        else if (*there == fs::file_type::regular && ! present(dest) && ! (skip && skip(entry)))
+        {
+            staged = makeFolders(dest.parent_path());
+            if (staged)
+                staged = how == Stage::Copy ? copyFile(source, dest) : linkOrCopyFile(source, dest);
+        }
+        if (! staged)
+            return staged;
+    }
+    return {};
 }
 
 Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, const std::function<bool(const Path&)>& skip,
-                                      bool allowLinks)
+                                      Stage how)
 {
     if (initError_)
         return *initError_;
@@ -374,29 +768,73 @@ Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, cons
         return failure("read", from, ec);
     if (! fs::is_directory(status))
         return {};
+    const bool own = from.lexically_normal() == bundle_.lexically_normal(); // nobody knows that of another folder's files
     for (auto it = fs::recursive_directory_iterator(from, ec); ! ec && it != fs::recursive_directory_iterator();
          it.increment(ec))
     {
         const auto entryStatus = it->symlink_status(ec);
         if (ec)
             break;
-        if (! fs::is_regular_file(entryStatus))
-            continue; // folders are made as needed; a link is never followed out of the bundle
+        if (fs::is_directory(entryStatus))
+            continue; // made as needed
         const auto rel = it->path().lexically_relative(from);
-        if (skip && skip(rel))
+        const auto stays = [&] // out of the new bundle: the folders above it do not move whole
+        {
+            for (auto folder = rel.parent_path(); ! folder.empty() && split_.insert(folder).second;)
+                folder = folder.parent_path();
+        };
+        if (! fs::is_regular_file(entryStatus) || isMoving(rel) || (skip && skip(rel)))
+        {
+            stays(); // a link is never followed out of the bundle
             continue;
+        }
         const auto dst = staging_ / prefix / rel;
-        if (present(dst))
-            continue; // the caller wrote a newer version
+        if (present(dst) || moving_.contains(prefix / rel))
+        {
+            stays();
+            continue; // the caller wrote a newer version, or the own bundle has it
+        }
+        if (how == Stage::Move && rel.has_parent_path() && rel.generic_string().find('\n') == std::string::npos)
+        {
+            moving_.insert(rel);
+            Pace::point();
+            continue;
+        }
+        stays();
         if (auto r = makeFolders(dst.parent_path()); ! r)
             return r;
-        if (auto r = allowLinks ? linkOrCopyFile(it->path(), dst) : copyFile(it->path(), dst); ! r)
-            return r;
+        std::error_code refused;
+        if (how != Stage::Copy)
+            fs::create_hard_link(it->path(), dst, refused);
+        if (how == Stage::Copy || refused)
+        {
+            if (auto r = copyFile(it->path(), dst); ! r)
+                return r;
+        }
+        else if (own)
+            synced_.insert(dst); // the save that made the bundle flushed it
         Pace::point();
     }
     if (ec)
         return failure("read", from, ec);
     return {};
+}
+
+// The highest folder that has nothing to stay behind, and that the new bundle does not have, goes whole.
+std::set<std::string> AtomicWriter::moves() const
+{
+    std::set<std::string> entries;
+    for (const auto& file : moving_)
+    {
+        if (present(staging_ / file)) // the caller wrote one since
+            continue;
+        auto entry = file;
+        for (auto folder = file.parent_path(); ! folder.empty() && ! split_.contains(folder) && ! present(staging_ / folder);
+             folder = folder.parent_path())
+            entry = folder;
+        entries.insert(entry.generic_string());
+    }
+    return entries;
 }
 
 Result<void> AtomicWriter::linkIn(const Path& relativePath, const Path& source)
@@ -423,7 +861,7 @@ Result<void> AtomicWriter::syncTree(const Path& folder)
             folders.push_back(it->path());
             continue;
         }
-        if (std::find(synced_.begin(), synced_.end(), it->path()) != synced_.end())
+        if (synced_.contains(it->path()))
             continue;
         if (auto r = base::os::syncFile(str(it->path())); ! r)
             return failure("flush", r.error());
@@ -458,10 +896,26 @@ Result<void> AtomicWriter::commitNew()
         return r;
     if (present(bundle_))
         return Result<void>::failure("The destination already exists", str(bundle_));
+    std::error_code ec;
+    if (mode_ == Mode::Fat)
+        if (auto r = base::os::writeFileSynced(str(journalOf(bundle_)),
+                                               bytesOf(std::string(Recoverer::kPublish) + " " + staging_.filename().string()));
+            ! r)
+            return fs::remove(journalOf(bundle_), ec), failure("write", r.error());
+    switch (fault(Step::Install))
+    {
+        case Fault::Torn: fs::copy(staging_, bundle_, fs::copy_options::recursive, ec); [[fallthrough]];
+        case Fault::Crash: crashed_ = true; return Result<void>::failure("simulated crash before publish");
+        default: break;
+    }
     if (const auto e = renamePath(staging_, bundle_))
-        return failure("publish", bundle_, e);
+        return fs::remove(journalOf(bundle_), ec), failure("publish", bundle_, e);
     done_ = true;
-    return base::os::syncDirectory(str(bundle_.parent_path()));
+    if (auto r = syncMoved(bundle_); ! r)
+        return r;
+    if (mode_ == Mode::Fat && fs::remove(journalOf(bundle_), ec))
+        syncFolder(bundle_.parent_path());
+    return {};
 }
 
 Result<void> installNewFile(const fs::path& file, const fs::path& target)
@@ -479,7 +933,8 @@ Result<void> installNewFile(const fs::path& file, const fs::path& target)
         std::fclose(reserved);
         if (auto moved = base::os::replaceFile(str(file), str(target)); ! moved)
         {
-            fs::remove(target, ec);
+            if (present(file)) // else `target` is not the empty one any more
+                fs::remove(target, ec);
             return moved;
         }
     }
@@ -496,8 +951,11 @@ Result<void> AtomicWriter::commitNewFile(const Path& name)
         return synced;
     if (auto installed = installNewFile(file, bundle_); ! installed)
         return installed;
-    erase(staging_);
     done_ = true;
+    if (auto synced = base::os::syncDirectory(str(bundle_.parent_path())); ! synced)
+        return synced;
+    syncFolder(staging_); // it has the file no more
+    erase(staging_);
     return base::os::syncDirectory(str(bundle_.parent_path()));
 }
 
@@ -511,19 +969,40 @@ Result<void> AtomicWriter::commit()
         return Result<void>::failure("Could not save: " + str(bundle_) + " is a file, not a project folder");
 
     const auto parent = bundle_.parent_path();
-    const auto sealed = sealedOf(bundle_), backup = backupOf(bundle_);
+    const auto sealed = sealedOf(bundle_), backup = backupOf(bundle_), rest = restOf(bundle_);
     // An earlier interrupted save of this bundle is finished (or undone) first, so the names below are free.
     Recoverer(bundle_, staging_.filename().string()).run();
-    if (present(sealed) || present(backup))
-        return Result<void>::failure("Could not save: " + str(sealed) + " or " + str(backup) +
-                                     " is left from an earlier save and cannot be removed");
+    for (const auto& left : {sealed, backup, rest})
+        if (present(left))
+            return Result<void>::failure("Could not save: " + str(left) +
+                                         " is left from an earlier save and cannot be removed");
+    const auto& previous = moving_.empty() ? backup : rest;
+
+    if (! moving_.empty())
+    {
+        if (! isFolder(bundle_))
+            return Result<void>::failure("Could not save: the open project is gone", str(bundle_));
+        std::string list; // an entry a line
+        for (const auto& entry : moves())
+        {
+            // Its folder is made here, where a full disk stops the save and nothing else.
+            if (auto r = makeFolders((staging_ / entry).parent_path()); ! r)
+                return r;
+            list += entry + "\n";
+        }
+        if (auto r = writeFile(kMoving, list); ! r)
+            return r;
+        // Once B.rest is what has the files, a full disk would keep the project in two parts.
+        if (const auto room = base::os::freeBytes(str(parent)); room && room.value() < kRoomToMove + 4 * list.size())
+            return failure("write to", parent, std::make_error_code(std::errc::no_space_on_device));
+    }
 
     std::optional<Step> syncFault;
-    const auto syncParent = [&](Step step) -> Result<void>
+    const auto synced = [&](Step step, const Path& renamed) -> Result<void>
     {
         if (syncFault == step)
             return failure("sync", parent, std::make_error_code(std::errc::io_error));
-        if (auto result = base::os::syncDirectory(str(parent)); ! result)
+        if (auto result = syncMoved(renamed); ! result)
             return failure("sync", result.error());
         return {};
     };
@@ -554,69 +1033,112 @@ Result<void> AtomicWriter::commit()
         }
         return false;
     };
-    const auto cleanup = [&]
+    bool aside = false; // the old bundle is `previous`
+    const auto undo = [&]
     {
+        // First of all there is no B.new any more: half of one would count as a whole one if the power went while it is
+        // deleted.
+        if (present(sealed))
+        {
+            // Between the same two names as step 1. The sync after step 2 can be what failed: then those two may be torn.
+            if (mode_ == Mode::Fat)
+                static_cast<void>(base::os::writeFileSynced(
+                    str(journalOf(bundle_)), bytesOf("seal " + staging_.filename().string() +
+                                                     (aside ? "\n" + std::string(Recoverer::kTorn) : std::string {}))));
+            if (! renamePath(sealed, staging_))
+                static_cast<void>(syncMoved(staging_));
+        }
+        if (aside && ! present(bundle_))
+        {
+            static_cast<void>(writeJournal(Step::MoveOld)); // the rename back is between the same two names
+            if (renamePath(previous, bundle_))
+            {
+                crashed_ = true; // the journal and the old bundle stay for the next recovery
+                return;
+            }
+            static_cast<void>(syncMoved(bundle_));
+        }
         erase(staging_);
-        erase(sealed);
         std::error_code ec;
         fs::remove(journalOf(bundle_), ec);
         syncFolder(parent);
     };
 
-    // 1. seal
-    if (auto r = writeJournal(Step::Seal); ! r)
-        return cleanup(), r;
-    if (auto r = syncTree(staging_); ! r)
-        return cleanup(), r;
-    if (injected(Step::Seal, staging_, sealed))
-        return crashed_ ? out : (cleanup(), out);
-    if (const auto e = renamePath(staging_, sealed))
-        return cleanup(), failure("rename", staging_, e);
-    if (auto r = syncParent(Step::Seal); ! r)
-        return cleanup(), r;
-
-    // 2. move the old bundle aside
-    const bool hadOld = present(bundle_);
-    if (hadOld)
+    // 1.
+    const auto seal = [&]() -> Result<void>
     {
-        if (auto r = writeJournal(Step::MoveOld); ! r)
-            return cleanup(), r;
-        if (injected(Step::MoveOld, bundle_, backup))
-            return crashed_ ? out : (cleanup(), out);
-        if (const auto e = renamePath(bundle_, backup))
-            return cleanup(), failure("move aside", bundle_, e);
-        if (auto r = syncParent(Step::MoveOld); ! r)
-        {
-            if (! renamePath(backup, bundle_))
-                cleanup();
-            else
-                crashed_ = true; // keep the journal and backup for recovery
+        if (auto r = writeJournal(Step::Seal); ! r)
             return r;
-        }
+        if (injected(Step::Seal, staging_, sealed))
+            return out;
+        if (const auto e = renamePath(staging_, sealed))
+            return failure("rename", staging_, e);
+        return synced(Step::Seal, sealed);
+    };
+    // 2.
+    const auto moveOld = [&]() -> Result<void>
+    {
+        if (! present(bundle_))
+            return {};
+        if (auto r = writeJournal(Step::MoveOld); ! r)
+            return r;
+        if (injected(Step::MoveOld, bundle_, previous))
+            return out;
+        if (const auto e = renamePath(bundle_, previous))
+            return failure("move aside", bundle_, e);
+        aside = true;
+        return synced(Step::MoveOld, previous);
+    };
+    // 3.
+    const auto install = [&]() -> Result<void>
+    {
+        if (auto r = writeJournal(Step::Install); ! r)
+            return r;
+        if (injected(Step::Install, sealed, bundle_))
+            return out;
+        if (const auto e = renamePath(sealed, bundle_))
+            return failure("install", sealed, e);
+        done_ = true; // once installed, keep the old bundle and journal unless the rename is durable
+        return synced(Step::Install, bundle_);
+    };
+    auto saved = syncTree(staging_);
+    if (moving_.empty())
+    {
+        if (saved)
+            saved = seal();
+        if (saved)
+            saved = moveOld();
+    }
+    else // a B.new that is not whole must not be there while B is
+    {
+        if (saved)
+            saved = moveOld();
+        if (saved)
+            saved = seal();
+    }
+    if (saved)
+        saved = install();
+    if (! saved)
+    {
+        if (! done_ && ! crashed_)
+            undo();
+        return saved;
     }
 
-    // 3. install
-    const auto undoMove = [&]
+    // 3a. move what the new bundle keeps of the old one. Left undone, the list and B.rest stay for the next recovery.
+    if (! moving_.empty())
     {
-        if (hadOld && present(backup) && ! present(bundle_))
-            renamePath(backup, bundle_);
-        cleanup();
-    };
-    if (auto r = writeJournal(Step::Install); ! r)
-        return undoMove(), r;
-    if (injected(Step::Install, sealed, bundle_))
-        return crashed_ ? out : (undoMove(), out);
-    if (const auto e = renamePath(sealed, bundle_))
-        return undoMove(), failure("install", sealed, e);
-    done_ = true; // once installed, keep the old bundle and journal unless the rename is durable
-    if (auto r = syncParent(Step::Install); ! r)
-        return r;
+        if (injected(Step::Move, {}, {}))
+            return out;
+        Recoverer moves(bundle_, {});
+        if (const auto why = moves.finishMoves(); ! why.empty() || moves.needsDiskCheck())
+            return Result<void>::failure("Could not save: some files of the project were not brought over", why);
+    }
 
     // 4. clean
-    if (hadOld)
+    if (aside)
     {
-        static_cast<void>(writeJournal(Step::Clean)); // without it recovery still sees B + B.bak and deletes B.bak
-        const auto cleanFault = fault(Step::Clean);
+        const auto cleanFault = fault(Step::Clean); // no journal: recovery sees B and B.bak, and deletes B.bak
         if (cleanFault == Fault::Crash || cleanFault == Fault::Torn)
         {
             crashed_ = true;
@@ -633,23 +1155,42 @@ Result<void> AtomicWriter::commit()
 
 AtomicWriter::Recovery AtomicWriter::recover(const Path& bundle) { return Recoverer(bundle, {}).run(); }
 
-void AtomicWriter::recoverLeftovers(const Path& folder)
+// A single-file write that never reached its rename.
+static bool removePartial(const fs::path& partial, bool fat) // false: it was set aside
 {
+    std::error_code ec;
+    const auto file = partial.parent_path() / tmpBase(partial.filename().string());
+    if (fat && mayBeOneFile(partial, file))
+    {
+        const auto kept = setAside(partial, file, ec);
+        APP_LOG_WARN("store", "kept %s as %s: check the disk", str(partial).c_str(), str(kept).c_str());
+        return false;
+    }
+    fs::remove(partial, ec);
+    return true;
+}
+
+AtomicWriter::Recovery AtomicWriter::recoverLeftovers(const Path& folder, Mode mode)
+{
+    Recovery out;
     std::set<std::string> bundles;
     std::vector<Path> partialFiles;
     std::error_code ec;
+    if (isFolder(folder / kPackageWork))
+        if (const auto lock = base::os::FolderLock::acquire(str(folder)); lock) // else one is being written
+            erase(folder / kPackageWork);
     for (const auto& entry : fs::directory_iterator(folder, ec))
     {
         const auto name = entry.path().filename().string();
         if (const auto base = tmpBase(name); ! base.empty())
         {
             if (isPlainFile(entry.path()))
-                partialFiles.push_back(entry.path()); // a single-file write that never reached its rename
+                partialFiles.push_back(entry.path());
             else
                 bundles.insert(base);
             continue;
         }
-        for (const std::string_view suffix : {".new", ".bak", ".commit"})
+        for (const std::string_view suffix : {".new", ".bak", ".rest", ".commit"})
             if (name.size() > suffix.size() && name.ends_with(suffix))
             {
                 const auto base = name.substr(0, name.size() - suffix.size());
@@ -657,10 +1198,16 @@ void AtomicWriter::recoverLeftovers(const Path& folder)
                     bundles.insert(base);
             }
     }
+    const bool fat = ! partialFiles.empty() && (mode == Mode::Auto ? detectMode(folder) : mode) == Mode::Fat;
     for (const auto& p : partialFiles)
-        fs::remove(p, ec);
+        out.needsDiskCheck |= ! removePartial(p, fat);
     for (const auto& base : bundles)
-        recover(folder / base);
+    {
+        auto one = recover(folder / base);
+        std::move(one.actions.begin(), one.actions.end(), std::back_inserter(out.actions));
+        out.needsDiskCheck |= one.needsDiskCheck;
+    }
+    return out;
 }
 
 Result<void> AtomicWriter::writeFileAtomically(const Path& target, std::span<const std::byte> bytes)
@@ -723,8 +1270,9 @@ void StagedFile::removeLeftovers(const Path& folder, std::string_view extension)
     for (const auto& entry : fs::directory_iterator(folder, ec))
         if (Path(tmpBase(entry.path().filename().string())).extension() == extension && isPlainFile(entry.path()))
             stale.push_back(entry.path());
+    const bool fat = ! stale.empty() && AtomicWriter::detectMode(folder) == AtomicWriter::Mode::Fat;
     for (const auto& path : stale)
-        fs::remove(path, ec);
+        removePartial(path, fat);
 }
 
 AtomicWriter::Mode AtomicWriter::detectMode(const Path& folder)

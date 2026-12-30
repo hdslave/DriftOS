@@ -18,6 +18,11 @@ namespace
 bool sameRate(double a, double b) noexcept { return std::fabs(a - b) < 1e-6; }
 } // namespace
 
+std::string contentOf(std::string_view sampleId)
+{
+    return sampleId.starts_with("sha256:") ? std::string(sampleId.substr(0, sampleId.find('#'))) : std::string {};
+}
+
 TrackSamples::TrackSamples(SamplePool& pool, SampleRoots roots) : pool_(pool), roots_(std::move(roots))
 {
     for (std::size_t i = 0; i < slotOf_.size(); ++i)
@@ -88,10 +93,9 @@ void TrackSamples::sync(const model::Project& project, SceneIndex s, TrackIndex 
     if (sl.request != 0 ? (sl.pending == wanted && sl.pendingFile == file && sameRate(sl.pendingRate, engineRate))
                         : (sl.path == wanted && sl.file == file && sameRate(sl.rate, engineRate)))
         return;
-    std::string expected; // the content id, without the number of a copy (refFor)
-    if (ref != nullptr && ref->id.starts_with("sha256:") && verify && verify(ref->path))
-        expected = ref->id.substr(0, ref->id.find('#'));
-    start(s, t, wanted, std::move(file), engineRate, false, std::move(done), std::move(expected));
+    const auto content = ref != nullptr ? contentOf(ref->id) : std::string {};
+    const bool compare = ! content.empty() && verify && verify(ref->path);
+    start(s, t, wanted, std::move(file), engineRate, false, std::move(done), content, compare);
 }
 
 int TrackSamples::retryFailed(const model::Project& project, double engineRate, Done done)
@@ -132,7 +136,7 @@ void TrackSamples::syncAll(const model::Project& project, double engineRate, Don
 }
 
 void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::path file, double engineRate,
-                         bool needContentId, Done done, std::string expected)
+                         bool needContentId, Done done, std::string content, bool compare)
 {
     if (! s.valid() || ! t.valid())
         return;
@@ -147,6 +151,7 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
     }
     const std::uint64_t generation = ++sl.generation;
     sl.pending = std::move(modelPath);
+    sl.pendingContent = std::move(content);
     sl.pendingFile = file;
     sl.replaces = std::move(replaces);
     sl.fileLoad = needContentId; // only loadFile hashes the file
@@ -155,10 +160,9 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
     const std::size_t at = slotOf_[static_cast<std::size_t>(index(s, t))];
     // An unresolvable path goes through the pool too (an empty path is never a file): the error then arrives on the
     // message thread like every other result.
-    const bool identify = needContentId || ! expected.empty(); // here: the call below may move `expected` first
     sl.request = pool_.request(
-        {std::move(file), engineRate, identify},
-        [this, alive, at, generation, epoch = bundleEpoch_, needContentId, expected = std::move(expected),
+        {std::move(file), engineRate, needContentId || compare},
+        [this, alive, at, generation, epoch = bundleEpoch_, needContentId, compare,
          done = std::move(done)](Result<SampleHandle> r, const LoadInfo& info)
         {
             if (alive.expired())
@@ -174,7 +178,8 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
             if (! r && epoch != bundleEpoch_ && x.pending.starts_with("$Bundle/"))
             {
                 auto retryFile = resolveSamplePath(x.pending, roots_).value_or(fs::path {});
-                start(scene, track, std::move(x.pending), std::move(retryFile), x.pendingRate, needContentId, done);
+                start(scene, track, std::move(x.pending), std::move(retryFile), x.pendingRate, needContentId, done,
+                      std::move(x.pendingContent), compare);
                 return;
             }
             x.path = std::move(x.pending);
@@ -189,7 +194,9 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
                 return;
             }
             x.error.clear();
-            if (! expected.empty() && ! info.contentId.empty() && info.contentId != expected && onDifferent)
+            x.different = compare && ! info.contentId.empty() && info.contentId != x.pendingContent;
+            x.content = needContentId ? info.contentId : std::move(x.pendingContent);
+            if (x.different && onDifferent)
                 onDifferent(x.file.stem().string());
             install(scene, track, r.value());
             if (done)
@@ -240,6 +247,7 @@ void TrackSamples::clear(SceneIndex s, TrackIndex t)
     sl.path.clear();
     sl.file.clear();
     sl.error.clear();
+    sl.content.clear();
     sl.rate = 0;
     install(s, t, {});
 }
@@ -265,6 +273,35 @@ void TrackSamples::moved(const fs::path& source, const fs::path& target)
         }
 }
 
+void TrackSamples::saved(SampleRoots roots, const model::Project& project, const SavedPaths& paths)
+{
+    setRoots(std::move(roots));
+    for (const auto s : base::all<SceneIndex>())
+        for (const auto t : base::all<TrackIndex>())
+        {
+            Slot& sl = slot(s, t);
+            const auto& track =
+                project.scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
+            const auto& id = track.playback.sample;
+            const bool plays = track.type == model::TrackType::Sample && ! track.isFrozen();
+            if (plays && sl.request != 0 && sl.fileLoad) // what the model names meanwhile, whether the slot has it or not
+                if (const auto now = paths.find({id, sl.replaces}); now != paths.end())
+                    sl.replaces = now->second;
+            if (! sl.buffer || sl.different)
+                continue;
+            const auto to = plays && holds(s, t, id) ? paths.find({id, sl.path}) : paths.end();
+            if (to == paths.end() && ! sl.path.starts_with("$Bundle/"))
+                continue;
+            const auto path = to != paths.end() ? to->second : sl.path;
+            const auto file = resolveSamplePath(path, roots_);
+            if (! file)
+                continue;
+            pool_.copied(sl.file, *file);
+            sl.path = path;
+            sl.file = *file;
+        }
+}
+
 void TrackSamples::replace(const dsp::SampleBuffer* oldBuffer, const dsp::SampleBuffer* newBuffer)
 {
     if (oldBuffer == nullptr || oldBuffer == newBuffer)
@@ -272,7 +309,10 @@ void TrackSamples::replace(const dsp::SampleBuffer* oldBuffer, const dsp::Sample
     for (const auto s : base::all<SceneIndex>())
         for (const auto t : base::all<TrackIndex>())
             if (slot(s, t).buffer.get() == oldBuffer)
+            {
+                slot(s, t).content.clear();
                 install(s, t, SampleHandle::retain(newBuffer));
+            }
 }
 
 float TrackSamples::progress(SceneIndex s, TrackIndex t) const
@@ -291,6 +331,9 @@ model::SampleRef TrackSamples::refFor(const fs::path& file, const LoadInfo& info
         int copy = 1;
         while (const auto* existing = project->sample(ref.id))
         {
+            const auto* before = placeBefore ? placeBefore(*existing) : nullptr;
+            if (before != nullptr && *before == ref.path)
+                ref.path = existing->path;
             if (existing->path == ref.path)
                 break;
             ref.id = info.contentId + "#" + std::to_string(++copy);

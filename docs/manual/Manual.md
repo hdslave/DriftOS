@@ -76,11 +76,11 @@ Start with the volume down. You’ll create a project called **First Beat** and 
 1. Connect headphones to **PHONES** or connect the main left and right outputs to a stereo monitor system. Keep the monitor level low.
 2. Start the SP-16 with the USB stick out. Wait for the original home screen. Insert the stick. DriftOS starts. If the stick has other programs too, turn the large rotary selector to **DriftOS** in the menu and press it.
 3. Wait for HOME. If a previous project opens, save any changes you want to keep. The RESUME setting can reopen the last session.
-4. Tap the paper icon at the far left of HOME to open **PROJECT**. Choose **CREATE NEW**, enter **First Beat** and confirm. Return to HOME. Keep the internal clock and the default tempo.
+4. Tap the paper icon at the far left of HOME to open **PROJECT**. Choose **CREATE NEW**. An empty project opens on HOME. Keep the internal clock and the default tempo.
 
 ### Save before you switch off
 
-Choose **PROJECT > SAVE**. Name the project or confirm the overwrite. This updates the file you’ll open next time. Recovery copies are a separate safeguard.
+Choose **PROJECT > SAVE**. The first time, enter **First Beat** and choose the stick. Later, SAVE updates that project without asking. Recovery copies are a separate safeguard.
 
 Then switch the rear **POWER** off. DriftOS writes its recovery copy, the launcher releases the stick, and the unit goes off. The screen and lamps stay as they are until then. It always goes off: a running save is finished first, and a write that fails is noted in the log. Switch POWER back on before that and DriftOS carries on.
 
@@ -141,7 +141,7 @@ Count “one e and a, two e and a” through four beats. Each syllable takes one
 1. On HOME select track 1. Leave REC, SCENE and PATTERN off. Press step keys **1, 5, 9 and 13**. Each lit key marks a hit. Press it again to remove that hit.
 2. Press **PLAY**. At 120 beats per minute each kick should land half a second after the last. One full trip through the row takes two seconds.
 3. Tap track 2 on the screen. Its row is empty. Add steps **5 and 13**. The snare shares two kicks. Select track 3 and add **3, 7, 11, 15**. The hat now answers every kick halfway to the next one.
-4. Press **STOP**. Use **PROJECT > SAVE** and confirm. Save a second version with **SAVE AS** before the next experiment.
+4. Press **STOP**. Use **PROJECT > SAVE**. Save a second version with **SAVE AS** before the next experiment.
 
 ### Make the last beat lean forward
 
@@ -1546,18 +1546,18 @@ VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and
 
 ## Save and reopen a project {project}
 
-A project saves the music and references to its audio. Copy the samples too when moving the work to another disk.
+A project is one folder with the music and the samples it uses. Copy the folder to move it.
 
-1. Tap the paper icon for **PROJECT**. **SAVE** names a new project or confirms an overwrite. **SAVE AS** creates another native copy. **SAVE TO USB** writes in **PIONEER DJ SAMPLER/Projects/** on the selected stick (**Projects/** in 0.0.7).
+1. Tap the paper icon for **PROJECT**. The first **SAVE** asks for a name and place. Later ones update the project at once. **SAVE AS** goes on in a new copy. **SAVE TO USB** writes in **PIONEER DJ SAMPLER/Projects/** on the stick. **CREATE NEW** opens an empty project.
 2. **OPEN** scans storage in the background. Sort by NAME, SIZE, SCENES, LOCATION or TIME. SCENES counts populated scenes. Tap a heading again to reverse it. Tap a project to select it, again to open it. **ACTIONS** renames, duplicates or deletes.
 3. After changing a stick, tap **REFRESH**. CANCEL stops waiting, but an import that is already writing finishes in the background.
-4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit it, but it has no file yet. Leave the DriftOS stick in: without it DriftOS closes, and unsaved edits can be lost. SAVE once that stick can be written, or use SAVE TO USB with a second stick.
+4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit it. Leave the DriftOS stick in: without it DriftOS closes, and unsaved edits can be lost. SAVE once that stick can be written, or SAVE TO USB on another.
 5. **PROJECT IMPORTED** names settings of another app that DriftOS does not use. They stay in the original file and in packages saved from the project.
-6. After moving files, check **MISSING SAMPLES**. It lists files that Sample tracks still need in any scene. If two files have the same name, put the right one back at its old path or reassign it.
+6. SAVE names samples it could not find or fit. **UTILITY > SYSTEM > COPY SAMPLES INTO PROJECT** on OFF leaves samples in place. **MISSING SAMPLES** lists files that Sample tracks still need in any scene. Put one back at its old path or reassign it.
 
 ### Recovery and undo
 
-RESUME can reopen the working session. With RESUME OFF, each start is a new project and unsaved changes are not brought back, so SAVE before you switch off. AUTOSAVE makes a recovery copy once a change has gone unsaved for 1 or 5 minutes, or for 5 minutes while the song plays. OFF stops these copies. SAVE updates the named file. While the song plays, DriftOS writes both a little at a time to protect the sound, so a SAVE takes longer than with the transport stopped.
+RESUME can reopen the working session. With RESUME OFF, each start is a new project and unsaved changes are not brought back, so SAVE before you switch off. AUTOSAVE makes a recovery copy once a change has gone unsaved for 1 or 5 minutes, or for 5 minutes while the song plays. OFF stops these copies. While the song plays, DriftOS writes both a little at a time to protect the sound, so a SAVE takes longer.
 
 Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it, but they drop the project's unsaved changes, including which pad plays it. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back from its recovery copy too. SAVE AS PACKAGE and EXPORT SCENE write that copy before they finish, so you can take the stick out then. If you pull it at any other time, you lose the changes since the last recovery copy. If DriftOS stops twice within a minute of starting, it opens a new project and says so. One you had never saved is then in the project list as **Recovered**.
 
@@ -1587,12 +1587,15 @@ Samples of up to 40 seconds load into memory. A longer one plays from the drive 
 
 A stick can become read-only after a file-system error. DriftOS can still open its projects, but SAVE fails and says that the DriftOS stick is read-only. Keep that stick in: removing it closes DriftOS and loses unsaved work. If a second stick is connected at the same time, SAVE TO USB can keep the work there. Then switch the unit off, copy the files from the DriftOS stick to a computer and run a disk check on it.
 
+If the power goes during a SAVE, DriftOS may ask you to check the drive. Until you have, keep what ends in **.orphan-1**. It may share data with a project.
+
 ## Exchange projects and scenes {interop}
 
-Keep a native **.sixteen** project as the working master. Export a package to move music to the original SP-16 software or another compatible tool.
+Keep a native **.sixteen** project as the working master. Export a package to move music to another machine.
 
 | OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
-| SAVE AS PACKAGE | Exports a stock-compatible **.tpkg**. SAVE TO USB writes to PIONEER DJ SAMPLER/Projects/ on the stick, where stock lists its packages. Confirm replacements and wait for completion. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
+| SAVE AS PACKAGE > DRIFTOS | Puts the project, its samples, frozen tracks and plug-ins into one **.driftos** file for another machine with DriftOS. It names what it cannot find before it saves. OPEN makes a project of the file and asks before it installs plug-ins. Yours are never replaced. A plug-in's files from your own folders are not included. |
+| SAVE AS PACKAGE > STOCK SP-16 | Exports a stock-compatible **.tpkg** without plug-ins. SAVE TO USB writes to PIONEER DJ SAMPLER/Projects/ on the stick, where stock lists its packages. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |
 

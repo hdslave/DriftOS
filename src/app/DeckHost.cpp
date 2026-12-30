@@ -186,10 +186,11 @@ void DeckHost::opened(Deck& deck, Opened result)
     deck.kept = std::move(result.id);
     if (const auto* ref = bus_.project().sample(deck.song)) // now: its project may be gone when it is kept
     {
-        if (result.known && deck.data.path != ref->path) // the file has moved
+        auto place = placeFor(ref->path, deck.data.path);
+        if (result.known && deck.data.path != place) // the file has moved
             deck.unsaved = kKeepAfter;
         deck.data.name = ref->name;
-        deck.data.path = ref->path;
+        deck.data.path = std::move(place);
     }
     deck.scene = -1;
     for (int i = 0; i < base::kScenes && ! result.known && deck.kept == deck.song; ++i) // the first it gets: the project's
@@ -207,6 +208,20 @@ void DeckHost::opened(Deck& deck, Opened result)
     deck.load = DeckStatus::Load::Ready;
     settled_ = false;
     streamer_->add(deck.feed);
+}
+
+std::string DeckHost::placeFor(const std::string& path, const std::string& before) const
+{
+    if (lib::splitLocation(path).kind != lib::LocationKind::Bundle)
+        return path;
+    auto roots = roots_();
+    std::error_code ec;
+    if (lib::splitLocation(before).kind != lib::LocationKind::Bundle)
+        if (const auto there = lib::resolveSamplePath(before, roots); there && std::filesystem::is_regular_file(*there, ec))
+            return before;
+    const auto copy = lib::resolveSamplePath(path, roots); // not the deck's file: it can have been open before the save
+    roots.bundle.clear();
+    return copy ? lib::modelPathOf(*copy, roots) : before;
 }
 
 void DeckHost::latestCues(std::string_view song, decks::SongData& data) const
@@ -266,7 +281,7 @@ void DeckHost::keep(Deck& deck)
     if (const auto* ref = bus_.project().sample(deck.song)) // (gone with its project: as it was opened)
     {
         deck.data.name = ref->name;
-        deck.data.path = ref->path;
+        deck.data.path = placeFor(ref->path, deck.data.path);
     }
     auto lost = std::make_shared<bool>(false);
     workers_.run(

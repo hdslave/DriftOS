@@ -708,7 +708,8 @@ TEST_CASE("plugin presets: CREATE NEW takes none of the project before's states 
 
     // CREATE NEW (the project before is let go): its first save runs before any UI frame saw the new project.
     const auto fresh = doc.projectsDir() / "New.sixteen";
-    REQUIRE(doc.create(fresh).ok());
+    doc.newProject();
+    REQUIRE(doc.saveAs(fresh).ok());
     const auto states = [&]
     {
         int n = 0;

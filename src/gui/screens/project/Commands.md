@@ -12,6 +12,10 @@ OPEN, DELETE and IMPORT SCENE request a background listing. A late result is ign
 Tap NAME, TIME, SIZE, SCENES or LOCATION to sort, tap again to reverse it, or drag to scroll. TIME starts with the newest save.
 SCENES counts named scenes, loaded tracks and populated patterns once per scene. A dash means the count is unavailable.
 The selection follows the path across sorts and refreshes. OPEN exposes the selector shortcut's actions on the touchscreen.
+SAVE writes the open project without a question. Without a file it asks for a name and a place, as SAVE AS does, and asks
+again only where a project of that name is in the way. A save copies the samples the project uses into it (setting
+`storage.copySamples`), and its message names those not found and says when some did not fit.
+CREATE NEW opens an untitled project at once and writes nothing. It asks first only when there are unsaved changes.
 CREATE NEW, OPEN and IMPORT SCENE check for a take in the way before their question (`ProjectSource::blocked`,
 `importBlocked`) and show the reason instead. With unsaved changes, the question before CREATE NEW and OPEN names what
 is lost. If the project has unsaved takes, it adds that the recordings stay in the Recordings folder.
@@ -24,10 +28,21 @@ written. A `.tpkg` or another app's project is refused with its name and the rea
 the disk. These messages and a failed SAVE name the disk that refused: the DriftOS stick or the USB stick.
 PROJECT IMPORTED names what an opened stock project or package holds that DriftOS does not use, such as EMBER16's own
 settings, or could not match with its own. `source/import-report.json` in the project lists all of it.
-First SAVE and SAVE AS both offer SAVE TO USB for a native copy under `Projects/` at the stick root.
-When booted from USB, normal SAVE AS and CREATE NEW use the boot stick's `Projects/` folder. OPEN still lists
+First SAVE and SAVE AS both offer SAVE TO USB, and SAVE TO INTERNAL where a launcher gave DriftOS a place there. The
+selector's press uses the one SAVE TO points to. OPEN still lists
 the earlier library and USB project folders.
-SAVE AS PACKAGE offers SAVE TO USB for a `.tpkg` in `PIONEER DJ SAMPLER/Projects/` on the selected stick, where the
+SAVE AS PACKAGE first asks which player the package is for and starts on the last answer.
+
+**DRIFTOS** writes one `.driftos` file beside the projects of the place chosen in the name dialog, which offers the places
+that SAVE AS offers. It holds the project with all its scenes, the samples that its tracks play, the recordings of frozen
+tracks, and the plug-ins in use with their settings, their own files and their licence texts. What cannot be found is named
+before anything is written: CANCEL, or SAVE ANYWAY without it. The open project stays open and still needs SAVE. OPEN lists
+the file with the projects and unpacks it as a new project where SAVE TO points. PLUG-INS then names what the package brings
+that is not installed: INSTALL puts it into the Plugins folder, NOT NOW opens the project without it. It says when a plug-in
+is not from a DriftOS release. An installed plug-in is never replaced, whatever its version. Files that a plug-in plays from
+folders of the player's own are not in the package.
+
+**STOCK SP-16** offers SAVE TO USB for a `.tpkg` in `PIONEER DJ SAMPLER/Projects/` on the selected stick, where the
 stock software lists it. Both accept the boot stick.
 After changing sticks, tap REFRESH. A row from an earlier scan cannot open, rename, duplicate or delete
 a native project on a replacement stick.

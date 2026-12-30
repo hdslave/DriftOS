@@ -258,6 +258,10 @@ private:
     edit::CommandBus& bus_;
     engine::bridge::EngineBridge& bridge_;
     services::library::Workers& workers_;
+    // Where the kept data says that the song's file is. The data is for every project: a project's own copy ("$Bundle/…") is
+    // of no use to the others, so the place before stays while the file is there, else that copy is named by its full path.
+    std::string placeFor(const std::string& path, const std::string& before) const;
+
     Roots roots_;
     Occupied occupied_;
     services::library::StreamScheduler* sharedScheduler_ = nullptr; // non-owning when shared with SampleHost

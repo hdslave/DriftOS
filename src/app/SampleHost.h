@@ -15,6 +15,7 @@
 
 #include "app/SaveFolder.h"
 #include "app/SavePlace.h"
+#include "domain/ProjectSamples.h"
 #include "model/SliceTable.h"
 #include "model/Track.h"
 #include "services/library/LongSamples.h"
@@ -28,6 +29,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -81,6 +83,11 @@ public:
     // The platform's volumes as BROWSE locations and sample roots (app/SampleVolumes: the internal disk, sticks).
     // When the list changed, the project's tracks whose sample was missing are loaded again. True when it changed.
     bool setVolumes(std::vector<services::library::Location> volumes, const model::Project* project);
+
+    // COPY SAMPLES INTO PROJECT (domain/ProjectSamples.h): what a save of `project` copies from, and, once the project
+    // names the copies (Collected::paths; also after a SAVE AS without any), what the tracks hold follows it.
+    domain::projectSamples::Sources sources(const model::Project& project) const;
+    void saved(const model::Project& project, const services::library::SavedPaths& paths);
 
     // What to tell the player when the stick has other recordings by the names of the project's samples; once, when they
     // are loaded. Empty: nothing.

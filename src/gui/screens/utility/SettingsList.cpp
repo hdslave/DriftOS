@@ -247,6 +247,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "RESUME", "project.resume"},
     {kValue, "AUTOSAVE", "settings.autosave"},
     {kValue, "SAVE TO", "storage.saveTo", {}, "needs:savePlace"}, // new projects, samples, renders and presets
+    {kValue, "COPY SAMPLES INTO PROJECT", "storage.copySamples"},
     {kAction, "DATE & TIME", {}, "utility.dateTime"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
     {kAction, "SONG DATA", {}, kSongDataScreen}, // of the DECK tracks (SongDataScreen.cpp)

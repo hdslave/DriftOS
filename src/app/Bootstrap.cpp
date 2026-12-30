@@ -454,6 +454,17 @@ int run(hal::PlatformSettings settings)
         dc.resume = resumesLastProject(&utility, get(settings, "resume", "1") != "0");
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));
+        document->setSamples(
+            {.sources = [&samples, &utility](const model::Project& p)
+                 -> std::optional<domain::projectSamples::Sources>
+             {
+                 if (utility.get(SavePlace::kCopySamples, 1) < 0.5f)
+                     return std::nullopt;
+                 return samples.sources(p);
+             },
+             .saved = [&samples](const model::Project& p, const services::library::SavedPaths& copied)
+             { samples.saved(p, copied); }});
+        samples.tracks().placeBefore = [&bus = document->bus()](const model::SampleRef& ref) { return bus.adoptedFrom(ref); };
         syncAutosave();
     }
     else
@@ -736,6 +747,8 @@ int run(hal::PlatformSettings settings)
             warning = document->startNotice();
         if (! warning.empty())
             caution("PROJECT RECOVERY", {std::move(warning)});
+        if (document && document->diskNeedsCheck())
+            caution("CHECK THE DRIVE", {Document::kCheckDisk});
         gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
@@ -892,7 +905,7 @@ int run(hal::PlatformSettings settings)
                 result = std::move(r);
         };
         if (document)
-            document->waitForSave(); // a SAVE in flight first (its result, then the standby's own writes)
+            document->waitForSave(true); // a SAVE in flight first (its result, then the standby's own writes)
         if (plugins)
             if (auto r = plugins->saveFor(document ? document->bundle() : std::filesystem::path {}); ! r)
             {
@@ -1095,7 +1108,7 @@ int run(hal::PlatformSettings settings)
     console.stop();
     crashContext = "shut-down";
     if (document)
-        document->waitForSave(); // a SAVE in flight first (the GUI is still there for its completion)
+        document->waitForSave(true); // a SAVE in flight first (the GUI is still there for its completion)
     if (plugins && ! powerOff)
         plugins->save(true); // the changed plug-in states (knob turns still queued too), recorded before the autosave
     if (document)
@@ -1147,6 +1160,8 @@ int run(hal::PlatformSettings settings)
     plugins.reset();  // nothing renders them now
     converter.reset();
     midi.reset(); // the port threads end before the engine's MIDI hub goes
+    if (document)
+        document->setSamples({}); // `samples` goes before the document
     samples.detach();
     if (document)
         document->bus().setApplyHook({});

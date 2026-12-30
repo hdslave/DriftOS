@@ -575,7 +575,26 @@ private:
         if (ctx_.samples == nullptr || scene < 0)
             return false;
         const auto playing = ctx_.samples->tracks().file(base::SceneIndex {scene}, base::TrackIndex {track});
-        return ! playing.empty() && sameFile(playing, file);
+        return ! playing.empty() && (sameFile(playing, file) || copyOf(file, playing));
+    }
+
+    // A SAVE has put `file` into the open project as `copy`, and `file` has not been replaced by another since, as far as
+    // its size tells.
+    bool copyOf(const fs::path& file, const fs::path& copy) const
+    {
+        if (ctx_.samples == nullptr || ctx_.bus == nullptr)
+            return false;
+        const auto& roots = ctx_.samples->tracks().roots();
+        std::error_code ec;
+        if (roots.bundle.empty() || copy.parent_path() != roots.bundle / lib::kBundleSamplesFolder ||
+            fs::file_size(file, ec) != fs::file_size(copy, ec) || ec)
+            return false;
+        return std::ranges::any_of(ctx_.bus->project().samples, [&](const auto& ref) {
+            const auto* before = ctx_.bus->adoptedFrom(ref);
+            const auto was = before != nullptr ? lib::resolveSamplePath(*before, roots) : std::nullopt;
+            const auto now = was ? lib::resolveSamplePath(ref.path, roots) : std::nullopt;
+            return now && *now == copy && sameFile(*was, file);
+        });
     }
 
     // The tempo a track plays its sample at: its SOURCE BPM, else the file's own, else the one TIME STRETCH makes of its
@@ -955,7 +974,8 @@ private:
         std::error_code ec;
         const auto modified = fs::last_write_time(file, ec);
         const auto left = std::ranges::find_if(editors_, [&](const Session& s) {
-            return sameFile(s->plan->source, file) && (ec || modified == s->plan->modified) && s->unsaved();
+            return ((sameFile(s->plan->source, file) && (ec || modified == s->plan->modified)) ||
+                    copyOf(s->plan->source, file)) && s->unsaved();
         });
         if (left == editors_.end())
             return false;

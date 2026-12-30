@@ -597,6 +597,25 @@ TEST_CASE("File: synced write, read back, atomic replace, free space, fs type, m
     REQUIRE_FALSE(readFile(scratch("missing").string()).ok());
 }
 
+TEST_CASE("File: a new file takes no other file's place, and a renamed file or folder is there to be synced")
+{
+    const std::string path = scratch("created-new").string(), dir = scratch("").string();
+    ::unlink(path.c_str());
+    {
+        auto file = OutputFile::createNew(path);
+        REQUIRE(file.ok());
+        REQUIRE(file.value().write(0, std::as_bytes(std::span("one", 3))).ok());
+    }
+    const auto again = OutputFile::createNew(path);
+    REQUIRE_FALSE(again.ok());
+    CHECK(again.error().code == EEXIST);
+    CHECK(syncRenamed(path).ok());
+    CHECK(syncRenamed(dir).ok());
+    CHECK_FALSE(syncRenamed(path + "-none").ok());
+    CHECK(OutputFile::create(path).ok());
+    ::unlink(path.c_str());
+}
+
 TEST_CASE("File: readThrough reads a file to its end in pieces, keeping none; the callback paces or stops it")
 {
     const auto path = scratch("through.bin").string();

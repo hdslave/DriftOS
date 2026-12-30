@@ -148,6 +148,9 @@ public:
     // What the bundle's plugins/ holds after a save of `project` (app::Document's companions hook): every state it
     // names, each from where it is now (the session store, else the bundle's own).
     services::store::Folder companions(const model::Project& project) const;
+    // The same for a worker, which reads the states to check them: needs nothing of this host. `bundle`: the project's own.
+    using Companions = std::function<services::store::Folder(const model::Project&, const std::filesystem::path& bundle)>;
+    Companions companionsOnWorker() const;
     // The Document's save hooks: saveFor() and companions() (detach() before this host goes).
     void attach(Document& document);
     void detach(Document& document);
@@ -221,6 +224,7 @@ public:
     const plugin::clap::LibraryLoader* loader() const noexcept { return loader_.get(); }
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan
     const std::string& installFolder() const noexcept { return opt_.installFolder; }
+    const plugin::scan::AbiPolicy& abi() const noexcept { return opt_.scan.abi; } // what a plug-in must be to run here
 
     bool scanned() const noexcept { return scanner_ != nullptr; }
     // Whether a plug-in's program from `folder` is loaded: a stick that holds one cannot be unmounted.

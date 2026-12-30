@@ -131,6 +131,47 @@ std::string SampleHost::differentSamples()
                              : std::to_string(names.size()) + " samples are not the recordings this project used";
 }
 
+domain::projectSamples::Sources SampleHost::sources(const model::Project& project) const
+{
+    domain::projectSamples::Sources out;
+    out.roots = tracks_->roots();
+    out.roots.bundle.clear();
+    for (const auto s : base::all<base::SceneIndex>())
+        for (const auto t : base::all<base::TrackIndex>())
+        {
+            const auto& track =
+                project.scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
+            const auto* buffer = tracks_->current(s, t);
+            if (buffer == nullptr || track.type != model::TrackType::Sample || track.isFrozen() ||
+                tracks_->loading(s, t) || tracks_->different(s, t))
+                continue;
+            const auto* ref = project.sample(track.playback.sample);
+            if (ref == nullptr || ref->path != tracks_->path(s, t) || ! tracks_->holds(s, t, ref->id))
+                continue;
+            out.loaded.try_emplace(ref->id, domain::projectSamples::Loaded {
+                                                lib::SampleHandle::retain(buffer), tracks_->tempo(s, t),
+                                                pool_->stamp(tracks_->file(s, t), base::kEngineRate, buffer)});
+        }
+    const auto played = domain::projectSamples::played(project);
+    for (const auto& ref : project.samples)
+        if (played.contains(ref.id) && ! out.loaded.contains(ref.id) && tracks_->verify(ref.path))
+            out.verify.insert(ref.id);
+    return out;
+}
+
+void SampleHost::saved(const model::Project& project, const services::library::SavedPaths& paths)
+{
+    auto roots = tracks_->roots();
+    roots.bundle = bundle_ ? bundle_() : std::filesystem::path {};
+    tracks_->saved(std::move(roots), project, paths);
+    if (paths.empty())
+        return;
+    for (const auto s : base::all<base::SceneIndex>())
+        for (const auto t : base::all<base::TrackIndex>())
+            if (tracks_->loading(s, t)) // under the name before
+                tracks_->sync(project, s, t, base::kEngineRate);
+}
+
 std::string SampleHost::cannotSave()
 {
     if (place_->offered())

@@ -291,10 +291,13 @@ base::Result<fs::path> rename(const fs::path& bundle, std::string_view newName)
         return target;
     if (fs::exists(target, ec))
         return base::Result<fs::path>::failure("A project named " + std::string(newName) + " already exists");
+    if (const auto whole = services::store::AtomicWriter::finish(bundle); ! whole)
+        return whole.error();
     fs::rename(bundle, target, ec);
     if (ec)
         return base::Result<fs::path>::failure("Could not rename the project", ec.message());
-    (void) base::os::syncDirectory(bundle.parent_path().string()); // the stick may be pulled any moment
+    (void) base::os::syncRenamed(target.string()); // the stick may be pulled any moment
+    (void) base::os::syncDirectory(bundle.parent_path().string());
     return target;
 }
 
@@ -326,6 +329,8 @@ base::Result<void> remove(const fs::path& bundle, const fs::path& trashFolder)
     std::error_code ec;
     if (! fs::is_directory(bundle, ec))
         return base::Result<void>::failure("Project not found: " + bundle.stem().string());
+    if (auto whole = services::store::AtomicWriter::finish(bundle); ! whole)
+        return whole;
     services::library::FileOps ops(trashFolder);
     auto r = ops.trash(bundle);
     if (! r)

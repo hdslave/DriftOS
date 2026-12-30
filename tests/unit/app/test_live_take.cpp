@@ -670,11 +670,10 @@ struct ProjectRig
         c.autosave = false;
         return c;
     }
-    bool create(const std::string& name)
+    bool create(const std::string& name) // CREATE NEW, and its first SAVE
     {
-        bool ok = false;
-        src->create(name, [&](bool k, std::string e) { ok = k, error = std::move(e); });
-        return ok;
+        error = src->createNew();
+        return error.empty() && doc.saveAs(doc.projectsDir() / (name + ".sixteen"));
     }
     // OPEN's read is on the workers: `reading` runs before it is taken in.
     template <class Reading> bool open(const std::string& name, Reading reading)
@@ -2162,10 +2161,8 @@ TEST_CASE("live take: CREATE NEW invalidates RETRO audio including both WAV marg
     REQUIRE(pv != nullptr);
     REQUIRE(pv->source != nullptr);
     auto& src = *pv->source;
-    const auto create = [&](const std::string& name) {
-        bool ok = false;
-        src.create(name, [&](bool k, std::string) { ok = k; });
-        REQUIRE(ok);
+    const auto create = [&] {
+        REQUIRE(src.createNew().empty());
         doc.bus().flush();
         r.router.frame(0);
         for (int i = 0; i < 8; ++i)
@@ -2174,7 +2171,7 @@ TEST_CASE("live take: CREATE NEW invalidates RETRO audio including both WAV marg
             host.collect();
         }
     };
-    create("First");
+    create();
     REQUIRE(r.cmd("sampling.set", gui::screens::kLiveRetro, 1));
     REQUIRE(r.cmd("live.screen", 1));
     std::int64_t frame = 0;
@@ -2185,7 +2182,7 @@ TEST_CASE("live take: CREATE NEW invalidates RETRO audio including both WAV marg
     const auto cut = hub->ring.head();
     REQUIRE(cut >= 2 * kBarFrames);
     REQUIRE(r.cmd("live.screen", 0));
-    create("Second");
+    create();
     REQUIRE(r.view().hub == hub);
     // Project installation is spread over several blocks. The capture reset follows the last
     // install in the bridge queue, after the old project's input and before the next arm.
@@ -2193,7 +2190,7 @@ TEST_CASE("live take: CREATE NEW invalidates RETRO audio including both WAV marg
     REQUIRE(first >= cut);
     REQUIRE(first < hub->ring.head());
     REQUIRE(r.cmd("live.screen", 1));
-    REQUIRE(r.cmd("sampling.set", gui::screens::kLiveLength, 5)); // 8 beats, more than Second has played
+    REQUIRE(r.cmd("sampling.set", gui::screens::kLiveLength, 5)); // 8 beats, more than the second has played
     REQUIRE(r.cmd("live.arm", 0, 3));
     REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
     REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
@@ -2215,7 +2212,7 @@ TEST_CASE("live take: CREATE NEW invalidates RETRO audio including both WAV marg
     while (frame < 3 * kBarFrames)
         runMarked(host, frame);
     REQUIRE(r.lane(3).liveState.load() == static_cast<int>(cap::LiveState::Looping));
-    create("Third");
+    create();
     CHECK(r.lane(3).liveState.load() == static_cast<int>(cap::LiveState::Idle));
     CHECK(r.view().liveTakes == 0);
     CHECK(fs::exists(dir / "Recordings" / "bpm120_8beat_0.wav"));

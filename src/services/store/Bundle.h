@@ -10,7 +10,7 @@
 //     frozen/ plugins/         frozen tracks' recordings, plug-in states: each save keeps those the project names
 //
 // Saves go through AtomicWriter (one complete bundle at every instant). A save names the dirty chunks: the others are
-// hard-linked from the bundle as it is (autosave rewrites only what changed). A chunk whose schema is newer than this
+// hard-linked from the bundle as it is, or copied on FAT (autosave rewrites only what changed). A chunk whose schema is newer than this
 // build opens the project read-only, with the reason. A chunk that fails its checksum or does not decode keeps the
 // defaults for what it holds (one scene, not the project) and is reported. An unrecognized enum value keeps its default.
 // Counts by chunk let a save report just the values it replaced. Worker threads only.
@@ -29,6 +29,7 @@
 #include <array>
 #include <bitset>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -76,7 +77,7 @@ struct Dirty
 };
 
 // A folder a save rebuilds (SaveOptions::folders): its files by name, each from `source` (any path; a file of the bundle
-// itself too).
+// itself too). A name tells the content: a file that the bundle has under it, of the same size, stays.
 struct Folder
 {
     std::string name;
@@ -98,6 +99,11 @@ struct SaveOptions
     // A new bundle made from another app's (services/universal's import): every file of that bundle but its manifest
     // and the chunks this save writes is staged as an independent copy, never a link (a link in it is not followed).
     std::optional<std::filesystem::path> copyFrom {};
+    // Puts samples into the new bundle's samples/ (in `staging`) and returns the sample pool that names them there, or null:
+    // the project's own. `kept`: the bundle whose samples/ the save carries over ({}: none; those of copyAssetsFrom are
+    // in `staging` already). Called once, before the chunks are written.
+    std::function<const std::vector<model::SampleRef>*(const std::filesystem::path& staging,
+                                                       const std::filesystem::path& kept)> samples {};
     // Bundles that may hold a frozen track's recording the save finds nowhere else (no working copy, not in the bundle
     // or copyAssetsFrom): the autosave copy a restore of unsaved changes came from.
     std::vector<std::filesystem::path> recordingsFrom {};

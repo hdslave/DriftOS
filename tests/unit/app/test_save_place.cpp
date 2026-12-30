@@ -143,7 +143,11 @@ struct PlaceRig
         src->save(target, name, {}, result());
         doc->waitForSave();
     }
-    void create(const std::string& name, SaveTarget target = SaveTarget::SaveAs) { src->createIn(target, name, result()); }
+    void create(const std::string& name, SaveTarget target = SaveTarget::SaveAs) // CREATE NEW and its first SAVE
+    {
+        REQUIRE(src->createNew().empty());
+        save(name, target);
+    }
     void tempo(double value)
     {
         doc->bus().execute(
@@ -365,7 +369,10 @@ TEST_CASE("SAVE TO: a stick that went out is not written by its old name", "[sav
     fs::create_directories(rig.stick);
     rig.save({}, SaveTarget::Save);
     CHECK_FALSE(rig.ok);
-    CHECK_FALSE(rig.doc->create(rig.project(rig.stick, "Next"), volume));
+    bool saved = true;
+    rig.doc->saveInBackground(rig.project(rig.stick, "Next"), [&](base::Result<void> r) { saved = r.ok(); }, volume);
+    rig.doc->waitForSave();
+    CHECK_FALSE(saved);
     CHECK(fs::is_empty(rig.stick));
     CHECK(rig.doc->bundle() == rig.project(rig.stick, "Live")); // still the open project, still to save
 }
@@ -596,14 +603,11 @@ TEST_CASE("SAVE TO: a save that was cut off on a stick is put right before its n
         CHECK(rig.why == "There is a project with this name already");
         kept();
     }
-    SECTION("CREATE NEW")
+    SECTION("a new project's first SAVE")
     {
         rig.create("One");
         CHECK_FALSE(rig.ok);
-        CHECK(rig.why == "A project named One already exists");
-        kept();
-        fs::rename(one, services::store::AtomicWriter::backupOf(one));
-        CHECK_FALSE(rig.doc->create(one, rig.doc->placeVolume()));
+        CHECK(rig.why == "There is a project with this name already");
         kept();
     }
     SECTION("a save whose plug-in states cannot be written")
@@ -762,7 +766,6 @@ TEST_CASE("SAVE TO: an internal storage that is not mounted is never written", "
         CHECK(rig.why == app::SavePlace::kNoInternal);
     };
     refused([&] { rig.save("Next"); });
-    refused([&] { rig.create("Next"); });
     refused([&] { rig.scene("Next"); });
     refused([&] { rig.package("Next"); });
     rig.save("Next", SaveTarget::Internal);

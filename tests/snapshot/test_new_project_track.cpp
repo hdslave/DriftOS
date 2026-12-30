@@ -1,11 +1,14 @@
 // CREATE NEW and the selected track: a new project starts on track 1 (bug report: "when creating a new project on
-// drift 0.6, it defaults to track 11 instead of 1"). The name dialog's CREATE button sits over HOME's track 11 tile.
+// drift 0.6, it defaults to track 11 instead of 1").
 // What CREATE NEW, OPEN and IMPORT SCENE ask or refuse when takes are unsaved or on their way.
+// SAVE and SAVE AS: what they ask, and the place each button stands for.
+// SAVE AS PACKAGE: which player it is for, what is missing, and the plug-ins of a DriftOS package after OPEN.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/widgets/LoadingWave.h"
+#include "gui/widgets/Message.h"
 #include "gui/widgets/Progress.h"
 #include "gui/screens/project/ProjectSource.h"
 
@@ -40,7 +43,10 @@ public:
     const std::string& currentName() const override { return name_; }
     bool hasFile() const override { return saved; }
     bool saved = true;
-    std::vector<std::string> usbTargets(std::string&) override { return {"My stick"}; }
+    std::vector<std::string> usbTargets(std::string&) override { return sticks; }
+    std::vector<std::string> sticks {"My stick"};
+    int stick = -1; // chosen
+    void chooseUsbTarget(int index) override { stick = index; }
     scr::SaveTarget destination = scr::SaveTarget::Save;
     std::string written;
     bool delay = false;
@@ -55,30 +61,54 @@ public:
     bool exists(std::string_view) override { return false; }
     std::string problem; // SAVE TO's stick is not in
     std::string saveProblem() override { return problem; }
-    void createIn(scr::SaveTarget target, const std::string& name, std::function<void(bool, std::string)> done) override
-    {
-        destination = target;
-        create(name, std::move(done));
-    }
+    bool offersInternal() const override { return internalOffered; }
+    bool savesToInternal() const override { return internalChosen; }
+    bool internalOffered = false, internalChosen = false;
     std::string validateName(std::string_view utf8) const override
     {
         return utf8.empty() ? std::string("Enter a name") : std::string();
     }
     bool dirty() const override { return unsaved; }
-    void create(const std::string& name, std::function<void(bool, std::string)> done) override
+    std::string createNew() override
     {
         if (refuse)
-            return done(false, "Cannot create the project at this path");
-        name_ = name;
+            return "A take has just started";
         ++created;
-        done(true, {});
+        return {};
     }
     void open(const scr::ProjectEntry&, std::function<void(float)>,
               std::function<void(bool, std::string, std::vector<std::string>)> done) override
     {
         ++opened;
-        done(true, {}, {});
+        done(true, {}, missingAtOpen);
     }
+    std::vector<std::string> missingAtOpen;
+    void savePackage(const std::string& name, std::function<void(bool, std::string)> done, scr::PackageTarget) override
+    {
+        stockPackage = name;
+        done(true, "Saved " + name + ".tpkg");
+    }
+    bool wouldReplaceDriftPackage(scr::SaveTarget, std::string_view) override { return packageThere; }
+    void saveDriftPackage(const scr::PackageRequest& request, std::function<void(scr::PackageResult)> done) override
+    {
+        packages.push_back(request);
+        if (! notFound.empty() && ! request.anyway)
+            done({false, {}, notFound});
+        else
+            done({true, "Saved " + request.name + ".driftos"});
+    }
+    scr::PackagePlugins packagePlugins() override { return plugins; }
+    void installPlugins(std::function<void(bool, std::string)> done) override
+    {
+        ++installs;
+        done(true, "Installed Reverie");
+    }
+    std::string stockPackage;
+    std::vector<scr::PackageRequest> packages;
+    std::vector<std::string> notFound;
+    bool packageThere = false;
+    scr::PackagePlugins plugins;
+    int installs = 0;
     std::string blocked() const override { return running; }
     std::string importBlocked(int scene) const override
     {
@@ -94,13 +124,15 @@ public:
     {
         destination = target;
         written = name;
-        done(true, {});
+        ++saves;
+        done(true, notice);
     }
     bool remove(const scr::ProjectEntry&, std::string&) override { return true; }
     bool rename(const scr::ProjectEntry&, const std::string&, std::string&) override { return true; }
     bool duplicate(const scr::ProjectEntry&, std::string&) override { return true; }
 
-    int created = 0, opened = 0;
+    int created = 0, opened = 0, saves = 0;
+    std::string notice; // what the player should know of a save that worked
     bool unsaved = false, refuse = false;
 
 private:
@@ -142,19 +174,24 @@ void turn(snapshot::ShellFixture& fx, std::int16_t detents)
 }
 } // namespace
 
-TEST_CASE("new project: the CREATE button is over HOME's track 11 tile", "[snapshot][newproject]")
+namespace
 {
-    namespace L = gui::layout;
-    const auto create = L::dialogButton(1);
-    const float cx = create.x + create.w / 2, cy = create.y + create.h / 2;
-    const auto tile = L::trackTile(11);
-    CHECK(cx >= tile.x);
-    CHECK(cx < tile.x + tile.w);
-    CHECK(cy >= tile.y);
-    CHECK(cy < tile.y + tile.h);
+void tap(snapshot::ShellFixture& fx, const gui::RectF& r)
+{
+    touch(fx, r.x + r.w / 2, r.y + r.h / 2, gui::touch::kDown);
+    touch(fx, r.x + r.w / 2, r.y + r.h / 2, gui::touch::kUp);
 }
 
-TEST_CASE("new project: CREATE NEW starts on track 1", "[snapshot][newproject]")
+gui::RectF messageButton(snapshot::ShellFixture& fx, int index)
+{
+    const auto* message = dynamic_cast<gui::Message*>(fx.shell->topPopup());
+    REQUIRE(message != nullptr);
+    return message->buttonRect(index, &snapshot::measure);
+}
+constexpr gui::RectF kCreateNewRow {16, 200, 1248, 43};
+} // namespace
+
+TEST_CASE("new project: CREATE NEW opens one at once, on track 1", "[snapshot][newproject]")
 {
     for (const bool release : {false, true})
         for (const int before : {1, 5, 11, 16})
@@ -170,22 +207,20 @@ TEST_CASE("new project: CREATE NEW starts on track 1", "[snapshot][newproject]")
             REQUIRE(fx.shell->state().selectedTrack == before);
             REQUIRE(fx.shell->open("project"));
             fx.settle();
-            push(fx); // CREATE NEW (the first row)
+            tap(fx, kCreateNewRow); // the first row, focused
             fx.settle();
-            REQUIRE(fx.shell->popupDepth() == 1);
-            const auto create = gui::layout::dialogButton(1);
-            const float cx = create.x + create.w / 2, cy = create.y + create.h / 2;
-            touch(fx, cx, cy, gui::touch::kDown);
-            touch(fx, cx, cy, gui::touch::kUp);
-            fx.settle();
+            CHECK(fx.shell->popupDepth() == 0);
             CHECK(source.created == 1);
+            CHECK(source.saves == 0); // its first SAVE names it
             CHECK(fx.shell->current().id == "home");
             CHECK(fx.shell->state().selectedTrack == 1);
         }
 }
 
-TEST_CASE("new project: CREATE NEW over unsaved changes starts on track 1 too", "[snapshot][newproject]")
+TEST_CASE("new project: CREATE NEW over unsaved changes asks once", "[snapshot][newproject]")
 {
+    const bool agree = GENERATE(true, false);
+    CAPTURE(agree);
     snapshot::ShellFixture fx;
     FakeSource source;
     source.unsaved = true;
@@ -194,16 +229,16 @@ TEST_CASE("new project: CREATE NEW over unsaved changes starts on track 1 too", 
     fx.shell->selectTrack(11);
     REQUIRE(fx.shell->open("project"));
     fx.settle();
-    push(fx); // CREATE NEW: the caution first
-    fx.settle();
-    push(fx); // OK
+    push(fx); // CREATE NEW
     fx.settle();
     REQUIRE(fx.shell->popupDepth() == 1);
-    push(fx); // CREATE (the dialog's primary)
+    CHECK(source.created == 0);
+    tap(fx, messageButton(fx, agree ? 1 : 0));
     fx.settle();
-    CHECK(source.created == 1);
-    CHECK(fx.shell->current().id == "home");
-    CHECK(fx.shell->state().selectedTrack == 1);
+    CHECK(fx.shell->popupDepth() == 0);
+    CHECK(source.created == (agree ? 1 : 0));
+    CHECK(fx.shell->current().id == (agree ? "home" : "project"));
+    CHECK(fx.shell->state().selectedTrack == (agree ? 1 : 11));
 }
 
 TEST_CASE("new project: a CREATE NEW that fails keeps the selected track", "[snapshot][newproject]")
@@ -218,9 +253,8 @@ TEST_CASE("new project: a CREATE NEW that fails keeps the selected track", "[sna
     fx.settle();
     push(fx); // CREATE NEW
     fx.settle();
-    push(fx); // CREATE
-    fx.settle();
     CHECK(source.created == 0);
+    CHECK(fx.shell->popupDepth() == 1); // why
     CHECK(fx.shell->current().id == "project");
     CHECK(fx.shell->state().selectedTrack == 7);
 }
@@ -263,12 +297,12 @@ TEST_CASE("CREATE NEW and OPEN say once what is lost, and that unsaved recording
 
     REQUIRE(fx.shell->open("project"));
     fx.settle();
-    push(fx); // CREATE NEW: the question only with unsaved changes, else the name dialog
+    push(fx); // CREATE NEW: the question only with unsaved changes
     fx.settle();
     CHECK(shows(fx, "Create a new project?") == changed);
     CHECK(shows(fx, kLost) == changed);
     CHECK(shows(fx, kKept) == (changed && takes));
-    CHECK(shows(fx, "Name of the new project:") == ! changed);
+    CHECK(source.created == (changed ? 0 : 1));
 }
 
 TEST_CASE("A take on its way refuses CREATE NEW, OPEN and IMPORT SCENE before their question",
@@ -285,7 +319,6 @@ TEST_CASE("A take on its way refuses CREATE NEW, OPEN and IMPORT SCENE before th
         fx.settle();
         CHECK(shows(fx, "Stop the take"));
         CHECK_FALSE(shows(fx, kLost));
-        CHECK_FALSE(shows(fx, "Name of the new project:"));
         CHECK_FALSE(shows(fx, "Import Next"));
     };
     REQUIRE(fx.shell->open("project"));
@@ -329,12 +362,13 @@ TEST_CASE("A take on its way refuses CREATE NEW, OPEN and IMPORT SCENE before th
     CHECK(source.askedScene == fx.shell->state().scene - 1);
 }
 
-// A second tap on CREATE (the screen still showed the dialog while the project was written, so the tap waited in the
-// input queue), or a bounce of the same tap, reaches the shell before HOME's first frame: it is ignored.
-TEST_CASE("new project: a second tap on CREATE before HOME is drawn does not select track 11", "[snapshot][newproject]")
+// A second tap on CREATE (the screen still showed the question while the old project was let go, so the tap waited in
+// the input queue), or a bounce of the same tap, reaches the shell before HOME's first frame: it is ignored.
+TEST_CASE("new project: a second tap on CREATE before HOME is drawn selects no track", "[snapshot][newproject]")
 {
     snapshot::ShellFixture fx;
     FakeSource source;
+    source.unsaved = true;
     scr::ProjectView view{&source};
     fx.views["project"] = &view;
     fx.shell->selectTrack(5);
@@ -342,7 +376,7 @@ TEST_CASE("new project: a second tap on CREATE before HOME is drawn does not sel
     fx.settle();
     push(fx); // CREATE NEW
     fx.settle();
-    const auto create = gui::layout::dialogButton(1);
+    const auto create = messageButton(fx, 1);
     const float cx = create.x + create.w / 2, cy = create.y + create.h / 2;
     touch(fx, cx, cy, gui::touch::kDown); // CREATE
     touch(fx, cx, cy, gui::touch::kUp);
@@ -354,8 +388,9 @@ TEST_CASE("new project: a second tap on CREATE before HOME is drawn does not sel
     CHECK(fx.shell->popupDepth() == 0); // not TRACK MENU either
     fx.settle();
     // Once HOME is on screen, a tap there selects as before.
-    touch(fx, cx, cy, gui::touch::kDown);
-    touch(fx, cx, cy, gui::touch::kUp);
+    const auto t11 = gui::layout::trackTile(11);
+    touch(fx, t11.x + t11.w / 2, t11.y + t11.h / 2, gui::touch::kDown);
+    touch(fx, t11.x + t11.w / 2, t11.y + t11.h / 2, gui::touch::kUp);
     CHECK(fx.shell->state().selectedTrack == 11);
 }
 
@@ -506,72 +541,278 @@ TEST_CASE("OPEN PROJECT: SHIFT + turn goes through the projects eight at a time"
     CHECK(focused() == nth(0));
 }
 
-TEST_CASE("First SAVE can go straight to a USB stick by touch", "[file-workflows]")
+namespace
+{
+// PROJECT with the focus on SAVE (row 2) or SAVE AS (row 3), and pushed. The screen remembers its row between the tests:
+// they start and end on the first one.
+struct SaveScreen
 {
     snapshot::ShellFixture fx;
-    FakeSource source;
-    source.saved = false;
-    scr::ProjectView view {&source};
-    fx.views["project"] = &view;
-    REQUIRE(fx.shell->open("project"));
-    fx.settle();
-    for (int i = 0; i < 2 && ! fx.shell->topPopup(); ++i)
+    FakeSource& source;
+    scr::ProjectView view;
+    explicit SaveScreen(FakeSource& s, int row) : source(s), view {&s}
     {
-        touch(fx, 250, 306, gui::touch::kDown);
-        touch(fx, 250, 306, gui::touch::kUp);
+        fx.views["project"] = &view;
+        REQUIRE(fx.shell->open("project"));
+        fx.settle();
+        turn(fx, -20);
+        turn(fx, static_cast<std::int16_t>(row));
+        push(fx);
         fx.settle();
     }
-    REQUIRE(fx.shell->topPopup());
-    REQUIRE(fx.shell->typeText("Outside"));
-    const auto usb = gui::layout::dialogButton(2);
-    touch(fx, usb.x + usb.w / 2, usb.y + usb.h / 2, gui::touch::kDown);
-    touch(fx, usb.x + usb.w / 2, usb.y + usb.h / 2, gui::touch::kUp);
-    fx.settle();
-    CHECK(source.destination == scr::SaveTarget::SaveTo);
-    CHECK(source.written == "Outside");
-    touch(fx, 250, 218, gui::touch::kDown); // return the remembered menu focus to CREATE NEW
-    touch(fx, 250, 218, gui::touch::kUp);
+    ~SaveScreen()
+    {
+        fx.shell->open("project");
+        turn(fx, -20);
+    }
+    void button(int index)
+    {
+        tap(fx, gui::layout::dialogButton(index));
+        fx.settle();
+    }
+};
+constexpr int kSaveRow = 2, kSaveAsRow = 3, kPackageRow = 5;
+} // namespace
+
+TEST_CASE("SAVE of a project with a file asks nothing", "[file-workflows]")
+{
+    FakeSource source;
+    source.notice = GENERATE("", "Not found, so not in the project: kick.wav.");
+    SaveScreen screen(source, kSaveRow);
+    CHECK(source.saves == 1);
+    CHECK(source.destination == scr::SaveTarget::Save);
+    CHECK(shows(screen.fx, "Saved Groove") == source.notice.empty());
+    CHECK((screen.fx.shell->popupDepth() == 0) == source.notice.empty());
+    if (! source.notice.empty())
+        push(screen.fx); // OK
 }
 
-TEST_CASE("Without SAVE TO's stick, SAVE and CREATE NEW say so and offer INTERNAL", "[file-workflows][save-to]")
+TEST_CASE("The first SAVE and SAVE AS can go straight to a USB stick by touch", "[file-workflows]")
 {
-    const bool saving = GENERATE(true, false), agree = GENERATE(true, false);
-    CAPTURE(saving, agree);
-    snapshot::ShellFixture fx;
+    FakeSource source;
+    source.saved = GENERATE(false, true);
+    SaveScreen screen(source, source.saved ? kSaveAsRow : kSaveRow);
+    REQUIRE(screen.fx.shell->topPopup());
+    CHECK(shows(screen.fx, source.saved ? "Groove_2" : "Project_001"));
+    REQUIRE(screen.fx.shell->typeText("Outside"));
+    screen.button(2);
+    CHECK(source.destination == scr::SaveTarget::SaveTo);
+    CHECK(source.written == "Outside");
+}
+
+TEST_CASE("The first SAVE and SAVE AS offer the stick and INTERNAL, SAVE TO's first", "[file-workflows][save-to]")
+{
+    FakeSource source;
+    source.internalOffered = true;
+    source.internalChosen = GENERATE(false, true);
+    source.saved = GENERATE(false, true);
+    CAPTURE(source.internalChosen, source.saved);
+    const auto place = source.saved ? scr::SaveTarget::SaveAs : scr::SaveTarget::Save; // where SAVE TO points
+    SaveScreen screen(source, source.saved ? kSaveAsRow : kSaveRow);
+    auto& fx = screen.fx;
+    REQUIRE(fx.shell->topPopup());
+    CHECK(shows(fx, "SAVE TO USB"));
+    CHECK(shows(fx, "SAVE TO INTERNAL"));
+    SECTION("the selector takes SAVE TO's")
+    {
+        push(fx);
+        fx.settle();
+        CHECK(source.destination == (source.internalChosen ? scr::SaveTarget::Internal : place));
+    }
+    SECTION("the stick")
+    {
+        screen.button(1);
+        CHECK(source.destination == (source.internalChosen ? scr::SaveTarget::SaveTo : place));
+    }
+    SECTION("INTERNAL")
+    {
+        screen.button(2);
+        CHECK(source.destination == scr::SaveTarget::Internal);
+    }
+    CHECK(source.saves == 1);
+}
+
+TEST_CASE("SAVE AS asks which stick when several are in", "[file-workflows][save-to]")
+{
+    FakeSource source;
+    source.internalOffered = true;
+    source.sticks = {"ONE", "TWO"};
+    SaveScreen screen(source, kSaveAsRow);
+    screen.button(1);
+    CHECK(source.saves == 0);
+    REQUIRE(shows(screen.fx, "TWO"));
+    turn(screen.fx, 1);
+    push(screen.fx);
+    screen.fx.settle();
+    CHECK(source.stick == 1);
+    CHECK(source.destination == scr::SaveTarget::SaveTo);
+    CHECK(source.saves == 1);
+}
+
+TEST_CASE("Without SAVE TO's stick, the first SAVE says so and offers INTERNAL", "[file-workflows][save-to]")
+{
+    const bool agree = GENERATE(true, false);
+    CAPTURE(agree);
     FakeSource source;
     source.saved = false;
+    source.internalOffered = GENERATE(false, true);
+    source.sticks.clear();
     source.problem = "No USB stick: insert it, or set SAVE TO to INTERNAL";
     source.destination = scr::SaveTarget::SaveTo; // neither of the two that can follow
-    scr::ProjectView view {&source};
-    fx.views["project"] = &view;
-    REQUIRE(fx.shell->open("project"));
-    fx.settle();
-    const float row = saving ? 306.0f : 218.0f;
-    for (int i = 0; i < 2 && ! fx.shell->topPopup(); ++i)
-    {
-        touch(fx, 250, row, gui::touch::kDown);
-        touch(fx, 250, row, gui::touch::kUp);
-        fx.settle();
-    }
+    SaveScreen screen(source, kSaveRow);
+    auto& fx = screen.fx;
     REQUIRE(fx.shell->topPopup());
-    push(fx); // the name's SAVE or CREATE
+    push(fx); // the name's SAVE
     fx.settle();
     CHECK(shows(fx, "No USB stick"));
     CHECK(shows(fx, "SAVE TO INTERNAL"));
-    CHECK(source.written.empty());
-    CHECK(source.created == 0);
+    CHECK(source.saves == 0);
     if (! agree)
         turn(fx, -1); // CANCEL
     push(fx);
     fx.settle();
     CHECK(source.destination == (agree ? scr::SaveTarget::Internal : scr::SaveTarget::SaveTo));
-    CHECK(source.created == (agree && ! saving ? 1 : 0));
-    CHECK(source.written.empty() == ! (agree && saving));
-    if (fx.shell->current().id == "project")
+    CHECK(source.saves == (agree ? 1 : 0));
+}
+
+TEST_CASE("SAVE AS PACKAGE asks which player it is for, and starts on the last answer", "[file-workflows][drift-package]")
+{
+    FakeSource source;
+    source.internalOffered = true;
     {
-        touch(fx, 250, 218, gui::touch::kDown); // return the remembered menu focus to CREATE NEW
-        touch(fx, 250, 218, gui::touch::kUp);
-        fx.shell->home();
+        SaveScreen screen(source, kPackageRow);
+        auto& fx = screen.fx;
+        CHECK(shows(fx, "PACKAGE PLAYS ON"));
+        CHECK(shows(fx, "STOCK SP-16"));
+        CHECK(shows(fx, "With its samples and plug-ins"));
+        push(fx); // DRIFTOS
+        fx.settle();
+        CHECK(shows(fx, "Save current PROJECT as a package:"));
+        screen.button(2);
+        REQUIRE(source.packages.size() == 1);
+        CHECK(source.packages[0].place == scr::SaveTarget::Internal);
+        CHECK(source.packages[0].name == "Groove");
+        CHECK_FALSE(source.packages[0].replace);
+        CHECK_FALSE(source.packages[0].anyway);
+        CHECK(shows(fx, "Saved Groove.driftos"));
+    }
+    {
+        SaveScreen screen(source, kPackageRow);
+        turn(screen.fx, 1); // STOCK SP-16
+        push(screen.fx);
+        screen.fx.settle();
+        CHECK(shows(screen.fx, "SAVE PACKAGE"));
+        push(screen.fx);
+        screen.fx.settle();
+        CHECK(source.stockPackage == "Groove");
+    }
+    SaveScreen screen(source, kPackageRow);
+    turn(screen.fx, -1); // up from STOCK SP-16
+    push(screen.fx);
+    screen.fx.settle();
+    push(screen.fx); // SAVE, where SAVE TO points
+    screen.fx.settle();
+    REQUIRE(source.packages.size() == 2);
+    CHECK(source.packages[1].place == scr::SaveTarget::SaveAs);
+}
+
+TEST_CASE("SAVE AS PACKAGE names what is missing before it saves", "[file-workflows][drift-package]")
+{
+    const bool agree = GENERATE(false, true);
+    CAPTURE(agree);
+    FakeSource source;
+    source.notFound = {"kick.wav", "Reverie (plug-in)"};
+    source.packageThere = true;
+    SaveScreen screen(source, kPackageRow);
+    auto& fx = screen.fx;
+    push(fx); // DRIFTOS
+    fx.settle();
+    push(fx); // SAVE
+    fx.settle();
+    CHECK(shows(fx, "Replace the existing package Groove?"));
+    CHECK(source.packages.empty());
+    turn(fx, 1);
+    push(fx); // REPLACE
+    fx.settle();
+    REQUIRE(source.packages.size() == 1);
+    CHECK(source.packages[0].replace);
+    CHECK(shows(fx, "kick.wav, Reverie (plug-in)"));
+    CHECK(shows(fx, "SAVE ANYWAY"));
+    if (agree)
+        turn(fx, 1);
+    push(fx); // else CANCEL
+    fx.settle();
+    CHECK(fx.shell->popupDepth() == 0);
+    REQUIRE(source.packages.size() == (agree ? 2u : 1u));
+    if (agree)
+    {
+        CHECK(source.packages[1].anyway);
+        CHECK(source.packages[1].replace);
+        CHECK(shows(fx, "Saved Groove.driftos"));
+    }
+}
+
+TEST_CASE("OPEN asks before it installs the plug-ins of a package", "[file-workflows][drift-package]")
+{
+    FakeSource source;
+    source.entries.push_back({"Next", {}, 1, 1, true, {}, "/next.driftos"});
+    scr::ProjectView view {&source};
+    snapshot::ShellFixture fx;
+    fx.views["project"] = &view;
+    const auto open = [&] {
+        REQUIRE(fx.shell->open("project.open"));
+        fx.settle();
+        push(fx);
+        fx.settle();
+        push(fx); // OPEN
+        fx.settle();
+        REQUIRE(source.opened == 1);
+        CHECK(fx.shell->current().id == "home");
+    };
+    SECTION("nothing to say")
+    {
+        open();
+        CHECK(fx.shell->popupDepth() == 0);
+    }
+    SECTION("from a release: INSTALL is what the selector takes")
+    {
+        source.plugins.offered = {"Reverie 0.12.1"};
+        source.missingAtOpen = {"kick.wav"};
+        open();
+        CHECK(shows(fx, "MISSING SAMPLES")); // first
+        push(fx);
+        fx.settle();
+        CHECK(shows(fx, "Reverie 0.12.1"));
+        CHECK_FALSE(shows(fx, "trust"));
+        CHECK(source.installs == 0);
+        push(fx);
+        fx.settle();
+        CHECK(source.installs == 1);
+        CHECK(shows(fx, "Installed Reverie"));
+    }
+    SECTION("not from a release: it warns, and the selector takes NOT NOW")
+    {
+        source.plugins.offered = {"Reverie 0.12.1", "Homemade 1"};
+        source.plugins.unknown = {"Homemade 1"};
+        open();
+        CHECK(shows(fx, "Not from a DriftOS release: Homemade 1."));
+        push(fx);
+        fx.settle();
+        CHECK(source.installs == 0);
+        CHECK(fx.shell->popupDepth() == 0);
+    }
+    SECTION("nothing to install: only a note")
+    {
+        source.plugins.other = {"Reverie 0.12.0 (saved with 0.12.1)"};
+        source.plugins.absent = {"Lost"};
+        open();
+        CHECK(shows(fx, "Your version stays"));
+        CHECK(shows(fx, "not in the package: Lost."));
+        CHECK_FALSE(shows(fx, "INSTALL"));
+        push(fx);
+        fx.settle();
+        CHECK(source.installs == 0);
+        CHECK(fx.shell->popupDepth() == 0);
     }
 }
 

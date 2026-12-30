@@ -396,6 +396,14 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
     const auto internal = [&](const fs::path& name) {
         return files::driveProtection(library, files::DriveKind::Library, library / name).lock;
     };
+    for (const auto* name : {"PIONEER DJ SAMPLER/Projects/Song.sixteen.orphan-1", "Music/kick.wav.orphan-12",
+                             "PIONEER DJ SAMPLER/Projects/Song.sixteen.orphan-1/samples/kick.wav"}) // data of a project
+    {
+        CHECK(usb(name) == files::WriteLock::Tree);
+        CHECK(plain(name) == files::WriteLock::Tree);
+    }
+    CHECK(internal("Projects/Song.sixteen.orphan-1") == files::WriteLock::Tree);
+    CHECK(internal("Samples/my.orphan-song.wav") == files::WriteLock::None);
     for (const auto* name : {"apps/sampler/main", "AUTOEXEC.bin", "BootMenu.ini", "sampler.CONF",
                              "other-DATA/prefs", "skin-gui", "driftos-app", "DriftOS-App/plug-ins-to-install/new.wav",
                              "sp16app-system/Plugins", "Data/driftos/System", "updates/driftos.zip", "kernel",

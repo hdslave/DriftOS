@@ -635,6 +635,140 @@ TEST_CASE("lib.tracks: retryFailed loads the samples that were missing once thei
     CHECK(f.tracks.retryFailed(*p, 44100) == 0);
 }
 
+TEST_CASE("lib.tracks: a save that copies the samples keeps what is loaded, under the copies' names", "[library][tracks]")
+{
+    Fixture f;
+    const auto from = writeSample(f.samples() / "kick.wav");
+    const auto stays = writeSample(f.samples() / "hat.wav", 2205, 880);
+    auto project = projectWith({{0, {"sha256:kick", "$Lib/Samples/kick.wav", "kick", {}}},
+                                {1, {"sha256:kick", "$Lib/Samples/kick.wav", "kick", {}}},
+                                {2, {"sha256:hat", "$Lib/Samples/hat.wav", "hat", {}}}});
+    f.tracks.syncAll(*project, 44100);
+    f.workers.drain();
+    const auto* kick = f.tracks.current(sc(0), tr(0));
+    const auto* hat = f.tracks.current(sc(0), tr(2));
+    REQUIRE((kick != nullptr && hat != nullptr));
+    const int installs = f.engine.installs;
+
+    auto roots = f.roots();
+    roots.bundle = f.tmp.dir() / "Other.sixteen"; // SAVE AS
+    const auto to = roots.bundle / "samples" / "kick.wav";
+    fs::create_directories(to.parent_path());
+    fs::copy_file(from, to);
+    f.tracks.saved(roots, *project, {{{"sha256:other", "$Lib/Samples/kick.wav"}, "$Bundle/other.wav"}});
+    CHECK(f.tracks.path(sc(0), tr(0)) == "$Lib/Samples/kick.wav"); // that is another recording, which had this path
+    f.tracks.saved(roots, *project, {{{"sha256:kick", "$Lib/Samples/kick.wav"}, "$Bundle/kick.wav"}});
+    for (auto& ref : project->samples)
+        if (ref.id == "sha256:kick")
+            ref.path = "$Bundle/kick.wav";
+    fs::remove(from); // nothing needs it any more
+    f.tracks.syncAll(*project, 44100);
+    CHECK(f.pool.pendingCount() == 0);
+    f.workers.drain();
+    CHECK(f.engine.installs == installs);
+    for (const int t : {0, 1})
+    {
+        CHECK(f.tracks.current(sc(0), tr(t)) == kick);
+        CHECK(f.tracks.path(sc(0), tr(t)) == "$Bundle/kick.wav");
+        CHECK(f.tracks.file(sc(0), tr(t)) == to);
+        CHECK(f.tracks.error(sc(0), tr(t)).empty());
+    }
+    CHECK(f.tracks.current(sc(0), tr(2)) == hat);
+    CHECK(f.tracks.file(sc(0), tr(2)) == stays);
+    CHECK(f.pool.find(to, 44100) == kick); // another track that takes the copy has it at once
+
+    // The next SAVE AS copies nothing, but $Bundle is another folder.
+    auto next = roots;
+    next.bundle = f.tmp.dir() / "Third.sixteen";
+    fs::create_directories(next.bundle);
+    fs::copy(roots.bundle, next.bundle, fs::copy_options::recursive);
+    f.tracks.saved(next, *project, {});
+    f.tracks.syncAll(*project, 44100);
+    f.workers.drain();
+    CHECK(f.engine.installs == installs);
+    CHECK(f.tracks.current(sc(0), tr(0)) == kick);
+    CHECK(f.tracks.file(sc(0), tr(0)) == next.bundle / "samples" / "kick.wav");
+}
+
+TEST_CASE("lib.tracks: a file that a save has copied into the project is the project's sample still", "[library][tracks]")
+{
+    Fixture f;
+    const auto file = writeSample(f.samples() / "kick.wav");
+    LoadInfo info;
+    info.contentId = contentIdOfFile(file).value();
+    const auto project = projectWith({{0, {info.contentId, "$Bundle/kick.wav", "kick", {}}}});
+    CHECK(f.tracks.refFor(file, info, project.get()).id == info.contentId + "#2"); // the same audio in another place
+    const std::string before = "$Lib/Samples/kick.wav";
+    f.tracks.placeBefore = [&](const model::SampleRef& ref) { return ref.path == "$Bundle/kick.wav" ? &before : nullptr; };
+    CHECK(f.tracks.refFor(file, info, project.get()) == project->samples[0]);
+}
+
+TEST_CASE("lib.tracks: a load that the player asked for goes on through a save", "[library][tracks]")
+{
+    Fixture f;
+    const auto next = writeSample(f.samples() / "next.wav", 700);
+    auto project = projectWith({{0, {"sha256:gone", "$Lib/Samples/gone.wav", "gone", {}}}});
+    f.tracks.sync(*project, sc(0), tr(0), 44100);
+    f.workers.drain();
+    REQUIRE(f.tracks.current(sc(0), tr(0)) == nullptr);
+    int loaded = 0;
+    f.tracks.loadFile(sc(0), tr(0), next, 44100,
+                      [&](SceneIndex, TrackIndex, base::Result<SampleHandle> r, const LoadInfo&) { loaded += r ? 1 : 0; });
+    REQUIRE(f.tracks.loading(sc(0), tr(0)));
+    f.tracks.saved(f.roots(), *project, {{{"sha256:gone", "$Lib/Samples/gone.wav"}, "$Bundle/gone.wav"}});
+    project->samples[0].path = "$Bundle/gone.wav";
+    f.tracks.sync(*project, sc(0), tr(0), 44100); // what the track plays has not changed
+    f.workers.drain();
+    CHECK(loaded == 1);
+    REQUIRE(f.tracks.current(sc(0), tr(0)) != nullptr);
+    CHECK(f.tracks.current(sc(0), tr(0))->frames == 700);
+}
+
+TEST_CASE("lib.tracks: a slot knows that it holds another recording than the project's", "[library][tracks]")
+{
+    Fixture f;
+    std::string told;
+    f.tracks.onDifferent = [&](const std::string& name) { told = name; };
+    f.tracks.verify = [](const std::string&) { return true; };
+    const auto file = writeSample(f.samples() / "kick.wav");
+    const auto id = contentIdOfFile(file);
+    REQUIRE(id);
+    const auto project = projectWith({{0, {id.value(), "$Lib/Samples/kick.wav", "kick", {}}},
+                                      {1, {"sha256:0123", "$Lib/Samples/kick.wav", "kick", {}}}});
+    f.tracks.sync(*project, sc(0), tr(0), 44100);
+    f.workers.drain();
+    CHECK_FALSE(f.tracks.different(sc(0), tr(0)));
+    CHECK(told.empty());
+    f.tracks.sync(*project, sc(0), tr(1), 44100);
+    f.workers.drain();
+    CHECK(f.tracks.different(sc(0), tr(1)));
+    CHECK(told == "kick");
+}
+
+TEST_CASE("lib.tracks: a slot tells its recording from another one that has its path", "[library][tracks]")
+{
+    Fixture f;
+    const auto file = writeSample(f.samples() / "kick.wav");
+    const auto id = contentIdOfFile(file);
+    REQUIRE(id);
+    f.tracks.loadFile(sc(0), tr(0), file, 44100);
+    f.workers.drain();
+    CHECK(f.tracks.holds(sc(0), tr(0), id.value()));
+    CHECK(f.tracks.holds(sc(0), tr(0), id.value() + "#3")); // a copy of it
+    CHECK_FALSE(f.tracks.holds(sc(0), tr(0), "sha256:0123"));
+    CHECK(f.tracks.holds(sc(0), tr(0), "stock 12")); // an id that is no content id does not say
+
+    const auto* buffer = f.tracks.current(sc(0), tr(0));
+    const auto loaded = f.pool.stamp(file, 44100, buffer);
+    const auto now = FileStamp::of(file);
+    REQUIRE((loaded && now));
+    CHECK(loaded->same(*now));
+    CHECK_FALSE(f.pool.stamp(file, 44100, nullptr));
+    fs::last_write_time(file, fs::last_write_time(file) - std::chrono::minutes(1));
+    CHECK_FALSE(loaded->same(FileStamp::of(file).value()));
+    CHECK_FALSE(FileStamp::of(f.samples() / "gone.wav"));
+}
+
 TEST_CASE("lib.tracks: a stock .wav.dat sidecar gives the sample's BPM and bars", "[library][tracks]")
 {
     using namespace services::interop::sp16;

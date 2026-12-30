@@ -42,6 +42,13 @@ if(NOT web_display_source_url STREQUAL "")
 endif()
 configure_file(WebDisplayPage.h.in "${CMAKE_BINARY_DIR}/generated/app/WebDisplayPage.h" @ONLY)
 target_include_directories(app_app PRIVATE "${CMAKE_BINARY_DIR}/generated")
+# The plug-in releases that came with DriftOS: a package can bring other files, and the player is told.
+set(APP_SHIPPED_PLUGINS "${PROJECT_SOURCE_DIR}/tools/shipped-plugins.tsv")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${APP_SHIPPED_PLUGINS}")
+file(STRINGS "${APP_SHIPPED_PLUGINS}" plugin_releases REGEX "^[^#].*[0-9a-f]+$")
+list(TRANSFORM plugin_releases REPLACE "^.*[^0-9a-f]([0-9a-f]+)$" "    \"\\1\",")
+list(JOIN plugin_releases "\n" PLUGIN_RELEASES)
+configure_file(PluginReleases.h.in "${CMAKE_BINARY_DIR}/generated/app/PluginReleases.h" @ONLY)
 
 # The app-info ELF note (.note.appinfo): the name (APP_DISPLAY_NAME), version and 128 x 128 icon
 # (resources/icons/app-icon.png) the boot menu shows without running the program (github.com/freesp16/bootmenu,

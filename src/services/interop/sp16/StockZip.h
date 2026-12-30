@@ -7,6 +7,7 @@
 // inflated, names without "..", absolute paths or backslash tricks (a package never needs folders: a name with a '/' is
 // refused too). The writer writes the subset the unit writes: local headers with sizes and CRC up front, a central
 // directory, no extra fields, UTF-8 names flagged (bit 11), a fixed DOS timestamp (deterministic files).
+// DriftOS's own packages (domain/DriftPackage) keep files in folders: ZipNames::Folders, for the streaming pair only.
 // Pure (no file access); the package code reads and writes the files.
 #pragma once
 
@@ -38,6 +39,14 @@ std::uint32_t crc32(std::span<const std::byte>) noexcept;
 
 // A safe entry name: not empty, no '/', '\\', ':', NUL, no "." / "..", at most 255 bytes.
 bool isPlainEntryName(std::string_view name) noexcept;
+// "folder/file": each part plain, and a name that every disk takes (FAT: none of * ? " < > |, no space or '.' at the end).
+bool isFolderEntryName(std::string_view name) noexcept;
+
+enum class ZipNames : std::uint8_t
+{
+    Flat,   // isPlainEntryName
+    Folders // isFolderEntryName; two that differ only in their case are the same
+};
 
 base::Result<std::vector<ZipEntry>> readZip(std::span<const std::byte> bytes, std::size_t maxEntryBytes);
 // Inspect a single side file by suffix before replacing a package, without inflating its samples.
@@ -54,7 +63,7 @@ base::Result<std::vector<std::byte>> writeZip(std::span<const ZipEntry> entries)
 class ZipFileWriter
 {
 public:
-    explicit ZipFileWriter(base::os::OutputFile& out);
+    explicit ZipFileWriter(base::os::OutputFile& out, ZipNames names = ZipNames::Flat);
 
     base::Result<void> addBytes(std::string_view name, std::span<const std::byte> data, int level);
     // `readChunk(buf)` fills up to buf.size() bytes and returns the count (0 = EOF).
@@ -65,6 +74,7 @@ public:
 
 private:
     base::os::OutputFile& out_;
+    ZipNames names_;
     std::vector<std::byte> dir_;
     std::uint64_t pos_ = 0;
     std::size_t count_ = 0;
@@ -87,7 +97,8 @@ public:
         std::uint64_t dataOffset = 0;
     };
 
-    static base::Result<ZipFileReader> open(const std::filesystem::path& path, std::size_t maxEntryBytes);
+    static base::Result<ZipFileReader> open(const std::filesystem::path& path, std::size_t maxEntryBytes,
+                                            ZipNames names = ZipNames::Flat);
     const std::vector<EntryInfo>& entries() const noexcept { return entries_; }
 
     // Reads a small entry whole (refuses if usize > maxBytes).

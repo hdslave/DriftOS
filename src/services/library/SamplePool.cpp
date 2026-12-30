@@ -10,6 +10,7 @@
 #include "services/library/Locations.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 
@@ -615,6 +616,19 @@ void SamplePool::moved(const fs::path& source, const fs::path& target)
     }
 }
 
+void SamplePool::copied(const fs::path& source, const fs::path& target)
+{
+    const auto from = source.lexically_normal().string(), to = target.lexically_normal().string();
+    if (from == to || to.empty())
+        return;
+    for (auto it = files_.lower_bound({from, 0}); it != files_.end() && it->first.first == from; ++it)
+    {
+        auto entry = it->second;
+        entry.info.file = target;
+        files_.insert_or_assign({to, it->first.second}, std::move(entry));
+    }
+}
+
 void SamplePool::reloadIfChanged(const fs::path& file)
 {
     const std::string path = file.lexically_normal().string();
@@ -692,6 +706,30 @@ const dsp::SampleBuffer* SamplePool::find(const fs::path& file, double engineRat
 {
     const auto it = files_.find(keyOf(file, engineRate));
     return it != files_.end() ? it->second.buffer : nullptr;
+}
+
+std::optional<FileStamp> FileStamp::of(const fs::path& file)
+{
+    std::error_code ec;
+    FileStamp out {fs::last_write_time(file, ec), 0};
+    if (! ec)
+        out.size = static_cast<std::int64_t>(fs::file_size(file, ec));
+    return ec ? std::nullopt : std::optional(out);
+}
+
+bool FileStamp::same(const FileStamp& other) const noexcept
+{
+    constexpr auto kFatStep = std::chrono::seconds(2);
+    const auto apart = modified > other.modified ? modified - other.modified : other.modified - modified;
+    return size == other.size && apart <= kFatStep;
+}
+
+std::optional<FileStamp> SamplePool::stamp(const fs::path& file, double engineRate, const dsp::SampleBuffer* buffer) const
+{
+    const auto it = files_.find(keyOf(file, engineRate));
+    if (it == files_.end() || it->second.buffer != buffer)
+        return std::nullopt;
+    return FileStamp {it->second.modified, it->second.size};
 }
 
 SidecarTempo SamplePool::tempo(const fs::path& file, double engineRate) const

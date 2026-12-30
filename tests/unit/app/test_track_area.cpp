@@ -1653,6 +1653,18 @@ TEST_CASE("track area: BROWSE opens at the track's sample, else the last folder,
         CHECK(focused() == "pad.wav");
         CHECK(rowOf("Pads") >= 0);
 
+        // Copied into the project by a SAVE: still the folder it was loaded from, with the file marked.
+        const auto before = a.bus.project().samples;
+        auto saved = before;
+        saved[0].path = "$Bundle/kick.wav";
+        a.bus.adoptSamplePaths(before, saved);
+        REQUIRE(a.bus.project().samples[0].path == "$Bundle/kick.wav");
+        REQUIRE(a.cmd("browse.resume", 0));
+        CHECK(focused() == "kick.wav");
+        CHECK(a.view<gui::screens::BrowseView>("browse")->rows[static_cast<std::size_t>(rowOf("kick.wav"))].assigned);
+        REQUIRE(a.cmd("browse.resume", 4));
+        CHECK(focused() == "pad.wav");
+
         // The file deleted after it was assigned: the last folder (the stick's Pads), not a half-opened tree.
         fs::remove(lib / "Samples" / "Drums" / "Kicks" / "kick.wav");
         REQUIRE(a.cmd("browse.resume", 0));

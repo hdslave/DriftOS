@@ -130,7 +130,11 @@ Result FileOps::copyTo(const fs::path& source, const fs::path& target, bool excl
     if (ok)
     {
         if (! exclusive)
+        {
             fs::rename(tmp, target, ec);
+            if (! ec)
+                (void) base::os::syncRenamed(target.string());
+        }
         else
         {
             // An atomic no-replace install on filesystems with links. FAT uses an exclusive copy.
@@ -185,6 +189,7 @@ Result FileOps::moveTo(const fs::path& source, const fs::path& target) const
         if (! ec)
         {
             step("rename", target);
+            (void) base::os::syncRenamed(target.string());
             (void) base::os::syncDirectory(target.parent_path().string());
             (void) base::os::syncDirectory(source.parent_path().string());
             step("fsync-dir", target.parent_path());
@@ -253,6 +258,7 @@ Result FileOps::rename(const fs::path& source, std::string_view newName) const
     fs::rename(source, target, ec);
     if (ec)
         return fail("rename", source, ec);
+    (void) base::os::syncRenamed(target.string());
     (void) base::os::syncDirectory(target.parent_path().string());
     return target;
 }

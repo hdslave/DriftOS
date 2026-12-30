@@ -30,6 +30,7 @@ constexpr std::string_view kManifest = "manifest.cbor";
 constexpr std::string_view kProjectChunk = "project.cbor";
 constexpr int kSettingsTag = 1; // Project::settings in fields.def
 constexpr int kScenesTag = 3;   // Project::scenes in fields.def
+constexpr int kSamplesTag = 8;  // Project::samples in fields.def
 constexpr int kStockSwingTag = 18; // ProjectSettings::stockSwing in fields.def
 constexpr int kStockMixerLocksTag = 16; // Scene::stockMixerLocks in fields.def
 constexpr int kStockOffsetsTag = 17;    // Scene::stockOffsets in fields.def
@@ -331,7 +332,8 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     };
 
     std::vector<Chunk> chunks;
-    if (options.dirty.project || ! carried(kProjectChunk))
+    const bool writesProject = options.dirty.project || ! carried(kProjectChunk);
+    const auto addProject = [&](const std::vector<model::SampleRef>* samples)
     {
         // A project with a SWING says it counts the unit's %, so the next open does not convert it again. One without
         // keeps its size and has nothing to convert.
@@ -345,8 +347,12 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                 if (project.settings.swing != 0)
                     settings.set(kStockSwingTag, cbor::Value(true));
             }
+        if (samples != nullptr)
+            value.set(kSamplesTag, codec::encodeValue(*samples, {}));
         chunks.push_back({std::string(kProjectChunk), kProjectSchema, cbor::encode(value)});
-    }
+    };
+    if (writesProject && ! options.samples)
+        addProject(nullptr);
     for (int s = 0; s < base::kScenes; ++s)
         if (options.dirty.scenes.test(static_cast<std::size_t>(s)) || ! carried(sceneChunkName(s)))
         {
@@ -405,21 +411,34 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             keepUnnamed = true;
 
     AtomicWriter writer(bundle);
+    if (auto r = writer.ready(); ! r)
+        return r;
+    // Recordings and plug-in states are named by what they hold: those that the bundle has stay in it. Without this each
+    // SAVE would write them all again on a FAT disk, which has no links.
+    std::set<fs::path> kept;
+    const auto keeps = [&](const fs::path& file, const fs::path& source)
+    {
+        std::error_code ec;
+        const auto size = fs::file_size(source, ec);
+        return ! ec && writer.has(file, size) && (kept.insert(file), true);
+    };
     std::set<std::filesystem::path> unresolved;
     for (const auto& scene : project.scenes)
         for (const auto& track : scene.tracks)
             if (const auto& clip = track.plugin.frozen)
             {
                 std::error_code ec;
+                const auto relative = fs::path("frozen") / (clip->audio.id + ".wav");
                 if (clip->audio.file && fs::exists(*clip->audio.file, ec))
                 {
+                    if (freeze::owned(relative) && keeps(relative, *clip->audio.file))
+                        continue;
                     if (auto r = freeze::stage(clip->audio, writer.stagingFolder()); ! r)
                         return r;
                     continue;
                 }
                 // No recording at hand: a missing one, or a working copy that went with a cleaned temp folder.
                 // Preserve the reference and any recoverable file. Other project edits can still be saved.
-                const auto relative = fs::path("frozen") / (clip->audio.id + ".wav");
                 if (freeze::owned(relative))
                     unresolved.insert(relative);
             }
@@ -432,6 +451,10 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
         for (const auto* folder : kAssetFolders)
             if (auto r = writer.copyFolder(*options.copyAssetsFrom, folder); ! r)
                 return r;
+    if (options.samples)
+        if (const auto* samples = options.samples(writer.stagingFolder(), options.copyAssetsFrom ? fs::path {} : bundle);
+            samples != nullptr || writesProject)
+            addProject(samples);
     std::vector<ChunkEntry> entries;
     for (const auto& c : chunks)
     {
@@ -456,11 +479,14 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     // The folders a save rebuilds (plugins/: the states the project names) hold exactly their files.
     for (const auto& folder : options.folders)
         for (const auto& [file, source] : folder.files)
-            if (auto r = writer.linkIn(fs::path(folder.name) / file, source); ! r)
-                return r;
+            if (const auto relative = fs::path(folder.name) / file; ! keeps(relative, source))
+                if (auto r = writer.linkIn(relative, source); ! r)
+                    return r;
     // Ordinary saves keep the bundle's assets. SAVE AS takes samples and import files from the open project.
     const auto written = [&](const fs::path& rel)
     {
+        if (kept.contains(rel))
+            return false;
         const auto name = rel.generic_string();
         const bool unread = keepUnnamed && (! options.unreadFiles || options.unreadFiles->contains(rel));
         if (name == kManifest || (freeze::owned(rel) && ! unresolved.contains(rel) && ! unread))
@@ -482,7 +508,7 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     if (options.copyFrom)
         if (auto r = writer.copyOver(*options.copyFrom, written); ! r)
             return r;
-    // A recording still not at hand, from the other bundles that may hold it (a copy staged above is kept).
+    // A recording still not at hand, from the other bundles that may hold it (the bundle's own comes first).
     const auto notNeeded = [&](const fs::path& rel) { return ! unresolved.contains(rel); }; // carryOver's skip
     if (! unresolved.empty())
         for (const auto& from : options.recordingsFrom)

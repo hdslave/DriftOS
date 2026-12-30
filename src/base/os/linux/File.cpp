@@ -14,6 +14,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/vfs.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
 #include <utility>
@@ -221,11 +222,27 @@ Result<void> syncDirectory(const std::string& path)
     return ioError("Could not save to the medium", path);
 }
 
+Result<void> syncRenamed(const std::string& path)
+{
+    constexpr long kFat = 0x4d44; // MSDOS_SUPER_MAGIC
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return errno == EACCES ? Result<void> {} : ioError("Could not save to the medium", path); // as syncDirectory()
+    struct statfs info {};
+    const bool ok = ::fstatfs(fd, &info) != 0 || static_cast<long>(info.f_type) != kFat || ::fsync(fd) == 0;
+    const int error = errno;
+    ::close(fd);
+    errno = error;
+    if (! ok)
+        return ioError("Could not save to the medium", path);
+    return {};
+}
+
 Result<void> replaceFile(const std::string& from, const std::string& to)
 {
     if (::rename(from.c_str(), to.c_str()) != 0)
         return ioError("Could not replace a file", to);
-    return {};
+    return syncRenamed(to);
 }
 
 DiskTraffic parseDiskTraffic(std::string_view diskstats) noexcept
@@ -365,10 +382,13 @@ OutputFile& OutputFile::operator= (OutputFile&& other) noexcept
     return *this;
 }
 
-Result<OutputFile> OutputFile::create(const std::string& path)
+Result<OutputFile> OutputFile::create(const std::string& path) { return open(path, O_TRUNC); }
+Result<OutputFile> OutputFile::createNew(const std::string& path) { return open(path, O_EXCL); }
+
+Result<OutputFile> OutputFile::open(const std::string& path, int flags)
 {
     OutputFile file;
-    file.fd_ = ::open64(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    file.fd_ = ::open64(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | flags, 0644);
     if (file.fd_ < 0)
         return ioError("Could not write a file", path);
     file.path_ = path;

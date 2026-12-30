@@ -330,6 +330,8 @@ constexpr Setting kSettings[] = {
     choice("project.resume", "RESUME", lOffOn, 1, Kind::Bool),
     choice("settings.autosave", "AUTOSAVE", lAutosave, 1),
     choice("storage.saveTo", "SAVE TO", lSaveTo, 0), // where new files go (app/SavePlace.h)
+    // A project is one folder with everything in it (domain/ProjectSamples.h). OFF: SAVE leaves the samples where they are.
+    choice("storage.copySamples", "COPY SAMPLES INTO PROJECT", lOffOn, 1, Kind::Bool),
     choice("ui.theme", "THEME", lTheme, 3), // SP-16 CLASSIC unless a theme is saved
     choice("ui.envAutoZoom", "AMP ENV AUTO ZOOM", lOffOn, 0),
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),

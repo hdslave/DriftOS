@@ -446,6 +446,9 @@ Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path&
         return {WriteLock::Item, "Top of this location"};
     if (! lib::safeRelativePath(relative.generic_string()))
         return {WriteLock::Tree, "Outside the drive"};
+    for (const auto& part : relative)
+        if (services::store::AtomicWriter::isOrphan(part.string()))
+            return {WriteLock::Tree, "May share data with a project. Check the drive on a computer"};
     const auto lower = [](const fs::path& part) {
         auto name = part.string();
         for (auto& c : name)
@@ -785,6 +788,7 @@ static Result<void> moveFolder(const fs::path& from, const fs::path& to, const c
     fs::rename(from, to, ec);
     if (ec)
         return Result<void>::failure(failed, ec.message());
+    (void) base::os::syncRenamed(to.string());
     (void) base::os::syncDirectory(to.parent_path().string());
     (void) base::os::syncDirectory(from.parent_path().string());
     return {};
@@ -796,6 +800,8 @@ Result<void> trashProject(const fs::path& root, const fs::path& bundle)
     if (! safeOrigin(root, bundle) || ! projects::extensionIs(bundle, projects::kExtension) ||
         ! fs::is_directory(fs::symlink_status(bundle, ec)))
         return Result<void>::failure("Project not found: " + bundle.stem().string());
+    if (auto whole = services::store::AtomicWriter::finish(bundle); ! whole)
+        return whole;
     const auto data = trashPlace(root, bundle);
     if (! data)
         return data.error();
