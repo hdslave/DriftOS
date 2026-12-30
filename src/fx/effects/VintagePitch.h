@@ -37,7 +37,7 @@
 // expander's output to the input's level: with MIX 100 %, PITCH 0 and AGE 0 the wet level equals the input level
 // (tests/unit/fx/test_fx_vpitch.cpp "gain staging").
 //
-// Real time: no allocation after prepare() (every buffer is a member, ~60 KB), no libm per sample (log2/exp2 are
+// Real time: no allocation after prepare(). The 8 KiB of converter errors are shared. No libm per sample (log2/exp2 are
 // polynomial, floor is a truncation), process() is noexcept and handles exactly 64 frames in place. The control
 // work (ratio, AGE → LUTs) runs only when a knob moved. processScalar() and processVector() are bit-equal on normal
 // input. The compander gains (log2 → exp2) are evaluated once per 4 samples and ramped (dsp::vpitch::kGainQuad).
@@ -127,7 +127,7 @@ private:
     float applied_[base::kKnobs] = {-1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
 
     // control
-    float ratio_ = 1.0f, inst_ = 0.0f, clockDetune_ = 0.0f;
+    float ratio_ = 1.0f, inst_ = 0.0f, fref_ = dsp::vpitch::kFrefHz;
     int age_ = -1;
     int presetTarget_ = 0;
     float fbTarget_ = 0.0f, fbCur_ = 0.0f;
@@ -151,9 +151,6 @@ private:
     std::uint32_t w_ = 0, readPos_ = 0, e_ = 0, splices_ = 0, limitHits_ = 0;
     int preset_ = 0;
     dsp::vpitch::Crossfade xfade_;
-    float lutA_[1024]{}, lutB_[1024]{}, errA_[1024]{}, errB_[1024]{};
-    std::uint32_t ram_[dsp::vpitch::kRamWords]{}; // see wordOf()
-    std::uint32_t echo_[dsp::vpitch::kEchoWords]{};
 
     Chain<false> scalar_;
     Chain<true> vector_; // the state of processVector() / process()
@@ -163,5 +160,9 @@ private:
     alignas(16) float x_[2 * (kPast + base::kBlockFrames)]{}; // S1/S2 work
     alignas(16) float d_[2 * base::kBlockFrames]{};           // S3 D/A output
     alignas(16) float fb_[2 * base::kBlockFrames]{};          // S4 output = next block's feedback
+
+    std::uint32_t ram_[dsp::vpitch::kRamWords]{}; // see wordOf()
+    std::uint32_t echo_[dsp::vpitch::kEchoWords]{};
+    float lutA_[1024]{}, lutB_[1024]{};
 };
 } // namespace fx

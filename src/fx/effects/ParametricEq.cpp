@@ -6,6 +6,7 @@
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Effects.h"
 #include "fx/FxShell.h"
+#include "dsp/kernels/dynamics_math.h"
 #include "dsp/kernels/filter_fdlibm.h"
 
 #include <cmath>
@@ -33,7 +34,7 @@ float ParametricEq::freqOf(float v, bool parityMaths) noexcept
 {
     APP_FX_NOFUSE
     const float p = parityMaths ? dsp::fdlibm::powf(1000.0f, v)
-                                : static_cast<float>(std::pow(1000.0, static_cast<double>(v)));
+                                : dsp::dynamics::scaledPowF(1.0, 1000.0, static_cast<double>(v));
     return p * 20.0f;
 }
 float ParametricEq::gainDbOf(float v) noexcept
@@ -49,7 +50,7 @@ float ParametricEq::qOf(float v) noexcept
 float ParametricEq::gainOf(float gdb) noexcept
 {
     APP_FX_NOFUSE
-    return static_cast<float>(std::pow(10.0, static_cast<double>(gdb * 0.05f)));
+    return dsp::dynamics::powF(10.0f, gdb * 0.05f);
 }
 
 // ------------------------------------------------------------------------------------------------ life cycle
@@ -259,9 +260,9 @@ void ParametricEq::rampSetup(Band& b) noexcept
     using dsp::fdlibm::log10f;
     if (b.dirty62)
     {
-        b.fsteps = static_cast<int>(dsp::absf(invLogF_ * log10f(b.ft / b.fc))) + 1;
+        b.fsteps = b.ft == b.fc ? 1 : static_cast<int>(dsp::absf(invLogF_ * log10f(b.ft / b.fc))) + 1;
         b.fmult = b.ft > b.fc ? mF_ : mFi_;
-        b.qsteps = static_cast<int>(dsp::absf(invLogQ_ * log10f(b.qt / b.qc))) + 1;
+        b.qsteps = b.qt == b.qc ? 1 : static_cast<int>(dsp::absf(invLogQ_ * log10f(b.qt / b.qc))) + 1;
         b.qmult = b.qt > b.qc ? mQ_ : mQi_;
         b.next = 44.1f;
         b.dirty62 = false;
@@ -337,7 +338,10 @@ template <bool Vec> void ParametricEq::runStage(Band& b, Stage& s, float* l, flo
 template <bool Vec> void ParametricEq::runBand(Band& b, float* l, float* r, int n) noexcept
 {
     APP_FX_NOFUSE
-    rampSetup(b);
+    // Counters only change during a glide or after a parameter post.
+    // The gate still advances on every block, including type changes.
+    if (b.dirty62 || b.maxsteps != 0)
+        rampSetup(b);
     if (b.gate.r.state == 1)
     {
         if (b.gate.fadingOut()) // a type switch or a gated jump
@@ -367,39 +371,37 @@ template <bool Vec> void ParametricEq::runBand(Band& b, float* l, float* r, int 
         }
         b.gate.setNow(true); // Sixteen: open from the first sample, the stage runs from block 0
     }
+    if (b.maxsteps == 0)
+    {
+        runStage<Vec>(b, b.st[b.cur], l, r, n);
+        b.gate.apply<Vec>(l, r, n);
+        return;
+    }
     int rem = n, pos = 0;
     while (rem > 0)
     {
         int chunk;
-        if (b.maxsteps <= 0)
+        if (b.flag61) // the first step is taken at once after a parameter change
+        {
+            step(b);
+            configure(b, b.st[b.cur], b.fc, b.qc, b.gc, false, false);
+            b.flag61 = false;
+        }
+        const float s15 = b.next;
+        const int r8 = rnd(s15);
+        if (rem < r8)
         {
             chunk = rem;
+            b.next = s15 - static_cast<float>(rem);
             rem = 0;
         }
         else
         {
-            if (b.flag61) // the first step is taken at once after a parameter change
-            {
-                step(b);
-                configure(b, b.st[b.cur], b.fc, b.qc, b.gc, false, false);
-                b.flag61 = false;
-            }
-            const float s15 = b.next;
-            const int r8 = rnd(s15);
-            if (rem < r8)
-            {
-                chunk = rem;
-                b.next = s15 - static_cast<float>(rem);
-                rem = 0;
-            }
-            else
-            {
-                chunk = r8;
-                rem -= r8;
-                b.next = (s15 - static_cast<float>(r8)) + 44.1f;
-                step(b);
-                b.flag60 = true;
-            }
+            chunk = r8;
+            rem -= r8;
+            b.next = (s15 - static_cast<float>(r8)) + 44.1f;
+            step(b);
+            b.flag60 = true;
         }
         Stage& s = b.st[b.cur];
         runStage<Vec>(b, s, l + pos, r + pos, chunk);

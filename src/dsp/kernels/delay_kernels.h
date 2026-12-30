@@ -32,6 +32,7 @@
 #include "dsp/Vec.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -447,8 +448,14 @@ public:
                 const double speed = std::clamp(error * glide_, -1.5, 0.75);
                 for (; i < n; ++i)
                 {
+                    // Both lines advance together. Split the fractional tap once
+                    // and keep the per-channel reads valid across the ring seam.
+                    const int whole = static_cast<int>(head_);
+                    const float fraction = static_cast<float>(head_ - whole);
+                    const int pos = rings[0].wrap(rings[0].w() + i - whole);
+                    const int prev = pos == 0 ? rings[0].len() - 1 : pos - 1;
                     for (int ch = 0; ch < Ch; ++ch)
-                        out[ch][i] = sample(rings[ch], i, head_);
+                        out[ch][i] = interp::linear(rings[ch].at(pos), rings[ch].at(prev), fraction);
                     head_ += speed;
                 }
                 if (std::abs(target - head_) < 0.001)
@@ -556,7 +563,9 @@ public:
                 const float coloured = 0.985f * (x - x * x * x / 3.0f);
                 channels[ch][i] = fading ? interp::linear(dry, coloured, blend[i]) : coloured;
             }
-            state_[ch] = low;
+            // Once the fade to DIGITAL finishes this filter no longer runs.
+            // Dropping its memory here keeps the next fade-in free of old audio.
+            state_[ch] = fading && ! mix_.ramping() && ! tape() ? 0.0f : low;
         }
     }
 
@@ -776,6 +785,16 @@ public:
         fmax_ = fmax;
         mps_ = (1.0f / static_cast<float>(fs)) * 1000.0f;
         mult_ = std::pow(10.0, std::log10(fmax / fmin) / static_cast<double>(steps - 1));
+        // Build once during prepare. The two stock ranges use the same
+        // cutoff steps in every slot, including both delay types.
+        stepsTable_ = nullptr;
+        if (fs == 44100.0 && steps == kDelaySteps)
+        {
+            if (k == Kind::LowPass && fmin == 2000.0 && fmax == 20000.0)
+                stepsTable_ = delaySteps<Kind::LowPass>(mult_);
+            if (k == Kind::HighPass && fmin == 1.0 && fmax == 1000.0)
+                stepsTable_ = delaySteps<Kind::HighPass>(mult_);
+        }
         init();
     }
     void init() noexcept
@@ -804,7 +823,7 @@ public:
         if (t != tgt_)
         {
             tgt_ = t;
-            tgtCut_ = fmin_ * std::pow(mult_, static_cast<double>(t));
+            tgtCut_ = stepsTable_ ? stepsTable_[t].cut : fmin_ * std::pow(mult_, static_cast<double>(t));
         }
     }
     void resetState() noexcept // 0xf40f8 (the Reverb's damping containers): state 0, at the target step
@@ -830,7 +849,7 @@ public:
         APP_FX_NOFUSE
         if (cur_ == tgt_)
         {
-            coefs();
+            // init, resetState and every cutoff step refresh the design.
             run<Vec>(l, r, n);
             acc_ = 0.0f;
             return;
@@ -851,6 +870,34 @@ public:
         }
     }
 
+    // Send Delay runs a low-pass followed by a high-pass. At rest
+    // keep their intermediate stereo samples in registers. Both stages
+    // retain the unscaled history needed at the next cutoff change.
+    static void runCuts(SteppedIir1& low, SteppedIir1& high, float* l, float* r, int n) noexcept
+    {
+        APP_FX_NOFUSE
+        using namespace base::simd;
+        auto x = F32x2::load(low.v1_), y = F32x2::load(low.y1_), z = F32x2::load(high.y1_);
+        const auto b = F32x2::splat(low.b0_), c = F32x2::splat(high.b0_);
+        const auto a = F32x2::splat(-low.a1_), d = F32x2::splat(-high.a1_);
+        auto u = x * b, v = F32x2::load(high.v1_) * c;
+        processStereoPairs(l, r, n, [&](F32x2 in) noexcept {
+            x = in;
+            const auto p = in * b;
+            y = addProduct(p + u, y, a);
+            u = p;
+            const auto q = y * c;
+            z = addProduct(q - v, z, d);
+            v = q;
+            return z;
+        });
+        x.store(low.v1_);
+        y.store(low.y1_);
+        y.store(high.v1_);
+        z.store(high.y1_);
+        low.acc_ = high.acc_ = 0.0f;
+    }
+
     // The filter alone over one chunk with the current coefficients (L/R in two F32x2 lanes on the vector path).
     template <bool Vec> void run(float* l, float* r, int n) noexcept
     {
@@ -866,7 +913,7 @@ public:
             auto filter = [&]<bool low>() noexcept {
                 base::simd::processStereoPairs(l, r, n, [&](F32x2 v) noexcept {
                     const F32x2 cur = v * b0;
-                    y1 = (low ? cur + prev : cur - prev) - y1 * a1;
+                    y1 = addProduct(low ? cur + prev : cur - prev, y1, F32x2::splat(-a1));
                     v1 = v;
                     prev = cur;
                     return y1;
@@ -927,20 +974,51 @@ private:
         if (fc == fc_)
             return;
         fc_ = fc;
-        const double t = std::tan(static_cast<double>(fc) * (kPi / fs_));
-        const double d = (t * kInv2Pi) * kTwoPi;
-        const double rr = 1.0 / (d + 1.0);
-        if (kind_ == Kind::LowPass)
-            b0_ = b1_ = static_cast<float>(d * rr);
+        // The accumulator still walks the original double steps. Use a
+        // cached design only if that walk yields the exact same float.
+        if (stepsTable_ && static_cast<float>(stepsTable_[cur_].cut) == s13)
+        {
+            b0_ = stepsTable_[cur_].b0;
+            a1_ = stepsTable_[cur_].a1;
+        }
         else
         {
-            b0_ = static_cast<float>(rr);
-            b1_ = static_cast<float>(-rr);
+            const auto k = design(kind_, fc, fs_);
+            b0_ = k.b0;
+            a1_ = k.a1;
         }
-        a1_ = static_cast<float>((d - 1.0) * rr);
+        b1_ = kind_ == Kind::LowPass ? b0_ : -b0_;
     }
 
+    struct Coefficients { float b0, a1; };
+    static Coefficients design(Kind kind, float fc, double fs) noexcept
+    {
+        APP_FX_NOFUSE
+        const double t = std::tan(static_cast<double>(fc) * (kPi / fs));
+        const double d = (t * kInv2Pi) * kTwoPi;
+        const double rr = 1.0 / (d + 1.0);
+        return {static_cast<float>(kind == Kind::LowPass ? d * rr : rr), static_cast<float>((d - 1.0) * rr)};
+    }
+
+    static constexpr int kDelaySteps = 1000;
+    struct Step { double cut; float b0, a1; };
+    template <Kind K> static const Step* delaySteps(double mult) noexcept
+    {
+        static const auto steps = [mult] {
+            std::array<Step, kDelaySteps> table{};
+            constexpr double start = K == Kind::LowPass ? 2000.0 : 1.0;
+            for (int i = 0; i < kDelaySteps; ++i)
+            {
+                const double cut = start * std::pow(mult, static_cast<double>(i));
+                const auto k = design(K, std::max(5.0f, static_cast<float>(cut)), 44100.0);
+                table[i] = {cut, k.b0, k.a1};
+            }
+            return table;
+        }();
+        return steps.data();
+    }
     Kind kind_ = Kind::LowPass;
+    const Step* stepsTable_ = nullptr;
     double fs_ = 44100.0, fmin_ = 2000.0, fmax_ = 20000.0, mult_ = 1.0, cut_ = 20000.0, tgtCut_ = 20000.0;
     float nyq_ = 22050.0f, mps_ = 0.0f, acc_ = 0.0f, fc_ = -1.0f;
     int steps_ = 1000, cur_ = 999, tgt_ = 999;

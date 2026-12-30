@@ -77,7 +77,9 @@ void drain(RetriggerScheduler& s, Recorder& r, int maxBlocks = 100000)
 
 TEST_CASE("perf.retrig: the speed table follows seq.retriggerSpeed; the default is 1/4 step", "[perf][retrig]")
 {
-    constexpr double fractions[] = {1.0 / 8, 1.0 / 6, 1.0 / 4, 1.0 / 3, 1.0 / 2, 1.0, 1.0 / 16, 1.0 / 12, 2.0 / 3};
+    constexpr double fractions[] = {1.0 / 8,  1.0 / 6, 1.0 / 4, 1.0 / 3, 1.0 / 2, 1.0, 1.0 / 16,
+                                    1.0 / 12, 2.0 / 3, 4.0 / 3, 2.0,     8.0 / 3, 4.0};
+    REQUIRE(std::size(fractions) == seq::kRetrigSpeeds);
     for (int i = 0; i < seq::kRetrigSpeeds; ++i)
         CHECK(seq::retrigFraction(i) == fractions[i]);
     CHECK(seq::retrigFraction(seq::kDefaultRetrigSpeed) == 0.25); // SEQ-030: default 1/4 step (M p.40)
@@ -162,7 +164,7 @@ TEST_CASE("perf.retrig: triplets and shaped rolls keep their own timing with swi
 {
     RetriggerScheduler s;
     NoteEvent e {.track = 2, .velocity = 100, .kind = NoteKind::On};
-    const auto tripletRate = GENERATE(1, 3, 7, 8);
+    const auto tripletRate = GENERATE(1, 3, 7, 8, 9, 11);
     CHECK(s.onStep(e, {3, static_cast<std::uint8_t>(tripletRate)}, 1200.0, 0, 0.75) ==
           static_cast<std::int64_t>(1200.0 * seq::retrigFraction(tripletRate)));
     s.reset();

@@ -27,7 +27,8 @@ using model::EffectType;
 using Bytes = std::vector<std::byte>;
 
 constexpr std::string_view kFormat = "hdslaveOS-SP16/stock-extras/1"; // on-disk format shared with prior releases
-constexpr std::string_view kPackagedTree = "base", kBesideStock = "beside"; // newer parts, which earlier releases ignore
+constexpr std::string_view kPackagedTree = "base", kBesideStock = "beside", // newer parts, which earlier releases ignore
+    kRetrigSpeeds = "retrigSpeeds";
 
 template <typename S, typename T>
 constexpr int tagOf(T S::* member)
@@ -499,6 +500,54 @@ void copyBesideStock(const model::Project& from, model::Project& to)
     }
 }
 
+// RETRIGGER SPEED, the tracks' and the stock steps' locks. Those locks go where `to` has one.
+void copyRetrigSpeeds(const model::Project& from, model::Project& to)
+{
+    constexpr auto kSpeed = model::LockSlot::RetriggerSpeed;
+    for (std::size_t s = 0; s < from.scenes.size(); ++s)
+    {
+        for (std::size_t t = 0; t < from.scenes[s].tracks.size(); ++t)
+            to.scenes[s].tracks[t].seq.retriggerSpeed =
+                std::clamp(from.scenes[s].tracks[t].seq.retriggerSpeed, 0, base::retrig::kCount - 1);
+        for (std::size_t p = 0; p < from.scenes[s].patterns.size(); ++p)
+            for (const auto& lock : from.scenes[s].patterns[p].locks)
+                if (lock.slot == kSpeed && lock.step < kStepCount)
+                    if (const auto* there = to.scenes[s].patterns[p].lock(lock.step, lock.track, kSpeed); there != nullptr)
+                    {
+                        auto kept = *there;
+                        kept.value = params::clampLock(kSpeed, lock.value);
+                        to.scenes[s].patterns[p].setLock(kept);
+                    }
+    }
+}
+
+// The project's RETRIGGER SPEEDs, when the stock file says something else: a speed the unit does not have, or one of a
+// project whose file an earlier release read as steps. Nothing: the file has them all.
+std::unique_ptr<model::Project> ownRetrigSpeeds(const model::Project& project, const model::Project& stock)
+{
+    constexpr auto kSpeed = model::LockSlot::RetriggerSpeed;
+    auto own = std::make_unique<model::Project>();
+    bool differs = false;
+    for (std::size_t s = 0; s < project.scenes.size(); ++s)
+    {
+        for (std::size_t t = 0; t < project.scenes[s].tracks.size(); ++t)
+        {
+            const int speed = own->scenes[s].tracks[t].seq.retriggerSpeed = project.scenes[s].tracks[t].seq.retriggerSpeed;
+            differs = differs || speed != stock.scenes[s].tracks[t].seq.retriggerSpeed;
+        }
+        for (std::size_t p = 0; p < project.scenes[s].patterns.size(); ++p)
+            for (const auto& lock : stock.scenes[s].patterns[p].locks)
+                if (lock.slot == kSpeed && lock.step < kStepCount)
+                    if (const auto* ours = project.scenes[s].patterns[p].lock(lock.step, lock.track, kSpeed);
+                        ours != nullptr && ours->value != lock.value)
+                    {
+                        own->scenes[s].patterns[p].setLock({lock.step, lock.track, kSpeed, ours->value, model::LockChange::Revert});
+                        differs = true;
+                    }
+    }
+    return differs ? std::move(own) : nullptr;
+}
+
 bool validPatterns(const model::Project& extras)
 {
     for (const auto& scene : extras.scenes)
@@ -860,8 +909,10 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     }
 
     auto data = store::toCbor(*extras);
-    auto reading = layout;
-    reading.delayOption = true; // the hash keeps the reading that earlier releases verify
+    auto reading = layout; // the hash keeps the reading that earlier releases verify
+    reading.delayOption = true;
+    if (layout.retrig == StockRetrigLayout::Stock)
+        reading.retrig = StockRetrigLayout::Steps;
     auto read = importTree(stock, {.layout = reading});
     if (! read)
         return read.error();
@@ -876,9 +927,18 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     copyBesideStock(ours, *beside);
     copyBesideStock(*read->project, *said);
     const bool differs = ! oneScene && *beside != *said;
+    std::unique_ptr<model::Project> speeds;
+    if (layout.retrig == StockRetrigLayout::Stock)
+    {
+        const auto played = importTree(stock, {.layout = layout});
+        if (! played)
+            return played.error();
+        speeds = ownRetrigSpeeds(ours, *played->project);
+    }
     if (! repacked && ! differs && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
         layout.mixer == StockMixerLockLayout::Stock && layout.offsets == StockOffsetLayout::Stock &&
-        layout.transport == StockTransportLayout::Stock && stockTiming && data.asMap().empty() &&
+        layout.transport == StockTransportLayout::Stock && layout.retrig == StockRetrigLayout::Stock && ! speeds &&
+        stockTiming && data.asMap().empty() &&
         ! replacedByStock(ours, *read->project))
         return Bytes {};
     const auto hashed = stockValue(stock, *read.value().project);
@@ -898,6 +958,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("own", store::toCbor(*own));
     if (differs)
         value.set(kBesideStock, store::toCbor(*beside));
+    if (speeds)
+        value.set(kRetrigSpeeds, store::toCbor(*speeds));
     if (project.origin.format.empty() || ! project.origin.contentId.empty())
         value.set("from", project.origin.contentId);
     value.set("extras", std::move(data));
@@ -914,7 +976,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("plateReverb", cbor::Value(true));
     value.set("loopVelocity", cbor::Value(true));
     value.set("laterSteps", cbor::Value(true));
-    value.set("allRetrigRates", cbor::Value(true));
+    value.set("allRetrigRates", cbor::Value(layout.retrig != StockRetrigLayout::SixSteps));
     value.set("compressorOptions", cbor::Value(! layout.legacyCompressorOptions));
     if (layout.lfo == StockLfoLayout::Stock)
         value.set("stockLfoLayout", cbor::Value(true));
@@ -926,6 +988,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         value.set("stockOffsetUnits", cbor::Value(true));
     if (layout.transport == StockTransportLayout::Stock)
         value.set("stockTransportUnits", cbor::Value(true));
+    if (layout.retrig == StockRetrigLayout::Stock)
+        value.set("stockRetrigUnits", cbor::Value(true));
     auto steps = noteSteps(*extras, *read.value().project);
     const bool marks = ! steps.empty();
     if (marks)
@@ -1001,7 +1065,7 @@ Result<Bytes> editedSidecar(std::span<const std::byte> bytes, const Node& packag
 
 Result<std::string> stockSaveId(const Node& stock)
 {
-    const auto read = importTree(stock, {.layout = {.delayOption = true}});
+    const auto read = importTree(stock, {.layout = {.retrig = StockRetrigLayout::Steps, .delayOption = true}});
     if (! read)
         return read.error();
     return stockSavedFingerprint(*read->project);
@@ -1068,7 +1132,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
     // Some writers already followed LOOP before they marked that convention. Try the current reading first.
     // The older default is only for checking an unmarked file's hash, never for playback.
     auto verification = layout;
-    verification.legacyRetrig = ! flag("allRetrigRates");
+    verification.retrig = flag("allRetrigRates") ? StockRetrigLayout::Steps : StockRetrigLayout::SixSteps;
     verification.legacyCompressorOptions = ! flag("compressorOptions");
     verification.delayOption = true;
     auto read = importTree(stock, {.layout = verification});
@@ -1121,8 +1185,22 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         beside = std::make_unique<model::Project>();
         store::fromCbor(*kept, *beside, report);
     }
+    std::unique_ptr<model::Project> speeds;
+    if (const auto* kept = decoded->find(kRetrigSpeeds); kept != nullptr)
+    {
+        speeds = std::make_unique<model::Project>();
+        store::fromCbor(*kept, *speeds, report);
+    }
+    // An earlier release's project was made with the file's RETRIGGER SPEEDs read as steps: it keeps what it played.
+    if (! flag("stockRetrigUnits"))
+    {
+        auto steps = importTree(stock, {.layout = {.sequencer = layout.sequencer, .retrig = StockRetrigLayout::Steps}});
+        if (! steps)
+            return steps.error();
+        speeds = std::move(steps->project);
+    }
     // A newer enum value can fall back without rejecting the other, verified settings.
-    if (report.damaged > 0 || ! validPatterns(*extras) || (own && ! validPatterns(*own)))
+    if (report.damaged > 0 || ! validPatterns(*extras) || (own && ! validPatterns(*own)) || (speeds && ! validPatterns(*speeds)))
         return Outcome::failure("The stock project sidecar has invalid settings");
     if (own) // before the extras: they hold the pattern lengths over 64
     {
@@ -1158,6 +1236,8 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         }
         restoreLegacyLocks(reread ? *reread : *read.value().project, project, layout);
     }
+    if (speeds)
+        copyRetrigSpeeds(*speeds, project);
     layout.offsets = StockOffsetLayout::Stock;
     // An earlier release's sidecar is checked against its reading of slots 13 and 15, but the project keeps the unit's
     // (VOLUME, SEND AMOUNT), as an older import does when it opens (store::openBundle): the end modes the sidecar keeps

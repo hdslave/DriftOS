@@ -144,3 +144,54 @@ TEST_CASE("fx.limiter: the gain releases after a peak; zero in gives exactly zer
     CHECK(lim.gain() == 1.0f); // landed on unity, not a float step below it
     CHECK(block(0.0f));
 }
+
+TEST_CASE("fx.limiter: individual and simultaneous edits match a full refresh", "[fx][limiter][automation]")
+{
+    Limiter cached, reference;
+    Noise noise;
+    for (double fs : {44100.0, 48000.0, 96000.0})
+    {
+        float controls[] = {0.1f, 0.6f, 0.25f};
+        for (auto* p : {&cached, &reference})
+        {
+            p->prepare(fs, N);
+            for (int i = 0; i < 3; ++i)
+                p->setParam(i, controls[i]);
+            p->reset();
+        }
+        auto ctx = fxtest::context(fs);
+        for (int block = 0; block < 160; ++block)
+        {
+            ctx.blockIndex = block;
+            for (int k = 0; k < 3; ++k)
+            {
+                if ((block / 4) & (1 << k))
+                {
+                    controls[k] = static_cast<float>((17 * block + 31 * k) % 101) * 0.01f;
+                    cached.setParam(k, controls[k]);
+                }
+                // Force all coefficients to refresh, ending on the same knob values.
+                reference.setParam(k, controls[k] < 0.5f ? 1.0f : 0.0f);
+                reference.setParam(k, controls[k]);
+            }
+            if (block == 57)
+            {
+                cached.reset();
+                reference.reset();
+            }
+            float l[N], r[N], x[N], y[N];
+            for (int i = 0; i < N; ++i)
+            {
+                l[i] = x[i] = noise.next(block % 13 == 0 ? 1.0f : 0.025f);
+                r[i] = y[i] = noise.next(block % 19 == 0 ? 0.75f : 0.05f);
+            }
+            cached.process(l, r, ctx);
+            reference.process(x, y, ctx);
+            CAPTURE(fs, block);
+            REQUIRE(std::equal(l, l + N, x));
+            REQUIRE(std::equal(r, r + N, y));
+            REQUIRE(cached.lastReductionDb() == reference.lastReductionDb());
+            REQUIRE(cached.ceiling() == reference.ceiling());
+        }
+    }
+}

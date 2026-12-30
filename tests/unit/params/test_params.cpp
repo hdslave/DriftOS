@@ -230,12 +230,15 @@ TEST_CASE("scopes: a parameter needs its own scope", "[params]")
 TEST_CASE("retrigger duration runs in musical order and keeps CC 56 compatible", "[params]")
 {
     const auto& speed = params::spec(ParamId::SeqRetriggerSpeed);
-    constexpr int ordered[] = {6, 7, 0, 1, 2, 3, 4, 8, 5};
-    for (int i = 0; i < 9; ++i)
+    constexpr int ordered[] = {6, 7, 0, 1, 2, 3, 4, 8, 5, 9, 10, 11, 12};
+    for (int i = 0; i < 13; ++i)
     {
         CHECK(speed.step(6, i, false) == ordered[i]);
-        CHECK(speed.step(5, i - 8, true) == ordered[i]);
+        CHECK(speed.step(12, i - 12, true) == ordered[i]);
     }
+    REQUIRE(speed.enumLabels.size() == 13);
+    CHECK(speed.enumLabels[5] == "1/16"); // one step
+    CHECK(speed.enumLabels[12] == "1/4"); // four
     for (int cc = 0; cc < 128; ++cc)
         CHECK(speed.fromMidi(cc) == std::round(cc / 127.0 * 5));
     for (int i = 0; i < 6; ++i)
@@ -243,6 +246,8 @@ TEST_CASE("retrigger duration runs in musical order and keeps CC 56 compatible",
     CHECK(speed.toMidi(6) == 0);
     CHECK(speed.toMidi(7) == 0);
     CHECK(speed.toMidi(8) == speed.toMidi(4));
+    for (int slower = 9; slower <= 12; ++slower)
+        CHECK(speed.toMidi(slower) == speed.toMidi(5));
 }
 
 TEST_CASE("encoder steps, MIDI and normalised positions", "[params]")

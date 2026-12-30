@@ -8,6 +8,7 @@
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 
+#include <array>
 #include <cmath>
 
 namespace fx
@@ -16,15 +17,28 @@ using dsp::modlfo::kCtl;
 
 namespace
 {
-// The carrier's sine, 2049 entries over a quarter cycle (4 KiB), built by prepare(): the quarter-wave fold and
-// sign exactly as sinCycle folds, with linear interpolation between neighbours. The table is half a sine at
-// float precision, so the interpolated carrier is within ~1e-7 of a true sine — strictly closer than the
-// shared kit polynomial (|error| < 2e-4), at a few loads and flops per sample instead of ~12 multiplies.
-// Only this carrier uses it; the LFOs keep sinCycle (wave()'s clamp contract stands).
-constexpr int kCarrierN = 2048; // entries per quarter cycle
-float carrierSin(const float (&table)[kCarrierN + 1], float x) noexcept // sin(2π·x), x in cycles
+// Each instance reads the same quarter wave, initialized in prepare(). One guard entry
+// lets the interpolator look one sample past an exact peak (including the first hit).
+constexpr int kQuarter = 1024;
+const float* carrierTable() noexcept
 {
-    x -= base::floorExact(x);
+    static const auto table = [] {
+        std::array<float, kQuarter + 2> values{};
+        constexpr double step = 3.14159265358979323846 / (2 * kQuarter);
+        for (int i = 0; i <= kQuarter; ++i)
+            values[static_cast<std::size_t>(i)] = static_cast<float>(std::sin(step * static_cast<double>(i)));
+        values.back() = values[kQuarter];
+        return values;
+    }();
+    return table.data();
+}
+
+float carrierSin(const float* table, float x) noexcept
+{
+    // The carrier already wraps after each sample. Keep the fallback for
+    // rates below the maximum modulated frequency.
+    if (! (x < 1.0f))
+        x -= base::floorExact(x);
     float t = x < 0.5f ? x : x - 1.0f; // −0.5 … 0.5
     if (t > 0.25f)                     // fold to the quarter wave −0.25 … 0.25, as sinCycle does
         t = 0.5f - t;
@@ -33,24 +47,18 @@ float carrierSin(const float (&table)[kCarrierN + 1], float x) noexcept // sin(2
     const float s = t < 0.0f ? -1.0f : 1.0f;
     if (s < 0.0f)
         t = -t; // magnitude 0 … 0.25 → angle 0 … π/2
-    const float u = t * (2.0f * static_cast<float>(kCarrierN)); // 0 … kCarrierN/2 over sin 0 … π
+    const float u = t * (4.0f * kQuarter);
     const int i0 = u > 0.0f ? static_cast<int>(u) : 0;
     const float f = u - static_cast<float>(i0);
     const float a = table[i0], b = table[i0 + 1];
     return s * (a + (b - a) * f);
-}
-void buildCarrierTable(float (&table)[kCarrierN + 1]) noexcept // prepare() (message thread); never changes
-{
-    constexpr double kStep = 3.14159265358979323846 / static_cast<double>(kCarrierN);
-    for (int i = 0; i <= kCarrierN; ++i)
-        table[i] = static_cast<float>(std::sin(kStep * static_cast<double>(i)));
 }
 } // namespace
 
 void RingMod::prepare(double sampleRate, int)
 {
     fs_ = sampleRate;
-    buildCarrierTable(carrier_);
+    carrier_ = carrierTable();
     clearState();
 }
 

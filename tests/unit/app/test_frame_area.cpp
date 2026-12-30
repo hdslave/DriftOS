@@ -18,6 +18,7 @@
 #include "gui/screens/bpmquantize/BpmQuantizeView.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
+#include "gui/theme/Theme.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -873,6 +874,90 @@ TEST_CASE("Frame area: SCENE MANAGER redraws queued keys at blink edges and on c
     CHECK(shell.dirty(2530));
     frame(2530);
     CHECK_FALSE(shell.dirty(2750));
+}
+
+TEST_CASE("Frame area: SCENE MANAGER SEQ marks the step being played in the pattern it shows")
+{
+    Rig r;
+    std::vector<gui::screens::SceneSlot> slots(base::kScenes);
+    slots[0].patterns[1].length = base::kStepsPerPattern; // eight bars: the grid's steps are half as wide
+    gui::screens::SceneManagerView sceneView;
+    sceneView.scenes = slots;
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &r.router.values(),
+                      .views = [&](std::string_view key) -> const void* {
+                          return key == "sceneManager" ? &sceneView : nullptr;
+                      }});
+    REQUIRE(shell.open("sceneManager"));
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    double now = 1000;
+    const auto tab = [&](int move) {
+        shell.dispatch({Press, Shift}, ++now);
+        shell.dispatch({Turn, Selector, static_cast<std::int16_t>(move)}, ++now);
+        shell.dispatch({Release, Shift}, ++now);
+    };
+    gui::DrawList draw;
+    const auto frame = [&] {
+        draw.clear();
+        shell.frame(draw, now += 1000);
+    };
+    // The marker's left edge, −1 without one. It covers all sixteen rows.
+    const auto marker = [&] {
+        const auto ink = gui::theme::palette(shell.state().skin).playhead;
+        for (const auto& c : draw.commands())
+            if (c.op == gui::DrawCmd::Op::Fill && c.argb == ink && c.rect.w == 2 && c.rect.y == 212 && c.rect.h == 288)
+                return c.rect.x;
+        return -1.0f;
+    };
+    const auto play = [&](int pattern, int step) {
+        sceneView.playScene = 0;
+        sceneView.playPattern = pattern;
+        sceneView.playStep = step;
+    };
+    tab(-2);
+    tab(1); // SEQ., on scene 1 / pattern 1
+    frame();
+    REQUIRE(shell.strip().model().tab == "SEQ.");
+    CHECK(marker() == -1); // no engine
+
+    play(0, 0); // stopped: it rests on step 1
+    CHECK(shell.dirty(now + 1));
+    frame();
+    CHECK(marker() == 287);
+    CHECK_FALSE(shell.dirty(now + 1)); // the same step draws nothing
+    play(0, 5);
+    CHECK(shell.dirty(now + 1));
+    frame();
+    CHECK(marker() == 287 + 5 * 15);
+
+    play(1, 6); // the engine is on pattern 2, the screen still shows pattern 1
+    CHECK(shell.dirty(now + 1));
+    frame();
+    CHECK(marker() == -1);
+    play(1, 7);
+    CHECK_FALSE(shell.dirty(now + 1));
+    shell.dispatch({Turn, Knob2, 1}, ++now); // show pattern 2
+    frame();
+    CHECK(marker() == 287 + 7 * 7.5f);
+    play(1, base::kStepsPerPattern - 1);
+    frame();
+    CHECK(marker() == 287 + 127 * 7.5f);
+    sceneView.playScene = 3; // the same pattern number of another scene
+    frame();
+    CHECK(marker() == -1);
+    play(1, 20);
+    slots[0].patterns[1].length = 16; // shortened under the playhead
+    frame();
+    CHECK(marker() == -1);
+
+    play(0, 1);
+    tab(-1); // PATTERN has no marker: a step redraws nothing
+    frame();
+    play(0, 2);
+    CHECK_FALSE(shell.dirty(now + 1));
 }
 
 TEST_CASE("Frame area: SCENE MANAGER can copy and reset all tracks as one edit")

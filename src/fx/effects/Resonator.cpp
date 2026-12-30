@@ -2,14 +2,17 @@
 #include "fx/effects/Resonator.h"
 
 #include "dsp/kernels/delay_kernels.h"
+#include "dsp/kernels/dynamics_math.h"
 #include "dsp/kernels/vec_math.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 
 namespace fx
 {
@@ -33,6 +36,79 @@ constexpr float kChordTable[Resonator::kChords][Resonator::kVoices] = {
 constexpr const char* kChordNames[Resonator::kChords] = {"UNISON", "OCTAVES", "FIFTHS", "MAJOR",
                                                          "MINOR",  "SUS4",    "MAJ7",   "MIN7"};
 constexpr float kSpreadSign[Resonator::kVoices] = {1.0f, -1.0f, 1.0f, -1.0f}; // the voices detune in turn
+
+// atan(y/x) in the first quadrant. Reduce the argument to at most
+// tan(pi/8) before the odd series. The first omitted term is < 4e-17.
+double phase(double y, double x) noexcept
+{
+    constexpr double edge = std::numbers::sqrt2 - 1.0;
+    double t = 0, offset = 0;
+    if (y <= x * edge)
+        t = y / x;
+    else if (x <= y * edge)
+    {
+        offset = std::numbers::pi / 2.0;
+        t = -x / y;
+    }
+    else
+    {
+        offset = std::numbers::pi / 4.0;
+        t = (y - x) / (y + x);
+    }
+    static constexpr auto terms = [] {
+        std::array<double, 19> a{};
+        for (std::size_t i = 0; i < a.size(); ++i)
+            a[i] = 1.0 / static_cast<double>(2 * i + 1);
+        return a;
+    }();
+    const double z = -t * t;
+    double v = terms.back();
+    for (int i = 17; i >= 0; --i)
+        v = terms[static_cast<std::size_t>(i)] + z * v;
+    return offset + t * v;
+}
+
+// Design both fractional read positions in the same small code path.
+// Keep libm for extreme rates and near a float or whole-sample boundary.
+APP_NOINLINE double readAge(double p, double a) noexcept
+{
+    const double w = 2.0 * dsp::delay::kPi / p;
+    if (w > 0.0 && w <= 1.3 && a >= 0.0 && a <= 0.995)
+    {
+        // Half-angle identities cancel the common (1 + t²) factor
+        // from the sine and cosine in the low-pass phase.
+        const double t = dsp::dynamics::tanDoubleAngle(0.25 * w);
+        const double angle = phase(2.0 * a * t, (1.0 - a) + (1.0 + a) * t * t);
+        const double age = p - angle / w;
+        const double frac = age - static_cast<double>(static_cast<int>(age));
+        const double margin = 1.0e-13 * p;
+        if (frac > margin && frac < 1.0 - margin &&
+            static_cast<float>(frac - margin) == static_cast<float>(frac + margin))
+            return age;
+    }
+    return p - std::atan2(a * std::sin(w), 1.0 - a * std::cos(w)) / w;
+}
+
+// The feedback and excitation must both round correctly. Near unity, the
+// subtraction in 1-g² magnifies small errors, so keep the original power
+// there and whenever either float is close to a rounding boundary.
+struct LoopGains
+{
+    float feedback, input;
+};
+LoopGains loopGains(double exponent) noexcept
+{
+    if (exponent >= -4.0 && exponent <= -0.001)
+    {
+        constexpr double log2Ten = std::numbers::log2e * std::numbers::ln10;
+        const double gain = dsp::dynamics::exp2Normal(exponent * log2Ten);
+        const double input = std::sqrt(1.0 - gain * gain);
+        if (dsp::dynamics::roundsSafely(gain) && dsp::dynamics::roundsSafely(input))
+            return {static_cast<float>(gain), static_cast<float>(input)};
+    }
+    const double g = std::pow(10.0, exponent);
+    return {static_cast<float>(g), static_cast<float>(std::sqrt(1.0 - g * g))};
+}
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------- laws
@@ -47,11 +123,11 @@ int Resonator::chord(float v) noexcept
 }
 float Resonator::decaySec(float v) noexcept
 {
-    return static_cast<float>(0.05 * std::pow(200.0, static_cast<double>(rintIdx(0, 101, v)) / 100.0));
+    return dsp::dynamics::scaledPowF(0.05, 200.0, static_cast<double>(rintIdx(0, 101, v)) / 100.0);
 }
 float Resonator::brightHz(float v) noexcept
 {
-    return static_cast<float>(500.0 * std::pow(32.0, static_cast<double>(rintIdx(0, 101, v)) / 100.0));
+    return dsp::dynamics::scaledPowF(500.0, 32.0, static_cast<double>(rintIdx(0, 101, v)) / 100.0);
 }
 int Resonator::percent(float v) noexcept
 {
@@ -132,6 +208,9 @@ void Resonator::targets(bool snap) noexcept
         const int n = note(v_[0]), c = chord(v_[1]), spreadStep = percent(v_[4]);
         if (lastNote_ != n || lastChord_ != c || lastSpread_ != spreadStep)
         {
+            gliding_ = ! snap;
+            const bool chordOnly = lastNote_ == n && lastSpread_ == spreadStep;
+            const int oldChord = lastChord_;
             lastNote_ = n;
             lastChord_ = c;
             lastSpread_ = spreadStep;
@@ -139,6 +218,13 @@ void Resonator::targets(bool snap) noexcept
             for (int ch = 0; ch < 2; ++ch)
                 for (int v = 0; v < kVoices; ++v)
                 {
+                    if (chordOnly && kChordTable[oldChord][v] == kChordTable[c][v])
+                        continue;
+                    if (ch == 1 && spreadStep == 0)
+                    {
+                        periodTgt_[ch][v] = periodTgt_[0][v];
+                        continue;
+                    }
                     const double side = (ch == 0 ? -1.0 : 1.0) * static_cast<double>(kSpreadSign[v]);
                     const double m = static_cast<double>(n) + static_cast<double>(kChordTable[c][v]) + side * spread;
                     periodTgt_[ch][v] = fs_ / (440.0 * std::pow(2.0, (m - 69.0) / 12.0));
@@ -176,19 +262,28 @@ void Resonator::targets(bool snap) noexcept
 // The per-voice loop constants from the (gliding) periods: libm here, only while something moves.
 void Resonator::tune() noexcept
 {
+    if (! gliding_ && ! ageDirty_ && ! gainDirty_)
+        return;
     bool moving = false;
-    for (int ch = 0; ch < 2; ++ch)
-        for (int v = 0; v < kVoices; ++v)
-        {
-            const double d = periodTgt_[ch][v] - period_[ch][v];
-            if (d == 0.0)
-                continue;
-            moving = true;
-            if (std::fabs(d) < 1.0e-3 * period_[ch][v])
-                period_[ch][v] = periodTgt_[ch][v];
-            else
-                period_[ch][v] += d * static_cast<double>(kGlide);
-        }
+    if (gliding_)
+    {
+        gliding_ = false;
+        for (int ch = 0; ch < 2; ++ch)
+            for (int v = 0; v < kVoices; ++v)
+            {
+                const double d = periodTgt_[ch][v] - period_[ch][v];
+                if (d == 0.0)
+                    continue;
+                moving = true;
+                if (std::fabs(d) < 1.0e-3 * period_[ch][v])
+                    period_[ch][v] = periodTgt_[ch][v];
+                else
+                {
+                    period_[ch][v] += d * static_cast<double>(kGlide);
+                    gliding_ = true;
+                }
+            }
+    }
     if (! moving && ! ageDirty_ && ! gainDirty_)
         return;
     const double a = 1.0 - bright_, maxAge = static_cast<double>(len_ - 3);
@@ -197,11 +292,25 @@ void Resonator::tune() noexcept
             for (int v = 0; v < kVoices; ++v)
             {
                 const double p = period_[ch][v];
+                // A spread change can leave the two periods gliding separately
+                // even after their targets coincide. Compare the live periods.
+                if (ch == 1 && p == period_[0][v])
+                {
+                    if constexpr (Age)
+                    {
+                        age_[ch][v] = age_[0][v];
+                        frac_[ch][v] = frac_[0][v];
+                    }
+                    if constexpr (Gain)
+                    {
+                        gain_[ch][v] = gain_[0][v];
+                        inGain_[ch][v] = inGain_[0][v];
+                    }
+                    continue;
+                }
                 if constexpr (Age)
                 {
-                    const double w = 2.0 * dsp::delay::kPi / p;
-                    const double lpDelay = std::atan2(a * std::sin(w), 1.0 - a * std::cos(w)) / w;
-                    double age = p - lpDelay;
+                    double age = readAge(p, a);
                     age = age < 1.0 ? 1.0 : (age > maxAge ? maxAge : age);
                     const double whole = std::floor(age);
                     age_[ch][v] = static_cast<int>(whole);
@@ -209,9 +318,9 @@ void Resonator::tune() noexcept
                 }
                 if constexpr (Gain)
                 {
-                    const double g = std::pow(10.0, -3.0 * p / (fs_ * decay_));
-                    gain_[ch][v] = static_cast<float>(g);
-                    inGain_[ch][v] = static_cast<float>(std::sqrt(1.0 - g * g));
+                    const auto gains = loopGains(-3.0 * p / (fs_ * decay_));
+                    gain_[ch][v] = gains.feedback;
+                    inGain_[ch][v] = gains.input;
                 }
             }
     };

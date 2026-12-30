@@ -1,5 +1,5 @@
 // TRANSIENT — ported from tristantinus's SP-16 APP (its own design): a level-independent transient shaper for drums.
-// FX1/FX2 (the track inserts only, as in the SP-16 APP).
+// A live CLIP switch blends the two curves over one block. The first hit after reset uses the selected curve.
 //
 //   detector  one stereo-linked peak max(|L|, |R|), held for 12 ms (a steady tone or noise reads flat), then the short
 //             release; it feeds three one-pole envelopes: e1 fast attack / short release, e2 slow attack / short
@@ -14,7 +14,7 @@
 //
 // Knobs k: 0 ATTACK (−100 … +100), 1 SUSTAIN (−100 … +100), 2 SPEED, 3 OUTPUT GAIN, 4 unused, 5 MIX (the shell's).
 // Option 0 = CLIP ("fx.transient.type1": the model keeps it in its type1 field). At ATTACK 0, SUSTAIN 0, OUTPUT 0 dB,
-// CLIP OFF the gain stages are skipped: the wet signal is the input bit for bit. Idle: a zero block once the envelopes
+// steady CLIP OFF the gain stages are skipped: the wet signal is the input bit for bit. Idle: a zero block once the envelopes
 // have died leaves exact zeros.
 #pragma once
 
@@ -50,7 +50,7 @@ private:
     float fs_ = 44100.0f;
     // ATTACK 0, SUSTAIN 0, SPEED 50, OUTPUT 0 dB, —, MIX 100
     float v_[base::kKnobs] = {0.5f, 0.5f, 0.5f, 0.5f, 0.0f, 1.0f};
-    bool clip_ = false;
+    bool clip_ = false, renderedClip_ = false, live_ = false;
     float e1_ = 0.0f, e2_ = 0.0f, e3_ = 0.0f, pk_ = 0.0f, g_ = 1.0f;
     int hold_ = 0, holdN_ = 529;
     float aFast_ = 0.0f, aSlow_ = 0.0f, rShort_ = 0.0f, rLong_ = 0.0f;

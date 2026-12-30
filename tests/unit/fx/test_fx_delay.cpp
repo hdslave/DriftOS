@@ -734,3 +734,99 @@ TEST_CASE("delay: a digital time edit eases both ends and leaves the tap timing 
         }
     }
 }
+
+TEST_CASE("delay: returning to TAPE cannot recall the old colour filter", "[fx][delay][delayBus][automation]")
+{
+    for (const double fs : {44100.0, 48000.0, 96000.0})
+    {
+        dsp::delay::TapeColour colour;
+        colour.prepare(fs);
+        colour.reset(true);
+        float l[N], r[N];
+        colour.set(false);
+        for (int b = 0; b < 32; ++b)
+        {
+            for (int i = 0; i < N; ++i)
+            {
+                l[i] = b < 20 ? 0.9f : 0.0f;
+                r[i] = -l[i];
+            }
+            colour.process(l, r, N);
+        }
+        colour.set(true);
+        colour.process(l, r, N);
+        for (int i = 0; i < N; ++i)
+            REQUIRE((l[i] == 0.0f && r[i] == 0.0f));
+    }
+}
+
+TEST_CASE("delay: both stepped filters retain the cutoff law at every setting and after rate changes",
+          "[fx][delay][delayBus]")
+{
+    using Filter = dsp::delay::SteppedIir1;
+    Filter filter;
+    for (const double fs : {44100., 48000., 96000., 44100.})
+        for (const auto kind : {Filter::Kind::LowPass, Filter::Kind::HighPass})
+        {
+            const bool low = kind == Filter::Kind::LowPass;
+            const double start = low ? 2000.0 : 1.0;
+            const double end = low ? 20000.0 : 1000.0;
+            filter.prepare(kind, fs, 1000, start, end);
+            const double mult = std::pow(10.0, std::log10(end / start) / 999.0);
+            for (int i = 0; i < 1000; ++i)
+            {
+                const int step = low ? i : 999 - i;
+                filter.setStep(step + 1);
+                filter.resetState();
+                const double cut = start * std::pow(mult, static_cast<double>(step));
+                const float hz = std::max(5.0f, static_cast<float>(cut));
+                const double t = std::tan(static_cast<double>(hz) * (dsp::delay::kPi / fs));
+                const double d = (t * dsp::delay::kInv2Pi) * dsp::delay::kTwoPi;
+                const double scale = 1.0 / (d + 1.0);
+                CAPTURE(fs, low, step);
+                REQUIRE(filter.b0() == static_cast<float>(low ? d * scale : scale));
+                REQUIRE(filter.b1() == (low ? filter.b0() : -filter.b0()));
+                REQUIRE(filter.a1() == static_cast<float>((d - 1.0) * scale));
+            }
+        }
+}
+
+TEST_CASE("delay: settled stereo cuts preserve both histories before and after a sweep", "[fx][delayBus][simd]")
+{
+    using Filter = dsp::delay::SteppedIir1;
+    for (double fs : {44100., 48000., 96000.})
+    {
+        Filter low, high;
+        low.prepare(Filter::Kind::LowPass, fs, 1000, 2000.0, 20000.0);
+        high.prepare(Filter::Kind::HighPass, fs, 1000, 1.0, 1000.0);
+        auto refLow = low, refHigh = high;
+        for (int block = 0; block < 96; ++block)
+        {
+            if (block == 7 || block == 54)
+            {
+                low.setStep(block == 7 ? 975 : 987);
+                refLow.setStep(block == 7 ? 975 : 987);
+                high.setStep(block == 7 ? 17 : 2);
+                refHigh.setStep(block == 7 ? 17 : 2);
+            }
+            const int n = 1 + (block * 13) % N;
+            float l[N], r[N], a[N], b[N];
+            for (int i = 0; i < N; ++i)
+            {
+                l[i] = a[i] = 0.025f * ((i + block) % 17);
+                r[i] = b[i] = -0.035f * ((3 * i + block) % 11);
+            }
+            if (low.gliding() || high.gliding())
+            {
+                low.process<true>(l, r, n);
+                high.process<true>(l, r, n);
+            }
+            else
+                Filter::runCuts(low, high, l, r, n);
+            refLow.process<false>(a, b, n);
+            refHigh.process<false>(a, b, n);
+            REQUIRE(std::memcmp(l, a, sizeof l) == 0);
+            REQUIRE(std::memcmp(r, b, sizeof r) == 0);
+        }
+    }
+}

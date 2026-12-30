@@ -52,7 +52,7 @@ inline void mix(float* x, const float* c, float d, float w, int n) noexcept // x
     const auto dv = F32x4::splat(d), wv = F32x4::splat(w);
     const int body = n - n % 4;
     for (int i = 0; i < body; i += 4)
-        (F32x4::load(x + i) * dv + F32x4::load(c + i) * wv).store(x + i);
+        addProduct(F32x4::load(x + i) * dv, F32x4::load(c + i), wv).store(x + i);
     for (int i = body; i < n; ++i)
     {
         const float a = x[i] * d;
@@ -65,7 +65,7 @@ inline void mixv(float* x, const float* c, const float* d, const float* w, int n
 {
     const int body = n - n % 4;
     for (int i = 0; i < body; i += 4)
-        (F32x4::load(x + i) * F32x4::load(d + i) + F32x4::load(c + i) * F32x4::load(w + i)).store(x + i);
+        addProduct(F32x4::load(x + i) * F32x4::load(d + i), F32x4::load(c + i), F32x4::load(w + i)).store(x + i);
     for (int i = body; i < n; ++i)
     {
         const float a = x[i] * d[i];

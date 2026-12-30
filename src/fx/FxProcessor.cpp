@@ -349,18 +349,28 @@ void FxProcessor::swap() noexcept // _FxProcessor._swap
         trim();
 }
 
-void FxProcessor::run(float* l, float* r, ProcessContext& ctx) noexcept // _FxProcessor._run
+void FxProcessor::run(float* l, float* r, const ProcessContext& ctx) noexcept // _FxProcessor._run
 {
     if (cur_ < 0)
         return;
     // Check after swap so a newly activated DUCKER sees the hit in its first block.
     const auto type = static_cast<std::size_t>(cur_);
-    if (kind_ != SlotKind::Insert && ! types_[type]->busTriggers)
+    const bool stripTriggers = kind_ != SlotKind::Insert && ! types_[type]->busTriggers;
+    const double bpm = clampTempo(ctx.bpm);
+    if (! stripTriggers && bpm == ctx.bpm)
     {
-        ctx.triggerMask = 0;
-        ctx.triggerOffset.fill(-1);
+        // The usual insert needs neither a tempo adjustment nor a private trigger list.
+        shells_[type].process(l, r, ctx);
+        return;
     }
-    shells_[type].process(l, r, ctx);
+    ProcessContext c = ctx;
+    c.bpm = bpm;
+    if (stripTriggers)
+    {
+        c.triggerMask = 0;
+        c.triggerOffset.fill(-1);
+    }
+    shells_[type].process(l, r, c);
 }
 
 void FxProcessor::killStep() noexcept
@@ -384,7 +394,9 @@ void FxProcessor::killStep() noexcept
 
 void FxProcessor::updateIdle() noexcept
 {
-    if (killPhase_ != 0 || tailFx_)
+    // Every enabled slot with a live instance is busy regardless of the
+    // bypass ramp, pending swap, or slot kind.
+    if ((! disabled_ && hasInstance(cur_)) || killPhase_ != 0 || tailFx_)
     {
         setIdle(false);
         return;
@@ -392,7 +404,7 @@ void FxProcessor::updateIdle() noexcept
     // D7: a type waiting for its instance is Off (adopt() wakes the slot).
     const bool waiting = cur_ >= 0 && pend_ == cur_ && ! hasInstance(cur_);
     const bool settled =
-        cur_ < 0 || waiting || (pend_ == cur_ && ! shells_[static_cast<std::size_t>(cur_)].running() && disabled_);
+        cur_ < 0 || waiting || (disabled_ && pend_ == cur_ && ! shells_[static_cast<std::size_t>(cur_)].running());
     switch (kind_)
     {
     case SlotKind::Insert:
@@ -434,8 +446,6 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     }
     if (metered_)
         meterBlock(meters_.in, l, r);
-    ProcessContext c = ctx;
-    c.bpm = clampTempo(ctx.bpm);   // FX-049
     // Bypassed (or crossfading) the slot's output is the dry signal, so the effect's own output is measured here: a
     // bypassed slot sleeps only once its effect has gone quiet too, so un-bypassing it later sounds as it would have.
     bool wetQuiet = true;
@@ -454,14 +464,14 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
             ringSplit(l, r); // RING: the tail's share of the input
         if (cur_ >= 0 && ! shells_[static_cast<std::size_t>(cur_)].running())
             swap();
-        run(l, r, c);
+        run(l, r, ctx);
         if (crossfade)
         {
             wetQuiet = ! quietIn || quietBlock(l, r, restOutput_);
             ms_.crossfade(l, r, dryL_, dryR_, base::kBlockFrames);
         }
         if (tailFx_)
-            ringTail(l, r, c); // after the bypass crossfade: BYPASS does not cut the tail
+            ringTail(l, r, ctx); // after the bypass crossfade: BYPASS does not cut the tail
         break;
     }
     case SlotKind::Master: // MasterProcessor.process_block (+ the FX-046 bypass: the main bus dry)
@@ -475,7 +485,7 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
         }
         if (cur_ >= 0 && ! shells_[static_cast<std::size_t>(cur_)].running())
             swap();
-        run(l, r, c);
+        run(l, r, ctx);
         if (crossfade)
             byp_.crossfade(l, r, dryL_, dryR_, base::kBlockFrames);
         break;
@@ -493,7 +503,7 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
         }
         if (cur_ >= 0 && ! disabled_ && ! shells_[static_cast<std::size_t>(cur_)].running())
             swap();
-        run(l, r, c);
+        run(l, r, ctx);
         if (crossfade)
         {
             wetQuiet = ! quietIn || quietBlock(l, r, restOutput_);
@@ -636,6 +646,7 @@ void FxProcessor::ringTail(float* l, float* r, const ProcessContext& ctx) noexce
         return;
     }
     ProcessContext c = ctx;
+    c.bpm = clampTempo(ctx.bpm);
     c.triggerMask = 0; // the tail plays on: no LFO restarts
     c.triggerOffset.fill(-1);
     tail_.process(tailL_, tailR_, c);
