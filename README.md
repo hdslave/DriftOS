@@ -1065,6 +1065,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   24-hour display and check CLOCK STATUS. On the SP-16, set the UTC offset and time manually or enable
   NETWORK TIME. SYNC NOW requests the time once, even when automatic sync is off.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
+- **RAM USAGE** (UTILITY › DISPLAY, OFF by default) shows how much of the memory is in use in the status row, between
+  DSP USAGE and CPU TEMP. It turns to the warning color at 90 %, when little is left. Where the readouts would push
+  something over the page's name, RAM is left out first, then CPU, then DSP.
 - **TRACK MENU**: the envelope thumbnail keeps each knob on its own scale, so it no longer jumps while you turn.
 - **Live takes**: an edit, undo, swap or IMPORT SCENE that would replace the track of an unsaved take or one still
   recording is refused, with a message, and UNLOAD puts back the track's sample from before the take. OPEN, CREATE NEW
@@ -1766,6 +1769,7 @@ Cirrus works as a granular effect and as an instrument you can play from the pad
 Smooth Drive adds Tube or Tape saturation to a stereo track. Drag across the curve to adjust Drive.
 Spirals shifts the frequency of each echo. Smear sounds different in 0.2.1. Keep a copy of projects made with
 Spirals 0.1.x before saving them.
+Kerf 0.7.0 has a new panel with every setting over its knob, two filters, a modulation matrix and 31 more presets.
 An update replaces a plug-in only if it matches an unchanged copy from an earlier DriftOS ZIP or release.
 The launcher keeps that copy in `data/bootmenu/replaced/` until the next update. Other plug-ins stay as they are.
 A bundled plug-in that you delete stays deleted. To get it back, put its own ZIP in `updates/`.
@@ -1798,7 +1802,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Echelon | [0.4.14](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.14) | Synth and sequencer |
 | Fonic | [0.2.2](https://github.com/hdslave/Fonic/releases/tag/v0.2.2) | Monophonic drum synth with Morph and 462 presets |
 | Foundry | [0.8.0-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.4) | 16-voice 808/909/606 drum machine with WAV playback |
-| Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
+| Kerf | [0.7.0](https://github.com/hdslave/kerf/releases/tag/v0.7.0) | Monophonic subtractive synth with stereo unison and 50 presets |
 | Late Night FM | [0.2.4](https://github.com/hdslave/LateNightFM/releases/tag/v0.2.4) | Eight-voice, four-operator FM synth with 1991 Bass |
 | Machine | [0.2.18-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.18-sp16.1) | 18-engine synthesizer and drum kit |
 | Mist | [0.7.0](https://github.com/hdslave/hdslave-Mist-Synth/releases/tag/sp16-v0.7.0) | Eight-voice Super Saw with an XY oscillator pad |
@@ -1816,7 +1820,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 
 The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`, which lists the versions. Nothing of
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
-[Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
+[Kerf](https://github.com/hdslave/kerf/blob/v0.7.0/release-docs/LICENSES.txt) uses the MIT license for its code.
 Cirrus, Fonic and Zilla include their own notices.
 [PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining sixteen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 

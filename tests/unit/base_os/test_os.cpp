@@ -241,6 +241,37 @@ bool touchFreshPages(std::size_t pages)
 }
 } // namespace
 
+TEST_CASE("Memory: what is left, from the kernel's text")
+{
+    // A kernel before 3.14 does not say it: what is free and the files' pages, and nothing else that looks like them.
+    constexpr std::string_view old = "MemTotal:        1000000 kB\n"
+                                     "MemFree:          600000 kB\n"
+                                     "Buffers:            7000 kB\n"
+                                     "Cached:           150000 kB\n"
+                                     "SwapCached:            0 kB\n"
+                                     "Active:           130000 kB\n"
+                                     "Inactive:          90000 kB\n"
+                                     "Active(anon):      70000 kB\n"
+                                     "Inactive(anon):    11000 kB\n"
+                                     "Active(file):      60000 kB\n"
+                                     "Inactive(file):    50000 kB\n"
+                                     "Unevictable:       40000 kB\n"
+                                     "Shmem:             11000 kB\n"
+                                     "VmallocTotal:     900000 kB\n";
+    CHECK(base::os::availableIn(old) == 710000ull * 1024);
+    // From 3.14 the kernel's own answer, whatever else it lists.
+    constexpr std::string_view now = "MemTotal:        8000000 kB\n"
+                                     "MemFree:          500000 kB\n"
+                                     "MemAvailable:    6200000 kB\n"
+                                     "Active(file):    3000000 kB\n"
+                                     "Inactive(file):  2900000 kB\n";
+    CHECK(base::os::availableIn(now) == 6200000ull * 1024); // more than 32 bits hold
+    CHECK(base::os::availableIn("MemAvailable: 12 kB") == 12 * 1024); // no line end
+    CHECK(base::os::availableIn("") == 0);
+    CHECK(base::os::availableIn("MemFree") == 0);
+    CHECK(base::os::availableIn("\n\nMemTotal: 5 kB\n") == 0);
+}
+
 TEST_CASE("Memory: the calling thread's page faults, not the process's")
 {
     constexpr std::int64_t kPages = 96;
