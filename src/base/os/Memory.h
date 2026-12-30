@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace base::os
@@ -41,10 +42,15 @@ void prefault(void* address, std::size_t bytes) noexcept;
 // Touches `bytes` of the calling thread's stack (call at thread start).
 void prefaultStack(std::size_t bytes) noexcept;
 std::size_t pageSize() noexcept;
+// The memory this system has (Linux: MemTotal, without what the kernel keeps for itself). 0 when it does not tell.
+std::uint64_t totalMemory() noexcept;
 // The memory that programs can still get without swapping, as far as the kernel tells: what is free, and the pages of
 // files that it can drop. 0 when it does not tell. For work that takes a lot at once and can be refused with a message:
 // Linux grants an allocation it cannot back and ends the program when the pages are used.
 std::uint64_t availableMemory() noexcept;
+// The same from the text of a /proc/meminfo: its MemAvailable, or from a kernel before 3.14 (the SP-16's is 3.0) what is
+// free and the pages of files.
+std::uint64_t availableIn(std::string_view meminfo) noexcept;
 // For tests: what availableMemory() tells from now on (0 = the kernel's again).
 void assumeAvailableMemory(std::uint64_t bytes) noexcept;
 // The calling thread's page faults since it started (getrusage RUSAGE_THREAD): minor = mapped without reading storage,

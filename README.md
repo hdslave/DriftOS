@@ -1065,6 +1065,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   24-hour display and check CLOCK STATUS. On the SP-16, set the UTC offset and time manually or enable
   NETWORK TIME. SYNC NOW requests the time once, even when automatic sync is off.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
+- **RAM USAGE** (UTILITY › DISPLAY, OFF by default) shows how much of the memory is in use in the status row, between
+  DSP USAGE and CPU TEMP. It turns to the warning color at 90 %, when little is left. Where the readouts would push
+  something over the page's name, RAM is left out first, then CPU, then DSP.
 - **TRACK MENU**: the envelope thumbnail keeps each knob on its own scale, so it no longer jumps while you turn.
 - **Live takes**: an edit, undo, swap or IMPORT SCENE that would replace the track of an unsaved take or one still
   recording is refused, with a message, and UNLOAD puts back the track's sample from before the take. OPEN, CREATE NEW

@@ -333,6 +333,7 @@ constexpr Setting kSettings[] = {
     choice("ui.theme", "THEME", lTheme, 3), // SP-16 CLASSIC unless a theme is saved
     choice("ui.envAutoZoom", "AMP ENV AUTO ZOOM", lOffOn, 0),
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),
+    choice("ui.showRam", "RAM USAGE", lOffOn, 0), // own: the memory in use, in the status row (app/RamReadout)
     // v2: the platform's CPU / SoC temperature in the status row (app/TemperatureReadout), where it has a sensor.
     choice("ui.showCpuTemp", "CPU TEMP", lOffOn, 0),
     choice("clock.format", "CLOCK DISPLAY", lClockFormat, 0),

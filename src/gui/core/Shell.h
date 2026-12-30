@@ -254,6 +254,7 @@ private:
     UiState::PadMuteView drawnPadMuteView_ = UiState::PadMuteView::None;
     FixedText<12> drawnWallClock_ {};
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
+    FixedText<8> drawnRam_ {};      // and its RAM USAGE (UiState::ram)
     WaveStyle waveStyle_ = WaveStyle::Standard; // WAVEFORM STYLE (ui.waveStyle), read once per frame into UiContext
     bool scrollNames_ = true;                    // SCROLL NAMES (ui.scrollNames), likewise
     bool touchOnRelease_ = false;                // TOUCH BUTTON RESPONSE ON RELEASE (ui.touchRelease), likewise

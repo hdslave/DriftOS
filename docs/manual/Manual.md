@@ -1645,13 +1645,15 @@ Choose a screen theme, adjust the touch response and set the pads to suit your p
 
 **Touch.** TOUCH BUTTON RESPONSE at ON RELEASE lets you drag off a button to cancel.
 
+**Readouts.** DSP USAGE, RAM USAGE and CPU TEMP show the audio load, the memory in use and the processor temperature at the top of the screen. CPU TEMP appears where a sensor is reported.
+
 **Start.** The launcher's VHS static fades directly into HOME. Your first press, turn or touch works as usual.
 
 ### Pads and clock
 
 **Feel.** Compare LINEAR, harder and softer pad curves and FIXED. Adjust threshold and sensitivity against light and firm taps. Use OVER 1sec to require a hold for mode changes. MUTE LED BRIGHTNESS keeps muted pads visible. PAD PALETTE lights the pads in STOCK colours, paler ones (SOFT) or all in AMBER.
 
-**Time.** In SYSTEM > DATE & TIME choose clock display and offset, then set time or enable NETWORK TIME. SYNC NOW requests one update. CPU TEMP appears where a sensor is reported. The boot stick inhibits AUTO STANDBY.
+**Time.** In SYSTEM > DATE & TIME choose clock display and offset, then set time or enable NETWORK TIME. SYNC NOW requests one update. The boot stick inhibits AUTO STANDBY.
 
 ## Find a missing sound {silent}
 
