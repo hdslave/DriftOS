@@ -45,6 +45,7 @@ namespace surface
 {
 class ShellPort;
 struct LampFrame;
+enum class PadPalette : std::uint8_t;
 
 enum class KeyMode : std::uint8_t { Off, Pattern, Scene, ScenePatterns, Length, TrackLength };
 
@@ -81,7 +82,7 @@ public:
     int shownScene() const noexcept;
 
     // The step, SCENE / PATTERN and BAR key lamps (playStep: 0-based step of the current pattern, −1 = not playing).
-    void lamps(LampFrame&, int playStep, double beatPhase, bool playing, bool showMotion) const noexcept;
+    void lamps(LampFrame&, int playStep, double beatPhase, bool playing, bool showMotion, PadPalette) const noexcept;
 
 private:
     struct StepPress

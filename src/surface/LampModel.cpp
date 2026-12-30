@@ -72,7 +72,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         const auto look = perf_.track(scene, track);
         PadLamp p;
         p.hasContent = look.hasContent;
-        p.rgb = ledColour(look.colour);
+        auto led = ledColour(look.colour, options_.padPalette);
         p.lastHitMs = onSelected ? pads_.lastPadHitMs(pad) : pads_.lastTrackHitMs(track);
         if (options_.trigFlash && ! onSelected) // PAD TRIG FLASH: the track's steps and MIDI notes flash its pad too
             p.lastHitMs = std::max(p.lastHitMs, feed.trackTrigMs[static_cast<std::size_t>(track)]);
@@ -95,8 +95,10 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
             // SLICE PAD COLOR TRACK COLOR: the track's colour, as stock, but for a slice given a PAD COLOR of its own.
             const bool picked = (feed.sliceColoursPicked >> pad & 1u) != 0;
             if (colour && (picked || ! options_.sliceTrackColour))
-                p.rgb = ledColour(*colour);
+                led = ledColour(*colour, options_.padPalette);
         }
+        p.rgb = led.rgb;
+        p.dimRgb = led.dim;
         f[hal::pad(pad + 1)] = padLamp(mode, p);
         const auto bit = 1u << track;
         if (pads_.latching() && (pads_.latchPicked() & bit) != 0) // mute latch: picked in the open gesture
@@ -104,6 +106,6 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         else if (! pads_.latching() && ! onSelected && (armed & bit) != 0) // armed, waiting for the pass end
             f[hal::pad(pad + 1)] = {LampMode::BlinkSlow, p.rgb, pads_.armSinceMs()};
     }
-    steps_.lamps(f, feed.playStep, feed.beatPhase, feed.playing, options_.motionStepLeds);
+    steps_.lamps(f, feed.playStep, feed.beatPhase, feed.playing, options_.motionStepLeds, options_.padPalette);
 }
 } // namespace surface

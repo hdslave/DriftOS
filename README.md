@@ -1021,11 +1021,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   PLAY first cuts voices, ordinary effect tails, REPEAT and plug-in notes and returns to step 1. XY FX stays active
   while HOLD is latched or a finger is on the XY pad or touch strip in XY mode. A second STOP still clears held XY FX.
   To keep a held effect between cues, keep STOP held and tap PLAY again.
-- **Pad colors** match the LEDs in CLASSIC, DRIFTOS, DARK and LIGHT. NOIR shows the assigned hue
-  on the selected swatch in TRACK SETTING and leaves the LEDs unchanged. SP-16
-  CLASSIC's track strips and the LED colors are made from the shared palette by `tools/gen/gen_track_palette.py`,
-  and the LEDs show CLASSIC's strip colors as light. Before, ORANGE to VIOLET lit 20° to 45° toward the next color
-  on the pads.
+- **Pad colors** on the LEDs are the stock unit's, for the selected pad and for the dimmer ones (measured on the stock
+  firmware for tristantinus's EMBER16). 0.0.7 used paler colors made from the screen's.
+- **PAD PALETTE** (UTILITY › PADS & STRIP) changes how the pads and step keys light: STOCK, the default, SOFT for the
+  paler colors of 0.0.7, or AMBER for every pad in one color, where the selected pad is the bright one. It is kept on
+  the machine and changes neither the project's PAD COLORs nor the screen, which shows them in the theme's own colors:
+  the same hue in CLASSIC, DRIFTOS, DARK and LIGHT, and in NOIR only on the selected swatch in TRACK SETTING.
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.

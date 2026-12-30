@@ -823,6 +823,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **CPU TEMP and DSP USAGE.** Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.
 - **AUTOSAVE.** UTILITY › SYSTEM › AUTOSAVE writes a recovery copy and leaves your project file alone. On main, choose OFF, 1 min or 5 min. While music plays, it waits at least 5 minutes. In 0.0.7 the choice has no effect: a copy is made after 1 minute, or 5 while music plays.
 - **MUTE LED BRIGHTNESS.** A muted track's pad can stay lit, at a level you choose.
+- **PAD PALETTE.** On main, the pads light in the stock unit's colours. In UTILITY › PADS & STRIP, SOFT brings back the paler colours of 0.0.7 and AMBER lights every pad in one colour. The screen keeps its own colours.
 - **SLICE PAD COLOR.** In UTILITY › PADS & STRIP, TRACK COLOR lights the SLICE pads in the track's colour and PER SLICE gives each slice a different one. PER SLICE is the default in 0.0.7. On main the default is TRACK COLOR, as in stock, and a slice you gave a PAD COLOR keeps it.
 - **PAD TRIG FLASH.** In UTILITY › PADS & STRIP, ON flashes a track's pad each time it plays, from a step or a MIDI note as well as a press. It starts ON.
 - **TRACK TRIG FLASH.** In UTILITY › DISPLAY, OFF keeps the track tiles on HOME and TRACK SETTING still when a track plays. It starts ON.

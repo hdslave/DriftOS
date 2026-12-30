@@ -240,13 +240,14 @@ bool StepKeys::barKey(int bar)
     return true;
 }
 
-void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing, bool showMotion) const noexcept
+void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing, bool showMotion,
+                     PadPalette palette) const noexcept
 {
     const int curScene = perf_.currentScene(), curPattern = perf_.currentPattern();
     const int pendPattern = perf_.pendingPattern();
     const int pendScene = pendPattern >= 0 ? perf_.pendingScene() : -1;
     std::array<SlotState, kKeys> slots {};
-    std::array<std::uint32_t, kKeys> rgb {};
+    std::array<LedColour, kKeys> colours {};
     const int playingBar = playing && playStep >= 0 ? playStep / kKeys + 1 : 0;
     if (perf_.barMode() == model::BarMode::Four)
         stockBarLamps(bars(), shownBar(), playingBar, beatPhase, mode_ == KeyMode::Length, f);
@@ -270,20 +271,20 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing,
             if (step == first || step == first + steps - 1)
                 ends = static_cast<std::uint16_t>(ends | (1u << k));
         }
-        trackLengthLamps(inLoop, ends, ledColour(perf_.track(curScene, track).colour), f);
+        trackLengthLamps(inLoop, ends, ledColour(perf_.track(curScene, track).colour, palette), f);
         return;
     }
     case KeyMode::Scene:
         for (int s = 0; s < kKeys; ++s)
         {
             const auto i = static_cast<std::size_t>(s);
-            rgb[i] = ledColour(perf_.sceneColour(s));
+            colours[i] = ledColour(perf_.sceneColour(s), palette);
             slots[i] = s == curScene                ? SlotState::Current
                        : s == pendScene             ? SlotState::Pending
                        : perf_.sceneHasContent(s) ? SlotState::Recorded
                                                     : SlotState::Empty;
         }
-        slotStepLamps(slots, rgb, f);
+        slotStepLamps(slots, colours, f);
         return;
     case KeyMode::Pattern:
     case KeyMode::ScenePatterns:
@@ -293,7 +294,7 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing,
         for (int q = 0; q < kKeys; ++q)
         {
             const auto i = static_cast<std::size_t>(q);
-            rgb[i] = ledColour(perf_.sceneColour(shown));
+            colours[i] = ledColour(perf_.sceneColour(shown), palette);
             slots[i] = shown == curScene && q == curPattern   ? SlotState::Current
                        : shown == pendScene && q == pendPattern ? SlotState::Pending
                        : perf_.chainNextIs(shown, q)            ? SlotState::Pending
@@ -301,7 +302,7 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing,
                        : (content >> q & 1u) != 0               ? SlotState::Recorded
                                                                 : SlotState::Empty;
         }
-        slotStepLamps(slots, rgb, f);
+        slotStepLamps(slots, colours, f);
         return;
     }
     case KeyMode::Off: break;
@@ -327,6 +328,6 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing,
             motion |= bit;
     }
     const int play = playing && playStep >= 0 && playStep / kKeys == bar0 ? playStep % kKeys + 1 : 0;
-    sequenceStepLamps(trig, locked, motion, ledColour(perf_.track(curScene, track).colour), play, f);
+    sequenceStepLamps(trig, locked, motion, ledColour(perf_.track(curScene, track).colour, palette), play, f);
 }
 } // namespace surface

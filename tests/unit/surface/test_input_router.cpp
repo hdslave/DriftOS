@@ -332,8 +332,8 @@ TEST_CASE("surface: SLICE pads show each slice's colour and turn unused pads off
     feed.sliceColours[1] = 2;
     surface::LampFrame lamps;
     r.router.lamps(lamps, feed, r.now);
-    CHECK(lamps[Control::Pad1].rgb == surface::ledColour(7));
-    CHECK(lamps[Control::Pad2].rgb == surface::ledColour(2));
+    CHECK(lamps[Control::Pad1].rgb == surface::ledColour(7).rgb);
+    CHECK(lamps[Control::Pad2].rgb == surface::ledColour(2).rgb);
     CHECK(lamps[Control::Pad3].mode == surface::LampMode::Off);
     r.tap(Control::Pad2);
     CHECK(r.shell.slices == std::vector<int> {1});
@@ -354,22 +354,22 @@ TEST_CASE("surface: SLICE pads light in the track's colour unless PER SLICE is o
         return lamps;
     };
     const auto track = lampsNow();
-    CHECK(track[Control::Pad1].rgb == surface::ledColour(0)); // track 1's default PAD COLOR (RED)
-    CHECK(track[Control::Pad2].rgb == surface::ledColour(0));
+    CHECK(track[Control::Pad1].rgb == surface::ledColour(0).rgb); // track 1's default PAD COLOR (RED)
+    CHECK(track[Control::Pad2].rgb == surface::ledColour(0).rgb);
     CHECK(track[Control::Pad1].mode != surface::LampMode::Off);
     CHECK(track[Control::Pad3].mode == surface::LampMode::Off);
 
     feed.sliceColoursPicked = 0b10;
     const auto picked = lampsNow();
-    CHECK(picked[Control::Pad1].rgb == surface::ledColour(0));
-    CHECK(picked[Control::Pad2].rgb == surface::ledColour(2));
+    CHECK(picked[Control::Pad1].rgb == surface::ledColour(0).rgb);
+    CHECK(picked[Control::Pad2].rgb == surface::ledColour(2).rgb);
 
     auto o = r.router.options();
     o.sliceTrackColour = false;
     r.router.setOptions(o);
     const auto perSlice = lampsNow();
-    CHECK(perSlice[Control::Pad1].rgb == surface::ledColour(7));
-    CHECK(perSlice[Control::Pad2].rgb == surface::ledColour(2));
+    CHECK(perSlice[Control::Pad1].rgb == surface::ledColour(7).rgb);
+    CHECK(perSlice[Control::Pad2].rgb == surface::ledColour(2).rgb);
 }
 
 TEST_CASE("key chords: the first matching row in its context")

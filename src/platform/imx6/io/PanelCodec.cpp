@@ -249,10 +249,13 @@ bool TxFrame::setLamp(Control c, hal::Rgb rgb, std::uint8_t level) noexcept
     const auto& role = kLamps[static_cast<std::size_t>(kLampIndex[ci])];
     if (role.rgb)
     {
-        // colour × level, scaled to the panel's full scale (0x4a): integer, rounded; a lit channel stays lit.
-        auto chan = [&](unsigned v) {
-            const unsigned o = (v * level * kRgbFullScale + 255u * 255u / 2) / (255u * 255u);
-            return static_cast<std::uint8_t>(o == 0 && v != 0 && level != 0 ? 1u : o);
+        // colour × level, scaled to the panel's full scale (0x4a): integer, rounded. A channel that rounds to nothing
+        // stays off, or it would tint a dim colour. Only a lamp that would go dark keeps its strongest channel lit.
+        const unsigned top = std::max({unsigned {rgb.r}, unsigned {rgb.g}, unsigned {rgb.b}});
+        const auto scaled = [&](unsigned v) { return (v * level * kRgbFullScale + 255u * 255u / 2) / (255u * 255u); };
+        const bool lost = top != 0 && level != 0 && scaled(top) == 0;
+        const auto chan = [&](unsigned v) {
+            return static_cast<std::uint8_t>(lost ? (v == top ? 1u : 0u) : scaled(v));
         };
         setRgb(role.channel, chan(rgb.r), chan(rgb.g), chan(rgb.b));
     }

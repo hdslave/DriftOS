@@ -1,6 +1,7 @@
 // The TX lamp frame and its schedule, the LCD touch debounce and calibration, the strip codec.
 #include "PanelTestFrames.h"
 
+#include "base/TrackPalette.h"
 #include "platform/imx6/io/LampSchedule.h"
 #include "platform/imx6/io/PanelLampCache.h"
 #include "platform/imx6/io/PanelMap.h"
@@ -93,6 +94,48 @@ TEST_CASE("imx6 lamps: colour x level is scaled to the panel's full scale, mono 
     f.finish();
     CHECK(txOk(f));
     CHECK(f.data()[kTxBrightnessOffset] == 4);
+}
+
+// The pads' colours as stock drives them (THIRD_PARTY.md: measured for EMBER16), in the panel's own steps.
+TEST_CASE("imx6 lamps: PAD PALETTE STOCK reaches the panel as stock's own steps", "[colour]")
+{
+    using Steps = std::array<int, 3>;
+    constexpr Steps full[] = {{69, 6, 0}, {74, 21, 0}, {74, 36, 0}, {74, 53, 0}, {74, 74, 0}, {67, 74, 6},
+                              {40, 74, 0}, {22, 74, 0}, {11, 74, 18}, {7, 43, 47}, {3, 23, 74}, {12, 9, 74},
+                              {32, 0, 74}, {48, 0, 74}, {72, 0, 74}, {74, 8, 26}};
+    constexpr Steps dim[] = {{22, 1, 0}, {22, 6, 0}, {22, 10, 0}, {22, 15, 0}, {22, 22, 0}, {25, 28, 0},
+                             {11, 22, 0}, {6, 22, 0}, {0, 32, 3}, {2, 17, 19}, {0, 7, 25}, {2, 3, 27},
+                             {9, 0, 22}, {14, 0, 22}, {21, 0, 22}, {29, 0, 7}};
+    const auto sent = [](std::uint32_t c) {
+        TxFrame f;
+        REQUIRE(f.setLamp(hal::pad(1), {static_cast<std::uint8_t>(c >> 16), static_cast<std::uint8_t>(c >> 8),
+                                        static_cast<std::uint8_t>(c)}, 255));
+        const auto* p = f.data() + rgbOffset(0x10);
+        return Steps {p[0], p[1], p[2]};
+    };
+    for (std::size_t i = 0; i < base::kStockLedColours.size(); ++i)
+    {
+        INFO("PAD COLOR " << i + 1);
+        CHECK(sent(base::kStockLedColours[i]) == full[i]);
+        CHECK(sent(base::kStockLedDimColours[i]) == dim[i]);
+    }
+}
+
+TEST_CASE("imx6 lamps: a dim colour keeps its hue; only a lamp that would go dark is held on", "[colour]")
+{
+    const auto sent = [](hal::Rgb c, std::uint8_t level) {
+        TxFrame f;
+        REQUIRE(f.setLamp(hal::pad(1), c, level));
+        const auto* p = f.data() + rgbOffset(0x10);
+        return std::array<int, 3> {p[0], p[1], p[2]};
+    };
+    CHECK(sent({0xFF, 0x13, 0x10}, 255) == std::array {74, 6, 5});
+    CHECK(sent({0xFF, 0x13, 0x10}, 6) == std::array {2, 0, 0}); // red: no green or blue step beside it
+    CHECK(sent({0xFF, 0x13, 0x10}, 1) == std::array {1, 0, 0}); // would round to nothing: its strongest channel stays
+    CHECK(sent({0x10, 0x13, 0xFF}, 1) == std::array {0, 0, 1});
+    CHECK(sent({255, 255, 255}, 1) == std::array {1, 1, 1}); // white stays white
+    CHECK(sent({255, 255, 255}, 0) == std::array {0, 0, 0});
+    CHECK(sent({0, 0, 0}, 255) == std::array {0, 0, 0});
 }
 
 TEST_CASE("imx6 lamps: USB CONNECT is independent of WAKE UP, ACTIVE and OVER")

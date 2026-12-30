@@ -1649,7 +1649,7 @@ Choose a screen theme, adjust the touch response and set the pads to suit your p
 
 ### Pads and clock
 
-**Feel.** Compare LINEAR, harder and softer pad curves and FIXED. Adjust threshold and sensitivity against light and firm taps. Use OVER 1sec to require a hold for mode changes. MUTE LED BRIGHTNESS keeps muted pads visible.
+**Feel.** Compare LINEAR, harder and softer pad curves and FIXED. Adjust threshold and sensitivity against light and firm taps. Use OVER 1sec to require a hold for mode changes. MUTE LED BRIGHTNESS keeps muted pads visible. PAD PALETTE lights the pads in STOCK colours, paler ones (SOFT) or all in AMBER.
 
 **Time.** In SYSTEM > DATE & TIME choose clock display and offset, then set time or enable NETWORK TIME. SYNC NOW requests one update. CPU TEMP appears where a sensor is reported. The boot stick inhibits AUTO STANDBY.
 

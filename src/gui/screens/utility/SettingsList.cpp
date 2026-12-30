@@ -193,6 +193,7 @@ constexpr RowSpec kPadRows[] = {
     {kValue, "PAD/BUTTON BRIGHTNESS", "lamps.brightness"},
     {kValue, "MUTE LED BRIGHTNESS", "lamps.mutedBrightness"}, // own: how bright a muted pad stays (OFF = dark)
     {kValue, "MOTION STEP LEDS", "lamps.motionSteps"},
+    {kValue, "PAD PALETTE", "lamps.padPalette"}, // own: the LED colours of the pads and step keys
     {kValue, "SLICE PAD COLOR", "lamps.slicePadColour"}, // own: SLICE pads by slice or in the track colour
     {kValue, "PAD TRIG FLASH", "lamps.trigFlash"}, // own: steps and MIDI notes flash a track's pad too
     {kValue, "SHIFT LATCH", "pads.shiftLatch"},

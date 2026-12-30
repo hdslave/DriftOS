@@ -512,6 +512,33 @@ TEST_CASE("surface in the app: UTILITY's SLICE PAD COLOR reaches the surface", "
     CHECK(r.gui.surface().router().options().sliceTrackColour);
 }
 
+// PAD PALETTE (UTILITY › PADS & STRIP): STOCK by default; another set reaches the pads on the next settings read and
+// changes no project data.
+TEST_CASE("surface in the app: UTILITY's PAD PALETTE reaches the pads", "[colour]")
+{
+    Rig r;
+    auto& values = r.gui.shell().values();
+    REQUIRE(values.spec("lamps.padPalette") != nullptr);
+    CHECK(values.get("lamps.padPalette", 0) == 0); // STOCK
+    const auto pad2 = [&r] {
+        r.now += 1000; // the settings are read every 250 ms
+        r.frame();
+        surface::LampFrame f;
+        r.gui.surface().router().lamps(f, {}, r.now);
+        return f[Control::Pad2].rgb;
+    };
+    r.bus.checkpoint();
+    CHECK(pad2() == surface::ledColour(1).rgb);
+    for (const auto palette : {surface::PadPalette::Soft, surface::PadPalette::Amber, surface::PadPalette::Stock})
+    {
+        values.set("lamps.padPalette", 0, static_cast<float>(palette));
+        CHECK(pad2() == surface::ledColour(1, palette).rgb);
+    }
+    // Every set has a name in UTILITY.
+    CHECK(static_cast<int>(values.spec("lamps.padPalette")->maxValue) == surface::kPadPalettes - 1);
+    CHECK_FALSE(r.bus.dirty());
+}
+
 // PAD TRIG FLASH follows the saved preference without editing the project.
 TEST_CASE("surface in the app: UTILITY's PAD TRIG FLASH reaches the surface", "[trig-flash]")
 {

@@ -1,7 +1,7 @@
-// The sixteen PAD COLORs match across the themes and the pads' LEDs (requested: "the led and classic theme track
-// colors dont really match ... make sure all match in all themes"): colour n has one OKLCH hue (base/TrackPalette.h
-// kTrackHues) in DARK and LIGHT's tokens, DRIFTOS's inks, SP-16 CLASSIC's strips and the LED drive, and the LED drive
-// is CLASSIC's strip as linear light (tools/gen/gen_track_palette.py).
+// The sixteen PAD COLORs match across the themes (requested: "make sure all match in all themes"): colour n has one
+// OKLCH hue (base/TrackPalette.h kTrackHues) in DARK and LIGHT's tokens, DRIFTOS's inks and SP-16 CLASSIC's strips.
+// PAD PALETTE SOFT has it on the LEDs too, as CLASSIC's strip in linear light. STOCK's LED colours are the stock
+// unit's own (tools/gen/gen_track_palette.py).
 #include "base/TrackPalette.h"
 #include "gui/theme/Theme.h"
 
@@ -50,7 +50,7 @@ double hueError(double hue, int target) // signed, −180…180
 }
 } // namespace
 
-TEST_CASE("theme.palette: PAD COLOR n is one hue in every theme and on the LEDs", "[ui][theme][colour]")
+TEST_CASE("theme.palette: PAD COLOR n is one hue in every theme and on PAD PALETTE SOFT's LEDs", "[ui][theme][colour]")
 {
     namespace tk = gui::tokens;
     for (int n = 1; n <= base::kTrackColours; ++n)
@@ -63,20 +63,20 @@ TEST_CASE("theme.palette: PAD COLOR n is one hue in every theme and on the LEDs"
         // DRIFTOS's inks and SP-16 CLASSIC's strips.
         CHECK(std::abs(hueError(hueOf(linearOf(gui::theme::trackColour(tk::driftos, n) & 0xFFFFFFu)), hue)) < 0.5);
         CHECK(std::abs(hueError(hueOf(linearOf(gui::theme::trackColour(tk::classic, n) & 0xFFFFFFu)), hue)) < 0.5);
-        // The LED: its drive as light.
-        CHECK(std::abs(hueError(hueOf(driveOf(gui::theme::kLedColours[static_cast<std::size_t>(n - 1)])), hue)) < 1.0);
+        // SOFT's LED: its drive as light.
+        CHECK(std::abs(hueError(hueOf(driveOf(base::kSoftLedColours[static_cast<std::size_t>(n - 1)])), hue)) < 1.0);
     }
 }
 
-TEST_CASE("theme.palette: an LED shows SP-16 CLASSIC's strip as light, fully on", "[ui][theme][colour]")
+TEST_CASE("theme.palette: a SOFT LED shows SP-16 CLASSIC's strip as light, fully on", "[ui][theme][colour]")
 {
     std::set<std::uint32_t> seen;
-    for (std::size_t i = 0; i < base::kTrackLedColours.size(); ++i)
+    for (std::size_t i = 0; i < base::kSoftLedColours.size(); ++i)
     {
         INFO("PAD COLOR " << i + 1);
         const auto light = linearOf(base::kClassicTrackColours[i]);
         const double top = std::max({light.r, light.g, light.b});
-        const auto led = base::kTrackLedColours[i];
+        const auto led = base::kSoftLedColours[i];
         const int drive[] = {static_cast<int>((led >> 16) & 255u), static_cast<int>((led >> 8) & 255u),
                              static_cast<int>(led & 255u)};
         const double want[] = {255.0 * light.r / top, 255.0 * light.g / top, 255.0 * light.b / top};
@@ -88,5 +88,5 @@ TEST_CASE("theme.palette: an LED shows SP-16 CLASSIC's strip as light, fully on"
                 CHECK(want[ch] < 2.0); // left off only where the panel's 74 steps would round it to nothing
         seen.insert(led);
     }
-    CHECK(seen.size() == base::kTrackLedColours.size());
+    CHECK(seen.size() == base::kSoftLedColours.size());
 }

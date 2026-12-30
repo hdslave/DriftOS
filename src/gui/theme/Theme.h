@@ -94,20 +94,6 @@ inline std::uint32_t trackIndicator(const tk::Palette& p, int track1Based, bool 
     return p.driftos || p.noir ? trackColour(p, track1Based, dim) : trackColour(track1Based, dim);
 }
 
-// The panel's RGB LEDs (requested: "different colors for each pad"): the 16 pastel track colours wash out to
-// near-white on the LEDs, so a lamp in track colour n (base or dim) shows LED colour n instead: the same hue as every
-// theme's colour n, fully saturated (base/TrackPalette.h, made from SP-16 CLASSIC's strip as light). Any other colour
-// passes unchanged.
-inline constexpr const auto& kLedColours = base::kTrackLedColours;
-inline std::uint32_t ledColour(std::uint32_t rgb) noexcept
-{
-    rgb &= 0x00FFFFFFu;
-    for (int k = 0; k < base::kTracks; ++k)
-        if (rgb == (tk::track[k].base & 0x00FFFFFFu) || rgb == (tk::track[k].dim & 0x00FFFFFFu))
-            return kLedColours[k];
-    return rgb;
-}
-
 // Scene n defaults to track colour n (tokens.json color.scene, UID-057).
 inline std::uint32_t sceneColour(int scene1Based) noexcept
 {
