@@ -9,6 +9,8 @@
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 
+#include <algorithm>
+
 namespace fx
 {
 namespace
@@ -142,14 +144,25 @@ APP_NOINLINE F32x4 firstGroup(const Ring& b, std::int32_t first) noexcept
     return F32x4::set(0.0f, lane(1), lane(2), lane(3));
 }
 
-// Keep the uncommon straddling load out of each of the 26 tap sites.
+// Each diffuser and tank line mirrors its last samples in the gap before it.
+// Index the newest sample so a read straddling the wrap starts in that gap.
+constexpr int kHistory = kGroup + 1; // two neighbours plus a possible one-sample step
+template <int Back> APP_ALWAYS_INLINE const float* endingAt(const Ring& b, std::uint32_t last) noexcept
+{
+    static_assert(Back <= kHistory);
+    const float* const from = b.p + (last & b.mask) - Back;
+    APP_PREFETCH_AHEAD(from, 64);
+    return from;
+}
+
+// PRE DELAY is first in the allocation and has no gap.
 APP_NOINLINE F32x4 wrappedGroup(const Ring& b, std::uint32_t i) noexcept
 {
     return F32x4::set(b.p[i], b.p[(i + 1) & b.mask], b.p[(i + 2) & b.mask], b.p[(i + 3) & b.mask]);
 }
 
-// The four samples at ring positions first … first + 3 (one load unless they cross the ring's end).
-template <bool Guard> APP_ALWAYS_INLINE F32x4 take4(const Ring& b, std::uint32_t first) noexcept
+// The four samples at ring positions first … first + 3.
+template <bool Guard, bool Pre = false> APP_ALWAYS_INLINE F32x4 take4(const Ring& b, std::uint32_t first) noexcept
 {
     if constexpr (Guard)
     {
@@ -157,11 +170,16 @@ template <bool Guard> APP_ALWAYS_INLINE F32x4 take4(const Ring& b, std::uint32_t
         if (offset < 0)
             return offset <= -kGroup ? F32x4::zero() : firstGroup(b, offset);
     }
-    const std::uint32_t i = first & b.mask;
-    APP_PREFETCH_AHEAD(b.p + i, 64); // 26 reads in as many places, none of them still in the first-level cache
-    if (i + (kGroup - 1) <= b.mask)
+    if constexpr (Pre)
+    {
+        const std::uint32_t i = first & b.mask;
+        APP_PREFETCH_AHEAD(b.p + i, 64);
+        if (i + (kGroup - 1) > b.mask)
+            return wrappedGroup(b, i);
         return F32x4::load(b.p + i);
-    return wrappedGroup(b, i);
+    }
+    else
+        return F32x4::load(endingAt<kGroup - 1>(b, first + (kGroup - 1)));
 }
 // Writes v's lanes at ring positions t … t + 3. t is a multiple of four (fourAtATime()), so in a ring of a power
 // of two they never cross its end.
@@ -195,7 +213,7 @@ struct Ages
         (len - toFloat(i)).store(part);
     }
 };
-// rdf() for four frames whose whole ages differ, or whose samples cross the ring's end or the last clear.
+// rdf() for four frames whose ages can turn or whose samples cross the last clear.
 template <bool Guard> APP_NOINLINE F32x4 lerpApart(const Ring& b, std::uint32_t t, const Ages& ages) noexcept
 {
     alignas(16) float newer[kGroup], older[kGroup];
@@ -217,15 +235,11 @@ template <bool Guard> APP_ALWAYS_INLINE F32x4 lerp4(const Ring& b, std::uint32_t
     const int nearer = age < lastAge ? age : lastAge;
     // The oldest sample any lane can need: one more for a step, one for the older neighbour.
     const std::uint32_t first = t - static_cast<std::uint32_t>(nearer) - 2;
-    const std::uint32_t i = first & b.mask;
     if constexpr (Guard)
         if (static_cast<std::int32_t>(first) < 0) [[unlikely]]
             return static_cast<std::int32_t>(first) < -(kGroup + 1) ? F32x4::zero() // all from before the last clear
                                                                     : lerpApart<Guard>(b, t, ages);
-    if (i + (kGroup + 1) > b.mask) [[unlikely]]
-        return lerpApart<Guard>(b, t, ages);
-    const float* const from = b.p + i;
-    APP_PREFETCH_AHEAD(from, 64);
+    const float* const from = endingAt<kHistory>(b, first + kHistory);
     F32x4 older = F32x4::load(from + 1), newer = F32x4::load(from + 2);
     if (age != lastAge)
     {
@@ -657,6 +671,10 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
 
     for (int s = 0; s < n; s += kGroup, t += kGroup)
     {
+        // Even on a modulation step, only groups that straddle it need separate reads.
+        // Check both middle lanes too in case the triangle turns inside the group.
+        const int shift = fixed ? offset : offsets[s];
+        const bool together = fixed || (shift == offsets[s + 1] && shift == offsets[s + 2] && shift == offsets[s + 3]);
         alignas(16) float fbs[kGroup];
         for (float& gain : fbs)
         {
@@ -692,18 +710,18 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
                                F32x4 in) noexcept
         {
             if constexpr (Moving)
-                return ap4From(b, t, fixed ? lerp4<Guard>(b, t, ages[at]) : lerpApart<Guard>(b, t, ages[at]), 0.7f, in);
+                return ap4From(b, t, together ? lerp4<Guard>(b, t, ages[at]) : lerpApart<Guard>(b, t, ages[at]), 0.7f, in);
             else
-                return fixed ? ap4<Guard>(b, t, len + offset, 0.7f, in) : modulated<Guard>(b, t, len, offsets + s, in);
+                return together ? ap4<Guard>(b, t, len + shift, 0.7f, in) : modulated<Guard>(b, t, len, offsets + s, in);
         };
 
         // PRE DELAY, the input bandwidth low-pass (TONE) and the four series diffusers
         put4(pre, t, (F32x4::load(inL + s) + F32x4::load(inR + s)) * 0.5f);
         alignas(16) float fed[kGroup];
-        take4<Guard>(pre, t - prel).store(fed);
+        take4<Guard, true>(pre, t - prel).store(fed);
         if (preMoves)
         {
-            const F32x4 old = take4<Guard>(pre, t - u(preCur_));
+            const F32x4 old = take4<Guard, true>(pre, t - u(preCur_));
             const F32x4 mix = (F32x4::splat(static_cast<float>(s)) + F32x4::set(0.0f, 1.0f, 2.0f, 3.0f)) *
                               (1.0f / static_cast<float>(n));
             (old + (F32x4::load(fed) - old) * mix).store(fed);
@@ -844,6 +862,19 @@ template <bool Vector> void PlateReverb::run(float* left, float* right) noexcept
         quiet_ = 0;
         lowTail_ = 0;
     }
+    // At 8 kHz even the shortest line has 128 samples. All lengths are powers of two,
+    // so a wrap always starts a block and also wraps the shortest line. Refresh on
+    // scalar blocks too, since the next read may be vectorized. Guard still masks
+    // unwritten history after a clear.
+    static_assert(kGap >= kHistory && 128 % n == 0);
+    if ((w_ & line_[kIn0].mask) == 0)
+        for (int i = kIn0; i < kLines; ++i)
+        {
+            const auto& line = line_[i];
+            if ((w_ & line.mask) == 0)
+                std::copy_n(line.p + line.mask + 1 - kHistory, kHistory, line.p - kHistory);
+        }
+
     const float dfb = (fb1 - fb0) * invN;
 
     // ROOM SIZE glide: the scale ramps across the block toward its target, at most kSizeGlide of the range a second
