@@ -1,5 +1,6 @@
 #include "gui/widgets/ChannelStrip.h"
 
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Noir.h"
@@ -26,7 +27,7 @@ void midiReadout(DrawList& dl, float cx, float cy, std::uint32_t ink, MidiMeter 
 }
 } // namespace
 
-void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m)
+void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m, Layer layer)
 {
     const auto& p = ctx.palette;
     const auto layout = ChannelStrip::mixerLayout(m.track, true, m.showHold);
@@ -98,10 +99,39 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
             pad = washedColour;
         dialInk = p.text3;
     }
-    if (m.mute || m.solo)
+    const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 38.4f};
+    if (layer == Layer::UnderGlass)
+    {
+        const auto body = glassFace(m.track);
+        if (! m.mute && ! m.solo)
+            face = m.selected ? p.accentWeak : theme::withOpacity(p.surface1, 0.72f);
+        dl.fill(body, face, theme::cloud::bankRadius);
+        dl.fill(well, m.mute ? p.bg : (m.otherSolo ? p.surface1 : p.surface2), 12);
+        if (m.selected && ! m.mute)
+            dl.fill(well, theme::withOpacity(p.accentWeak, 0.42f), 12);
+        // Preserve the muted and solo colours. A little frost behind the
+        // dark figures keeps even the orange channel legible under blue sky.
+        if (! m.mute && ! m.otherSolo)
+            pad = mixInk(pad, p.surface1, 0.17f);
+        dl.fill(chip, pad, 15);
+        return;
+    }
+    if (p.cloudPop && ! m.mute && ! m.solo && ! m.otherSolo)
+    {
+        ringWell = mixInk(p.surface2, p.border, 0.35f);
+        dialInk = p.accent;
+    }
+    else if (! p.cloudPop && (m.mute || m.solo))
         dl.fill(r, face);
     // Keep selection outside the meter and mute/solo pad. LIGHT already outlines its meters in grey.
-    if (m.selected)
+    if (m.selected && p.cloudPop)
+    {
+        constexpr float px = theme::cloud::px;
+        const auto body = glassFace(m.track);
+        dl.stroke({body.x + px, body.y + px, body.w - 2 * px, body.h - 2 * px}, p.accent,
+                  2 * px, theme::cloud::bankRadius - px);
+    }
+    else if (m.selected)
     {
         constexpr float px = 1.6f; // one panel pixel
         const auto ink = p.outlined ? theme::withOpacity(p.accent, 0.5f) : theme::withOpacity(p.text1, 0.3f);
@@ -111,8 +141,11 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     if (! m.midi || m.showMidiSend)
     {
         constexpr float radius = kClassicSendRadius, cy = kClassicSendY;
+        if (p.cloudPop)
+            dl.fill({cx - radius, cy - radius, 2 * radius, 2 * radius}, p.surface1, radius);
         dl.stroke({cx - radius, cy - radius, 2 * radius, 2 * radius}, ringWell, 3.2f, radius);
-        dl.fill({cx - 12.8f, cy + 9.6f, 25.6f, 8}, face);
+        if (!p.cloudPop)
+            dl.fill({cx - 12.8f, cy + 9.6f, 25.6f, 8}, face);
         constexpr float start = 0.75f * kPi;
         const float pos = (0.75f + 1.5f * std::clamp(m.send01, 0.0f, 1.0f)) * kPi;
         if (pos - start > 0.02f)
@@ -147,9 +180,9 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     const auto bars = Meter::classicTrackBars(well);
     if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
     {
-        if (p.outlined)
+        if (p.outlined && ! p.cloudPop)
             draw::controlFace(dl, p, well, m.mute ? p.bg : (m.otherSolo ? p.surface1 : p.surface2), 2);
-        else
+        else if (! p.outlined)
             dl.fill(well, p.noir ? p.bg : (m.mute ? mutedFace : p.surface1), p.driftos ? tk::radiusS : 2);
         Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
         const float inset = Meter::kClassicFaderInset;
@@ -166,21 +199,23 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     else if (m.showHold)
         Meter::peakReadout(dl, ctx, cx, readoutY, r.w - 6, m.holdDb, level.dim);
 
-    // A 32 × 24 panel-pixel face; its touch target is the whole column under the meter (numberHit).
-    const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 38.4f};
+    // The number's touch target remains the whole column under the meter (numberHit).
     if (p.noir)
     {
         const bool lit = (m.selected && ! m.otherSolo) || m.solo;
         pad = lit ? p.text1 : p.bg;
         numberInk = lit ? p.bg : (m.mute || m.otherSolo || ! m.hasContent ? p.text3 : p.text1);
     }
-    dl.fill(chip, pad, p.noir ? 0 : (p.driftos ? tk::radiusS : 3));
+    if (! p.cloudPop)
+        dl.fill(chip, pad, p.noir ? 0 : (p.driftos ? tk::radiusS : 3));
     if (m.otherSolo && ! m.mute)
         dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f,
-                  p.noir ? 0 : (p.driftos ? tk::radiusS - 0.8f : 2));
+                  p.cloudPop ? 14 : p.noir ? 0 : (p.driftos ? tk::radiusS - 0.8f : 2));
     char number[4];
     std::snprintf(number, sizeof number, p.noir ? "%02d" : "%d", m.track);
-    if (p.noir)
+    if (p.cloudPop)
+        dl.text(cx, CapMid{chip.y + chip.h / 2}, Align::Centre, TextStyleId::ValueS, numberInk, number);
+    else if (p.noir)
         noir::trackNumber(dl, cx, chip.y + chip.h / 2, number, numberInk, m.mute);
     else
     {

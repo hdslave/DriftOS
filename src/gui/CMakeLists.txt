@@ -13,17 +13,21 @@ add_custom_command(
     DEPENDS ${APP_SPEC_TOKENS} ${APP_OWN_TOKENS} ${PROJECT_SOURCE_DIR}/tools/gen/gen_theme.py
     COMMENT "Generating the theme from tokens.json and app-tokens.json"
     VERBATIM)
-# The DRIFTOS backdrop (gui/theme/ThemeArt.cpp): hdslave's artwork as raw 0xAARRGGBB words the program carries
-# (.incbin) and draws as they are, at the unit's panel size.
-set(APP_FLARE_PNG ${PROJECT_SOURCE_DIR}/resources/theme/driftos-flare.png)
-set(APP_FLARE_ARGB ${APP_GUI_GENERATED}/gui/driftos-flare.argb)
-add_custom_command(
-    OUTPUT ${APP_FLARE_ARGB}
-    COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_image.py ${APP_FLARE_PNG} ${APP_FLARE_ARGB}
-            --size 800 480
-    DEPENDS ${APP_FLARE_PNG} ${PROJECT_SOURCE_DIR}/tools/gen/gen_image.py ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py
-    COMMENT "Converting the DRIFTOS backdrop"
-    VERBATIM)
+# Embed the theme artwork as 0xAARRGGBB words (gui/theme/ThemeArt.cpp).
+function(app_theme_image name width height output)
+    set(png ${PROJECT_SOURCE_DIR}/resources/theme/${name}.png)
+    set(argb ${APP_GUI_GENERATED}/gui/${name}.argb)
+    add_custom_command(
+        OUTPUT ${argb}
+        COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_image.py ${png} ${argb} --size ${width} ${height}
+        DEPENDS ${png} ${PROJECT_SOURCE_DIR}/tools/gen/gen_image.py ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py
+        COMMENT "Converting the ${name} artwork"
+        VERBATIM)
+    set(${output} ${argb} PARENT_SCOPE)
+endfunction()
+app_theme_image(driftos-flare 800 480 APP_FLARE_ARGB)
+app_theme_image(cloud-pop 800 480 APP_CLOUD_ARGB)
+app_theme_image(cloud-pop-beats 60 320 APP_BEATS_ARGB)
 
 # Screens: one directory per screen (gui/screens/<screen>/), registered by gui/screens/Screens.cpp.
 file(GLOB_RECURSE APP_GUI_SCREENS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/screens/*.cpp)
@@ -36,6 +40,8 @@ app_module(gui
     SOURCES
         ${APP_THEME_HEADER}
         ${APP_FLARE_ARGB}
+        ${APP_CLOUD_ARGB}
+        ${APP_BEATS_ARGB}
         render/Damage.cpp
         render/GlesRenderer.cpp
         render/GlyphAtlas.cpp
@@ -58,8 +64,9 @@ app_module(gui
         ${APP_GUI_SCREENS}
     DEPS app::base app::hal app::params)
 target_include_directories(app_gui PUBLIC ${APP_GUI_GENERATED})
-set_source_files_properties(theme/ThemeArt.cpp PROPERTIES COMPILE_DEFINITIONS "APP_DRIFTOS_FLARE=\"${APP_FLARE_ARGB}\""
-                                                          OBJECT_DEPENDS ${APP_FLARE_ARGB})
+set_source_files_properties(theme/ThemeArt.cpp PROPERTIES
+    COMPILE_DEFINITIONS "APP_DRIFTOS_FLARE=\"${APP_FLARE_ARGB}\";APP_CLOUD_POP=\"${APP_CLOUD_ARGB}\";APP_CLOUD_BEATS=\"${APP_BEATS_ARGB}\""
+    OBJECT_DEPENDS "${APP_FLARE_ARGB};${APP_CLOUD_ARGB};${APP_BEATS_ARGB}")
 # The unit's build carries its 0.625 atlas inside the program (GlyphAtlas::embedded): a boot menu starts it from a RAM
 # disk, where no resources/ folder sits beside it.
 if(APP_PLATFORM STREQUAL "imx6")

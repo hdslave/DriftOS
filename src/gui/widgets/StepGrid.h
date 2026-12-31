@@ -8,6 +8,7 @@
 // Plain models only (UID-201); no allocation in build.
 #pragma once
 
+#include "gui/core/Touch.h"
 #include "gui/core/Widget.h"
 
 #include "base/Limits.h"
@@ -63,6 +64,14 @@ public:
     static constexpr RectF cell(int n1) noexcept
     {
         return {kCellX0 + kPitch * static_cast<float>(n1 - 1), kCellY, kCellW, kCellH};
+    }
+    // The number sits under the same curved glass as the trigger. Hit testing
+    // and the trigger's full/half boundary still use the original cell.
+    static constexpr RectF glassFace(int n1) noexcept
+    {
+        constexpr float cap = 23 * touch::kToCanvas;
+        const auto r = cell(n1);
+        return {r.x, r.y - cap, r.w, r.h + cap};
     }
     // Step 1–16 under a canvas point (the cell plus its 8 lpx gutters), 0 = none.
     static int stepAt(float x, float y) noexcept;

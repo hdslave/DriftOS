@@ -16,6 +16,22 @@ constexpr float kReadoutGap = tk::space[1]; // between a readout's label (DSP, R
 constexpr float kApart = tk::space[5];      // between the readouts, the badge and the strip's takers
 constexpr TextStyleId kCrumb = TextStyleId::Title; // the breadcrumb, large enough to read from a distance
 
+// Keep abbreviations and any custom titles intact.
+std::string_view cloudTitle(std::string_view text)
+{
+    static constexpr struct
+    {
+        std::string_view original, title;
+    } screens[] = {{"HOME", "Home"}, {"TRACK MENU", "Track menu"}, {"TRACK SETTING", "Track setting"},
+                   {"PLAYBACK", "Playback"}, {"MIXER", "Mixer"}, {"SEQUENCE", "Sequence"}, {"UTILITY", "Utility"},
+                   {"DISPLAY", "Display"}, {"ARRANGER", "Arranger"}, {"SCENE MANAGER", "Scene manager"},
+                   {"PROJECT", "Project"}, {"BROWSE", "Browse"}, {"SAMPLING/EDIT", "Sampling/Edit"}};
+    for (const auto& screen : screens)
+        if (screen.original == text)
+            return screen.title;
+    return text;
+}
+
 float chevronW(const TextMeasure& m)
 {
     return m ? m(kCrumb, kChevron) : 5.0f;
@@ -44,20 +60,18 @@ int StatusRow::layout(std::span<const std::string_view> crumbs, const TextMeasur
     if (n <= 2 || ! m || widthOf(crumbs, out.data(), n, m) <= layout::breadcrumbMaxW)
         return n;
     // HOME › … › tail segments: keep as many trailing segments as fit.
-    int keep = n - 1;
-    while (keep > 1)
+    for (int keep = n - 2; keep > 1; --keep)
     {
         std::array<int, kMaxSegments> t{};
         t[0] = 0;
         t[1] = -1;
         for (int k = 0; k < keep; ++k)
             t[static_cast<std::size_t>(2 + k)] = n - keep + k;
-        if (keep < n - 1 && widthOf(crumbs, t.data(), keep + 2, m) <= layout::breadcrumbMaxW)
+        if (widthOf(crumbs, t.data(), keep + 2, m) <= layout::breadcrumbMaxW)
         {
             out = t;
             return keep + 2;
         }
-        --keep;
     }
     out[0] = 0;
     out[1] = -1;
@@ -73,8 +87,17 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     // Capitals stand centred on cy (CapMid); the chevrons and the ▶ ● signs are drawn about their own middle.
     const float cy = layout::statusCentreY;
     std::array<int, kMaxSegments> idx{};
-    const int n = model_.copySource ? 0 : layout(model_.breadcrumb, ctx.measure, idx);
-    dl.fill(layout::statusRow, p.noir ? p.surface2 : p.surface1);
+    auto crumbs = model_.breadcrumb;
+    std::array<std::string_view, kMaxSegments> titles;
+    if (p.cloudPop)
+    {
+        const auto count = std::min(crumbs.size(), titles.size());
+        for (std::size_t i = 0; i < count; ++i)
+            titles[i] = cloudTitle(crumbs[i]);
+        crumbs = {titles.data(), count};
+    }
+    const int n = model_.copySource ? 0 : layout(crumbs, ctx.measure, idx);
+    dl.fill(layout::statusRow, p.cloudPop ? theme::withOpacity(p.surface1, 0.86f) : (p.noir ? p.surface2 : p.surface1));
     float x = layout::breadcrumbX, crumbsEnd = 0;
     if (! p.noir)
     {
@@ -99,9 +122,8 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     for (int i = 0; i < n; ++i)
     {
         const bool last = i == n - 1;
-        const auto text = idx[static_cast<std::size_t>(i)] < 0
-                              ? kEllipsis
-                              : model_.breadcrumb[static_cast<std::size_t>(idx[static_cast<std::size_t>(i)])];
+        const int index = idx[static_cast<std::size_t>(i)];
+        const auto text = index < 0 ? kEllipsis : crumbs[static_cast<std::size_t>(index)];
         const float room = layout::breadcrumbX + layout::breadcrumbMaxW - x;
         const auto style = p.noir && ! last ? TextStyleId::Body : kCrumb;
         const float tracking = last ? noir::tracking(ctx, style, text, room, 5.6f) : 0.0f;
