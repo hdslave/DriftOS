@@ -35,8 +35,8 @@ struct HistoryRig : snapshot::ShellFixture
             if (c.id != gui::screens::kHistoryGo)
                 return false;
             went.push_back(c.a);
-            go(c.a);
-            return true;
+            go(std::clamp(c.a, -most, most));
+            return std::abs(c.a) <= most;
         };
     }
     void go(int steps)
@@ -117,6 +117,7 @@ struct HistoryRig : snapshot::ShellFixture
     }
     HistoryView history;
     std::vector<int> went;
+    int most = 100; // steps that may run at once: past them one is refused
 };
 } // namespace
 
@@ -328,6 +329,48 @@ TEST_CASE("snapshot.history: the step that was gone to and NOW stay in view at t
     CHECK(fx.went == std::vector {8, -6});
     CHECK(fx.placeOf("EDIT 9") == 0);
     CHECK(fx.placeOf("NOW") == 1);
+}
+
+TEST_CASE("snapshot.history: a jump that stops on its way leaves NOW in view", "[snapshot][history]")
+{
+    HistoryRig fx(16);
+    fx.open();
+    fx.turn(15);
+    REQUIRE(fx.drew("UNDO 16 STEPS"));
+    fx.most = 2;
+    fx.push();
+    CHECK(fx.history.undone == 2);
+    CHECK(fx.placeOf("NOW") >= 0);
+    CHECK(fx.drew("UNDO 14 STEPS")); // still the step the player picked
+    fx.most = 7; // now both have room
+    fx.push();
+    CHECK(fx.history.undone == 9);
+    CHECK(fx.placeOf("NOW") >= 0);
+    CHECK(fx.placeOf("EDIT 1") >= 0);
+
+    HistoryRig back(16, 16);
+    back.open();
+    back.turn(-16);
+    REQUIRE(back.drew("REDO 16 STEPS"));
+    back.most = 2;
+    back.push();
+    CHECK(back.history.undone == 14);
+    CHECK(back.placeOf("NOW") >= 0);
+}
+
+TEST_CASE("snapshot.history: the key answers where it is drawn", "[snapshot][history]")
+{
+    using gui::theme::Skin;
+    const bool cloudPop = GENERATE(false, true);
+    CAPTURE(cloudPop);
+    HistoryRig fx(3);
+    fx.shell->state().skin = cloudPop ? Skin::CloudPop : Skin::Classic;
+    fx.open();
+    fx.tap(995, 176); // left of it, or its left edge
+    CHECK(fx.went.size() == (cloudPop ? 1u : 0u));
+    fx.went.clear();
+    fx.tap(1252, 176);
+    CHECK(fx.went.size() == (cloudPop ? 0u : 1u));
 }
 
 TEST_CASE("snapshot.history: the UTILITY key shows its other sign while SHIFT is held", "[snapshot][history]")

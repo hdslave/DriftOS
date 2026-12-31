@@ -7,12 +7,14 @@
 #include "domain/FxEdits.h"
 #include "domain/SceneOps.h"
 #include "domain/ModelSlots.h"
+#include "domain/PluginState.h"
 #include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "gui/screens/history/HistoryView.h"
 #include "model/Project.h"
+#include "params/Display.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -46,6 +48,14 @@ struct Rig
     std::string row(std::size_t i)
     {
         const auto& s = view().steps.at(i);
+        return s.name + " | " + s.place + " | " + s.change;
+    }
+    // The rows as a page reads them that has not been open so far.
+    std::string fresh(std::size_t i)
+    {
+        app::UiRouter other;
+        app::frame::registerHistoryViews(other, context);
+        const auto& s = static_cast<const gui::screens::HistoryView*>(other.view(gui::screens::kHistoryView))->steps.at(i);
         return s.name + " | " + s.place + " | " + s.change;
     }
     bool go(int steps) { return router.command({gui::screens::kHistoryGo, steps}); }
@@ -119,19 +129,31 @@ TEST_CASE("history view: a value that a paste replaced is not made up", "[undo][
     REQUIRE(r.bus.execute(edit::makeSetValue("PASTE TRACK", domain::trackValue(0, 2), track)));
     r.set(ParamId::TrackVolume, Rig::track(0, 2), 50);
     REQUIRE(r.p().scenes[0].tracks[2].volume == 50);
-    const auto rows = [&](const std::string& first, const std::string& last) {
-        CHECK(r.row(0) == "VOLUME | SCENE 01 \xC2\xB7 TRACK 3 | " + last);
-        CHECK(r.row(1) == "PASTE TRACK | SCENE 01 \xC2\xB7 TRACK 3 | ");
-        CHECK(r.row(2) == "VOLUME | SCENE 01 \xC2\xB7 TRACK 5 | 100 \xE2\x86\x92 33");
-        CHECK(r.row(3) == "VOLUME | SCENE 01 \xC2\xB7 TRACK 3 | " + first);
-    };
-    rows("FROM 100", "33 \xE2\x86\x92 50");
+    const std::string place = "SCENE 01 \xC2\xB7 TRACK 3 | ";
+    CHECK(r.row(0) == "VOLUME | " + place + "33 \xE2\x86\x92 50");
+    CHECK(r.row(1) == "PASTE TRACK | " + place);
+    CHECK(r.row(2) == "VOLUME | SCENE 01 \xC2\xB7 TRACK 5 | 100 \xE2\x86\x92 33");
+    CHECK(r.row(3) == "VOLUME | " + place + "FROM 100");
     REQUIRE(r.go(-1));
-    rows("FROM 100", "33 \xE2\x86\x92 50");
+    CHECK(r.row(0) == "VOLUME | " + place + "33 \xE2\x86\x92 50");
+    CHECK(r.row(3) == "VOLUME | " + place + "FROM 100");
     REQUIRE(r.go(-1)); // the paste is undone: what the first edit left is the project's again
-    rows("100 \xE2\x86\x92 90", "TO 50");
+    CHECK(r.row(3) == "VOLUME | " + place + "100 \xE2\x86\x92 90");
+    CHECK(r.row(0) == "VOLUME | " + place + "33 \xE2\x86\x92 50"); // known since it was read beside the paste
+    CHECK(r.fresh(0) == "VOLUME | " + place + "TO 50");
     REQUIRE(r.go(-2));
-    rows("100 \xE2\x86\x92 90", "TO 50");
+    CHECK(r.row(0) == "VOLUME | " + place + "33 \xE2\x86\x92 50");
+    CHECK(r.row(3) == "VOLUME | " + place + "100 \xE2\x86\x92 90");
+
+    // A page that is open while the edits are made knows them all.
+    r.bus.replaceProject(model::newProject());
+    r.set(ParamId::TrackVolume, Rig::track(0, 2), 90);
+    CHECK(r.row(0) == "VOLUME | " + place + "100 \xE2\x86\x92 90");
+    r.set(ParamId::TrackVolume, Rig::track(0, 4), 33);
+    CHECK(r.view().steps.size() == 2);
+    REQUIRE(r.bus.execute(edit::makeSetValue("PASTE TRACK", domain::trackValue(0, 2), track)));
+    CHECK(r.row(2) == "VOLUME | " + place + "100 \xE2\x86\x92 90");
+    CHECK(r.fresh(2) == "VOLUME | " + place + "FROM 100");
 }
 
 TEST_CASE("history view: nor is one that a scene replaced", "[undo][history]")
@@ -317,4 +339,149 @@ TEST_CASE("history view: whole scenes, patterns and the project's own settings",
     CHECK(r.view().steps[1].change.empty()); // the shift moved the step on: its other side is not known
     r.bus.replaceProject(model::newProject());
     CHECK(r.view().steps.empty());
+}
+
+TEST_CASE("history view: an insert's knob and lock belong to the device they were made with", "[undo][history]")
+{
+    Rig r;
+    constexpr int kFx2 = static_cast<int>(base::insertFxSlot(1));
+    const auto id = params::fxParamId(1, 0);
+    const auto lock = [&](double v) {
+        REQUIRE(r.bus.execute(std::make_unique<edit::SetStepLock>(stepAt(0, 0, 2, 0), params::spec(id).lockSlot.value(),
+                                                                 edit::SetStepLock::Lock {.value = v})));
+    };
+    const std::string track = "SCENE 01 \xC2\xB7 TRACK 3 \xC2\xB7 FX2";
+    const std::string step = "SCENE 01 \xC2\xB7 PATTERN 01 \xC2\xB7 TRACK 3 \xC2\xB7 STEP 1 \xC2\xB7 FX2";
+    REQUIRE(domain::selectFxType(r.bus, kFx2, 0, 2, model::EffectType::Chorus));
+    r.set(id, Rig::track(0, 2), 0.5);
+    lock(0.75);
+    REQUIRE(domain::selectFxType(r.bus, kFx2, 0, 2, model::EffectType::InsertDelay));
+    const std::string locked = "RATE LOCK | " + step + " CHORUS | NO LOCK \xE2\x86\x92 7.5 Hz";
+    CHECK(r.fresh(1) == locked);
+    CHECK(r.fresh(2).starts_with("RATE | " + track + " CHORUS | ")); // its value before went with the device's own
+    CHECK(r.row(1) == locked);
+    REQUIRE(domain::selectFxType(r.bus, kFx2, 0, 2, model::EffectType::Off));
+    CHECK(r.fresh(2) == locked);
+    for (int i = 0; i < 5; ++i)
+    {
+        REQUIRE(r.go(-1));
+        CAPTURE(i);
+        CHECK(r.fresh(2) == locked);
+    }
+    CHECK(r.fresh(3) == "RATE | " + track + " CHORUS | TO 5.0 Hz");
+    REQUIRE(r.go(3));
+
+    // Another device of the same place since, or a whole other track: which one it was is not known.
+    REQUIRE(r.bus.execute(edit::makeSetValue("PASTE TRACK", domain::trackValue(0, 2), r.p().scenes[0].tracks[5])));
+    CHECK(r.view().steps.size() == 4);
+    CHECK(r.fresh(1) == std::string(params::forLock(params::spec(id).lockSlot.value())->label) + " LOCK | " + step + " | ");
+}
+
+TEST_CASE("history view: times and speeds read as their pages show them, synced or not", "[undo][history]")
+{
+    Rig r;
+    const auto at = Rig::track(0, 0);
+    r.set(ParamId::EnvRelease, at, 100);
+    const auto free = r.view().steps[0].change;
+    CHECK(free.ends_with(" s"));
+    r.set(ParamId::EnvSync, at, 1);
+    r.set(ParamId::EnvRelease, at, 40);
+    const auto synced = r.view().steps[0].change;
+    char from[32] {}, to[32] {};
+    namespace env = params::display::ampenv;
+    const auto& p = r.p();
+    const bool stock = (p.settings.stockPlayback && ! p.settings.mode2000) || p.stockEnvelopeTiming(0);
+    env::formatEnvTime(env::EnvStage::Release, 100, true, from, sizeof from, stock, p.settings.tempo);
+    env::formatEnvTime(env::EnvStage::Release, 40, true, to, sizeof to, stock, p.settings.tempo);
+    CHECK(synced == std::string(from) + " \xE2\x86\x92 " + to);
+    CHECK(r.view().steps[2].change == free); // made before SYNC was on
+    CHECK(r.fresh(2).ends_with(free));
+    r.set(ParamId::EnvSync, at, 0);
+    CHECK(r.fresh(1).ends_with(synced));
+
+    r.set(ParamId::LfoSpeed, at, 64);
+    const auto speed = r.view().steps[0].change;
+    r.set(ParamId::LfoSync, at, 1);
+    r.set(ParamId::LfoSpeed, at, 0);
+    namespace lfo = params::display::lfo;
+    const auto division = [](float v) {
+        return std::string(lfo::divisions(lfo::SyncTable::Steps)[static_cast<std::size_t>(lfo::syncDivisionIndex(v))].label);
+    };
+    CHECK(r.view().steps[0].change == division(64) + " \xE2\x86\x92 " + division(0));
+    CHECK(r.view().steps[2].change == speed);
+    CHECK(r.fresh(2).ends_with(speed));
+
+    // 2000 MODE has times of its own for a SAMPLE track.
+    auto old = model::newProject();
+    old->settings.mode2000 = true;
+    r.bus.replaceProject(std::move(old));
+    r.set(ParamId::EnvAttack, at, 10);
+    CHECK(r.view().steps[0].change.empty());
+}
+
+TEST_CASE("history view: the tempo and MASTER with scenes of their own", "[undo][history]")
+{
+    Rig r;
+    const auto scene = base::Scope::ofScene(base::SceneIndex {1});
+    r.set(ParamId::ProjectTempo, base::Scope::project(), 90);
+    const auto known = r.fresh(0);
+    CHECK(known.starts_with("BPM | PROJECT | 1"));
+    CHECK(known.find(" \xE2\x86\x92 90") != std::string::npos);
+    r.set(ParamId::SceneBpm, scene, 140); // selecting this scene sets the tempo, and that is no step
+    const auto changes = r.view().changes;
+    REQUIRE(r.bus.execute(domain::scenes::setCurrent(r.p(), 1, 0)));
+    REQUIRE(r.p().settings.tempo == 140);
+    CHECK(r.view().changes == changes); // the page keeps the step that is picked
+    CHECK(r.fresh(1).starts_with("BPM | PROJECT | FROM 1"));
+    r.set(ParamId::ProjectTempo, base::Scope::project(), 100);
+    CHECK(r.fresh(0).starts_with("BPM | PROJECT | FROM 140"));
+    REQUIRE(r.go(-1));
+    CHECK(r.fresh(0).starts_with("BPM | PROJECT | TO 100"));
+
+    r.set(ParamId::SceneMasterVolume, scene, 80);
+    CHECK(r.view().steps[0].change == "PROJECT \xE2\x86\x92 80");
+}
+
+TEST_CASE("history view: a pass being recorded changes no row", "[undo][history]")
+{
+    Rig r;
+    const auto pan = params::spec(ParamId::TrackPan).lockSlot.value();
+    const auto write = [&](double v) {
+        REQUIRE(r.bus.execute(std::make_unique<edit::SetStepLock>(stepAt(0, 0, 0, 0), pan, edit::SetStepLock::Lock {.value = v})));
+    };
+    r.set(ParamId::TrackVolume, Rig::track(0, 0), 90);
+    write(20);
+    const auto volume = r.row(1), lock = r.row(0);
+    REQUIRE(volume.ends_with("100 \xE2\x86\x92 90"));
+    r.bus.beginGroup("RECORD");
+    for (int v = 0; v < 3; ++v)
+    {
+        r.set(ParamId::TrackVolume, Rig::track(0, 0), 10 + v);
+        write(-20 - v);
+    }
+    CHECK(r.row(1) == volume);
+    CHECK(r.row(0) == lock);
+    CHECK(r.fresh(1) == volume);
+    CHECK(r.fresh(0) == lock);
+    r.bus.endGroup();
+    CHECK(r.row(2) == volume);
+    CHECK(r.row(1) == lock);
+}
+
+TEST_CASE("history view: a step is called what the player did, undone or not", "[undo][history]")
+{
+    Rig r;
+    r.bus.setInstrumentCheck([](const edit::InstrumentTracks&) { return true; }); // the host may wake it
+    REQUIRE(r.bus.execute(domain::plugins::setFrozenLoop(0, 3, model::FrozenLoop {})));
+    REQUIRE(r.bus.execute(domain::plugins::setFrozenLoop(0, 3, std::nullopt)));
+    const auto rows = [&] {
+        CHECK(r.row(0) == "UNFREEZE PLUGIN | SCENE 01 \xC2\xB7 TRACK 4 | ");
+        CHECK(r.row(1) == "FREEZE PLUGIN | SCENE 01 \xC2\xB7 TRACK 4 | ");
+    };
+    rows();
+    for (const int steps : {-1, -1, 2, -2})
+    {
+        REQUIRE(r.go(steps));
+        rows();
+    }
 }

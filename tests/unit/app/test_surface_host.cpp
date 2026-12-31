@@ -3142,6 +3142,20 @@ TEST_CASE("surface in the app: SHIFT + BACK/HOME undo and redo 16 steps across e
     r.shiftTap(Control::Home);
     CHECK(drewToast("NOTHING TO REDO"));
 
+    // A step that may not run: whoever refuses it says why, and that stays on the screen.
+    r.bus.setGuard([&](const edit::Command&) {
+        shell.showToast("Save the take first");
+        return true;
+    });
+    r.shiftTap(Control::Back);
+    CHECK(drewToast("Save the take first"));
+    CHECK(r.bus.history().undoDepth() == 16);
+    r.bus.setGuard(nullptr);
+    r.bus.beginGroup("RECORD");
+    r.shiftTap(Control::Back);
+    CHECK(drewToast("UNDO UNAVAILABLE"));
+    r.bus.endGroup();
+
     // Open modal popup blocks SHIFT + BACK undo and SHIFT + HOME redo.
     REQUIRE(shell.open("track.type"));
     REQUIRE(shell.popupOpen());

@@ -86,6 +86,8 @@ public:
     void beginGroup(std::string label); // ends an open one first
     void endGroup();
     bool inGroup() const noexcept { return group_ != nullptr; }
+    // The open group's inverses so far, in the order its edits were made (null: none is open).
+    const CommandGroup* openGroup() const noexcept { return group_.get(); }
 
     // Saved: the current state is clean.
     void checkpoint() noexcept { history_.checkpoint(); }

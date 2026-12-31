@@ -659,10 +659,11 @@ void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
             if (ok)
                 s->ctx.host->showToast(label.empty() ? std::string(undo ? "UNDO" : "REDO")
                                                      : std::string(undo ? "UNDO: " : "REDO: ") + label);
-            else if (hadEntry)
-                s->ctx.host->showToast(undo ? "UNDO UNAVAILABLE" : "REDO UNAVAILABLE");
-            else
+            else if (! hadEntry)
                 s->ctx.host->showToast(undo ? "NOTHING TO UNDO" : "NOTHING TO REDO");
+            else if (bus->inGroup())
+                s->ctx.host->showToast(undo ? "UNDO UNAVAILABLE" : "REDO UNAVAILABLE");
+            // Refused: whoever keeps what the step would replace has said why.
         }
         return ok;
     };

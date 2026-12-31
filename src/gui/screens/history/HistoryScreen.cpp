@@ -31,10 +31,13 @@ namespace tk = ::gui::tokens;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kTitle {16, 152, 1248, 48};
-constexpr RectF kKey {1000, 155, 256, 42};
 constexpr float kRowH = 48;
 constexpr int kRows = 9;
 constexpr RectF kList {16, 200, 1240, kRowH * kRows};
+RectF keyRect(const tk::Palette& p) // CLOUD POP: inside the glass of the title
+{
+    return p.cloudPop ? RectF {992, 156, 256, 36} : RectF {1000, 155, 256, 42};
+}
 constexpr RectF rowRect(int place, int total)
 {
     const float width = total > kRows ? kTitle.w - 16 : kTitle.w;
@@ -101,11 +104,10 @@ public:
             name.set("RECORDING");
         else
             name.format("%s %d STEP%s", steps < 0 ? "UNDO" : "REDO", many, many == 1 ? "" : "S");
-        const auto key = p.cloudPop ? RectF {992, 156, 256, 36} : kKey; // inside the glass of the title
-        Button::draw(dl, ctx, key, {name.view(), ButtonStyle::Primary, v->recording});
+        Button::draw(dl, ctx, keyRect(p), {name.view(), ButtonStyle::Primary, v->recording});
     }
 
-    bool handle(const hal::ControlEvent& e, UiContext&) override
+    bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
         const auto* v = view();
         if (v == nullptr)
@@ -132,7 +134,7 @@ public:
         if (e.value == touch::kDown)
         {
             settle(*v);
-            if (n > 0 && contains(kKey, touch::x(e), touch::y(e)))
+            if (n > 0 && contains(keyRect(ctx.palette), touch::x(e), touch::y(e)))
             {
                 go(*v, focus_);
                 return true;
@@ -197,8 +199,10 @@ private:
         host_->command({kHistoryGo, stepsTo(step)});
         if (const auto* after = view())
             settled_ = after->changes; // the picked step stays picked: pushed again, it comes back
-        first_ = std::clamp(first_, std::max(0, std::max(rowOf(focus_), undone()) - kRows + 1),
-                            std::min(rowOf(focus_), undone()));
+        // That step and NOW in view, or NOW alone where a step may not run and the way between them is too long.
+        const auto [top, bottom] = std::minmax({rowOf(focus_), undone()});
+        const bool both = bottom - top < kRows;
+        first_ = std::clamp(first_, std::max(0, (both ? bottom : undone()) - kRows + 1), both ? top : undone());
     }
 
     void now(DrawList& dl, const UiContext& ctx, RectF r) const

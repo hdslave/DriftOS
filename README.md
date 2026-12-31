@@ -169,9 +169,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Undo restores the previous scene in one step. The clipboard stays intact.
 - **Undo and redo** the last 16 edits. Hold SHIFT and tap BACK to undo or HOME to redo.
   Release BACK promptly. Holding SHIFT + BACK for two seconds returns to the menu when available.
-  Hold SHIFT and touch the UTILITY key (the gear) for **UNDO / REDO**. It lists the steps with what each one changed,
-  where, and the value before and after it. NOW marks where you are. Pick a step and push the selector to go
-  straight there. SHIFT + UTILITY again closes the page.
+  Hold SHIFT and touch the UTILITY key (the gear) for **UNDO / REDO**, on any screen that shows the key. It lists the
+  steps: what each one changed, where, and the value before and after it if it has one. NOW marks where you are.
+  Pick a step and push the selector to go straight there. SHIFT + UTILITY again closes the page.
 - **Touch shortcuts**. On NOTE, drag the overview to change octaves. Tap a key to set and hear the root.
   Lift your finger or leave the screen to release it. In SET SCALE, drag the map to move AREA and tap a pad
   to hear its pitch. Hold SHIFT and tap an editable knob or readout to restore its displayed default.

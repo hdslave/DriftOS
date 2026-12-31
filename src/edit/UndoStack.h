@@ -63,6 +63,9 @@ public:
     // Any of them, 0 = the next one (UNDO / REDO's list).
     const Command& undoAt(std::size_t i) const noexcept { return *undo_[undo_.size() - 1 - i].cmd; }
     const Command& redoAt(std::size_t i) const noexcept { return *redo_[redo_.size() - 1 - i].cmd; }
+    // Its number (mark()): an entry keeps it while it stays, and one that is undone or redone comes back under another.
+    std::uint64_t undoNumber(std::size_t i) const noexcept { return undo_[undo_.size() - 1 - i].number; }
+    std::uint64_t redoNumber(std::size_t i) const noexcept { return redo_[redo_.size() - 1 - i].number; }
     std::string_view undoLabel() const noexcept; // "" when empty
     std::string_view redoLabel() const noexcept;
     std::size_t undoDepth() const noexcept { return undo_.size(); }
