@@ -21,6 +21,7 @@
 #include <csignal>
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -642,6 +643,51 @@ TEST_CASE("File: synced write, read back, atomic replace, free space, fs type, m
     REQUIRE(std::memcmp(map.value().bytes().data(), "second", 6) == 0);
     REQUIRE_FALSE(readFile(a, 3).ok()); // over the size limit
     REQUIRE_FALSE(readFile(scratch("missing").string()).ok());
+}
+
+TEST_CASE("File: bytes are replaced where they are only in a file of that very length")
+{
+    const auto path = scratch("in-place.bin").string(), link = scratch("in-place.link").string();
+    REQUIRE(writeFileSynced(path, bytesOf("first")).ok());
+    struct stat before {}, after {};
+    REQUIRE(::stat(path.c_str(), &before) == 0);
+    const auto replaced = overwriteFileSynced(path, bytesOf("other"));
+    REQUIRE(replaced.ok());
+    CHECK(replaced.value());
+    REQUIRE(::stat(path.c_str(), &after) == 0);
+    CHECK(after.st_ino == before.st_ino);
+    CHECK(std::ranges::equal(readFile(path).value(), bytesOf("other")));
+    for (const auto* text : {"longer", "four", ""})
+    {
+        const auto kept = overwriteFileSynced(path, bytesOf(text));
+        REQUIRE(kept.ok());
+        CHECK_FALSE(kept.value());
+    }
+    ::unlink(link.c_str());
+    REQUIRE(::symlink(path.c_str(), link.c_str()) == 0);
+    for (const auto& none : {link, scratch("missing").string(), fs::path(path).parent_path().string()})
+    {
+        const auto kept = overwriteFileSynced(none, bytesOf("wrong"));
+        REQUIRE(kept.ok());
+        CHECK_FALSE(kept.value());
+    }
+    CHECK(std::ranges::equal(readFile(path).value(), bytesOf("other")));
+    CHECK_FALSE(fs::exists(scratch("missing")));
+}
+
+TEST_CASE("File: all that waits for a disk is written at once on a FAT disk only")
+{
+    const auto dir = scratch("").string();
+    if (fileSystemType(dir) != "vfat")
+        CHECK_FALSE(canWriteOut(dir)); // this would write out all of the computer's files
+    CHECK_FALSE(canWriteOut("/proc"));
+    CHECK_FALSE(canWriteOut(scratch("missing").string()));
+    CHECK_FALSE(writeOut(scratch("missing").string()).ok());
+    const auto path = scratch("one-file").string();
+    REQUIRE(writeFileSynced(path, bytesOf("data")).ok());
+    CHECK(writeOutData(path).ok());
+    CHECK(std::ranges::equal(readFile(path).value(), bytesOf("data")));
+    CHECK_FALSE(writeOutData(scratch("missing").string()).ok());
 }
 
 TEST_CASE("File: a new file takes no other file's place, and a renamed file or folder is there to be synced")

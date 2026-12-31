@@ -15,8 +15,10 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <sys/sysmacros.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 #include <utility>
 
@@ -88,6 +90,26 @@ Result<void> writeFileSynced(const std::string& path, std::span<const std::byte>
     if (! ok)
         return ioError("Could not write a file", path);
     return {};
+}
+
+Result<bool> overwriteFileSynced(const std::string& path, std::span<const std::byte> bytes)
+{
+    const int fd = ::open(path.c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat info {};
+    if (::fstat(fd, &info) != 0 || ! S_ISREG(info.st_mode) || info.st_size != static_cast<off_t>(bytes.size()))
+    {
+        ::close(fd);
+        return false;
+    }
+    const bool ok = writeAll(fd, bytes.data(), bytes.size()) && ::fdatasync(fd) == 0;
+    const int e = errno;
+    ::close(fd);
+    errno = e;
+    if (! ok)
+        return ioError("Could not write a file", path);
+    return true;
 }
 
 Result<std::vector<std::byte>> readFile(const std::string& path, std::size_t maxBytes)
@@ -221,6 +243,63 @@ Result<void> syncDirectory(const std::string& path)
         return {};
     errno = error;
     return ioError("Could not save to the medium", path);
+}
+
+bool canWriteOut(const std::string& path)
+{
+    constexpr long kFat = 0x4d44; // MSDOS_SUPER_MAGIC
+    struct statfs info {};
+    utsname system {};
+    int major = 0, minor = 0;
+    return ::statfs(path.c_str(), &info) == 0 && static_cast<long>(info.f_type) == kFat && ::uname(&system) == 0 &&
+           std::sscanf(system.release, "%d.%d", &major, &minor) == 2 && (major > 5 || (major == 5 && minor >= 8));
+}
+
+bool littleWaits()
+{
+    constexpr long kMuchKb = 8 * 1024; // under a second for a slow stick
+    std::ifstream memory("/proc/meminfo");
+    long waiting = 0;
+    int found = 0;
+    for (std::string line; found < 2 && std::getline(memory, line);)
+    {
+        long kb = 0;
+        if (std::sscanf(line.c_str(), "Dirty: %ld", &kb) == 1 || std::sscanf(line.c_str(), "Writeback: %ld", &kb) == 1)
+        {
+            waiting += kb;
+            ++found;
+        }
+    }
+    return found == 2 && waiting <= kMuchKb;
+}
+
+Result<void> writeOut(const std::string& path)
+{
+    const int fd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return ioError("Could not save to the medium", path);
+    const bool ok = ::syscall(SYS_syncfs, fd) == 0; // the unit's C library is older than its name for this
+    const int error = errno;
+    ::close(fd);
+    errno = error;
+    if (! ok)
+        return ioError("Could not save to the medium", path);
+    return {};
+}
+
+Result<void> writeOutData(const std::string& path)
+{
+    const int fd = ::open64(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return ioError("Could not save to the medium", path);
+    const bool ok = ::sync_file_range(fd, 0, 0, SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE |
+                                                    SYNC_FILE_RANGE_WAIT_AFTER) == 0;
+    const int error = errno;
+    ::close(fd);
+    errno = error;
+    if (! ok && error != ENOSYS) // a C library without the call: writeOut() writes the data as well
+        return ioError("Could not save to the medium", path);
+    return {};
 }
 
 Result<void> makeDirectories(const std::string& path)

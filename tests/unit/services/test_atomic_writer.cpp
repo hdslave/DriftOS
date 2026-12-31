@@ -22,12 +22,14 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <set>
 #include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 using namespace services::store;
 namespace fs = std::filesystem;
@@ -1060,6 +1062,83 @@ TEST_CASE("store: the list of files to move is known by its name in any letters"
     CHECK(AtomicWriter::isMoving(".Moving/x"));
     CHECK_FALSE(AtomicWriter::isMoving("samples/.moving"));
     CHECK_FALSE(AtomicWriter::isMoving(""));
+}
+
+TEST_CASE("store: the steps of a FAT save are noted in one sector", "[services][store]")
+{
+    const auto dir = scratch("one-sector");
+    const auto bundle = dir / "Song.sixteen", journal = AtomicWriter::journalOf(bundle);
+    for (int v : {1, 2})
+    {
+        AtomicWriter w(bundle, Mode::Fat);
+        stage(w, v);
+        std::vector<std::string> steps;
+        w.setFaultHook([&](Step s) {
+            if (s != Step::Clean && fs::exists(journal))
+            {
+                const auto text = readText(journal);
+                CHECK(text.size() == 512);
+                CHECK(text.find_first_not_of('\n', text.find('\n')) == std::string::npos);
+                steps.push_back(text.substr(0, text.find_first_of(" \n")));
+            }
+            return Fault::None;
+        });
+        REQUIRE(w.commit().ok());
+        CHECK(steps == (v == 1 ? std::vector<std::string> {"seal", "install"}
+                               : std::vector<std::string> {"seal", "move-old", "install"}));
+        CHECK(versionOf(bundle) == v);
+        CHECK_FALSE(fs::exists(journal));
+    }
+    // One that an earlier version of the app has left is shorter: recovery finishes that save too.
+    CHECK_FALSE(saveWithFault(3, bundle, Mode::Fat, Step::Install, Fault::Crash).ok());
+    REQUIRE(fs::exists(journal));
+    writeText(journal, "install");
+    AtomicWriter::recover(bundle);
+    CHECK(versionOf(bundle) == 3);
+    CHECK_FALSE(fs::exists(journal));
+    CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+}
+
+TEST_CASE("store: one file is picked from each sector of a new FAT folder", "[services][store]")
+{
+    using services::store::FolderEntry;
+    CHECK(services::store::oneInEachSector({}).empty());
+    CHECK(services::store::oneInEachSector({{"samples", true}}).empty());
+    std::mt19937 rng(7);
+    for (int round = 0; round < 2000; ++round)
+    {
+        std::vector<FolderEntry> entries;
+        std::vector<std::size_t> at; // the slot of each entry itself, after those of its name
+        std::size_t slot = 2;
+        for (auto n = 1 + rng() % 40; n > 0; --n)
+        {
+            entries.push_back({std::string(1 + rng() % 100, 'x'), rng() % 5 == 0});
+            const auto length = entries.back().name.size();
+            slot += length <= 8 ? 1 : 1 + (length + 12) / 13; // a short name takes no slot of its own
+            at.push_back(slot - 1);
+        }
+        std::set<std::size_t> sectors;
+        for (const auto i : services::store::oneInEachSector(entries))
+        {
+            REQUIRE(i < entries.size());
+            CHECK_FALSE(entries[i].folder);
+            sectors.insert(at[i] / 16);
+        }
+        for (std::size_t i = 0; i < entries.size(); ++i)
+            if (entries[i].folder) // synced itself
+                sectors.insert(at[i] / 16);
+        CHECK(sectors.size() == (slot - 1) / 16 + 1);
+    }
+}
+
+TEST_CASE("store: a file staged twice for a FAT save has the later contents", "[services][store]")
+{
+    const auto bundle = scratch("twice") / "Song.sixteen";
+    AtomicWriter w(bundle, Mode::Fat);
+    stage(w, 1);
+    stage(w, 2);
+    REQUIRE(w.commit().ok());
+    CHECK(versionOf(bundle) == 2);
 }
 
 TEST_CASE("store: recovery finishes a save killed between move-old and install", "[services][store]")
