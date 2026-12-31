@@ -321,6 +321,7 @@ public:
     bool hasNativeState() const noexcept { return stateExt_ != nullptr; }
     // LV2 state may change without a notification. Explicit snapshots also read clean instances.
     bool snapshotStateOnDemand() const noexcept { return dso_ == nullptr; }
+    // Something to save: a host edit, a preset, the plug-in's mark_dirty, or an edit of its own that idle() took in.
     bool stateDirty() const noexcept { return dirty_.load(std::memory_order_acquire); }
     void clearDirty() noexcept { dirty_.store(false, std::memory_order_release); }
     // Changes to what a save would hold (an edit, a preset, a loaded state, the plug-in's mark_dirty or a parameter it
