@@ -6,6 +6,7 @@
 // scene, the row shows the one value it knows ("FROM 64").
 #include "app/UiRouter.h"
 #include "app/views/frame/FrameParts.h"
+#include "base/Compiler.h"
 #include "base/FxSlot.h"
 #include "domain/FrameOps.h"
 #include "domain/FxEdits.h"
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -208,11 +210,13 @@ Bearing bearingOf(const Command& step, const Command& value)
 }
 
 // ---- texts
-template <typename... Args>
-std::string text(const char* format, Args... args)
+APP_PRINTF_FORMAT(1, 2) std::string text(const char* format, ...)
 {
     char buf[96];
-    const int n = std::snprintf(buf, sizeof buf, format, args...);
+    std::va_list args;
+    va_start(args, format);
+    const int n = std::vsnprintf(buf, sizeof buf, format, args);
+    va_end(args);
     return {buf, static_cast<std::size_t>(std::clamp(n, 0, static_cast<int>(sizeof buf) - 1))};
 }
 

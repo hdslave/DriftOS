@@ -80,7 +80,7 @@ public:
         }
         dl.text(kTitle.x + 24, CapMid {p.cloudPop ? 174.0f : 176.0f}, Align::Left,
                 p.cloudPop ? TextStyleId::Title : TextStyleId::Value, p.text1, "UNDO / REDO");
-        if (n == 0)
+        if (v == nullptr || v->steps.empty())
         {
             const float mid = kList.y + kList.h / 2;
             dl.text(640, CapMid {mid - 14}, Align::Centre, TextStyleId::Title, p.text2, "NOTHING TO UNDO");
@@ -92,7 +92,7 @@ public:
             if (i == undone())
                 now(dl, ctx, rowRect(i - first, rows));
             else
-                row(dl, ctx, i < undone() ? i : i - 1, i, rowRect(i - first, rows));
+                row(dl, ctx, *v, i < undone() ? i : i - 1, i, rowRect(i - first, rows));
         Scrollbar::draw(dl, ctx, {p.cloudPop ? kTitle.right() - 4 : 1256, kList.y + 4, 4, kList.h - 8},
                         {static_cast<float>(rows), static_cast<float>(kRows), static_cast<float>(first)});
         FixedText<24> name;
@@ -113,7 +113,7 @@ public:
         const int n = count();
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            settle();
+            settle(*v);
             if (n > 0)
                 focus_ = host_->state().shift
                              ? fastScroll(focus_, e.value, 0, n, kRows, [](int) { return true; },
@@ -124,17 +124,17 @@ public:
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            go(shownFocus());
+            go(*v, shownFocus());
             return true;
         }
         if (! touch::isTouch(e))
             return false;
         if (e.value == touch::kDown)
         {
-            settle();
+            settle(*v);
             if (n > 0 && contains(kKey, touch::x(e), touch::y(e)))
             {
-                go(focus_);
+                go(*v, focus_);
                 return true;
             }
         }
@@ -147,7 +147,7 @@ public:
             if (n == 0 || i == undone())
                 return;
             const int step = i < undone() ? i : i - 1;
-            step == focus_ ? go(step) : void(focus_ = step);
+            step == focus_ ? go(*v, step) : void(focus_ = step);
         });
     }
 
@@ -180,23 +180,23 @@ private:
         const int first = std::clamp(first_, 0, std::max(0, rowCount() - kRows));
         return following() ? std::min(undone(), std::max(first, rowOf(shownFocus()) - kRows + 1)) : first;
     }
-    void settle()
+    void settle(const HistoryView& v)
     {
         const int focus = shownFocus(), first = shownFirst();
         focus_ = focus;
         first_ = first;
-        settled_ = view()->changes;
+        settled_ = v.changes;
     }
 
-    void go(int step)
+    void go(const HistoryView& v, int step)
     {
-        const auto* v = view();
-        if (count() == 0 || v->recording || v->changes != drawn_) // only what the player has seen
+        if (v.steps.empty() || v.recording || v.changes != drawn_) // only what the player has seen
             return;
-        settle();
+        settle(v);
         focus_ = step;
         host_->command({kHistoryGo, stepsTo(step)});
-        settled_ = view()->changes; // the picked step stays picked: pushed again, it comes back
+        if (const auto* after = view())
+            settled_ = after->changes; // the picked step stays picked: pushed again, it comes back
         first_ = std::clamp(first_, std::max(0, std::max(rowOf(focus_), undone()) - kRows + 1),
                             std::min(rowOf(focus_), undone()));
     }
@@ -208,10 +208,10 @@ private:
         dl.text(r.x + 24, CapMid {mid}, Align::Left, TextStyleId::Label, p.accent, "NOW");
         dl.fill({kNameX, mid - 1, r.right() - 24 - kNameX, 2}, p.accent);
     }
-    void row(DrawList& dl, const UiContext& ctx, int step, int i, RectF r) const
+    void row(DrawList& dl, const UiContext& ctx, const HistoryView& v, int step, int i, RectF r) const
     {
         const auto& p = ctx.palette;
-        const auto& s = view()->steps[static_cast<std::size_t>(step)];
+        const auto& s = v.steps[static_cast<std::size_t>(step)];
         const bool focused = step == shownFocus(), gone = step < undone();
         if (! p.cloudPop)
             r.w = kList.w;
