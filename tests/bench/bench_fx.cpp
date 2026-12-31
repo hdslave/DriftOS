@@ -39,7 +39,9 @@
 #include "fx/effects/Chorus.h"
 #include "fx/effects/Distortion.h"
 #include "fx/effects/Effects.h"
+#include "fx/effects/FreqShifter.h"
 #include "fx/effects/Flanger.h"
+#include "fx/effects/MultiModeFilter.h"
 #include "fx/effects/InsertDelay.h"
 #include "fx/effects/Limiter.h"
 #include "fx/effects/LoFi.h"
@@ -761,6 +763,32 @@ BENCH(fx_transient_clip_edits, 8000) { liveKnobEdits<::fx::Transient>(state); }
 BENCH(fx_pingpong_mode_edits, 6000) { liveKnobEdits<::fx::PingPong>(state); }
 BENCH(fx_plate_room_sweep, 19000) { liveKnobEdits<::fx::PlateReverb>(state); }
 BENCH(fx_distortion_drive_sweep, 14000) { liveKnobEdits<::fx::Distortion>(state); }
+// Sweep both rotation steps and the delayed feedback together.
+BENCH(fx_freqshift_stereo_edits, 12000)
+{
+    ::fx::FreqShifter effect;
+    effect.prepare(44100.0, N);
+    effect.reset();
+    Signal input;
+    const auto ctx = context();
+    alignas(16) float l[N], r[N];
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        const auto i = block % Signal::kBlocks;
+        std::memcpy(l, input.l[i], sizeof l);
+        std::memcpy(r, input.r[i], sizeof r);
+        for (int k = 0; k < 5; ++k)
+        {
+            const unsigned step = (block * 23u + static_cast<unsigned>(k) * 7u) % 82u;
+            effect.setParam(k, static_cast<float>(9u + step) / 100.0f);
+        }
+        ++block;
+        effect.process(l, r, ctx);
+        bench::doNotOptimize(l[5]);
+    });
+}
+
 // Retune all eight strings with the input and their previous tails still active.
 BENCH(fx_resonator_retune, 14000)
 {
@@ -790,6 +818,29 @@ BENCH(fx_resonator_note_sweep, 14000) { liveKnobEdits<::fx::Resonator>(state); }
 BENCH(fx_reverb_tail_edits, 40000) { liveKnobEdits<::fx::Reverb>(state); }
 BENCH(fx_chorus_phase_edits, 10000) { liveKnobEdits<::fx::Chorus>(state); }
 BENCH(fx_flanger_phase_edits, 10000) { liveKnobEdits<::fx::Flanger>(state); }
+// Exercise both tap glides and the feedback ramp together.
+BENCH(fx_flanger_moving_taps, 10000)
+{
+    ::fx::Flanger flanger;
+    flanger.prepare(44100, N);
+    flanger.reset();
+    const auto ctx = context();
+    const Signal signal;
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        const auto index = block % Signal::kBlocks;
+        alignas(16) float l[N], r[N];
+        std::memcpy(l, signal.l[index], sizeof l);
+        std::memcpy(r, signal.r[index], sizeof r);
+        flanger.setParam(1, (block & 4u) ? 0.95f : 0.1f);
+        flanger.setParam(2, (block & 8u) ? 1.0f : 0.0f);
+        flanger.setParam(4, (block++ & 2u) ? 0.95f : 0.4f);
+        flanger.process(l, r, ctx);
+        bench::doNotOptimize(l[3]);
+    });
+}
+
 BENCH(fx_lofi_bits_edits, 12000) { liveKnobEdits<::fx::LoFi>(state); }
 
 static void sweepOrParallelMix(bench::State& state, bool phaser, int sweepKnob = 1)
@@ -915,9 +966,57 @@ BENCH(fx_imager_active_side, 8000)
     });
 }
 
+// Retarget the cutoff and resonance while changing the glide speed every block.
+BENCH(fx_filter_glide_edits, 9000)
+{
+    ::fx::effects::MultiModeFilter filter;
+    filter.prepare(44100, N);
+    filter.setOption(::fx::effects::MultiModeFilter::kOptSlope, ::fx::effects::MultiModeFilter::k24dB);
+    filter.reset();
+    const auto ctx = context();
+    const Signal signal;
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        const auto index = block % Signal::kBlocks;
+        alignas(16) float l[N], r[N];
+        std::memcpy(l, signal.l[index], sizeof l);
+        std::memcpy(r, signal.r[index], sizeof r);
+        filter.setParam(0, (block & 1u) ? 0.7f : 0.3f);
+        filter.setParam(2, (block & 2u) ? 0.8f : 0.2f);
+        filter.setParam(3, static_cast<float>(block++ % 101u) / 100.0f);
+        filter.process(l, r, ctx);
+        bench::doNotOptimize(l[3]);
+    });
+}
+
 BENCH(fx_delay_digital_sweep, 6000)
 {
     delaySweep<::fx::InsertDelay>(state, false);
+}
+
+// Repeatedly cross the first recorded tap, keeping the record path active.
+BENCH(fx_tapeecho_first_repeat, 9000)
+{
+    ::fx::TapeEcho tape;
+    tape.prepare(44100, N);
+    tape.setOption(::fx::TapeEcho::kOptSync, 0);
+    tape.setParam(0, 0.0f);
+    tape.setParam(1, 0.9f);
+    const auto ctx = context();
+    const Signal signal;
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        if ((block & 15u) == 0)
+            tape.reset();
+        const auto index = block++ % Signal::kBlocks;
+        alignas(16) float l[N], r[N];
+        std::memcpy(l, signal.l[index], sizeof l);
+        std::memcpy(r, signal.r[index], sizeof r);
+        tape.process(l, r, ctx);
+        bench::doNotOptimize(l[3]);
+    });
 }
 
 BENCH(fx_tapeecho_feedback_sweep, 9000)

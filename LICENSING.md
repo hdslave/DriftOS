@@ -14,7 +14,7 @@ Earlier upstream releases keep the licenses under which they were published. See
 source revision for an older release.
 
 - The plug-in SDK under [`sdk/sp16-clap`](sdk/sp16-clap) is [MIT](sdk/sp16-clap/LICENSE).
-- The [launcher](boot/README.md) in `boot/`, a separate program that the stick has as `autoexec.bin`, combines EMBER16's
+- The [launcher](https://github.com/hdslave/sp16-bootloader) in `boot/`, a separate program that the stick has as `autoexec.bin`, combines EMBER16's
   boot launcher (Copyright (C) 2026 the EMBER16 authors, AGPL-3.0), parts of the
   [freesp16 boot menu](https://github.com/freesp16/bootmenu/blob/v1.3.0/LICENSE) (GPL-3.0-or-later,
   [text](licenses/BOOTMENU-LICENSE.txt)) and DriftOS's additions (AGPL-3.0-only). Section 13 of both licenses allows the
