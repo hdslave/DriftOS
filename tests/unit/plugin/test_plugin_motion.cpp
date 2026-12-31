@@ -278,6 +278,10 @@ TEST_CASE("plug-in motion: nothing moves a control the player holds on the plug-
     h.lane(X, 0.7);
     h.run(); // the END is on its way to the UI
     CHECK(h.held(X) == at(30));
+    for (int k = 0; k < 3; ++k) // saves between two UI frames take in the reports, and leave the touch to the UI
+        REQUIRE(h.inst->saveState());
+    h.run();
+    CHECK(h.held(X) == at(30));
     h.frames(2);
     CHECK(h.held(X) == 0.7); // the lane again
     const double offset = static_cast<double>(h.offsets[0].amount) * 10;

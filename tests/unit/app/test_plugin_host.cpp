@@ -930,7 +930,8 @@ TEST_CASE("PluginHost: a value a plug-in changed itself leaves unsaved changes, 
 {
     // A plug-in with clap.state that reports the value its own screen moved, and does not call mark_dirty.
     const bool effect = GENERATE(false, true);
-    CAPTURE(effect);
+    const bool seen = GENERATE(true, false); // a UI frame came between its report and what follows
+    CAPTURE(effect, seen);
     constexpr clap_id kGain = 1;
     const auto* id = effect ? "test.live.clap" : "test.synth.clap";
     const auto with = [&](const model::Project& from, std::string state)
@@ -974,8 +975,11 @@ TEST_CASE("PluginHost: a value a plug-in changed itself leaves unsaved changes, 
     introspect.selfGain = 0.25;
     live().host()->request_process(live().host());
     rig.block();
-    host.frame(now += 16, 0, -1);
-    REQUIRE(live().value(kGain) == 0.25);
+    if (seen)
+    {
+        host.frame(now += 16, 0, -1);
+        REQUIRE(live().value(kGain) == 0.25);
+    }
 
     SECTION("the autosave writes it and the project has unsaved changes")
     {
@@ -997,9 +1001,19 @@ TEST_CASE("PluginHost: a value a plug-in changed itself leaves unsaved changes, 
     }
     SECTION("SAVE has it before an autosave is due")
     {
+        introspect.stampState = true; // every save gives other bytes: a needless one shows
         REQUIRE(host.saveFor(rig.bundle));
-        CHECK(stateId() != knob);
+        const auto saved = stateId();
+        CHECK(saved != knob);
         CHECK(rig.bus.dirty());
+        rig.bus.checkpoint();
+        for (int k = 0; k < 3; ++k)
+        {
+            rig.block();
+            host.frame(now += 3000, 0, -1);
+        }
+        CHECK(stateId() == saved); // the autosaves after it find nothing left to write
+        CHECK_FALSE(rig.bus.dirty());
     }
     SECTION("it is there again after another scene has played")
     {
