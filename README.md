@@ -53,7 +53,7 @@ a DECK track, so keep a copy of a project that you may open there again. The lis
 | --- | --- |
 | Update without a computer program | Drop a ZIP into `updates` on the stick: a new DriftOS, a plug-in, EMBER16 or a folder of sounds. [The launcher](#programs-plug-ins-and-samples) installs it at the next start and finishes the job if the stick is pulled out halfway. |
 | Play whole songs | A **DECK** track plays a song from the stick, two at once, with scratching, hot cues, beat sync and key. Hot cues can be sequenced and recorded. |
-| Build beats | [GENERATE](docs/quest/README.md#generate-in-depth) is new: kits, beats, MORPH and MY PARTS. DRUM MACHINE puts the whole kit on one track. |
+| Build beats | [GENERATE](docs/quest/README.md#generate-in-depth) is new: kits, beats, MORPH and MY PARTS. NOTES adds a bass, a lead and chords in one key. DRUM MACHINE puts the whole kit on one track. |
 | Cut up a sample | [SLICE](#sample-editing-and-files) is rebuilt for touch, and each slice can have its own REVERSE, PITCH and LEVEL. |
 | Draw and edit movement | CLIPS shows recorded motion and plug-in automation in one place, and [MOTION RECORD](#motion-record-with-plug-ins) records plug-in controls. |
 | Play patterns in new ways | Hold several pattern keys to chain them. A track can run forwards, backwards or in other [directions](#sequencing-and-automation). |
@@ -72,7 +72,7 @@ a DECK track, so keep a copy of a project that you may open there again. The lis
 - GENERATE no longer has SLIDE.
 - **POWER** switches the unit off without a question. What you had not saved is in the recovery copy.
 - Web Display connects without a code. Use it only on a network that you trust.
-- DriftOS Setup, the desktop installer, is gone and can't install 0.0.8.
+- The desktop installer is gone, and the one from 0.0.7 can't install 0.0.8.
 
 For the interactive manual, extract the [source ZIP](https://github.com/hdslave/DriftOS/archive/refs/heads/main.zip)
 and open `docs/quest/index.html` in a browser. Keep the folder together for the pictures and rhythm controls.
