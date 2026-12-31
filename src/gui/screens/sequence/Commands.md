@@ -81,7 +81,7 @@ While REC records pads or MIDI keys on a note track, the note of each one held g
 release. CLEAR with SHIFT held clears every bar of the pattern (`seq.confirmClear` b = −1).
 QUANTIZE opens the QUANTIZE dialog on a note track, in STEP too: GRID 1/1 to 1/32 and 1/8T to 1/32T (knob 1), SWING
 −50…+50 % (odd grid lines early or late, knob 2), ORIGINAL, CANCEL and APPLY. Its title says SELECTION or ALL BARS.
-APPLY and ORIGINAL send `seq.quantizeNotes`.
+APPLY and ORIGINAL send `seq.quantizeNotes`, or only say so when another pattern or scene has come on since the dialog opened.
 
 - `seq.rollAdd` — a = track, b = step 0–127, c = pitch 0–127. An empty or PARAM step gets a trigger of the entry
 type (FULL for PARAM entry) and a NOTE lock. A sounding step takes a chord member when a slot is free.

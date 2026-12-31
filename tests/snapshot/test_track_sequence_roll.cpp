@@ -1003,6 +1003,35 @@ TEST_CASE("snapshot.track_sequence.roll: the selection follows the note that SHI
     CHECK(selected() == 2);
 }
 
+TEST_CASE("snapshot.track_sequence.roll: the QUANTIZE dialog never reaches a pattern that came on behind it",
+          "[snapshot][roll]")
+{
+    for (const float button : {840.0f, 452.0f}) // APPLY, ORIGINAL
+        for (const bool scene : {false, true})
+        {
+            CAPTURE(button, scene);
+            RollFixture f;
+            f.toRoll();
+            RollEdits edits(f);
+            f.tap(1204, 580);
+            REQUIRE(f.textPresent("APPLY"));
+            auto& state = f.fx.shell->state();
+            (scene ? state.scene : state.pattern) = 2;
+            f.tap(button, 514);
+            CHECK(edits.sent.empty());
+            constexpr std::string_view why = "Another pattern is on now. Nothing was quantized";
+            CHECK(snapshot::measure(gui::TextStyleId::Body, why) + 32.0f <= gui::layout::toastMaxW);
+            const auto& dl = f.fx.settle(1); // (one frame: the message goes after two seconds)
+            const auto drawn = [&](std::string_view text) {
+                return std::ranges::any_of(dl.commands(), [&](const auto& c) {
+                    return c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text;
+                });
+            };
+            CHECK(drawn(why));
+            CHECK_FALSE(drawn("APPLY"));
+        }
+}
+
 TEST_CASE("snapshot.track_sequence.roll: QUANTIZE takes the targets of every bar", "[snapshot][roll]")
 {
     using Kind = hal::ControlEvent::Kind;
