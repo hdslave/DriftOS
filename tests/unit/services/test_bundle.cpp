@@ -888,8 +888,8 @@ TEST_CASE("bundle: migrate plug-in references only when loading a project", "[se
     REQUIRE(loaded);
     CHECK(loaded->report.warnings.empty());
     CHECK(loaded->report.migratedPluginIds);
-    CHECK(loaded->migratedPlugins.project);
-    CHECK(loaded->migratedPlugins.scenes.to_ulong() == 8);
+    CHECK(loaded->migrated.project);
+    CHECK(loaded->migrated.scenes.to_ulong() == 8);
     CHECK(readText(bundle / "scene-04.cbor") == before);
     // Only the IDs and their cached device labels and binary hint change.
     t.plugin.id = "com.hdslave.slink";

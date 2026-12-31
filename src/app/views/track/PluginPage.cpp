@@ -87,7 +87,9 @@ struct Page
         SamplePick pick;
         pick.label = std::move(request->label);
         const auto* samples = sh.ctx.samples;
-        const std::filesystem::path current(std::move(request->current));
+        std::filesystem::path current;
+        if (! request->current.empty()) // in the library, also when the project's copy of it plays
+            current = plugin::clap::sharedFolderOf(node->instance().info().path) / plugin::clap::originalOf(request->current);
         pick.current = samples != nullptr ? samples->pathInLibrary(current) : current;
         pick.types = std::move(request->types);
         pick.load = [this, samples](const std::filesystem::path& file, std::string& why)

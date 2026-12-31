@@ -149,6 +149,8 @@ struct ProjectOrigin
     int sourceVersion = 0, sourceMinorVersion = 0;
     int importer = 0; // the importer's version
     bool nativeEnvelopeTiming = false; // a DriftOS package can carry native timing
+    // The scenes (bits) of an importer before 18 whose RETRIGGER SPEEDs have been corrected (interop/sp16/EarlierRetrigs.h).
+    int stockRetrigs = 0;
     Unknown unknown {};
     friend bool operator== (const ProjectOrigin&, const ProjectOrigin&) = default;
     bool imported() const noexcept { return ! format.empty(); }

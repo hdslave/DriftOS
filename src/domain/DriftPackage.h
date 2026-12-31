@@ -1,10 +1,11 @@
 // SAVE AS PACKAGE for DriftOS: the whole project in one file, <name>.driftos, that another machine with DriftOS opens. It
 // has the project with all its scenes, each sample they play, the recordings of frozen tracks, and the plug-ins they use
-// with their settings and licence texts. (services/interop/sp16/StockPackage.h is the stock SP-16's format: no plug-ins.)
+// with their settings, the files that those name (PluginFiles.h) and their licence texts.
+// (services/interop/sp16/StockPackage.h is the stock SP-16's format: no plug-ins.)
 //
 // The file is a plain zip, so a computer can open it too:
 //
-//   project/…                    the project's bundle (services/store/Bundle.h), with its samples/
+//   project/…                    the project's bundle (services/store/Bundle.h), with its samples/ and plugin-files/
 //   plugins/<File>.clap          a plug-in, with the folder of its name beside it; or its own folder, as it is installed
 //   plugin-docs/<Folder>/…       its licence texts
 //   package.txt                  what it is, last: one line for each plug-in, fields apart by tabs
@@ -16,6 +17,7 @@
 #pragma once
 
 #include "base/Result.h"
+#include "domain/PluginFiles.h"
 #include "domain/ProjectSamples.h"
 #include "model/Project.h"
 #include "plugin/scan/ElfCheck.h"
@@ -43,6 +45,7 @@ struct Source
 {
     std::filesystem::path bundle {};    // the open project's own, for the samples that are in it ({}: none)
     projectSamples::Sources samples {};
+    pluginFiles::Sources pluginFiles {};
     std::vector<services::store::Folder> folders {};  // the plug-ins' settings (app/PluginHost::companions)
     std::vector<std::filesystem::path> recordings {}; // the bundles that may have the frozen tracks' recordings
     std::vector<Plugin> plugins {};     // to take along

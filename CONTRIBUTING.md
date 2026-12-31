@@ -66,8 +66,10 @@ and four decks in DriftMix. Its audio processing stays shared. Keep mixer routin
 
 ## Before tagging a release
 
-A release needs `boot/autoexec.bin` made from the current `boot/`, and that takes the unit's key. The tag's run stops
-without it. [How to make it](boot/README.md#build-autoexecbin)
+`boot/` is a submodule with the [SP-16 bootloader](https://github.com/hdslave/sp16-bootloader), which DriftMix has too. Get it with
+`git submodule update --init`. Change it there, never here, and pin one of its releases, for example with
+`git -C boot fetch --tags && git -C boot checkout v4`. A release needs its `autoexec.bin` made from its current source, and
+that takes the unit's key. The tag's run stops without it. [How to make it](https://github.com/hdslave/sp16-bootloader#build-autoexecbin)
 
 1. Check the version in `CMakeLists.txt` and the intended tag suffix. Run `scripts/stick-package.sh --identity`
    with that suffix in `SP16_RELEASE_SUFFIX`. Compare the README, both versions of Quest, the manual and
@@ -99,8 +101,7 @@ Every new sampler release, including previews, has exactly four files. More file
 - `driftos-<version>-source.tar.gz`. The sampler's Web Display and `INSTALL.txt` link to it.
 - `driftos-<version>.sha256`, the checksums of the other three.
 
-DriftOS never writes to its own folder in `apps`, because an update replaces all of it. When `boot/` changes, raise
-`LAUNCHER_VERSION` ([why](boot/README.md#build-autoexecbin)).
+DriftOS never writes to its own folder in `apps`, because an update replaces all of it.
 
 The launcher's source is `boot/` in the source archive. The sticks up to 0.0.7 carry an earlier boot menu, whose source is
 in its own release, as `BOOTMENU.txt` on those sticks says. Never delete a boot menu release.

@@ -24,7 +24,7 @@ public:
         std::vector<std::string> types; // file types it reads, lower case without the dot; empty = every one
     };
 
-    explicit SampleMenu(const Instance& owner) noexcept : owner_(owner) {}
+    explicit SampleMenu(Instance& owner) noexcept : owner_(owner) {}
 
     // The page that can open the menu is shown (true) or left. A request nobody has taken ends with it.
     void offer(bool on) noexcept;
@@ -39,7 +39,7 @@ private:
     enum class State : std::uint8_t { Idle, Asked, Open };
     const sixteen_plugin_sample_menu_t* extension() const noexcept;
 
-    const Instance& owner_;
+    Instance& owner_;
     Request request_;
     std::uint32_t target_ = 0;
     State state_ = State::Idle;
