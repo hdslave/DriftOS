@@ -249,13 +249,17 @@ public:
             st.value = kFilterLabels[filterText() ? 1 : 0];
             break;
         case kRailPreview:
-            st.on = setting(kPreview) >= 0.5f;
+            st.disabled = v && v->instrumentsOnly;
+            st.on = ! st.disabled && setting(kPreview) >= 0.5f;
+            break;
+        case kRailSetting:
+            st.disabled = v && v->instrumentsOnly;
             break;
         case kRailAssigned:
             st.disabled = empty || filterText();
             break;
         case kRailUnload:
-            st.disabled = empty && ! canTrash(v) && ! canRename(v);
+            st.disabled = instrument(focus_) || (empty && ! canTrash(v) && ! canRename(v));
             break;
         default:
             break;
@@ -265,6 +269,9 @@ public:
     // --- StripOwner: the browse.* columns ---
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        if (forPlugin_ && (key == "browse.preview" || key == "browse.previewVolume"))
+            if (const auto* v = view(); v && v->instrumentsOnly)
+                return nullptr;
         for (int k = 0; k < kSettings; ++k)
             if (key == kSettingKeys[static_cast<std::size_t>(k)])
                 return &kColumns[static_cast<std::size_t>(k)];
@@ -376,6 +383,12 @@ private:
         }
         setFocus(at);
     }
+    bool instrument(int i) const noexcept
+    {
+        const auto* v = forPlugin_ ? view() : nullptr;
+        return v && i >= 0 && i < static_cast<int>(v->info.size()) &&
+               v->info[static_cast<std::size_t>(i)].instrument;
+    }
     bool loadable(int i) const noexcept
     {
         const auto* v = view();
@@ -440,7 +453,7 @@ private:
     // index that was previewed with another file there, and that file must play too.
     void previewNow()
     {
-        const int next = setting(kPreview) >= 0.5f && loadable(focus_) ? focus_ : -1;
+        const int next = setting(kPreview) >= 0.5f && loadable(focus_) && ! instrument(focus_) ? focus_ : -1;
         std::string key;
         if (next >= 0)
         {
@@ -499,6 +512,8 @@ private:
             break;
         case kRailUnload:
         {
+            if (instrument(focus_))
+                break;
             ListRequest request;
             request.title = "SAMPLE ACTIONS";
             request.items = {{"UNLOAD TRACK", {}, {}, 0, v != nullptr && ! v->assignedEmpty},
