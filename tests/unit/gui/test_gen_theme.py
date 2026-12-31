@@ -36,11 +36,12 @@ ok = run(tokens)
 if ok.returncode != 0 or "elevation2Shadow" not in ok.header or "motionEase" not in ok.header or "light" not in ok.header \
         or "Palette driftos" not in ok.header or "Palette classic" not in ok.header \
         or "Palette lightContrast" not in ok.header or "bool outlined = false;" not in ok.header \
+        or "Palette cloudPop" not in ok.header or "bool cloudPop = false;" not in ok.header \
         or "Palette noir" not in ok.header or "bool noir = false;" not in ok.header \
         or "bool customTrackColours = false;" not in ok.header \
         or "bool driftos = false;" not in ok.header:
     failures.append(f"pinned tokens must generate: {ok.stderr}")
-if {"driftos", "classic", "light-contrast", "noir"} & set(tokens["color"]):
+if {"driftos", "classic", "light-contrast", "noir", "cloud-pop"} & set(tokens["color"]):
     failures.append("tokens.json has an app palette: the app's palettes belong in app-tokens.json")
 if run(tokens, {}).returncode == 0:
     failures.append("spec tokens without the app palettes: generator accepted it")
@@ -75,10 +76,20 @@ for surface in ("bg", "surface-1", "surface-2", "surface-3"):
     for ink in ("text-1", "text-2", "text-3"):
         if contrast(light[ink], light[surface]) < 4.5:
             failures.append(f"LIGHT: insufficient {ink} contrast on {surface}")
-for n in range(1, 17):
-    track = tokens["color"]["track"][str(n)]
-    if contrast(light["text-1"], track["$value"]) < 4.5 or contrast(light["on-accent"], track["dim"]) < 4.5:
-        failures.append(f"LIGHT: insufficient track {n} number contrast")
+
+cloud = {k: v["$value"] for k, v in app_tokens["color"]["cloud-pop"].items()}
+for surface in ("bg", "surface-1", "surface-2", "surface-3", "accent-weak"):
+    for ink in ("text-1", "text-2", "text-3", "accent", "mod", "play", "rec", "warn"):
+        if contrast(cloud[ink], cloud[surface]) < 4.5:
+            failures.append(f"CLOUD POP: insufficient {ink} contrast on {surface}")
+if contrast(cloud["on-accent"], cloud["accent"]) < 4.5:
+    failures.append("CLOUD POP: insufficient primary key contrast")
+
+for name, palette in (("LIGHT", light), ("CLOUD POP", cloud)):
+    for n in range(1, 17):
+        track = tokens["color"]["track"][str(n)]
+        if contrast(palette["text-1"], track["$value"]) < 4.5 or contrast(palette["on-accent"], track["dim"]) < 4.5:
+            failures.append(f"{name}: insufficient track {n} number contrast")
 
 noir = {k: v["$value"] for k, v in app_tokens["color"]["noir"].items()}
 for surface in ("bg", "surface-1", "surface-2", "surface-3", "accent-weak"):

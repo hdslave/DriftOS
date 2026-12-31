@@ -15,6 +15,7 @@
 #include "gui/widgets/StatusRow.h"
 
 #include <algorithm>
+#include <array>
 #include <set>
 #include <string>
 #include <utility>
@@ -47,6 +48,20 @@ void checkPage(std::string_view id, std::string_view golden)
     CHECK(d.sameBelowStatusRow());
 }
 } // namespace
+
+TEST_CASE("snapshot.utility: a full breadcrumb leaves room for Home and the ellipsis", "[snapshot][theme]")
+{
+    using gui::StatusRow;
+    std::array<std::string_view, StatusRow::kMaxSegments> path;
+    path.fill("DEVICE SETTINGS");
+    std::array<int, StatusRow::kMaxSegments> parts {};
+    const auto wide = [](gui::TextStyleId, std::string_view) { return 180.0f; };
+    const int count = StatusRow::layout(path, wide, parts);
+    REQUIRE(count == 3);
+    CHECK(parts[0] == 0);
+    CHECK(parts[1] == -1);
+    CHECK(parts[2] == static_cast<int>(path.size()) - 1);
+}
 
 TEST_CASE("snapshot.utility: AUDIO DEVICE shows the actual period and no idle toggles", "[snapshot]")
 {
@@ -204,6 +219,35 @@ TEST_CASE("snapshot.utility: UTILITY is a panel of categories; BACK returns to t
     turn(fx, 20); // clamps on the last tile
     push(fx);
     CHECK(fx.shell->current().id == "utility.info");
+}
+
+TEST_CASE("snapshot.utility: Cloud Pop fits idle values and shows the full name on focus", "[snapshot][utility-marquee]")
+{
+    namespace u = gui::screens::utility;
+    u::forgetUtilityFocus();
+    u::UtilityView view;
+    view.interfaces = {{"Studio USB", "usb:studio", "", true}};
+    view.audioDevice = "Internal " + std::string(100, 'W');
+    snapshot::ShellFixture fx;
+    fx.views[std::string(u::kUtilityView)] = &view;
+    fx.shell->state().skin = gui::theme::Skin::CloudPop;
+    REQUIRE(fx.shell->open("utility.audioDevice"));
+    fx.settle();
+    const auto device = [&]() -> gui::DrawCmd {
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c).starts_with("Internal "))
+                return c;
+        FAIL("Missing audio device");
+        return {};
+    };
+    const auto idle = device();
+    CHECK(fx.dl.textOf(idle).ends_with("…"));
+    CHECK(idle.textClip.right == 1240);
+    tap(fx, 700, idle.rect.y);
+    const auto active = device();
+    CHECK(fx.dl.textOf(active) == view.audioDevice);
+    CHECK(active.marquee);
+    CHECK(active.textClip.right == idle.textClip.right);
 }
 
 TEST_CASE("snapshot.utility: only the focused overflowing value scrolls within its cell", "[snapshot][utility-marquee]")

@@ -7,12 +7,15 @@
 //   bright bank   the bar being heard (text-1 while the transport is paused in it)
 //   accent mark   under the bar in view: the one the step keys and SEQUENCE show (base::BarSelection)
 //
+// CLOUD POP uses glass beads for cells and empty rings past the end.
 // BAR MODE's 4 BARS shows four wider cells over the same width.
 #pragma once
 
 #include "base/Limits.h"
 #include "gui/render/DrawList.h"
 #include "gui/theme/Theme.h"
+
+#include <string_view>
 
 namespace gui
 {
@@ -34,6 +37,7 @@ public:
     static RectF viewMark(RectF cell) noexcept;
     // How much of a cell is filled for a pattern of `steps`.
     static float filled(RectF cell, int steps, int bar) noexcept;
-    static void build(DrawList&, const theme::tk::Palette&, RectF slot, const BarCounterModel&);
+    static void build(DrawList&, const theme::tk::Palette&, RectF slot, const BarCounterModel&,
+                      std::string_view position = {});
 };
 } // namespace gui
