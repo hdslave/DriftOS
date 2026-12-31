@@ -317,7 +317,7 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
                 queueZeroLockFade(w.scene, t, at, a, locks);
                 continue;
             }
-            if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.reacts()))) &&
+            if (gs != nullptr && (d.option || (d.hit && (spec.rolls() || spec.reacts()))) &&
                 ! finishGenerated(w, pd, router, *gs, d, c, t, gridAt, swung != gridAt))
                 continue;
             if (clipEdge)
@@ -338,14 +338,49 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             e.restNotes = rests;
             float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
             std::int32_t lastNote = 0; // frames after the trigger
+            GenNotes sung;
+            const auto type = router.settings(w.scene, t).type;
+            if (spec.tonal())
+                sung = notesFor(spec, d, e, type, g.length, clock, g.step,
+                                g.direction == model::TrackDirection::Forward,
+                                [&](int i)
+                                {
+                                    auto ahead = k + i;
+                                    auto then = clock.advance(i);
+                                    if (g.points > 0 && ahead >= g.points) // RESET can cut its last step short
+                                    {
+                                        ahead -= g.points;
+                                        then = GenClock::at(origin + period - w.runStart, g.step);
+                                        then = then.advance(static_cast<int>(ahead));
+                                    }
+                                    const int next = g.stepOf(ahead);
+                                    return gridStep(pd, next, t, then, next - g.start, offsets[ti],
+                                                    g.swings && (ahead & 1) != 0 ? swingFraction : 0.0);
+                                });
+            if (sung.count > 0)
+            {
+                gate = lentNotes_.lend(e, sung, sung.length, type);
+                if (gate <= 0.0f)
+                {
+                    ++routerDropped_;
+                    continue;
+                }
+            }
+            else if (gatesSample(e, type, gate))
+                e.gate = true;
             if (gate > 0.0f)
             {
                 e.noteId = router.newNoteId();
-                if (notes::hasOwnStarts(e.locks))
+                if (e.gate || notes::hasOwnStarts(e.locks))
                 {
-                    const float later = router.lastNote(w.scene, e).steps; // the notes that start after their step
-                    lastNote = static_cast<std::int32_t>(static_cast<double>(later) * kStepPpq / ppf_ + 1e-6);
-                    gate += later;
+                    const auto last = router.lastNote(w.scene, e); // the notes that start after their step
+                    lastNote = static_cast<std::int32_t>(static_cast<double>(last.steps) * kStepPpq / ppf_ + 1e-6);
+                    gate += last.steps;
+                    if (e.gate) // a SAMPLE chord, whose notes STRUM spreads
+                    {
+                        lastNote += last.frames;
+                        gate += static_cast<float>(last.frames * ppf_ / kStepPpq);
+                    }
                     e.gateFrames = framesForGate(gate);
                 }
             }
@@ -356,7 +391,7 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             }
             ++pushed_;
             if (generators(w.scene) != 0 && ! zeroVelocity && router.stepAudible(t, e.locks))
-                rememberHit(w, spec, at, e, s, gate);
+                rememberHit(w, spec, at, e, s, gate, &sung);
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)

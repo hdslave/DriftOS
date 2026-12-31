@@ -230,6 +230,18 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::SeqGenClock:
         case ParamId::SeqGenGroove:
         case ParamId::SeqGenFreeRate:
+        case ParamId::SeqGenKey:
+        case ParamId::SeqGenScale:
+        case ParamId::SeqGenChord1:
+        case ParamId::SeqGenChord2:
+        case ParamId::SeqGenChord3:
+        case ParamId::SeqGenChord4:
+        case ParamId::SeqGenOctave:
+        case ParamId::SeqGenNoteLength:
+        case ParamId::SeqGenMotion:
+        case ParamId::SeqGenTones:
+        case ParamId::SeqGenLine:
+        case ParamId::SeqGenSampleKey:
         {
             if (! t.ok)
                 return false;
@@ -306,6 +318,17 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             else if (id == ParamId::SeqGenDrift) g.drift = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
             else if (id == ParamId::SeqGenClock) g.clock = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
             else if (id == ParamId::SeqGenGroove) g.groove = on(v);
+            else if (id == ParamId::SeqGenKey) g.key = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenScale) g.scale = static_cast<std::uint8_t>(n);
+            else if (id >= ParamId::SeqGenChord1 && id <= ParamId::SeqGenChord4)
+                g.chords[static_cast<std::size_t>(id) - static_cast<std::size_t>(ParamId::SeqGenChord1)] =
+                    static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenOctave) g.octave = static_cast<std::int8_t>(n);
+            else if (id == ParamId::SeqGenNoteLength) g.noteLength = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenMotion) g.motion = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenTones) g.tones = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenLine) g.line = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenSampleKey) g.sampleKey = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenFreeRate)
                 g.freeRate = static_cast<std::uint8_t>(
                     std::clamp(n, 0, static_cast<int>(model::kGenFreeHz.size()) - 1));

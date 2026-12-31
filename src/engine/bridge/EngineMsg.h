@@ -169,6 +169,7 @@ enum class ControlId : std::uint8_t
     KitSampleRole,        // a = scene, b = track, value = detected instrument, flag = follow it in AUTO
     GenPerformance,       // a = gesture, roll strip, fill or catch, value = setting
     FxRestLevel,          // value = EFFECTS REST BELOW, a linear level (0: OFF; fx::FxProcessor::setRestLevel)
+    KitSounds,            // a = scene, b = track, value = seq::Sounds: what GENERATE's notes can sound there
     Count
 };
 
