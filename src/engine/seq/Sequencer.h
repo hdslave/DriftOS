@@ -455,12 +455,13 @@ private:
     {
         GenPerformance::Tracks tracks{};
         KitSteps steps{};
-        std::uint32_t revision = 0;
+        std::uint32_t revision = 0, arrangement = 0;
         int scene = -1;
     };
     std::array<ArrangedKit, 2> kits_{};
     int arranged_ = -1, lastKit_ = 0; // the one this segment plays, -1 = gen_ as it is
     std::uint32_t kitRevision_ = 0;   // counts the changes of gen_
+    std::uint32_t arrangement_ = 0;   // ... and those that arrange a kit anew
     std::uint32_t unarranged_ = 0;    // the scenes whose kit in gen_ is out of date
     struct Surroundings               // what the kit was last arranged for
     {

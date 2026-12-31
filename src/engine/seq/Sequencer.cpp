@@ -146,6 +146,9 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     const int t = track & kTrackMask;
     auto& previous = gen_[s][static_cast<std::size_t>(t)];
     const bool arrange = previous.role != g.role || previous.kitCell != g.kitCell || restyled(previous, g);
+    if (std::ranges::any_of(kits_, [&](const auto& kit) { return kit.arrangement == arrangement_; }) &&
+        ! arrangesAlike(previous, g))
+        ++arrangement_;
     // The kit gives nothing to a voice without a role, and the flags below read what it gives before it is worked out.
     g.kit = g.role > model::kit::Auto ? previous.kit : KitPart{};
     previous = g;
@@ -213,17 +216,24 @@ void Sequencer::arrangeAround(const Where& w, const PatternData& pattern) noexce
     }
     for (int i = 0; i < static_cast<int>(kits_.size()); ++i)
     {
-        const auto& kit = kits_[static_cast<std::size_t>(i)];
-        if (kit.scene == w.scene && kit.revision == kitRevision_ && kit.steps == steps)
+        auto& kit = kits_[static_cast<std::size_t>(i)];
+        if (kit.scene == w.scene && kit.arrangement == arrangement_ && kit.steps == steps)
         {
+            const bool turned = std::exchange(kit.revision, kitRevision_) != kitRevision_;
+            for (std::size_t t = 0; turned && t < kit.tracks.size(); ++t) // a knob that leaves the arrangement alone
+            {
+                const auto part = kit.tracks[t].kit;
+                kit.tracks[t] = gen_[s][t];
+                kit.tracks[t].kit = part;
+            }
             arranged_ = lastKit_ = i;
-            performance_.dirty = performance_.dirty || before != i;
+            performance_.dirty = performance_.dirty || turned || before != i;
             return;
         }
     }
     arranged_ = lastKit_ = 1 - lastKit_;
     auto& kit = kits_[static_cast<std::size_t>(arranged_)];
-    kit = {gen_[s], steps, kitRevision_, w.scene};
+    kit = {gen_[s], steps, kitRevision_, arrangement_, w.scene};
     arrangeKit(kit.tracks, steps);
     performance_.dirty = true;
 }
@@ -526,8 +536,8 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
             const bool own = fromSource || (pat->ownGridMask & bit);
             const double unit = own ? kStepPpq / GenClock::kTicks : kStepPpq;
             const auto* playsAs = &playingGenerators(w.scene)[i];
-            if (playsAs->enabled && playsAs->drums && ! (pat->frozenGenerators & bit))
-                continue; // a kit of its own
+            if (playsAs->tonal() || (playsAs->enabled && playsAs->drums && ! (pat->frozenGenerators & bit)))
+                continue; // notes, or a kit of its own
             std::optional<GenSpec> frozen;
             if (playsAs->enabled && (pat->frozenGenerators & bit))
             {
@@ -1870,6 +1880,7 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(gen_[s][i], gen_[s][j]);
     unarranged_ |= 1u << s;
     ++kitRevision_;
+    ++arrangement_;
     genMine_[s] = exchangeBits(genMine_[s], a, b);
     genEnabled_[s] = exchangeBits(genEnabled_[s], a, b);
     genVoice_[s] = exchangeBits(genVoice_[s], a, b);

@@ -1017,6 +1017,7 @@ struct Heard
     int track, velocity, count, root, second;
     float length;
     bool gate;
+    bool operator==(const Heard&) const = default;
 };
 // Runs to `ppq` and reads every note while the block that lent its locks is still the current one.
 void listen(Rig& r, double ppq, std::vector<Heard>& out)
@@ -1098,6 +1099,105 @@ TEST_CASE("TECHNO moves with the steps of the pattern that plays", "[generative]
         CHECK(played[static_cast<std::size_t>(p)] == strokes(want[TechnoLane], 0));
     }
     CHECK(played[0] != played[1]);
+}
+
+TEST_CASE("A knob that says nothing to the rest of the kit leaves it as it was arranged", "[generative][notes][live]")
+{
+    using Knob = std::uint8_t GenSpec::*;
+    constexpr std::array kOwn{&GenSpec::woggle,     &GenSpec::rate,       &GenSpec::smooth,    &GenSpec::disturb,
+                              &GenSpec::burst,      &GenSpec::roll,       &GenSpec::seed,      &GenSpec::dest,
+                              &GenSpec::input,      &GenSpec::drift,      &GenSpec::clock,     &GenSpec::freeRate,
+                              &GenSpec::activity,   &GenSpec::maxCount,   &GenSpec::response,  &GenSpec::listen,
+                              &GenSpec::relation,   &GenSpec::balance,    &GenSpec::hitDepth,  &GenSpec::turnDepth,
+                              &GenSpec::velDepth,   &GenSpec::noteLength, &GenSpec::motion,    &GenSpec::tones,
+                              &GenSpec::sampleKey};
+    constexpr std::array kShared{&GenSpec::hits,  &GenSpec::length, &GenSpec::rotate, &GenSpec::part,
+                                 &GenSpec::cell,  &GenSpec::route,  &GenSpec::phrase, &GenSpec::feel,
+                                 &GenSpec::style, &GenSpec::beat,   &GenSpec::nextBeat, &GenSpec::morph,
+                                 &GenSpec::travel, &GenSpec::key,   &GenSpec::scale,  &GenSpec::line};
+    Dice dice{20261231};
+    int moved = 0;
+    for (int n = 0; n < 1500; ++n)
+    {
+        const auto kit = mixedKit(dice, false), other = mixedKit(dice, false);
+        const auto t = static_cast<std::size_t>(dice(Lanes));
+        const auto turn = [&](Knob knob, int value)
+        {
+            auto tracks = kit.tracks;
+            tracks[t].*knob = static_cast<std::uint8_t>(value);
+            const bool alike = arrangesAlike(kit.tracks[t], tracks[t]);
+            arrangeKit(tracks, kit.steps);
+            const bool same = std::ranges::equal(tracks, kit.tracks, {}, &GenSpec::kit, &GenSpec::kit);
+            if (alike)
+                CHECK(same);
+            moved += ! same;
+        };
+        CAPTURE(n, t);
+        for (const auto knob : kShared)
+            turn(knob, other.tracks[t].*knob);
+        auto tracks = kit.tracks;
+        for (std::size_t i = 0; i < tracks.size(); ++i) // every other setting at once, on every track
+        {
+            auto& g = tracks[i];
+            for (const auto knob : kOwn)
+                g.*knob = static_cast<std::uint8_t>(dice(5));
+            g.pins = static_cast<std::uint16_t>(dice(65536));
+            g.rests = static_cast<std::uint16_t>(dice(65536));
+            g.octave = static_cast<std::int8_t>(dice(5) - 2);
+            g.sounds = static_cast<Sounds>(dice(4));
+            g.pocket = static_cast<std::int8_t>(dice(101) - 50);
+            g.pocketUnits = static_cast<std::int16_t>(dice(400) - 200);
+            g.freeSteps = static_cast<float>(1 + dice(64));
+            CHECK(arrangesAlike(kit.tracks[i], g));
+        }
+        arrangeKit(tracks, kit.steps);
+        for (std::size_t i = 0; i < tracks.size(); ++i)
+            CHECK(tracks[i].kit == kit.tracks[i].kit);
+    }
+    CHECK(moved > 500);
+
+    // In the sequencer, the kit that was kept plays like one that is worked out again.
+    std::vector<Knob> knobs(kOwn.begin(), kOwn.end());
+    knobs.insert(knobs.end(), kShared.begin(), kShared.end());
+    int heardIt = 0;
+    for (const auto knob : knobs)
+        for (const int lane : {int{KickLane}, int{BassLane}, int{TechnoLane}})
+        {
+            CAPTURE(std::ranges::find(knobs, knob) - knobs.begin(), lane);
+            std::array<std::vector<Heard>, 3> heard;
+            for (std::size_t way = 0; way < heard.size(); ++way) // as it was, turned, and turned with all worked out
+            {
+                Rig r;
+                r.seq.setChanceSeed(7);
+                r.setPattern(0, 0, pattern(16, SnareLane, {4, 11}));
+                auto parts = band(style::Funk, 0);
+                parts[SnareLane].mine = true;
+                for (int t = 0; t < Lanes; ++t)
+                {
+                    if (t >= BassLane)
+                        setType(r, t, model::TrackType::Midi);
+                    r.seq.setGenerative(0, t, specFrom(parts[static_cast<std::size_t>(t)]));
+                }
+                r.clock.play();
+                listen(r, 5.1, heard[way]);
+                auto g = specFrom(parts[static_cast<std::size_t>(lane)]);
+                if (way > 0)
+                    g.*knob = static_cast<std::uint8_t>(g.*knob == 3 ? 2 : 3);
+                if (way > 1)
+                {
+                    auto away = g;
+                    away.cell = 5;
+                    away.line = away.line == 1 ? 2 : 1;
+                    away.style = style::Drive;
+                    r.seq.setGenerative(0, lane, away);
+                }
+                r.seq.setGenerative(0, lane, g);
+                listen(r, 20.0, heard[way]);
+            }
+            CHECK(heard[1] == heard[2]);
+            heardIt += heard[0] != heard[1];
+        }
+    CHECK(heardIt > 25);
 }
 
 TEST_CASE("Every kind of track gets the notes the preview shows, at their time and length", "[generative][notes][live]")
@@ -1566,5 +1666,49 @@ TEST_CASE("The LENGTH of a written SAMPLE chord ends it on a grid of its own too
                                       { return h.e.kind == NoteKind::Off && h.e.noteId == heard[0].event.noteId; });
         REQUIRE(off != r.hits.end());
         CHECK(std::abs(off->frame - frameOf(0.5)) <= 1);
+    }
+}
+
+TEST_CASE("Two tracks that change places keep their lines and hear each other from there", "[generative][notes][live]")
+{
+    // The kit keeps what it worked out while a knob that plays no other step turns (Sequencer::arrangeAround).
+    for (int style = 0; style < kStyles; ++style)
+    {
+        CAPTURE(style);
+        const auto all = band(style, 1);
+        Rig moved, fresh;
+        const auto fill = [&](Rig& r, int bass, int lead)
+        {
+            r.setPattern(0, 0, pattern(16, 0, {}));
+            std::vector<model::GenerativeSettings> order(static_cast<std::size_t>(Lanes));
+            for (int t = 0; t < Lanes; ++t)
+                order[static_cast<std::size_t>(t == BassLane ? bass : t == LeadLane ? lead : t)] =
+                    all[static_cast<std::size_t>(t)];
+            for (int t = 0; t < Lanes; ++t)
+            {
+                setType(r, t, t >= BassLane ? model::TrackType::Midi : model::TrackType::Sample);
+                r.seq.setGenerative(0, t, specFrom(order[static_cast<std::size_t>(t)]));
+            }
+            r.clock.play();
+        };
+        fill(moved, BassLane, LeadLane);
+        fill(fresh, LeadLane, BassLane);
+        std::vector<Heard> before, there, here;
+        listen(moved, 4.0, before);
+        listen(fresh, 4.0, before);
+        moved.seq.exchangeTracks(0, BassLane, LeadLane, true);
+        moved.router.exchangeTracks(0, BassLane, LeadLane, true);
+        for (auto* r : {&moved, &fresh}) // turned right after: the kit that was kept is from before the exchange
+            r->seq.setGenerative(0, ChordLane,
+                                 [&]
+                                 {
+                                     auto s = all[ChordLane];
+                                     s.noteLength = 100;
+                                     return specFrom(s);
+                                 }());
+        listen(moved, 12.0, there);
+        listen(fresh, 12.0, here);
+        CHECK(there == here);
+        CHECK(there.size() > 30);
     }
 }

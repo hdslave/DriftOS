@@ -249,6 +249,46 @@ inline bool sameBytes(const GenSpec& a, const GenSpec& b) noexcept
     static_assert(std::is_trivially_copyable_v<GenSpec>);
     return std::memcmp(&a, &b, sizeof a) == 0;
 }
+// Whether arrangeKit() works out the same kit with either of them on its track. It reads none of the settings listed
+// here, which only change how a track plays its own part. Any other difference arranges the kit again.
+inline bool arrangesAlike(const GenSpec& a, const GenSpec& b) noexcept
+{
+    auto like = b;
+    like.kit = a.kit;
+    like.woggle = a.woggle;
+    like.rate = a.rate;
+    like.smooth = a.smooth;
+    like.disturb = a.disturb;
+    like.burst = a.burst;
+    like.roll = a.roll;
+    like.seed = a.seed;
+    like.dest = a.dest;
+    like.input = a.input;
+    like.drift = a.drift;
+    like.clock = a.clock;
+    like.freeRate = a.freeRate;
+    like.freeSteps = a.freeSteps;
+    like.activity = a.activity;
+    like.pocket = a.pocket;
+    like.pocketUnits = a.pocketUnits;
+    like.maxCount = a.maxCount;
+    like.response = a.response;
+    like.listen = a.listen;
+    like.relation = a.relation;
+    like.balance = a.balance;
+    like.pins = a.pins;
+    like.rests = a.rests;
+    like.hitDepth = a.hitDepth;
+    like.turnDepth = a.turnDepth;
+    like.velDepth = a.velDepth;
+    like.octave = a.octave;
+    like.noteLength = a.noteLength;
+    like.motion = a.motion;
+    like.tones = a.tones;
+    like.sampleKey = a.sampleKey;
+    like.sounds = a.sounds;
+    return sameBytes(a, like);
+}
 
 constexpr std::uint32_t turned(std::uint32_t strokes, int steps, int by) noexcept
 {
