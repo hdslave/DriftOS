@@ -77,8 +77,8 @@ bool readFoundry(Reader r, std::vector<Name>& out)
     return true;
 }
 
-// A version (8 bits), how many values (16), each one's id (32) and value (64). Then "PL" or, from before it had its name,
-// "MP", the program (16), the colours (24) and the name, which is empty for the built-in sounds. Nothing comes after it.
+// A version (8 bits), how many values (16), each one's id (32) and value (64). Then "PL", in older states "MP", five bytes
+// and the name, which is empty when it plays no file. Nothing comes after it.
 bool readPalette(Reader r, std::vector<Name>& out)
 {
     std::uint32_t count = 0, length = 0;
