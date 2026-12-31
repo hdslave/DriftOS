@@ -2717,7 +2717,7 @@ private:
             return;
         const int value = ownValue(key);
         char number[12];
-        std::string_view text = number;
+        std::string_view text;
         if (value >= 0 && static_cast<std::size_t>(value) < spec->enumLabels.size())
             text = spec->enumLabels[static_cast<std::size_t>(value)];
         else
