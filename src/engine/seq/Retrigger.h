@@ -13,8 +13,8 @@
 //              step's locks are copied into this scheduler (the pattern object may be retired while repeats are still
 //              pending, threading.md): each repeat sounds with the step's locked values, and SEQ-021's revert happens
 //              at the track's next step, not at the first repeat — "locks are not re-applied" as a new step would.
-//              The amp envelope answers source Retrigger by ENV-007 (AmpEnvelopeBank): it restarts with RETRIGGER on
-//              or when it is idle; FULL steps always restart it.
+//              The amp envelope answers source Retrigger by ENV-007 (AmpEnvelopeBank): an On repeat restarts it, as
+//              a FULL step does, and a Half one with the envelope's RETRIGGER on (2000 MODE: so do both).
 //   gate       (new in v2) a step of a gated track (the sequencer's LENGTH) arms its repeats with that gate: every
 //              repeat carries a new noteId and is paired with an Off min(gate, repeat interval) later (the sink's
 //              scheduleOff: the sequencer's pending-Off heap), so a ratchet never overlaps itself on one key.

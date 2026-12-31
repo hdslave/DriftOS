@@ -5,6 +5,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -127,8 +128,76 @@ TEST_CASE("notes.router: the stock sample onset crosses a block without consumin
     r->block();
     const float before = at(*r, 0, 2, 11);
     CHECK(before < 0.01f);
-    // The new note's de-click ramp begins right at the retrigger frame.
-    CHECK(at(*r, 0, 2, 12) > before + 0.01f);
+    // Without the lock's ATTACK the new note is at its peak right at the retrigger frame, over the old one's tail.
+    CHECK(at(*r, 0, 2, 12) == Catch::Approx(0.5f + before).margin(1e-3));
+}
+
+TEST_CASE("notes.source: a hit over a sounding one fades in from silence while the old one fades out (stock)", "[notes]")
+{
+    // The old note is 0.75, the next one −0.5: the sum tells how much of the two is heard, frame by frame.
+    TestBuffer old(dc(4096, 0.75f));
+    TestBuffer next(dc(4096, -0.5f));
+    constexpr int kAttack = 40;
+    const double frames = model::ampenv::envSecondsExact(model::ampenv::EnvStage::Attack, kAttack, false, 120) * 44100.0;
+    REQUIRE(frames > 4 * kFade);
+    REQUIRE(frames < 20 * kBlockFrames);
+    for (const auto source : {NoteSource::Sequencer, NoteSource::Pad, NoteSource::Retrigger})
+    {
+        CAPTURE(static_cast<int>(source));
+        auto r = makeRig();
+        r->src(0).setSample(old.get());
+        engine::mod::AmpEnvParams params;
+        params.attack = kAttack;
+        r->env(0, params);
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+        r->blocks(20);
+        REQUIRE(r->bank().currentGain(0) == 1.0f);
+        r->src(0).setSample(next.get(), true);
+        constexpr int frame = 60, start = 20 * kBlockFrames + frame;
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, frame, source)));
+        r->blocks(24);
+        const auto& out = r->history[0];
+        const auto heard = [&](int i) { return static_cast<double>(out[static_cast<std::size_t>(start + i)]); };
+        CHECK(heard(-1) == 0.75);
+        for (int i = 0; i < kFade; ++i)
+        {
+            CAPTURE(i); // the old note fades from the level it had, the new one climbs from silence
+            CHECK(heard(i) == Catch::Approx(0.75 * (kFade - 1 - i) / kFade - 0.5 * (i + 1) / frames).margin(1e-4));
+        }
+        double step = 0.0;
+        for (int i = 0; i < 20 * kBlockFrames; ++i)
+            step = std::max(step, std::abs(heard(i) - heard(i - 1)));
+        CHECK(step <= 0.75 / kFade + 0.5 / frames + 1e-6); // never a click
+        CHECK(heard(20 * kBlockFrames) == -0.5);
+    }
+}
+
+TEST_CASE("notes.source: HALF with an ATTACK closes the sample over 1 ms, then fades it in again (stock)", "[notes]")
+{
+    TestBuffer buf(dc(8192));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    engine::mod::AmpEnvParams params;
+    params.attack = 6;
+    params.retrigger = true;
+    r->env(0, params);
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+    r->blocks(8);
+    const auto position = r->src(0).voice().position();
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::Half, 30)));
+    r->blocks(8);
+    CHECK(r->src(0).voice().position() == position + 8 * kBlockFrames); // the sample goes on
+    CHECK(at(*r, 0, 8, 29) == 0.5f);
+    CHECK(at(*r, 0, 8, 30) == Catch::Approx(0.5f * 43 / 44));
+    CHECK(at(*r, 0, 9, 30 + 43 - kBlockFrames) == 0.0f);
+    CHECK(at(*r, 0, 9, 30 + 44 - kBlockFrames) == Catch::Approx(at(*r, 0, 0, 0)));
+    CHECK(at(*r, 0, 9, 30 + 54 - kBlockFrames) == Catch::Approx(at(*r, 0, 0, 10)));
+    CHECK(at(*r, 0, 15, 0) == 0.5f);
+    // Its repeats go on from the level they find: here the peak, so nothing is heard of them.
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::Half, 5, NoteSource::Retrigger)));
+    r->blocks(2);
+    for (int i = 0; i < kBlockFrames; ++i)
+        CHECK(at(*r, 0, 16, i) == 0.5f);
 }
 
 TEST_CASE("notes.source: SP16 closes the old hit for 44 frames before the new envelope", "[notes][stock-playback]")
@@ -149,6 +218,99 @@ TEST_CASE("notes.source: SP16 closes the old hit for 44 frames before the new en
     CHECK(at(*r, 0, 3, 38) == Catch::Approx(0.75f / 44.0f));
     CHECK(at(*r, 0, 3, 39) == 0.0f);
     CHECK(at(*r, 0, 3, 40) == -0.5f);
+}
+
+TEST_CASE("notes.source: under BYPASS an SP16 hit is at full level after the old one's close, wherever it falls",
+          "[notes][stock-playback]")
+{
+    TestBuffer buf(dc(8192));
+    engine::mod::AmpEnvParams params;
+    params.bypass = true;
+    for (const int frame : {0, 1, 19, 20, 21, 40, 63}) // from 20 on the close ends the block or crosses into the next
+    {
+        CAPTURE(frame);
+        auto r = makeRig();
+        r->sources.setStockPlayback(true);
+        r->src(0).setSample(buf.get());
+        r->env(0, params);
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+        r->blocks(6);
+        REQUIRE(r->bank().currentGain(0) == 1.0f);
+        const auto level = r->history[0].back();
+        REQUIRE(level > 0.0f);
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, frame)));
+        r->blocks(3);
+        const auto at = static_cast<std::size_t>(6 * kBlockFrames + frame);
+        CHECK(r->history[0][at + 43] == 0.0f);
+        CHECK(std::all_of(r->history[0].begin() + static_cast<std::ptrdiff_t>(at + 44), r->history[0].end(),
+                          [level](float v) { return v == level; }));
+    }
+}
+
+TEST_CASE("notes.source: a hit that a choke cancels leaves the old note's fade alone", "[notes]")
+{
+    // Two tracks of a choke group on one step: the first one's new hit never sounds, and its old note fades out as if
+    // the hit had not been there, whatever its level and ATTACK.
+    TestBuffer buf(dc(60000));
+    for (const int attack : {0, 50})
+        for (const bool releasing : {false, true})
+            for (const int gap : {0, 25})
+            {
+                CAPTURE(attack, releasing, gap);
+                const auto play = [&](bool hit) {
+                    auto r = makeRig();
+                    r->src(0).setSample(buf.get());
+                    engine::mod::AmpEnvParams params;
+                    params.attack = static_cast<std::uint8_t>(attack);
+                    params.hold = releasing ? 0 : 128;
+                    params.release = 100;
+                    r->env(0, params);
+                    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+                    r->blocks(130);
+                    REQUIRE((r->bank().stage(0) == engine::mod::AmpEnvStage::Release) == releasing);
+                    if (hit)
+                        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 10)));
+                    REQUIRE(r->router.push(Rig::event(0, NoteKind::Choke, 10 + gap)));
+                    r->blocks(4);
+                    CHECK_FALSE(r->src(0).voice().active());
+                    CHECK(r->bank().finished(0));
+                    // The next hit is a first hit again.
+                    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 5)));
+                    r->blocks(4);
+                    return r->history[0];
+                };
+                CHECK(play(true) == play(false));
+            }
+
+    // So does a stop.
+    const auto stopped = [&](bool hit) {
+        auto r = makeRig();
+        r->src(0).setSample(buf.get());
+        engine::mod::AmpEnvParams params;
+        params.attack = 50;
+        r->env(0, params);
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+        r->blocks(130);
+        if (hit)
+            r->src(0).push(Rig::event(0, NoteKind::On, 10));
+        r->src(0).stop();
+        r->blocks(4);
+        return r->history[0];
+    };
+    CHECK(stopped(true) == stopped(false));
+
+    // A hit after the choke in the same block still sounds, from its own start.
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    r->env(0, {});
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+    r->blocks(2);
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 3)));
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::Choke, 10)));
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 40)));
+    r->blocks(4);
+    CHECK(at(*r, 0, 2, 39) == Catch::Approx(0.5f * (kFade - 30) / kFade).margin(1e-6));
+    CHECK(r->history[0].back() == 0.5f);
 }
 
 TEST_CASE("notes.router: a stock zero velocity lock ends its fade at the step", "[notes]")

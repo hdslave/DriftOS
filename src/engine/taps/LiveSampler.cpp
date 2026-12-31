@@ -734,7 +734,7 @@ bool LiveSampler::pushLoop(int frame, std::int64_t skip, bool stretch, notes::No
     e.source = notes::NoteSource::Sequencer;
     e.frame = static_cast<std::uint8_t>(frame);
     e.locks = &locks_;
-    e.loopRestart = true; // the same take goes on: a 2000 envelope continues from its level, as DriftOS's does
+    e.loopRestart = true; // the same take goes on: the envelope continues from its level
     return router->push(e);
 }
 

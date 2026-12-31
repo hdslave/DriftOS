@@ -1,5 +1,5 @@
 // AHR amp envelope behaviour (spec 02-features/amp-envelope.md ENV-002…011, tracks.md TRK-010/011): timing, shapes
-// against their closed forms, retrigger from the current level, GATE release, velocity, sync, bypass, kill, locks,
+// against their closed forms, retrigger from silence as on stock, GATE release, velocity, sync, bypass, kill, locks,
 // Thru, sample-accurate frames, SoA bank = single envelopes, real-time safety.
 #include "AmpEnvHarness.h"
 
@@ -240,66 +240,162 @@ TEST_CASE("ampenv.shape: a 32 s CURVE attack keeps its closed form (double state
     CHECK(g[static_cast<std::size_t>(Na - 1)] == static_cast<float>(P));
 }
 
-TEST_CASE("ampenv.retrigger: a FULL restart at 50 % starts from 50 %, no step > 1/1000 per frame", "[ampenv]")
+TEST_CASE("ampenv.retrigger: every hit fades in from silence, as the first one does (ENV-007, stock)", "[ampenv]")
 {
-    for (bool curve : {false, true})
-    {
-        INFO("curve " << curve);
-        auto p = envParams(90, 128, 0, curve);
-        auto env = make(p);
-        env.trigger(hit(0), false);
-        std::vector<float> g;
-        while (env.currentGain() < 0.5f)
-            render(env, g, 1);
-        const float before = env.currentGain();
-        env.trigger(hit(17), false);
-        render(env, g, 400);
-        const std::size_t at = g.size() - 400 * kBlock + 17;
-        CHECK(std::fabs(g[at] - before) < 0.002f);
-        CHECK(maxStep(g, 0, g.size()) <= 1.0 / 1000);
-        CHECK(env.stage() == AmpEnvStage::Attack);
-    }
-    // attack 0 restarting from a level: a 32-frame de-click ramp instead of a step (our choice)
-    auto p = envParams(0, 128, 128);
-    auto env = make(p);
-    env.trigger(hit(0, 64), false);
+    // Stock 1.60, measured with a steady tone and ATTACK 0.143 at 120 BPM: a FULL step, a pad and a repeat each climb
+    // −28.5, −22.7, −18.0, −12.3, −6.7 dB (2, 6, 12, 25, 50 ms), over a held note or a release, with RETRIGGER on or off.
+    const bool sp16 = GENERATE(false, true); // Sound Mode SP16
+    const int attack = sp16 ? 14 : 50;       // under 100 ms in either timing
+    for (const bool curve : {false, true})
+        for (const bool retrigger : {false, true})
+            for (const bool releasing : {false, true})
+                for (const auto source : {NoteSource::Sequencer, NoteSource::Pad, NoteSource::Midi, NoteSource::Repeat,
+                                          NoteSource::Retrigger})
+                {
+                    INFO("SP16 " << sp16 << ", curve " << curve << ", retrigger " << retrigger << ", releasing "
+                                 << releasing << ", source " << static_cast<int>(source));
+                    auto p = envParams(attack, releasing ? 0 : 128, 100, curve, curve);
+                    p.retrigger = retrigger;
+                    p.decay = 40; // the note's own decay starts again too
+                    p.sustain = 90;
+                    auto first = make(p);
+                    first.setStockPlayback(sp16);
+                    first.trigger(hit(17, 100, NoteKind::On, NoteSource::Sequencer), false);
+                    std::vector<float> want;
+                    render(first, want, 200);
+                    REQUIRE(want[17] > 0.0f);
+                    REQUIRE(want[17] < 0.01f);
+
+                    auto env = make(p);
+                    env.setStockPlayback(sp16);
+                    env.trigger(hit(0), false);
+                    std::vector<float> g;
+                    render(env, g, 130); // 188 ms, past its attack: held, or in its release
+                    REQUIRE(env.stage() == (releasing ? AmpEnvStage::Release : AmpEnvStage::Hold));
+                    REQUIRE(env.currentGain() > 0.1f);
+                    env.trigger(hit(17, 100, NoteKind::On, source), false);
+                    g.clear();
+                    render(env, g, 200);
+                    CHECK(g[16] > 0.1f); // the old note up to the hit (its tail takes this gain)
+                    CHECK(std::equal(g.begin() + 17, g.end(), want.begin() + 17));
+                }
+    // Without an ATTACK a hit is at its own peak at once, louder or quieter than the note before it.
+    auto env = make(envParams(0, 128, 128));
     std::vector<float> g;
-    render(env, g, 2);
-    env.trigger(hit(0, 127), false);
-    render(env, g, 2);
-    CHECK(maxStep(g, 1, g.size()) <= 1.0 / 32 + 1e-6);
-    CHECK(g.back() == 1.0f);
+    auto p = envParams(0, 128, 128);
+    p.velocitySensitive = true;
+    env.setParams(p, 120.0);
+    for (const int velocity : {64, 127, 32})
+    {
+        env.trigger(hit(5, velocity), false);
+        g.clear();
+        render(env, g, 1);
+        const float peak = model::ampenv::velocityGain(127) *
+                           (static_cast<float>(velocity) * static_cast<float>(velocity) * (1.0f / (127.0f * 127.0f)));
+        CHECK(g[5] == Catch::Approx(peak));
+        CHECK(g[63] == Catch::Approx(peak));
+    }
 }
 
-TEST_CASE("ampenv.retrigger: HALF and retrigger repeats restart only with Retrigger on (ENV-007)", "[ampenv]")
+TEST_CASE("ampenv.retrigger: HALF closes the sample and fades in from silence (ENV-007, stock)",
+          "[ampenv]")
 {
-    for (bool retrigger : {false, true})
+    const int close = engine::mod::AmpEnvTables {}.halfCloseFrames();
+    CHECK(close == 44); // 1 ms
+    const float peak = model::ampenv::velocityGain(127);
+    const bool sp16 = GENERATE(false, true);
+    const int attack = sp16 ? 14 : 50; // under 100 ms in either timing
+    for (const bool curve : {false, true})
+        for (const int hold : {128, 80, 0})
+        {
+            INFO("SP16 " << sp16 << ", curve " << curve << ", hold " << hold);
+            auto p = envParams(attack, hold, 100, curve, curve);
+            p.retrigger = true;
+            p.decay = 40;
+            p.sustain = 90;
+            auto first = make(p);
+            first.setStockPlayback(sp16);
+            first.trigger(hit(0), false);
+            std::vector<float> want;
+            render(first, want, 400);
+
+            auto env = make(p);
+            env.setStockPlayback(sp16);
+            env.trigger(hit(0), false);
+            std::vector<float> g;
+            render(env, g, 80); // 116 ms: past the attack
+            env.trigger(hit(0, 127, NoteKind::Half), false);
+            render(env, g, 400);
+            const std::size_t at = 80 * kBlock;
+            const float level = g[at - 1];
+            REQUIRE(level > 0.1f);
+            CHECK(maxStep(g, at - 1, at + static_cast<std::size_t>(close)) <=
+                  static_cast<double>(level) / close + 1e-6); // no step on the way down …
+            CHECK(g[at + static_cast<std::size_t>(close) - 1] == 0.0f);
+            double differ = 0; // … then the whole envelope of a first hit, its HOLD and DECAY included
+            for (std::size_t i = at + static_cast<std::size_t>(close); i < g.size(); ++i)
+                differ = std::max(differ, std::fabs(static_cast<double>(g[i]) -
+                                                    static_cast<double>(want[i - at - static_cast<std::size_t>(close)])));
+            CHECK(differ <= 1e-6); // (other block edges: the last bit of a ramp may differ)
+        }
+
+    // A GATE release inside the close lets go from there, and a new hit replaces it.
+    auto p = envParams(50, 128, 100);
+    p.retrigger = true;
+    for (const bool released : {true, false})
+    {
+        auto env = make(p);
+        env.trigger(hit(0), true);
+        std::vector<float> g;
+        render(env, g, 60);
+        env.trigger(hit(0, 127, NoteKind::Half), true);
+        if (released)
+            env.release(20);
+        else
+            env.trigger(hit(20), true);
+        g.clear();
+        render(env, g, 1);
+        CHECK(env.stage() == (released ? AmpEnvStage::Release : AmpEnvStage::Attack));
+        CHECK(g[19] > 0.4f * peak);
+        CHECK(g[20] > (released ? 0.4f * peak : 0.0f));
+        CHECK((g[20] < 0.01f * peak) == ! released);
+        render(env, g, 60);
+        CHECK((env.stage() == AmpEnvStage::Hold) == ! released);
+    }
+
+    for (const bool retrigger : {false, true})
     {
         INFO("retrigger " << retrigger);
-        auto p = envParams(0, 30, 90);
-        p.retrigger = retrigger;
-        auto env = make(p);
+        // Without an ATTACK a HALF brings a releasing note back to its peak, without a step.
+        auto q = envParams(0, 30, 90);
+        q.retrigger = retrigger;
+        auto env = make(q);
         env.trigger(hit(0), false);
         std::vector<float> g;
         render(env, g, 100); // well into the release
-        const float level = env.currentGain();
         REQUIRE(env.stage() == AmpEnvStage::Release);
+        const auto from = g.size() - 1;
         env.trigger(hit(0, 127, NoteKind::Half), false);
         render(env, g, 1);
         CHECK((env.stage() == AmpEnvStage::Hold) == retrigger);
-        CHECK((env.currentGain() > level) == retrigger);
-        render(env, g, 50);
-        env.trigger(hit(0, 127, NoteKind::On, NoteSource::Retrigger), false);
-        render(env, g, 1);
-        CHECK((env.stage() == AmpEnvStage::Hold) == retrigger);
-        // FULL from a pad always restarts
-        env.trigger(hit(3), false);
-        render(env, g, 1);
-        CHECK(env.stage() == AmpEnvStage::Hold);
+        CHECK((g.back() == peak) == retrigger);
+        CHECK(*std::min_element(g.begin() + static_cast<std::ptrdiff_t>(from), g.end()) >= 0.9f * g[from]);
+        CHECK(maxStep(g, from, g.size()) <= static_cast<double>(peak) / 32 + 1e-6);
+        // So does each of its repeats, with an ATTACK too: they climb from the level they find.
+        q.attack = 50;
+        env.setParams(q, 120.0);
+        render(env, g, 100);
+        REQUIRE(env.stage() == AmpEnvStage::Release);
+        const float level = env.currentGain();
+        env.trigger(hit(0, 127, NoteKind::Half, NoteSource::Retrigger), false);
+        g.clear();
+        render(env, g, 20);
+        CHECK((env.stage() == AmpEnvStage::Attack) == retrigger);
+        CHECK((g.front() > level) == retrigger);
+        CHECK((*std::min_element(g.begin(), g.end()) > level) == retrigger);
     }
+
     // HALF on an idle track starts nothing (SEQ-011, our choice); LockOnly never triggers
-    auto p = envParams(0, 128, 0);
-    p.retrigger = true;
     auto idle = make(p);
     idle.trigger(hit(0, 127, NoteKind::Half), false);
     idle.trigger(hit(5, 127, NoteKind::LockOnly), false);
@@ -307,6 +403,50 @@ TEST_CASE("ampenv.retrigger: HALF and retrigger repeats restart only with Retrig
     render(idle, g, 1);
     CHECK(idle.finished());
     CHECK(*std::max_element(g.begin(), g.end()) == 0.0f);
+}
+
+TEST_CASE("ampenv.retrigger: a live loop's pass goes on from its level; BYPASS stays at full level", "[ampenv]")
+{
+    auto p = envParams(90, 128, 100);
+    auto env = make(p);
+    env.trigger(hit(0), false);
+    std::vector<float> g;
+    while (env.currentGain() < 0.5f)
+        render(env, g, 1);
+    auto pass = hit(17, 127, NoteKind::On, NoteSource::Sequencer);
+    pass.loopRestart = true; // the same take again: no new fade
+    env.trigger(pass, false);
+    render(env, g, 400);
+    CHECK(*std::min_element(g.end() - 400 * kBlock, g.end()) >= 0.499f);
+    CHECK(maxStep(g, 0, g.size()) <= 1.0 / 1000);
+    env.setStockPlayback(true); // the SP16 profile's passes are hits: each fades in
+    env.trigger(pass, false);
+    g.clear();
+    render(env, g, 1);
+    CHECK(g[16] > 0.4f);
+    CHECK(g[17] < 0.01f);
+
+    // Stock's BYPASS (measured): the first hit fades in over 2 ms, every later hit, HALF and repeat is at full level.
+    p.bypass = p.retrigger = true;
+    for (const bool sp16 : {false, true})
+    {
+        INFO("SP16 " << sp16);
+        auto open = make(p);
+        open.setStockPlayback(sp16);
+        open.trigger(hit(0), false);
+        g.clear();
+        render(open, g, 4);
+        CHECK(g.front() < 0.05f);
+        REQUIRE(open.currentGain() == 1.0f);
+        g.clear();
+        open.trigger(hit(9), false);
+        render(open, g, 4);
+        open.trigger(hit(9, 127, NoteKind::On, NoteSource::Retrigger), false);
+        render(open, g, 4);
+        open.trigger(hit(9, 127, NoteKind::Half), false);
+        render(open, g, 4);
+        CHECK(std::all_of(g.begin(), g.end(), [](float v) { return v == 1.0f; }));
+    }
 }
 
 TEST_CASE("ampenv.gate: a GATE release at frame 20 enters the release at frame 20 (ENV-008)", "[ampenv]")
@@ -395,6 +535,7 @@ TEST_CASE("ampenv.hold: HOLD 0 notes in a row each return to the peak, then rele
             p.stockTiming = stock;
             auto env = make(p);
             std::vector<float> g;
+            std::vector<float> alone;
             constexpr int kStepBlocks = 86; // about 125 ms: a 16th at 120 BPM, inside the release's tail
             for (int note = 0; note < 4; ++note)
             {
@@ -407,8 +548,9 @@ TEST_CASE("ampenv.hold: HOLD 0 notes in a row each return to the peak, then rele
                       Catch::Approx(peak).epsilon(1e-4));
                 CHECK(env.stage() == AmpEnvStage::Release);
                 CHECK(env.currentGain() > 0.0f); // still sounding when the next one comes
-                if (note > 0) // the restart rises from the tail without a step (the first note starts from silence)
-                    CHECK(maxStep(g, from - 1, g.size()) <= static_cast<double>(peak) / 32 + 1e-6);
+                if (note == 0)
+                    alone = g;
+                CHECK(std::equal(alone.begin(), alone.end(), g.begin() + static_cast<std::ptrdiff_t>(from)));
             }
         }
 }
@@ -591,10 +733,10 @@ TEST_CASE("ampenv.locks: velocity/attack/hold/release locks apply at the trigger
     render(env, g, 400);
     CHECK(std::llabs(firstAt(g, model::ampenv::velocityGain(100)) + 1 - framesOf(0.1321)) <= 2);
     CHECK(env.stage() == AmpEnvStage::Hold);
-    env.trigger(hit(0), false); // no locks: back to the base values (attack 0 from a level: the 32-frame de-click)
+    env.trigger(hit(0), false); // no locks: back to the base values
     g.clear();
     render(env, g, 1);
-    CHECK(g[31] == model::ampenv::velocityGain(127));
+    CHECK(g[0] == model::ampenv::velocityGain(127));
     CHECK(env.stage() == AmpEnvStage::Hold);
     render(env, g, 3);
     CHECK(env.finished()); // base hold 10 and release 0 are back as well
@@ -778,12 +920,12 @@ TEST_CASE("ampenv: optional decay runs through hold and release and resets on a 
     CHECK(env.stage() == AmpEnvStage::Release);
     CHECK(g[440] == Catch::Approx(peak * (sustain + (1.0 - sustain) * 0.001)).margin(1e-5));
     const float before = g.back();
+    const float start = g.front();
     env.trigger(hit(0), true);
     g.clear();
-    const int ramp = engine::mod::AmpEnvTables::kDeclickFrames;
-    render(env, g, (ramp + kBlock - 1) / kBlock);
+    render(env, g, 1);
     CHECK(g.front() > before);
-    CHECK(g[static_cast<std::size_t>(ramp - 1)] == Catch::Approx(peak));
+    CHECK(g.front() == start); // the decay starts again from the top
 }
 
 TEST_CASE("ampenv: decay and sustain edits affect a held note without retriggering", "[ampenv]")
