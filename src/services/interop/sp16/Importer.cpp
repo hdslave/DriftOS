@@ -608,22 +608,10 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
         if (const auto& v = s->retriggerSpeed)
         {
             const auto i = asInt(*v);
-            if (const auto r = i ? packedRatio(*i) : std::nullopt)
-            {
-                using enum StockRetrigLayout;
-                const auto* begin = base::retrig::kRates;
-                const auto* end = begin + (c.layout.retrig == Stock ? base::retrig::kCount : c.layout.retrig == Steps ? 9 : 6);
-                const int steps = c.layout.retrig == Stock ? 4 : 1; // in the file's unit: a beat, earlier a step
-                const auto* rate = std::find_if(begin, end, [&](base::retrig::Rate x) {
-                    return std::int64_t {x.numerator} * r->second == std::int64_t {steps} * r->first * x.denominator;
-                });
-                if (rate != end)
-                    out.seq.retriggerSpeed = static_cast<int>(rate - begin);
-                else
-                    c.lost(p + "retriggerSpeed", describe(*v), "unknown beat fraction", Ob);
-            }
-            else if (i && *i >= 0 && *i <= 5)
-                out.seq.retriggerSpeed = static_cast<int>(*i);
+            if (const auto speed = readRetrigSpeed(*v, c.layout.retrig))
+                out.seq.retriggerSpeed = *speed;
+            else if (i && packedRatio(*i))
+                c.lost(p + "retriggerSpeed", describe(*v), "unknown beat fraction", Ob);
             else if (! (i && *i == -1))
                 c.lost(p + "retriggerSpeed", describe(*v), "unknown value", As);
         }
@@ -950,16 +938,9 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                             break;
                         }
                         case LockCodec::RetrigSpeed:
-                            value = v;
-                            if (c.layout.sequencer == StockSequencerLayout::Stock)
-                            {
-                                using enum StockRetrigLayout;
-                                const int rate = std::clamp(w.value22, 0, kStockRetrigRates - 1);
-                                value = c.layout.retrig == Stock   ? retrigFromStock(rate)
-                                        : c.layout.retrig == Steps ? base::retrig::kByDuration[rate]
-                                                                   : kLegacyRetrigFromStock[rate];
-                                tally.approximatedRates += rate != w.value22;
-                            }
+                            value = readRetrigSpeed(w.value22, c.layout);
+                            tally.approximatedRates += c.layout.sequencer == StockSequencerLayout::Stock &&
+                                                       (w.value22 < 0 || w.value22 >= kStockRetrigRates);
                             break;
                     }
                     if (rule->evidence == Evidence::Assumed)
@@ -1218,6 +1199,34 @@ std::optional<std::int64_t> lfoId(const model::Track& track)
         if (kModRows[row].effect == effect && kModRows[row].knob == knob)
             return (unit + 1) * 100 + static_cast<std::int64_t>(row);
     return std::nullopt;
+}
+
+std::optional<int> readRetrigSpeed(const Var& value, StockRetrigLayout layout) noexcept
+{
+    using enum StockRetrigLayout;
+    const auto i = asInt(value);
+    if (const auto r = i ? packedRatio(*i) : std::nullopt)
+    {
+        const auto* begin = base::retrig::kRates;
+        const auto* end = begin + (layout == Stock ? base::retrig::kCount : layout == Steps ? 9 : 6);
+        const int steps = layout == Stock ? 4 : 1; // in the file's unit: a beat, earlier a step
+        const auto* rate = std::find_if(begin, end, [&](base::retrig::Rate x) {
+            return std::int64_t {x.numerator} * r->second == std::int64_t {steps} * r->first * x.denominator;
+        });
+        return rate != end ? std::optional(static_cast<int>(rate - begin)) : std::nullopt;
+    }
+    return i && *i >= 0 && *i <= 5 ? std::optional(static_cast<int>(*i)) : std::nullopt;
+}
+
+int readRetrigSpeed(int word, const StockProjectLayout& layout) noexcept
+{
+    using enum StockRetrigLayout;
+    if (layout.sequencer != StockSequencerLayout::Stock)
+        return word;
+    const int rate = std::clamp(word, 0, kStockRetrigRates - 1);
+    return layout.retrig == Stock   ? retrigFromStock(rate)
+           : layout.retrig == Steps ? base::retrig::kByDuration[rate]
+                                    : kLegacyRetrigFromStock[rate];
 }
 
 Result<Imported> importTree(const Node& root, const ImportOptions& options)

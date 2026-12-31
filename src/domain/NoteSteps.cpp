@@ -1,6 +1,7 @@
 // The piano roll's per-step notes (NoteSteps.h).
 #include "domain/NoteSteps.h"
 
+#include "model/DrumPads.h"
 #include "model/Pattern.h"
 #include "model/Project.h"
 #include "model/Scales.h"
@@ -99,6 +100,12 @@ int keptNotes(const model::Pattern& pat, const model::Track& trk, int track, int
     const auto lost = std::ranges::remove_if(notes, [&](int p) { return p < note.minValue || p > note.maxValue; },
                                              &StepNote::pitch);
     return static_cast<int>(notes.size() - lost.size());
+}
+
+bool noteStays(const NoteKeeper& keeper, const model::Track& trk, int scene, int track, int played, int held)
+{
+    return model::drums::isFoundry(trk) ||
+           (keeper && trk.type == model::TrackType::Plugin && keeper(scene, track, played, held));
 }
 
 int recordedPitch(const model::Track& trk, int semitones, bool ownTranspose) noexcept

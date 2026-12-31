@@ -74,6 +74,7 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "domain/NoteSteps.h"
 #include "domain/StepChord.h"
 
 #include <array>
@@ -192,6 +193,7 @@ public:
     void takeOverFrame(const MotionClock* playing);
     bool takenOver(int scene, int pattern, int track, std::string_view key) const noexcept; // empty key = any of the track's
     std::function<void(int scene, int track, std::string_view key, bool on)> onTakeOver;
+    NoteKeeper keepsNote; // which notes of a step stay when a later pass records another there
     // Tracks a and b of `scene` exchanged lanes (TRACK SETTING's swap, when the model swapped them; the engine moves
     // its lanes' state in the block that applies the exchange): a move still recording, a take-over, the strip's lanes
     // and a step's MIDI IN chord go on with the track they belong to. `engineMoved` false: the engine kept that state
@@ -240,6 +242,7 @@ private:
         float length = 0.0f; // steps, its longest hold so far (0 = not released yet)
         double at = 0.0;     // its start, in 1/16 notes after the step's grid point
         std::optional<Take> take {}; // where it was played, when a QUANTIZE moved it
+        bool before = false;         // of the step as this pass found it
     };
     struct Chord
     {

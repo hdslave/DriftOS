@@ -1,0 +1,3 @@
+[submodule "boot"]
+	path = boot
+	url = https://github.com/hdslave/sp16-bootloader.git

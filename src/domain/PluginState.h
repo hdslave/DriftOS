@@ -47,6 +47,8 @@ bool givePadMap(edit::CommandBus& bus, int scene, int track, const model::MidiSc
 // The plug-in named its keys anew: pads still as `was` gave them follow to `now`, without an undo step.
 bool followPadMap(edit::CommandBus& bus, int scene, int track, const model::MidiScale& was,
                   const model::MidiScale& now);
+// The player had the plug-in name its keys, which it did not do before: untouched pads go to `map`, without an undo step.
+bool turnPadMapOn(edit::CommandBus& bus, int scene, int track, const model::MidiScale& map);
 // DRUM MAP chosen on a Foundry track that has no map of its own yet: its drums, not the General MIDI ones. Null on any
 // other track.
 std::unique_ptr<edit::Command> chooseDrumMap(const model::Project&, int scene, int track);

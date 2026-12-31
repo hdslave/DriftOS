@@ -98,3 +98,37 @@ TEST_CASE("edit: SetValue subkeys keep distinct edits separate and cancel round-
     CHECK(bus.history().undoDepth() == 0);
     CHECK_FALSE(bus.dirty());
 }
+
+TEST_CASE("edit: the edits of one gesture are one undo step however long it pauses", "[edit]")
+{
+    edit::CommandBus bus;
+    double now = 0;
+    bus.setClock([&] { return now; });
+    const auto drag = [&](std::string to, std::uint64_t gesture, double pause = 60000) {
+        now += pause;
+        auto next = withDestination(bus.project(), std::move(to));
+        REQUIRE(bus.execute(edit::makeGestureValue("DRAG", lfoAt(0, 2), std::move(next), gesture)));
+        return bus.history().undoDepth();
+    };
+    const auto turn = [&](std::string to, std::uint64_t subkey, double pause) {
+        now += pause;
+        auto next = withDestination(bus.project(), std::move(to));
+        REQUIRE(bus.execute(edit::makeSetValue("TURN", lfoAt(0, 2), std::move(next), edit::Coalesce::Yes, subkey)));
+        return bus.history().undoDepth();
+    };
+    const auto before = bus.project().scenes[0].tracks[2].lfo;
+    CHECK(drag("a", 1) == 1);
+    CHECK(drag("b", 1) == 1);
+    CHECK(drag("c", 2) == 2); // the next gesture
+
+    // An edit that is not one does not join, whatever its subkey: that is only compared.
+    CHECK(turn("d", 2, 0) == 3);
+    CHECK(drag("e", 2, 0) == 4);
+    CHECK(turn("f", std::uint64_t {1} << 63, 0) == 5);
+    CHECK(turn("g", std::uint64_t {1} << 63, 60000) == 6);
+
+    for (int i = 0; i < 6; ++i)
+        REQUIRE(bus.undo());
+    CHECK(bus.project().scenes[0].tracks[2].lfo == before);
+    CHECK_FALSE(bus.canUndo());
+}

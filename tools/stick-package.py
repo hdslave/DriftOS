@@ -416,8 +416,15 @@ def package_list(ident: dict, files: dict[str, tuple[bytes, int]], earlier: dict
     return "\n".join([*lines, "end", ""])
 
 
+def boot_folder() -> pathlib.Path:
+    folder = ROOT / "boot"
+    if not (folder / "build.sh").is_file():
+        raise Refused("boot/ is empty: it is a submodule. Run git submodule update --init")
+    return folder
+
+
 def launcher_version() -> int:
-    source = (ROOT / "boot" / "src" / "boot.h").read_text(encoding="utf-8")
+    source = (boot_folder() / "src" / "boot.h").read_text(encoding="utf-8")
     version = re.search(r"^#define LAUNCHER_VERSION (\d+)\b", source, re.M)
     if not version or f'#define LAUNCHER "{LAUNCHER_NAME}"' not in source:
         raise Refused("boot/src/boot.h: no LAUNCHER and LAUNCHER_VERSION")
@@ -470,9 +477,10 @@ splash={SPLASH}
 
 
 def launcher_image() -> bytes:
-    """boot/autoexec.bin. It is encrypted with the SP-16's key, which this repository doesn't have, so it is made by hand
-    and checked in. It must be the one of this state of boot/."""
-    folder = pathlib.Path(os.environ.get("LAUNCHER_FROM") or ROOT / "boot")
+    """boot/autoexec.bin. It is encrypted with the SP-16's key, which no repository has, so it is made by hand
+    and checked in there. It must be the one of this state of boot/."""
+    boot = boot_folder()
+    folder = pathlib.Path(os.environ.get("LAUNCHER_FROM") or boot)
     make = "Make it with boot/encrypt.py (boot/README.md, \"Build autoexec.bin\")"
     if not (folder / BOOT_IMAGE).is_file() or not (folder / BOOT_NOTE).is_file():
         raise Refused(f"the launcher boot/{BOOT_IMAGE} is missing. {make}")
@@ -480,7 +488,7 @@ def launcher_image() -> bytes:
     note = (folder / BOOT_NOTE).read_text(encoding="utf-8").split()
     if len(note) != 2 or not image or len(image) % BOOT_SECTOR or hashlib.sha256(image).hexdigest() != note[0]:
         raise Refused(f"boot/{BOOT_IMAGE} is not the file that boot/{BOOT_NOTE} describes. {make}")
-    state = subprocess.run(["sh", str(ROOT / "boot" / "build.sh"), "id"], capture_output=True, text=True, check=True).stdout.strip()
+    state = subprocess.run(["sh", str(boot / "build.sh"), "id"], capture_output=True, text=True, check=True).stdout.strip()
     if note[1] != state:
         raise Refused(f"boot/{BOOT_IMAGE} was made from {note[1]}, and boot/ is now {state}. {make}")
     return image

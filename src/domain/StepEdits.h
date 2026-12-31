@@ -19,6 +19,7 @@
 #include "base/StepMask.h"
 
 #include "base/Types.h"
+#include "domain/NoteSteps.h"
 #include "model/Enums.h"
 #include "params/ParamSpec.h"
 
@@ -105,11 +106,11 @@ std::optional<int> scalePadSemitones(const model::Track&, int pad) noexcept;
 // Put the pads' pitches on steps, as one undo step, stored as REC stores the same pads: on a MIDI or PLUGIN track the
 // pads are the step's chord, an AS-1 or SAMPLE track keeps the last one. An unlit step starts fresh with an `entry`
 // trigger (FULL or HALF), a PARAM step becomes one, any other keeps its trigger, velocity, timing and other locks. A
-// Foundry step in `overdub` keeps its drums and gets the pads' as well. The pads' notes play at the step's velocity and
+// step in `overdub` keeps the notes that stay with the pads' (noteStays). The pads' notes play at the step's velocity and
 // LENGTH. Steps past the pattern's length are left alone. Returns the steps changed (0 also when no step can hold the
 // pitch).
 int setStepPitches(edit::CommandBus&, TrackPattern, base::StepMask steps, const PadPitches&, model::Trig entry,
-                   base::StepMask overdub = {});
+                   base::StepMask overdub = {}, const NoteKeeper& keeper = {});
 // STEP entry (v1 StepController): true when a trigger was set, false when one was cleared. A new FULL or HALF trigger
 // takes `pitches`.
 bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry, const PadPitches& pitches = {});

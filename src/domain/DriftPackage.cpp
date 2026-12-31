@@ -140,7 +140,9 @@ public:
         if (! sp::isFolderEntryName(entry))
             return fail(name + " has a name that a package cannot have. Rename it.", path.string());
         if (const auto [there, added] = seen_.try_emplace(lower(entry), Seen {entry, path}); ! added)
-            return there->second.path == path ? void() : fail("Two files are named " + name + ". Rename one of them.", path.string());
+            return there->second.path == path || store::sameContent(there->second.path, path)
+                       ? void()
+                       : fail("Two files are named " + name + ". Rename one of them.", path.string());
         bytes_ += bytes + entry.size() * 2 + kEntryBytes;
         all_.push_back({std::move(entry), path, bytes});
     }
@@ -370,32 +372,6 @@ std::string listOf(std::string_view name, const std::string& version, const std:
     return out;
 }
 
-// `f` with each plug-in that a track or an effect of any scene uses (model::PluginInstrument or model::PluginFx).
-template <typename F>
-void eachPlugin(const model::Project& project, F&& f)
-{
-    const auto effect = [&f](const model::EffectSlot& slot) {
-        if (slot.type == model::EffectType::Plugin && ! slot.plugin.id.empty())
-            f(slot.plugin);
-    };
-    for (const auto& scene : project.scenes)
-    {
-        for (const auto& track : scene.tracks)
-        {
-            if (track.type == model::TrackType::Plugin && ! track.plugin.id.empty())
-                f(track.plugin);
-            for (const auto& slot : track.insertFx)
-                effect(slot);
-        }
-        effect(scene.sendFx);
-        for (const auto& slot : scene.sendFxExtra)
-            effect(slot);
-        effect(scene.masterFx);
-        for (const auto& slot : scene.masterFxExtra)
-            effect(slot);
-    }
-}
-
 // What the project names and the staged bundle does not have.
 void addMissing(std::vector<std::string>& missing, const model::Project& project, const fs::path& bundle)
 {
@@ -404,7 +380,7 @@ void addMissing(std::vector<std::string>& missing, const model::Project& project
         if (! file.empty() && ! isPlainFile(bundle / "plugins" / file) && plugins.insert(name).second)
             missing.push_back(name + "'s settings");
     };
-    eachPlugin(project, [&](const auto& plugin) {
+    pluginFiles::eachPlugin(project, [&](const auto& plugin) {
         state(plugin.name.empty() ? plugin.id : plugin.name, plugin::clap::StateStore::fileNameOf(plugin.state));
     });
     for (std::size_t s = 0; s < project.scenes.size(); ++s)
@@ -624,7 +600,7 @@ base::Result<void> runsHere(const fs::path& binary, const plugin::scan::AbiPolic
 std::vector<Plugin> used(const model::Project& project)
 {
     std::vector<Plugin> out;
-    eachPlugin(project, [&out](const auto& plugin) {
+    pluginFiles::eachPlugin(project, [&out](const auto& plugin) {
         if (std::none_of(out.begin(), out.end(), [&](const auto& p) { return p.id == plugin.id; }))
             out.push_back({plugin.id, plugin.name.empty() ? plugin.id : plugin.name});
     });
@@ -642,8 +618,19 @@ base::Result<Saved> save(const model::Project& project, const fs::path& file, co
     for (const auto& plugin : source.plugins)
         if (! isThere(plugin))
             saved.missing.push_back(plugin.name);
-    for (auto& name : projectSamples::notFound(project, source.samples, source.bundle))
-        saved.missing.push_back(std::move(name));
+    const auto addNames = [&saved](const std::vector<std::string>& names) {
+        for (const auto& name : names)
+            if (std::find(saved.missing.begin(), saved.missing.end(), name) == saved.missing.end())
+                saved.missing.push_back(name);
+    };
+    addNames(projectSamples::notFound(project, source.samples, source.bundle));
+    const auto settings = std::find_if(source.folders.begin(), source.folders.end(),
+                                       [](const store::Folder& states) { return states.name == "plugins"; });
+    const auto plugged = settings == source.folders.end()
+                             ? pluginFiles::Played {}
+                             : pluginFiles::played(project, *settings, source.pluginFiles, source.bundle);
+    addNames(plugged.missing);
+    addNames(plugged.older);
     if (! source.anyway && ! saved.missing.empty())
         return saved;
 
@@ -667,9 +654,7 @@ base::Result<Saved> save(const model::Project& project, const fs::path& file, co
         return base::Result<Saved>::failure(kCancelled);
     if (collected.noRoom > 0)
         return base::Error {"There is not enough room for it on that disk", {}, ENOSPC};
-    for (const auto& name : collected.missing)
-        if (std::find(saved.missing.begin(), saved.missing.end(), name) == saved.missing.end())
-            saved.missing.push_back(name);
+    addNames(collected.missing);
     addMissing(saved.missing, project, bundle);
     if (! source.anyway && ! saved.missing.empty())
         return saved;
@@ -678,6 +663,8 @@ base::Result<Saved> save(const model::Project& project, const fs::path& file, co
     files.addFolder(std::string(kProject), bundle);
     addKept(files, collected.samples.empty() ? project.samples : collected.samples, projectSamples::played(project),
             source.bundle);
+    for (const auto& [relative, from] : plugged.files) // straight from where they are: a SoundFont can be large
+        files.add(std::string(kProject) + relative.generic_string(), from);
     std::vector<Packed> plugins;
     for (const auto& plugin : source.plugins)
         if (isThere(plugin))

@@ -3,16 +3,20 @@
 #include "base/Sha256.h"
 #include "base/os/File.h"
 #include "params/Params.h"
+#include "services/interop/sp16/EarlierRetrigs.h"
 #include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/PrjBundle.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/store/Cbor.h"
 
 #include "InteropFixtures.h"
+#include "OldRetrigs.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <functional>
+#include <memory>
 
 using namespace services::interop::sp16;
 namespace store = services::store;
@@ -669,4 +673,522 @@ TEST_CASE("prj bundle keeps an opaque sidecar apart from the settings used for r
     CHECK(interop_test::bytesOf(archive) == foreign);
     REQUIRE(importPrjBytes(bytes, "Other.prj", bundle, {}));
     CHECK(fs::file_size(archive) == 0);
+}
+
+TEST_CASE("prj bundle: RETRIGGER SPEEDs that an older importer read too fast are corrected, whatever else was changed",
+          "[services][interop][retrig]")
+{
+    const int importer = GENERATE(17, 14, 10); // nine rates, six, six with the step locks' words as they are
+    CAPTURE(importer);
+    const auto stock = interop_test::retrigStock();
+    const auto bundle = interop_test::runDir() / "retrigs.sixteen";
+    auto edited = interop_test::importedBy(importer, stock, bundle);
+    // Not on the stack: a project has 4 MB.
+    const auto readThen = std::make_unique<const model::Project>(*edited);
+    const auto readNow = interop_test::readBy(kImporterVersion, stock);
+    const auto &was = *readThen, &is = *readNow;
+    constexpr auto kSpeed = model::LockSlot::RetriggerSpeed;
+    const auto speed = [](const model::Project& p, std::size_t track) { return p.scenes[0].tracks[track].seq.retriggerSpeed; };
+    const auto lock = [](const model::Project& p, int track) {
+        const auto* there = p.scenes[0].patterns[0].lock(0, track, model::LockSlot::RetriggerSpeed);
+        REQUIRE(there);
+        return static_cast<int>(there->value);
+    };
+    // 1/4, 1/8, 1/16 and 1/2 beat, and 1/4 and 1/16 beat on the steps.
+    CHECK(std::array {speed(is, 0), speed(is, 1), speed(is, 2), speed(is, 3), speed(is, 4), lock(is, 0), lock(is, 2)} ==
+          std::array {5, 4, 2, 5, 10, 5, 2});
+    for (std::size_t t : {0u, 1u, 3u, 4u})
+        REQUIRE(speed(was, t) != speed(is, t));
+    for (int t : {0, 1, 4, 5})
+        REQUIRE(lock(was, t) != lock(is, t));
+
+    // What a player does in between. The speeds stay as they were read, but for those set by hand.
+    edited->settings.tempo = 133;
+    auto& scene = edited->scenes[0];
+    scene.tracks[0].volume = 55;
+    scene.tracks[4].seq.retriggerSpeed = 8;                    // set by hand
+    scene.tracks[5].seq.retriggerCount = 4;                    // made here, on a track that has no retriggers in the file
+    scene.patterns[0].setLock({0, 4, kSpeed, 9});              // set by hand
+    scene.patterns[0].setLock({8, 0, kSpeed, 3});
+    model::StepLock roll {0, 1, kSpeed, static_cast<double>(lock(was, 1))};
+    roll.rollShape = 1;
+    scene.patterns[0].setLock(roll);                           // printed by GENERATE
+    scene.patterns[0].setLock({24, 5, kSpeed, 2});             // made here
+    scene.patterns[3] = scene.patterns[0];                     // a copied pattern
+    scene.patterns[3].cells[0][4].trig = model::Trig::Full;    // changed since
+    edited->scenes[2] = scene;                                 // a copied scene
+    edited->scenes[2].tracks[1].playback.sample.clear();       // with another sample on one track
+    edited->scenes[5].tracks[0] = scene.tracks[0];             // made here in an empty scene, with a sample of the file
+    edited->scenes[5].tracks[0].seq.retriggerCount = 2;
+    edited->scenes[5].tracks[1].seq.retriggerCount = 3;
+    REQUIRE(store::saveBundle(*edited, bundle));
+
+    const auto wanted = std::make_unique<model::Project>(*edited);
+    auto& expected = *wanted;
+    expected.origin.stockRetrigs = kAllStockRetrigs;
+    for (std::size_t s : {0u, 2u})
+    {
+        auto& corrected = expected.scenes[s];
+        for (std::size_t t : {0u, 1u, 2u, 3u})
+            corrected.tracks[t].seq.retriggerSpeed = speed(is, t);
+        for (std::size_t p : {0u, 3u})
+            for (int t : {0, 2})
+                corrected.patterns[p].setLock({0, static_cast<std::uint8_t>(t), kSpeed, static_cast<double>(lock(is, t))});
+        for (int t : {0, 1, 2, 4})
+            corrected.patterns[1].setLock({0, static_cast<std::uint8_t>(t), kSpeed,
+                                           is.scenes[0].patterns[1].lock(0, t, kSpeed)->value});
+    }
+    for (auto& track : expected.scenes[1].tracks) // it retriggers nothing: for an export
+        track.seq.retriggerSpeed = is.scenes[1].tracks[static_cast<std::size_t>(&track - expected.scenes[1].tracks.data())].seq.retriggerSpeed;
+    for (std::size_t s : {7u, 8u, 9u, 10u}) // as they were
+        expected.scenes[s] = is.scenes[s];
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    REQUIRE(*opened->project == *edited);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+    for (std::size_t s = 0; s < expected.scenes.size(); ++s)
+        for (std::size_t i = 0; i < 16; ++i)
+        {
+            CAPTURE(s, i);
+            CHECK(opened->project->scenes[s].tracks[i].seq.retriggerSpeed == expected.scenes[s].tracks[i].seq.retriggerSpeed);
+            CHECK(opened->project->scenes[s].patterns[i] == expected.scenes[s].patterns[i]);
+        }
+    CHECK(*opened->project == expected);
+    CHECK(opened->migrated.project);
+    CHECK(opened->migrated.scenes.to_ulong() == 0b111'1000'0111);
+
+    // Once: a speed set by hand afterwards stays, also one that the file was once read as.
+    REQUIRE(store::saveBundle(*opened->project, bundle));
+    opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) == 0);
+    CHECK(*opened->project == expected);
+    CHECK((! opened->migrated.project && opened->migrated.scenes.none()));
+    opened->project->scenes[0].tracks[0].seq.retriggerSpeed = speed(was, 0);
+    REQUIRE(store::saveBundle(*opened->project, bundle));
+    opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) == 0);
+    CHECK(speed(*opened->project, 0) == speed(was, 0));
+}
+
+TEST_CASE("prj bundle: RETRIGGER SPEEDs stay as they are where the file cannot say, or DriftOS made the project",
+          "[services][interop][retrig]")
+{
+    const auto stock = interop_test::retrigStock();
+    const auto bundle = interop_test::runDir() / "retrigs-kept.sixteen";
+    const auto kept = [&] {
+        auto opened = store::openBundle(bundle);
+        REQUIRE(opened);
+        const auto before = std::make_unique<const model::Project>(*opened->project);
+        CHECK(correctRetrigSpeeds(opened.value(), bundle) == 0);
+        CHECK(*opened->project == *before);
+        CHECK((! opened->migrated.project && opened->migrated.scenes.none()));
+    };
+    SECTION("imported by this version")
+    {
+        REQUIRE(importPrjBytes(writeContainer(stock), "Rolls.prj", bundle, {}));
+        kept();
+    }
+    SECTION("the original is gone")
+    {
+        interop_test::importedBy(17, stock, bundle);
+        fs::remove(bundle / kOriginalPrjFile);
+        kept();
+    }
+    SECTION("the original is another file")
+    {
+        interop_test::importedBy(17, stock, bundle);
+        auto other = stock;
+        other.props.emplace_back("projectBpm", Var::ofInt(135));
+        REQUIRE(base::os::writeFileSynced((bundle / kOriginalPrjFile).string(), writeContainer(other)));
+        kept();
+    }
+    SECTION("a package with DriftOS settings beside the project, or inside it")
+    {
+        const bool inside = GENERATE(false, true);
+        CAPTURE(inside);
+        auto made = interop_test::readBy(17, stock);
+        made->settings.masterKey = 5;
+        const auto settings = makeProjectSidecar(*made, stock, -1, {.retrig = StockRetrigLayout::Steps});
+        REQUIRE(settings);
+        auto file = stock;
+        if (inside)
+            file.props.emplace_back(std::string(kInlineExtras), Var::ofBinary(settings.value()));
+        interop_test::importedBy(17, file, bundle, inside ? std::vector<std::byte> {} : settings.value());
+        if (inside) // also when they could not be matched with the project
+            REQUIRE(base::os::writeFileSynced((bundle / kOriginalSidecarFile).string(), {}));
+        auto opened = store::openBundle(bundle);
+        REQUIRE(opened);
+        const auto before = std::make_unique<const model::Project>(*opened->project);
+        CHECK(correctRetrigSpeeds(opened.value(), bundle) == 0);
+        CHECK(opened->project->scenes == before->scenes);
+        CHECK(opened->migrated.scenes.none());
+    }
+    SECTION("a DriftOS project that EMBER16 saved")
+    {
+        const auto settings = GENERATE(as<Var> {}, Var::ofBinary({std::byte {1}}), Var::ofString(std::string(kInlineExtras)));
+        const std::string name = settings.t == Var::T::String ? "name" : std::string(kInlineExtras);
+        interop_test::importedBy(17, stock, bundle,
+                                 writeContainer({"Sp16xSidecar", {{"v", Var::ofInt(42)}}, {{"Item", {{name, settings}}, {}}}}));
+        kept();
+    }
+    SECTION("nothing retriggers")
+    {
+        auto still = stock;
+        still.children.clear();
+        interop_test::importedBy(17, still, bundle);
+        kept();
+    }
+}
+
+TEST_CASE("prj bundle: RETRIGGER SPEEDs beside another app's settings, a newer chunk and an unread scene",
+          "[services][interop][retrig]")
+{
+    const auto stock = interop_test::retrigStock();
+    const auto bundle = interop_test::runDir() / "retrigs-beside.sixteen";
+    const auto foreign = writeContainer({"Sp16xSidecar", {{"v", Var::ofInt(42)}}, {}});
+    interop_test::importedBy(17, stock, bundle, foreign);
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    SECTION("corrected for this session, though it cannot be saved")
+    {
+        opened->readOnly = true;
+        CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+        CHECK(opened->project->scenes[0].tracks[0].seq.retriggerSpeed == 5);
+    }
+    SECTION("a scene that was not read in full: the next open corrects it")
+    {
+        const auto scene = opened->project->scenes[0];
+        opened->unreadScenes.set(0);
+        CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+        CHECK(opened->project->scenes[0] == scene);
+        CHECK(opened->project->scenes[7].tracks[0].seq.retriggerSpeed == 4);
+        CHECK(opened->project->origin.stockRetrigs == kAllStockRetrigs - 1);
+        CHECK((opened->migrated.project && opened->migrated.scenes.to_ulong() == 0b111'1000'0010));
+        opened->project->scenes[7].tracks[0].seq.retriggerSpeed = 0; // set by hand
+        REQUIRE(store::saveBundle(*opened->project, bundle));
+        opened = store::openBundle(bundle);
+        REQUIRE(opened);
+        CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+        CHECK(opened->migrated.scenes.to_ulong() == 1);
+        CHECK(opened->project->scenes[0].tracks[0].seq.retriggerSpeed == 5);
+        CHECK(opened->project->scenes[7].tracks[0].seq.retriggerSpeed == 0);
+        CHECK(opened->project->origin.stockRetrigs == kAllStockRetrigs);
+    }
+}
+
+TEST_CASE("prj bundle: RETRIGGER SPEEDs of a project with EMBER16's settings are corrected", "[services][interop][retrig]")
+{
+    auto stock = interop_test::retrigStock();
+    if (GENERATE(false, true))
+        stock.props.emplace_back("masterKey", Var::ofString("8B"));
+    else
+        stock.children[0].children[0].children.push_back({"InsertFx0", {{"effectType", Var::ofString("TapeEcho")}}, {}});
+    const auto bundle = interop_test::runDir() / "retrigs-ember.sixteen";
+    interop_test::importedBy(17, stock, bundle);
+    REQUIRE(fs::file_size(bundle / kOriginalSidecarFile) > 0); // this app's copy of them
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+    CHECK(opened->project->scenes[0].tracks[0].seq.retriggerSpeed == 5);
+}
+
+TEST_CASE("prj bundle: RETRIGGER SPEEDs of a file with another version number are corrected", "[services][interop][retrig]")
+{
+    auto stock = interop_test::retrigStock();
+    if (GENERATE(false, true))
+        stock.props[0].second = Var::ofInt(9); // no version the firmware reads: the import takes it for the current one
+    else
+        stock.props.clear();
+    const auto bundle = interop_test::runDir() / "retrigs-version.sixteen";
+    interop_test::importedBy(17, stock, bundle);
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+    CHECK(opened->project->scenes == interop_test::readBy(kImporterVersion, stock)->scenes);
+}
+
+TEST_CASE("prj bundle: RETRIGGER SPEEDs are corrected where scenes, patterns and tracks went", "[services][interop][retrig]")
+{
+    using Project = model::Project;
+    const auto moveTrack = [](model::Scene& from, std::size_t t, model::Scene& to, std::size_t u) {
+        std::swap(from.tracks[t], to.tracks[u]);
+        for (std::size_t p = 0; p < from.patterns.size(); ++p)
+        {
+            auto &a = from.patterns[p], &b = to.patterns[p];
+            std::swap(a.cells[t], b.cells[u]);
+            const auto take = [](model::Pattern& pattern, std::size_t track) {
+                std::vector<model::StepLock> out;
+                for (const auto& lock : pattern.locks)
+                    if (lock.track == track)
+                        out.push_back(lock);
+                std::erase_if(pattern.locks, [track](const auto& lock) { return lock.track == track; });
+                return out;
+            };
+            const auto there = take(a, t), here = take(b, u);
+            for (auto lock : there)
+            {
+                lock.track = static_cast<std::uint8_t>(u);
+                b.setLock(lock);
+            }
+            for (auto lock : here)
+            {
+                lock.track = static_cast<std::uint8_t>(t);
+                a.setLock(lock);
+            }
+        }
+    };
+    const auto fill = [](model::Scene& scene) {
+        for (std::size_t p : {8u, 9u})
+            for (auto& cells : scene.patterns[p].cells)
+                for (std::size_t step = 0; step < 64; step += 4)
+                    cells[step].trig = model::Trig::Full;
+    };
+    const auto byHand = [](model::Scene& scene) {
+        for (auto& track : scene.tracks)
+            track.seq.retriggerSpeed = 1; // the file has it nowhere
+    };
+    const auto noLocks = [](model::Scene& scene) {
+        for (auto& pattern : scene.patterns)
+            std::erase_if(pattern.locks, [](const auto& lock) { return lock.slot == model::LockSlot::RetriggerSpeed; });
+    };
+    struct Move
+    {
+        const char* what;
+        std::function<void(Project&)> make;
+    };
+    const auto move = GENERATE_COPY(values<Move>({
+        {"a pattern pasted over another", [](Project& p) { p.scenes[0].patterns[1] = p.scenes[0].patterns[0]; }},
+        {"two patterns swapped", [](Project& p) { std::swap(p.scenes[0].patterns[0], p.scenes[0].patterns[1]); }},
+        {"a pattern given the steps of another", [](Project& p) { p.scenes[0].patterns[1].cells = p.scenes[1].patterns[0].cells; }},
+        {"a scene given the steps of another on the same samples",
+         [](Project& p) {
+             for (std::size_t i : {0u, 1u})
+                 p.scenes[0].patterns[i].cells = p.scenes[9].patterns[i].cells;
+         }},
+        {"a scene given the patterns of another on the same samples",
+         [](Project& p) {
+             for (std::size_t i : {0u, 1u})
+                 p.scenes[0].patterns[i] = p.scenes[9].patterns[i];
+         }},
+        {"a copied scene with more patterns, and with another sample on one track",
+         [&](Project& p) {
+             p.scenes[4] = p.scenes[0];
+             p.scenes[4].patterns[7] = p.scenes[0].patterns[1];
+             p.scenes[4].tracks[1].playback.sample.clear();
+             fill(p.scenes[4]);
+         }},
+        {"a pattern pasted over one with the same steps", [](Project& p) { p.scenes[8].patterns[1] = p.scenes[8].patterns[0]; }},
+        {"a pattern in an empty place, with more steps on tracks that it did not use",
+         [](Project& p) {
+             auto& pattern = p.scenes[0].patterns[5] = p.scenes[0].patterns[0];
+             for (std::size_t t : {6u, 7u})
+                 for (std::size_t step = 0; step < 64; step += 2)
+                     pattern.cells[t][step].trig = model::Trig::Full;
+         }},
+        {"a scene pasted over one with the same steps and samples", [](Project& p) { p.scenes[7] = p.scenes[0]; }},
+        {"the same, with every track at a speed set by hand",
+         [&](Project& p) {
+             p.scenes[7] = p.scenes[0];
+             byHand(p.scenes[7]);
+         }},
+        {"the same, with no speeds on the steps, and no sample on one track",
+         [&](Project& p) {
+             p.scenes[7] = p.scenes[0];
+             p.scenes[7].tracks[0].playback.sample.clear();
+             noLocks(p.scenes[7]);
+         }},
+        {"two scenes with the same steps and samples swapped", [](Project& p) { std::swap(p.scenes[7], p.scenes[0]); }},
+        {"two tracks with the same steps and samples swapped", [&](Project& p) { moveTrack(p.scenes[0], 0, p.scenes[7], 0); }},
+        {"the same, with a speed set by hand on both",
+         [&](Project& p) {
+             moveTrack(p.scenes[0], 0, p.scenes[7], 0);
+             p.scenes[0].tracks[0].seq.retriggerSpeed = p.scenes[7].tracks[0].seq.retriggerSpeed = 1;
+         }},
+        {"the same, with no speeds on the steps",
+         [&](Project& p) {
+             moveTrack(p.scenes[0], 0, p.scenes[7], 0);
+             noLocks(p.scenes[0]);
+             noLocks(p.scenes[7]);
+         }},
+        {"two scenes swapped", [](Project& p) { std::swap(p.scenes[0], p.scenes[1]); }},
+        {"a scene pasted over one that does not retrigger", [](Project& p) { p.scenes[1] = p.scenes[0]; }},
+        {"two tracks swapped", [&](Project& p) { moveTrack(p.scenes[0], 0, p.scenes[0], 1); }},
+        {"two tracks of different scenes swapped, and more patterns",
+         [&](Project& p) {
+             moveTrack(p.scenes[0], 0, p.scenes[1], 1);
+             fill(p.scenes[1]);
+         }},
+    }));
+    const int importer = GENERATE(17, 14, 10);
+    CAPTURE(move.what, importer);
+    const auto stock = interop_test::retrigStock();
+    const auto bundle = interop_test::runDir() / "retrigs-moved.sixteen";
+    auto edited = interop_test::importedBy(importer, stock, bundle);
+    auto expected = interop_test::readBy(kImporterVersion, stock);
+    move.make(*edited);
+    move.make(*expected);
+    REQUIRE(store::saveBundle(*edited, bundle));
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+    CHECK(opened->project->origin.stockRetrigs == kAllStockRetrigs);
+    const auto retriggers = [](const model::Scene& scene, std::size_t track) {
+        return scene.tracks[track].seq.retriggerCount > 1 || std::ranges::any_of(scene.patterns, [&](const auto& pattern) {
+                   return std::ranges::any_of(pattern.locks, [&](const auto& lock) {
+                       return lock.track == track && lock.slot == model::LockSlot::RetriggerCount && lock.value > 1;
+                   });
+               });
+    };
+    for (std::size_t s = 0; s < expected->scenes.size(); ++s)
+        for (std::size_t i = 0; i < 16; ++i)
+        {
+            CAPTURE(s, i);
+            if (retriggers(opened->project->scenes[s], i))
+                CHECK(opened->project->scenes[s].tracks[i].seq.retriggerSpeed == expected->scenes[s].tracks[i].seq.retriggerSpeed);
+            CHECK(opened->project->scenes[s].patterns[i].locks == expected->scenes[s].patterns[i].locks);
+        }
+}
+
+TEST_CASE("prj bundle: a RETRIGGER SPEED made here stays, also where one in the file is alike", "[services][interop][retrig]")
+{
+    const auto stock = interop_test::retrigStock();
+    const auto bundle = interop_test::runDir() / "retrigs-made.sixteen";
+    auto edited = interop_test::importedBy(17, stock, bundle);
+    constexpr auto kSpeed = model::LockSlot::RetriggerSpeed;
+    auto& scene = edited->scenes[0];
+    const auto was = scene.patterns[0].lock(0, 0, kSpeed)->value;
+    // A new pattern: the first step of a track that retriggers, at the speed the file's first step was read as.
+    scene.patterns[5].cells[0][0].trig = model::Trig::Full;
+    scene.patterns[5].setLock({0, 0, kSpeed, was});
+    // And one that has every step of the file's patterns, among many.
+    for (auto& cells : scene.patterns[6].cells)
+        for (std::size_t step = 0; step < 64; ++step)
+            cells[step].trig = model::Trig::Full;
+    scene.patterns[6].setLock({0, 0, kSpeed, scene.patterns[1].lock(0, 0, kSpeed)->value});
+    // A new track in a new scene, with a sample of the file and the speed that its track was read as.
+    auto& track = edited->scenes[6].tracks[0];
+    track.playback.sample = scene.tracks[0].playback.sample;
+    track.seq = scene.tracks[0].seq;
+    edited->scenes[6].patterns[0].cells[0][4].trig = model::Trig::Full;
+    // New scenes with the beat of one in the file, at the speeds that its tracks were read as: on other samples, on none,
+    // and like the file's scene without samples.
+    for (std::size_t s : {12u, 13u, 14u})
+    {
+        const auto& like = edited->scenes[s == 14 ? 10 : 0];
+        for (std::size_t t = 0; t < 6; ++t)
+        {
+            auto& made = edited->scenes[s].tracks[t];
+            made.seq = like.tracks[t].seq;
+            made.playback.sample = s == 12 ? "Samples/mine" + std::to_string(t) + ".wav" : "";
+            for (std::size_t p : {0u, 1u})
+                edited->scenes[s].patterns[p].cells[t] = like.patterns[p].cells[t];
+        }
+    }
+    // And one with a sample that the file does not retrigger.
+    edited->scenes[15].tracks[0].seq = scene.tracks[0].seq;
+    edited->scenes[15].tracks[0].playback.sample = scene.tracks[3].playback.sample;
+    for (std::size_t p : {0u, 1u})
+        edited->scenes[15].patterns[p].cells[0] = scene.patterns[p].cells[3];
+    REQUIRE(store::saveBundle(*edited, bundle));
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+    CHECK(opened->project->scenes[0].tracks[0].seq.retriggerSpeed == 5);
+    CHECK(opened->project->scenes[0].patterns[5] == scene.patterns[5]);
+    CHECK(opened->project->scenes[0].patterns[6] == scene.patterns[6]);
+    for (std::size_t s : {6u, 12u, 13u, 14u, 15u})
+    {
+        CAPTURE(s);
+        CHECK(opened->project->scenes[s] == edited->scenes[s]);
+    }
+}
+
+TEST_CASE("prj bundle: RETRIGGER SPEEDs are corrected in a scene whose busiest track got another sample, not those put right",
+          "[services][interop][retrig]")
+{
+    // Scenes 1 and 2: the same beat and samples, and the third track retriggers at 1/8 and at 1/2 beat. Scenes 3
+    // and 4: one step.
+    constexpr int kBeat = 65536;
+    constexpr auto kSpeed = model::LockSlot::RetriggerSpeed;
+    const std::vector<std::vector<int>> beat {{0, 8, 16, 24, 32, 40, 48, 56}};
+    const auto scene = [&](int index, int speed, int onStep) { // of a step it is a place in the list of rates
+        return interop_test::retrigScene(
+            index, "kit", {{1, 0, -1, -1, -1, 4}, {1, 0, -1, -1, -1, 2}, {3, kBeat + speed, 3, onStep, -1, 8}}, beat);
+    };
+    const Node stock {
+        "ProjectData", {{"versionNo", Var::ofInt(3)}},
+        {scene(0, 8, 2), scene(1, 2, 6), interop_test::retrigScene(2, "one", {{3, kBeat + 4, 3, 4, -1}}, {{0}}),
+         interop_test::retrigScene(3, "other", {{3, kBeat + 4, 5, 8, -1}}, {{0}})}};
+    const auto bundle = interop_test::runDir() / "retrigs-uneven.sixteen";
+    auto edited = interop_test::importedBy(17, stock, bundle);
+    const auto right = interop_test::readBy(kImporterVersion, stock);
+    const auto speedOf = [](const model::Scene& s, std::size_t track) { return s.tracks[track].seq.retriggerSpeed; };
+    const auto lockOf = [](const model::Scene& s, std::size_t pattern, int track) {
+        return static_cast<int>(s.patterns[pattern].lock(0, track, kSpeed)->value);
+    };
+    // What one is put right to, the other was read as.
+    REQUIRE(speedOf(right->scenes[0], 2) == speedOf(edited->scenes[1], 2));
+    REQUIRE(lockOf(right->scenes[0], 0, 2) == lockOf(edited->scenes[1], 0, 2));
+    REQUIRE(lockOf(right->scenes[2], 0, 0) == lockOf(edited->scenes[3], 0, 0));
+
+    // Copies of the second: whole, in a scene and as a pattern, and with another sample on the third track, which has more
+    // steps than the others have together.
+    edited->scenes[4] = edited->scenes[5] = edited->scenes[1];
+    edited->scenes[5].tracks[2].playback.sample.clear();
+    edited->scenes[7].patterns[3] = edited->scenes[1].patterns[0];
+    // A new scene with this beat that has only the first track's sample.
+    edited->scenes[6] = edited->scenes[1];
+    for (std::size_t t : {1u, 2u})
+        edited->scenes[6].tracks[t].playback.sample.clear();
+    edited->scenes[6].patterns[0].locks.clear();
+    edited->scenes[6].tracks[2].seq.retriggerCount = 3;
+    // The first scene, put right by hand.
+    edited->scenes[0].tracks[2].seq.retriggerSpeed = speedOf(right->scenes[0], 2);
+    edited->scenes[0].patterns[0].setLock({0, 2, kSpeed, static_cast<double>(lockOf(right->scenes[0], 0, 2))});
+    // The pattern of one step in an empty place, with more steps on other tracks, and new ones that have this step and that
+    // speed too, but no RETRIGGER CNT of that step or another.
+    for (std::size_t p : {3u, 4u, 5u})
+    {
+        edited->scenes[2].patterns[p] = edited->scenes[2].patterns[0];
+        for (std::size_t t : {4u, 5u})
+            edited->scenes[2].patterns[p].cells[t][8].trig = model::Trig::Full;
+    }
+    std::erase_if(edited->scenes[2].patterns[4].locks, [](const auto& lock) { return lock.slot != kSpeed; });
+    edited->scenes[2].patterns[5].setLock({0, 0, model::LockSlot::RetriggerCount, 2});
+    // That pattern alone, at another RETRIGGER CNT. The original, put right by hand, with more steps and the CNT of the
+    // fourth scene's.
+    edited->scenes[2].patterns[6] = edited->scenes[2].patterns[0];
+    edited->scenes[2].patterns[6].setLock({0, 0, model::LockSlot::RetriggerCount, 2});
+    edited->scenes[2].patterns[0].cells = edited->scenes[2].patterns[3].cells;
+    edited->scenes[2].patterns[0].setLock({0, 0, model::LockSlot::RetriggerCount, 5});
+    edited->scenes[2].patterns[0].setLock({0, 0, kSpeed, static_cast<double>(lockOf(right->scenes[2], 0, 0))});
+    REQUIRE(store::saveBundle(*edited, bundle));
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+    const auto& scenes = opened->project->scenes;
+    CHECK(speedOf(scenes[0], 2) == speedOf(right->scenes[0], 2));
+    CHECK(lockOf(scenes[0], 0, 2) == lockOf(right->scenes[0], 0, 2));
+    for (std::size_t s : {4u, 5u})
+    {
+        CAPTURE(s);
+        CHECK(speedOf(scenes[s], 2) == speedOf(right->scenes[1], 2));
+        CHECK(lockOf(scenes[s], 0, 2) == lockOf(right->scenes[1], 0, 2));
+    }
+    CHECK(lockOf(scenes[7], 3, 2) == lockOf(right->scenes[1], 0, 2));
+    CHECK(speedOf(scenes[6], 2) == speedOf(edited->scenes[6], 2));
+    CHECK(speedOf(scenes[1], 2) == speedOf(right->scenes[1], 2));
+    CHECK(lockOf(scenes[1], 0, 2) == lockOf(right->scenes[1], 0, 2));
+    for (std::size_t p : {0u, 3u, 6u})
+    {
+        CAPTURE(p);
+        CHECK(lockOf(scenes[2], p, 0) == lockOf(right->scenes[2], 0, 0));
+    }
+    for (std::size_t p : {4u, 5u})
+    {
+        CAPTURE(p);
+        CHECK(scenes[2].patterns[p] == edited->scenes[2].patterns[p]);
+    }
 }

@@ -8,6 +8,7 @@ app_module(plugin
         clap/Instance.cpp
         clap/InstanceProcess.cpp
         clap/LibraryLoader.cpp
+        clap/NamedFiles.cpp
         clap/OwnSequencer.cpp
         clap/ParamsState.cpp
         clap/PluginScreen.cpp
@@ -16,6 +17,7 @@ app_module(plugin
         clap/SampleMenu.cpp
         clap/ScreenExt.cpp
         clap/StateFiles.cpp
+        clap/Steps.cpp
         clap/UserPresets.cpp
         lv2/Metadata.cpp
         lv2/Adapter.cpp

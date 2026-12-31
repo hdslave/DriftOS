@@ -67,8 +67,10 @@
 #include "engine/BlockContext.h"
 #include "engine/notes/NoteEvent.h"
 #include "plugin/clap/Events.h"
+#include "plugin/clap/NamedFiles.h"
 #include "plugin/clap/ParamsState.h"
 #include "plugin/clap/SampleMenu.h"
+#include "plugin/clap/Steps.h"
 
 #include <clap/host.h>
 #include <clap/plugin.h>
@@ -79,6 +81,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -303,6 +306,18 @@ public:
     base::Result<void> loadPreset(std::uint32_t kind, const std::string& location, const std::string& loadKey);
     bool canLoadPresets() const noexcept; // it has preset-load
     bool canSaveState() const noexcept;
+    // The player chose `file` for the plug-in, maybe the one it has: it can hold something else by now (NamedFiles.h).
+    void fileChosen(const std::filesystem::path& file)
+    {
+        files_.erase(file);
+        dirty_.store(true, std::memory_order_release);
+    }
+    bool missedCopies() const; // it plays an original in the place of the project's copy (ProjectFiles::missedCopyOf)
+    bool hasFilesIn(const std::filesystem::path& folder) const
+    {
+        return std::ranges::any_of(files_, [below = folder.string() + "/"](const auto& file)
+                                   { return file.first.string().starts_with(below); });
+    }
     bool hasNativeState() const noexcept { return stateExt_ != nullptr; }
     // LV2 state may change without a notification. Explicit snapshots also read clean instances.
     bool snapshotStateOnDemand() const noexcept { return dso_ == nullptr; }
@@ -353,6 +368,8 @@ public:
     std::uint32_t pageSuggestionSerial() const noexcept { return pageSuggestionSerial_.load(std::memory_order_acquire); }
     bool takeRedrawRequest() noexcept { return redraw_.exchange(false, std::memory_order_acq_rel); }
     SampleMenu& sampleMenu() noexcept { return sampleMenu_; } // the host's BROWSE, asked for by the plug-in
+    Steps& steps() noexcept { return steps_; }                // the track's steps, on the plug-in's own page
+    const Steps& steps() const noexcept { return steps_; }
     bool takePresetLoaded() noexcept { return presetLoaded_.exchange(false, std::memory_order_acq_rel); }
     const std::string& presetError() const noexcept { return presetError_; }
 
@@ -571,6 +588,7 @@ private:
     Role role_ = Role::Instrument;
     PluginInfo info_;
     HostInfo hostInfo_;
+    ProjectFiles::Files files_; // that its state names (main thread)
     clap_host_t host_ {};
     const clap_plugin_t* plugin_ = nullptr;
     const clap_plugin_params* paramsExt_ = nullptr;
@@ -637,6 +655,7 @@ private:
     int touchDrains_ = 0;
     std::uint32_t gesturesSeen_ = 0;
     SampleMenu sampleMenu_ {*this};
+    Steps steps_ {*this};
 
     struct Timer
     {
