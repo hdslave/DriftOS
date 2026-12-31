@@ -160,13 +160,22 @@ bool covers(const edit::StructuralChange& change, const Target& t)
     case Structure::Effect:
         return t.effectSlot >= 0 && sameScene && sameTrack &&
                (change.effectSlot < 0 || change.effectSlot == t.effectSlot);
+    case Structure::Name: // no parameter is among these
+    case Structure::SamplePoolAppend:
+    case Structure::Arrangement:
+    case Structure::MidiLearn:
+    case Structure::Motion:
+    case Structure::InsertOrder:
+        return false;
+    case Structure::Sample:
+        if (! change.scope.track.valid()) // the pool
+            return false;
+        [[fallthrough]];
     default: // a track or one of its parts, a scene's or the project's settings: a parameter may be among them
         return ! t.pattern.valid() && sameScene && change.scope.track == t.scope.track &&
                (t.effectSlot < 0 || change.kind == Structure::Track);
     }
 }
-
-const Target kTempo = paramTarget(params::ParamId::ProjectTempo, base::Scope::project());
 
 // What `step` puts where a value stands.
 struct Bearing
@@ -192,10 +201,8 @@ Bearing bearingOf(const Command& step, const Target& t, bool device)
         return {true, &step};
     switch (step.kind())
     {
-    case CommandKind::SetParam: // an insert's knob is a parameter of its track too, and a scene's own BPM is the tempo
-        if (t == kTempo ? own->param == params::ParamId::SceneBpm
-                        : t.kind == CommandKind::SetValue && ! device && own->effectSlot == t.effectSlot &&
-                              own->scope == t.scope)
+    case CommandKind::SetParam: // an insert's knob is a parameter of its track too
+        if (t.kind == CommandKind::SetValue && ! device && own->effectSlot == t.effectSlot && own->scope == t.scope)
             return kUnknown;
         return {};
     case CommandKind::SetStepCell:
@@ -398,6 +405,7 @@ public:
     }
     // All of it was known, so no later step changes what the row says.
     bool complete() const noexcept { return complete_; }
+    edit::UndoStack::Id id() const { return undone_ ? bus_.history().redoId(index_) : bus_.history().undoId(index_); }
 
 private:
     const model::Project& project() const { return bus_.project(); }
@@ -407,7 +415,8 @@ private:
     Bearing beside(const Target& t, bool device = false)
     {
         // Selecting a scene with a BPM of its own sets the tempo to it, and that is no step.
-        auto b = t == kTempo && std::ranges::any_of(project().scenes, [](const auto& s) { return s.bpm.has_value(); })
+        auto b = t.kind == CommandKind::SetParam && t.param == params::ParamId::ProjectTempo &&
+                         id().number < bus_.tempoMoved()
                      ? kUnknown
                      : Bearing {};
         for (auto i = index_; i-- > 0 && ! b.any;)
@@ -465,13 +474,14 @@ private:
         if (stage && at.isTrack())
         {
             const auto& p = project();
-            const auto& scene = p.scenes[static_cast<std::size_t>(at.scene.value())];
             const auto sync = paramBeside(params::ParamId::EnvSync, at);
-            if (! sync || (p.settings.mode2000 && // times of its own
-                           scene.tracks[static_cast<std::size_t>(at.track.value())].type == model::TrackType::Sample))
+            const auto type = paramBeside(params::ParamId::TrackType, at);
+            const auto old = paramBeside(params::ParamId::ProjectMode2000, base::Scope::project());
+            const auto asStock = paramBeside(params::ParamId::ProjectStockPlayback, base::Scope::project());
+            if (! sync || ! type || ! old || ! asStock ||
+                (*old >= 0.5 && *type == static_cast<double>(model::TrackType::Sample))) // 2000 MODE has its own times
                 return {};
-            const bool stock = (p.settings.stockPlayback && ! p.settings.mode2000) ||
-                               p.stockEnvelopeTiming(at.scene.value());
+            const bool stock = (*asStock >= 0.5 && *old < 0.5) || p.stockEnvelopeTiming(at.scene.value());
             env::formatEnvTime(*stage, env::clampIndex(*stage, v), *sync >= 0.5, buf, sizeof buf, stock,
                                p.settings.tempo);
             return buf;
@@ -617,13 +627,12 @@ public:
         std::vector<Kept> kept;
         kept.reserve(h.redoDepth() + h.undoDepth());
         const auto row = [&](std::size_t i, bool undone) {
-            const auto number = undone ? h.redoNumber(i) : h.undoNumber(i);
-            if (const auto old = std::ranges::find(kept_, number, &Kept::number); old != kept_.end())
-                return kept.emplace_back(*old).row;
             Reader reader(bus, i, undone);
+            if (const auto old = std::ranges::find(kept_, reader.id(), &Kept::id); old != kept_.end())
+                return kept.emplace_back(*old).row;
             auto r = reader.read();
-            if (reader.complete() && (undone || i > 0)) // the newest step may still grow with a knob that is turned on
-                kept.push_back({number, r});
+            if (reader.complete())
+                kept.push_back({reader.id(), r});
             return r;
         };
         HistoryView next;
@@ -653,7 +662,7 @@ public:
 private:
     struct Kept
     {
-        std::uint64_t number; // UndoStack's
+        edit::UndoStack::Id id;
         HistoryView::Step row;
     };
 

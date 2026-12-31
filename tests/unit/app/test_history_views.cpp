@@ -145,15 +145,13 @@ TEST_CASE("history view: a value that a paste replaced is not made up", "[undo][
     CHECK(r.row(0) == "VOLUME | " + place + "33 \xE2\x86\x92 50");
     CHECK(r.row(3) == "VOLUME | " + place + "100 \xE2\x86\x92 90");
 
-    // A page that is open while the edits are made knows them all.
+    // A page that is open while the edits are made knows them all, also right before the paste.
     r.bus.replaceProject(model::newProject());
     r.set(ParamId::TrackVolume, Rig::track(0, 2), 90);
     CHECK(r.row(0) == "VOLUME | " + place + "100 \xE2\x86\x92 90");
-    r.set(ParamId::TrackVolume, Rig::track(0, 4), 33);
-    CHECK(r.view().steps.size() == 2);
     REQUIRE(r.bus.execute(edit::makeSetValue("PASTE TRACK", domain::trackValue(0, 2), track)));
-    CHECK(r.row(2) == "VOLUME | " + place + "100 \xE2\x86\x92 90");
-    CHECK(r.fresh(2) == "VOLUME | " + place + "FROM 100");
+    CHECK(r.row(1) == "VOLUME | " + place + "100 \xE2\x86\x92 90");
+    CHECK(r.fresh(1) == "VOLUME | " + place + "FROM 100");
 }
 
 TEST_CASE("history view: nor is one that a scene replaced", "[undo][history]")
@@ -304,7 +302,8 @@ TEST_CASE("history view: an insert's knob as a parameter of its track, and its l
     CHECK(knob.name == "RATE");
     CHECK(knob.place == r.view().steps[1].place);
     CHECK(knob.change.ends_with(" \xE2\x86\x92 2.6 Hz"));
-    CHECK(r.view().steps[3].change.empty()); // the whole effect's step cannot be read against one knob's
+    CHECK(r.view().steps[3].change == knob.change);
+    CHECK(r.fresh(3) == "RATE | " + knob.place + " | "); // the whole effect's step cannot be read against one knob's
 }
 
 TEST_CASE("history view: the page's command stops where a step may not run", "[undo][history]")
@@ -411,12 +410,30 @@ TEST_CASE("history view: times and speeds read as their pages show them, synced 
     CHECK(r.view().steps[2].change == speed);
     CHECK(r.fresh(2).ends_with(speed));
 
-    // 2000 MODE has times of its own for a SAMPLE track.
-    auto old = model::newProject();
-    old->settings.mode2000 = true;
-    r.bus.replaceProject(std::move(old));
+    // The SOUND MODE of the moment counts too: 2000 MODE has times of its own for a SAMPLE track.
+    const auto mode = [&](ParamId id, bool on) { r.set(id, base::Scope::project(), on ? 1 : 0); };
+    r.bus.replaceProject(model::newProject());
+    r.set(ParamId::EnvAttack, at, 60);
+    const auto now = r.row(0);
+    mode(ParamId::ProjectStockPlayback, true);
+    r.set(ParamId::EnvAttack, at, 0);
+    const auto asStock = r.row(0);
+    CHECK(asStock.ends_with("1.00 s \xE2\x86\x92 0 ms"));
+    CHECK_FALSE(now.ends_with("1.00 s"));
+    mode(ParamId::ProjectMode2000, true);
     r.set(ParamId::EnvAttack, at, 10);
     CHECK(r.view().steps[0].change.empty());
+    CHECK(r.fresh(4) == now);
+    CHECK(r.fresh(2) == asStock);
+    r.set(ParamId::TrackType, at, static_cast<double>(model::TrackType::Plugin));
+    CHECK(r.fresh(1).ends_with(" | ")); // it was a SAMPLE track then
+    r.set(ParamId::ProjectMode2000, base::Scope::project(), 0);
+    r.set(ParamId::ProjectStockPlayback, base::Scope::project(), 0);
+    CHECK(r.fresh(7) == now);
+    CHECK(r.fresh(5) == asStock);
+    CHECK(r.fresh(3).ends_with(" | "));
+    CHECK(r.row(7) == now);
+    CHECK(r.row(5) == asStock);
 }
 
 TEST_CASE("history view: the tempo and MASTER with scenes of their own", "[undo][history]")
@@ -427,19 +444,82 @@ TEST_CASE("history view: the tempo and MASTER with scenes of their own", "[undo]
     const auto known = r.fresh(0);
     CHECK(known.starts_with("BPM | PROJECT | 1"));
     CHECK(known.find(" \xE2\x86\x92 90") != std::string::npos);
-    r.set(ParamId::SceneBpm, scene, 140); // selecting this scene sets the tempo, and that is no step
+    REQUIRE(r.bus.execute(domain::scenes::setCurrent(r.p(), 3, 0))); // a scene without one changes no tempo
+    CHECK(r.fresh(0) == known);
+    r.set(ParamId::SceneBpm, scene, 140);
+    CHECK(r.fresh(1) == known);
+    CHECK(r.row(1) == known);
     const auto changes = r.view().changes;
-    REQUIRE(r.bus.execute(domain::scenes::setCurrent(r.p(), 1, 0)));
+    REQUIRE(r.bus.execute(domain::scenes::setCurrent(r.p(), 1, 0))); // sets the tempo, and that is no step
     REQUIRE(r.p().settings.tempo == 140);
     CHECK(r.view().changes == changes); // the page keeps the step that is picked
+    CHECK(r.row(1) == known);
     CHECK(r.fresh(1).starts_with("BPM | PROJECT | FROM 1"));
     r.set(ParamId::ProjectTempo, base::Scope::project(), 100);
-    CHECK(r.fresh(0).starts_with("BPM | PROJECT | FROM 140"));
-    REQUIRE(r.go(-1));
-    CHECK(r.fresh(0).starts_with("BPM | PROJECT | TO 100"));
+    CHECK(r.fresh(0).starts_with("BPM | PROJECT | 140"));
+    CHECK(r.fresh(2).starts_with("BPM | PROJECT | FROM 1"));
+    REQUIRE(r.go(-2)); // the scene's BPM is gone, the tempo it set is not
+    REQUIRE(r.p().settings.tempo == 140);
+    CHECK(r.fresh(2).starts_with("BPM | PROJECT | FROM 1"));
+    REQUIRE(r.go(2));
+    REQUIRE(r.go(-3));
+    CHECK(r.fresh(2).starts_with("BPM | PROJECT | 1")); // as it is undone and redone now
+    REQUIRE(r.go(1));
+
+    // In a pass too.
+    r.bus.replaceProject(model::newProject());
+    r.set(ParamId::SceneBpm, scene, 140);
+    r.bus.beginGroup("RECORD");
+    r.set(ParamId::ProjectTempo, base::Scope::project(), 130);
+    REQUIRE(r.bus.execute(domain::scenes::setCurrent(r.p(), 1, 0)));
+    r.bus.endGroup();
+    CHECK(r.view().steps[0].change.starts_with("FROM "));
 
     r.set(ParamId::SceneMasterVolume, scene, 80);
     CHECK(r.view().steps[0].change == "PROJECT \xE2\x86\x92 80");
+}
+
+TEST_CASE("history view: a row follows a step that still grows", "[undo][history]")
+{
+    Rig r;
+    r.bus.setClock([&r] { return r.ms += 10; }); // a knob being turned: its edits join
+    const auto at = Rig::track(0, 0);
+    r.set(ParamId::TrackVolume, at, 95);
+    CHECK(r.view().steps[0].change == "100 \xE2\x86\x92 95");
+    r.set(ParamId::TrackVolume, at, 90);
+    REQUIRE(r.view().steps.size() == 1);
+    CHECK(r.view().steps[0].change == "100 \xE2\x86\x92 90");
+    // Another knob there and back leaves no step, and the first one goes on in its own.
+    r.set(ParamId::TrackPan, at, 1);
+    CHECK(r.view().steps.at(1).change == "100 \xE2\x86\x92 90");
+    r.set(ParamId::TrackPan, at, 0);
+    r.set(ParamId::TrackVolume, at, 80);
+    REQUIRE(r.view().steps.size() == 1);
+    CHECK(r.view().steps[0].change == "100 \xE2\x86\x92 80");
+    // What it left is known although the next edit replaces all of the track.
+    auto track = r.p().scenes[0].tracks[4];
+    REQUIRE(r.bus.execute(edit::makeSetValue("PASTE TRACK", domain::trackValue(0, 0), track)));
+    CHECK(r.view().steps.at(1).change == "100 \xE2\x86\x92 80");
+}
+
+TEST_CASE("history view: recorded samples and names hide no value", "[undo][history]")
+{
+    Rig r;
+    const auto at = Rig::track(0, 0);
+    r.set(ParamId::ProjectTempo, base::Scope::project(), 90);
+    r.set(ParamId::EnvAttack, at, 60);
+    r.set(ParamId::TrackVolume, at, 60);
+    r.set(ParamId::SceneMasterVolume, base::Scope::ofScene(base::SceneIndex {0}), 60);
+    const auto tempo = r.fresh(3), attack = r.fresh(2), volume = r.fresh(1), master = r.fresh(0);
+    REQUIRE(r.bus.execute(domain::scenes::renameScene(r.p(), 0, "INTRO")));
+    model::SampleRef sample;
+    sample.id = "s1";
+    REQUIRE(r.bus.execute(edit::makeSetValue("SAMPLE", domain::samplePoolValue(), std::vector {sample})));
+    CHECK(r.fresh(5) == tempo);
+    CHECK(r.fresh(4) == attack);
+    CHECK(r.fresh(3) == volume);
+    CHECK(r.fresh(2) == master);
+    CHECK(tempo.find("\xE2\x86\x92") != std::string::npos);
 }
 
 TEST_CASE("history view: a pass being recorded changes no row", "[undo][history]")

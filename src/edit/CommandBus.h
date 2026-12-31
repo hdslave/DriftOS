@@ -88,6 +88,9 @@ public:
     bool inGroup() const noexcept { return group_ != nullptr; }
     // The open group's inverses so far, in the order its edits were made (null: none is open).
     const CommandGroup* openGroup() const noexcept { return group_.get(); }
+    // history().mark() when the tempo last changed without a step (a scene with a BPM of its own was selected): what the
+    // steps before it left is not what the ones after it found.
+    std::uint64_t tempoMoved() const noexcept { return tempoMoved_; }
 
     // Saved: the current state is clean.
     void checkpoint() noexcept { history_.checkpoint(); }
@@ -177,6 +180,7 @@ private:
     std::vector<std::unique_ptr<Entry>> observers_;
     std::uint64_t nextObserver_ = 1;
     std::uint64_t generation_ = 0;
+    std::uint64_t tempoMoved_ = 0;
     int deliveringDepth_ = 0;
     bool needsCompact_ = false;
     std::shared_ptr<CommandBus*> self_; // last: destroyed first, so subscriptions see the bus gone

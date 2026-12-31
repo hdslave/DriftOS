@@ -189,7 +189,11 @@ bool CommandBus::execute(std::unique_ptr<Command> cmd)
 {
     if (! cmd || refused(*cmd, false))
         return false;
-    record(run(*cmd));
+    const double tempo = project_->settings.tempo;
+    auto inverse = run(*cmd);
+    if (! inverse && project_->settings.tempo != tempo)
+        tempoMoved_ = history_.mark() + (group_ ? 1 : 0); // an open pass gets the next number when it ends
+    record(std::move(inverse));
     return true;
 }
 
