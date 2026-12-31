@@ -643,6 +643,8 @@ bool NoteRouter::stepAudible(int track, const LockSet* locks) const noexcept
     return mixer_ != nullptr ? mixer_->stepAudible(track, mute) : mute != 1;
 }
 
+bool NoteRouter::stepsMuted(int t) const noexcept { return mixer_ != nullptr && mixer_->stepsMuted(t); }
+
 bool NoteRouter::muted(int t) const noexcept
 {
     return mixer_ != nullptr && (((mixer_->audibleMask() >> t) & 1u) == 0 || mixer_->stepsMuted(t));
