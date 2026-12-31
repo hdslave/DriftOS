@@ -226,7 +226,7 @@ class PackageTest(unittest.TestCase):
         self.assertNotIn("app/film/driftos-boot.film", files)
         ini = dict(line.split("=") for line in files["app/app.ini"].decode().splitlines() if not line.startswith("#"))
         self.assertEqual(ini, {"name": DISPLAY, "exe": NAME, "data": "data", "conf": f"{NAME}.conf",
-                               "prefix": "DRIFTOS_", "animation": "vhs", "splash": "splash.png"})
+                               "prefix": "DRIFTOS_", "animation": "vhs", "splash": "splash.png", "units": "sp16,djs1000"})
         # EMBER16's start menu shows no picture of another size
         self.assertEqual(files["app/splash.png"][:8] + files["app/splash.png"][12:24], b"\x89PNG\r\n\x1a\nIHDR" + struct.pack(">II", 800, 480))
 
