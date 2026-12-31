@@ -63,9 +63,9 @@ struct Rig
         REQUIRE(stamp);
         sources.picked[name] = {file, *stamp};
     }
-    Collected run(const std::atomic<bool>* stop = nullptr) const
+    Collected run(const std::atomic<bool>* stop = nullptr, std::chrono::seconds grace = std::chrono::seconds(120)) const
     {
-        return domain::pluginFiles::collect(*project, states, sources, staging, kept, stop);
+        return domain::pluginFiles::collect(*project, states, sources, staging, kept, stop, grace);
     }
     std::map<fs::path, fs::path> played() const
     {
@@ -472,8 +472,14 @@ TEST_CASE("plug-in files: samples that two instruments share need room once", "[
         SKIP("this disk has no such files");
     rig.plugin(0, kPalette, palette("Samples/Kit/a.sfz"));
     rig.plugin(1, kPalette, palette("Samples/Kit/b.sfz"));
-    const std::atomic<bool> stop = true; // nothing is written
+    std::atomic<bool> stop = false;
+    services::store::Pace pace({}, [&] {
+        stop = stop || fs::exists(rig.staging / "plugin-files/shared/Samples/Kit/long.wav"); // enough of it
+        return false;
+    });
+    const services::store::Pace::Scope scope(pace);
     CHECK(rig.run(&stop).noRoom == 0);
+    CHECK(stop);
 }
 
 TEST_CASE("plug-in files: a file with a short name that the project has is replaced too", "[plugin-files]")
@@ -491,28 +497,62 @@ TEST_CASE("plug-in files: a file with a short name that the project has is repla
           Copies {{"shared/Samples/KICK~1.WAV", "new and longer"}, {"shared/Samples/HAT~1.WAV", "of the project"}});
 }
 
-TEST_CASE("plug-in files: a folder that an instrument only goes through has to be in the project", "[plugin-files]")
+TEST_CASE("plug-in files: samples that are not where an instrument says go with it to where Palette finds them",
+          "[plugin-files]")
 {
-    // Palette asks the system for "wav/../../Shared/a.wav", which has none when there is no folder wav.
+    // Kits get moved, and some name their samples by a folder on the computer they were made on.
+    Rig rig;
+    const std::string text = "<region> sample=C:\\Kits\\wav\\a.wav <region> sample=/home/me/Drums/b.wav <region> sample=D:/c.wav";
+    rig.write(rig.stick / "Samples/Kit/k.sfz", text);
+    rig.write(rig.stick / "Samples/Kit/wav/a.wav", "a");
+    rig.write(rig.stick / "Samples/Drums/b.wav", "b");
+    rig.plugin(0, kPalette, palette("Samples/Kit/k.sfz"));
+    if (GENERATE(false, true)) // a project that was saved without them
+        rig.write(rig.staging / "plugin-files/shared/Samples/Kit/k.sfz", text);
+    CHECK(rig.run().missing == Names {"c.wav"});
+    const Copies all {{"shared/Samples/Kit/k.sfz", text}, {"shared/Samples/Kit/wav/a.wav", "a"}, {"shared/Samples/Drums/b.wav", "b"}};
+    CHECK(rig.copies() == all);
+
+    // The project is complete without the library, and stays as it is when that has others.
+    fs::remove_all(rig.stick / "Samples");
+    CHECK(rig.run().missing == Names {"c.wav"});
+    rig.write(rig.stick / "Samples/Kit/k.sfz", text);
+    rig.write(rig.stick / "Samples/Kit/Kits/wav/a.wav", "another one, where Palette looks first");
+    CHECK(rig.run().missing == Names {"c.wav"});
+    CHECK(rig.copies() == all);
+    CHECK(rig.played().size() == 3);
+}
+
+TEST_CASE("plug-in files: a sample that only the project still has stays, also at another place than the new instrument says",
+          "[plugin-files]")
+{
+    Rig rig;
+    const auto kept = rig.staging / "plugin-files/shared/Samples/Kit";
+    rig.write(kept / "k.sfz", "<region> sample=wav/a.wav");
+    rig.write(kept / "wav/a.wav", "of the project");
+    rig.write(rig.stick / "Samples/Kit/k.sfz", "<region> sample=C:/Kit/wav/a.wav");
+    rig.plugin(0, kPalette, palette("Samples/Kit/k.sfz"));
+    rig.picks("Samples/Kit/k.sfz", rig.stick / "Samples/Kit/k.sfz");
+    const auto out = rig.run();
+    CHECK(out.missing.empty());
+    CHECK(out.done.size() == 1);
+    CHECK(rig.copies().at("shared/Samples/Kit/wav/a.wav") == "of the project");
+}
+
+TEST_CASE("plug-in files: a folder that an instrument only goes through need not be in the project", "[plugin-files]")
+{
+    // The system finds no "wav/../../Shared/a.wav" when there is no folder wav. Palette then looks for "Shared/a.wav".
     Rig rig;
     const auto folder = rig.stick / "Samples/Kit";
     rig.write(folder / "k.sfz", "<control> default_path=wav/ <region> sample=../../Shared/a.wav");
     rig.write(rig.stick / "Samples/Shared/a.wav", "a");
     rig.plugin(0, kPalette, palette("Samples/Kit/k.sfz"));
-    const auto out = rig.run();
-    CHECK(out.missing == Names {"k.sfz"});
-    CHECK(out.done.empty());
-    CHECK(rig.copies().empty());
-    rig.write(rig.staging / "plugin-files/shared/Samples/Kit/k.sfz", "<region> sample=*sine");
-    rig.picks("Samples/Kit/k.sfz", folder / "k.sfz");
+    fs::create_directories(folder / "wav");
     CHECK(rig.run().missing.empty());
-    CHECK(rig.run().older == Names {"k.sfz"});
-    fs::remove_all(rig.staging / "plugin-files");
-    rig.sources.picked.clear();
-    rig.write(folder / "k.sfz", "<control> default_path=wav/ <region> sample=../../Shared/a.wav <region> sample=b.wav");
-    rig.write(folder / "wav/b.wav", "b");
+    CHECK(rig.copies().at("shared/Samples/Shared/a.wav") == "a");
+    fs::remove_all(rig.stick / "Samples");
     CHECK(rig.run().missing.empty());
-    CHECK(rig.copies().size() == 3);
+    CHECK(rig.played().size() == 2);
 }
 
 TEST_CASE("plug-in files: an instrument whose samples would be outside the project's folder is named, not copied",
@@ -542,7 +582,36 @@ TEST_CASE("plug-in files: a save that is cut short copies no more, and nothing i
     CHECK(rig.copies().empty());
 }
 
-TEST_CASE("plug-in files: a save that is cut short in the middle of a file leaves the project's copy", "[plugin-files]")
+TEST_CASE("plug-in files: a save that is cut short still replaces what the player picked another file for", "[plugin-files]")
+{
+    // Nothing else remembers it when DriftOS ends, and the project's older copy would play the next time.
+    Rig rig;
+    rig.write(rig.stick / "Samples/hat.wav", "hat");
+    rig.write(rig.stick / "Samples/kick.wav", "picked");
+    rig.write(rig.stick / "Samples/Kit/k.sfz", "<region> sample=a.wav");
+    rig.write(rig.stick / "Samples/Kit/a.wav", "new and longer");
+    rig.write(rig.staging / "plugin-files/shared/Samples/kick.wav", "of the project");
+    rig.write(rig.staging / "plugin-files/shared/Samples/Kit/k.sfz", "<region> sample=b.wav key=3");
+    rig.plugin(0, kFoundry, foundry({{0, "Samples/hat.wav"}, {1, "Samples/kick.wav"}, {2, "Samples/gone.wav"}}));
+    rig.plugin(1, kPalette, palette("Samples/Kit/k.sfz"));
+    for (const std::string name : {"Samples/hat.wav", "Samples/kick.wav", "Samples/Kit/k.sfz"})
+        rig.picks(name, rig.stick / name);
+    std::atomic<bool> stop = GENERATE(true, false); // before the first copy, or as that one is made
+    services::store::Pace pace({}, [&] {
+        stop = stop || fs::exists(rig.staging / "plugin-files/old");
+        return false;
+    });
+    const services::store::Pace::Scope scope(pace);
+    const auto out = rig.run(&stop);
+    CHECK(stop);
+    CHECK(out.older.empty());
+    CHECK(out.done == std::set<std::string> {"Samples/kick.wav", "Samples/Kit/k.sfz"});
+    CHECK(rig.copies() == Copies {{"shared/Samples/kick.wav", "picked"},
+                                  {"shared/Samples/Kit/k.sfz", "<region> sample=a.wav"},
+                                  {"shared/Samples/Kit/a.wav", "new and longer"}});
+}
+
+TEST_CASE("plug-in files: a save that is out of time in the middle of a file leaves the project's copy", "[plugin-files]")
 {
     Rig rig;
     const std::string name = "Samples/large.sf2", copy = "shared/" + name;
@@ -558,10 +627,11 @@ TEST_CASE("plug-in files: a save that is cut short in the middle of a file leave
         return false;
     });
     const services::store::Pace::Scope scope(pace);
-    const auto out = rig.run(&stop);
+    const auto out = rig.run(&stop, std::chrono::seconds(0));
     CHECK(stop);
     CHECK(rests < 10); // of 16 pieces
     CHECK(out.missing.empty());
+    CHECK(out.older == Names {"large.sf2"});
     CHECK(out.done.empty());
     CHECK(rig.copies() == Copies {{copy, "of the project"}});
 }
