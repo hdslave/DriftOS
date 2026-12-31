@@ -27,6 +27,24 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
   the MPC2000XL firmware's envelope timing ([docs/2000-mode.md](docs/2000-mode.md), [THIRD_PARTY.md](THIRD_PARTY.md)).
   It covers that envelope only.
 
+## Keeping effect slots in sync
+
+Push shared effect changes to the **same branch name** in both DriftOS and DriftMix before opening the two PRs.
+[Effect slot sync](.github/workflows/slot-sync.yml) compares the proposed merge with the matching branch in the
+other repository. Without a companion branch, or for a PR from a fork, it compares against the other app's
+`main`. If the companion arrived later, rerun the check. The daily check and manual runs compare both
+`main` branches directly so a missing second merge is visible.
+
+To check local edits, supply the two checkout paths in this order from either repository.
+
+```sh
+python3 tools/lint/check_slot_sync.py /path/to/DriftOS /path/to/DriftMix
+```
+
+The check covers built-in effects, their controls and registry, shared DSP kernels, referenced DSP and base
+helpers, slot dimensions, effect tests, benchmarks and the check itself. Ducker selects 16 tracks in DriftOS
+and four decks in DriftMix. Its audio processing stays shared. Keep mixer routing in each app's own engine.
+
 ## Updating a bundled plug-in
 
 1. Check the published SP-16 release and the commit its tag points to. Download the exact ZIP.
