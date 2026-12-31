@@ -133,6 +133,7 @@ public:
     void hotCue(int scene, int track, int i); // plays from it, or sets it here
     void endHotCue(); // the finger on it is gone: with SLIP the song is back where it would be
     void loop(int scene, int track, base::LoopAction action, int eighths); // `eighths` of a beat, for Auto
+    void jumpBeats(int scene, int track, int beats); // back below 0; the song stays on its beat
     // The beat nearest to the song's place is the first of a bar from now on, or `reset`: as the analysis has it. Kept
     // with the song's data, for every deck and project. False: no beats are known, or none is there.
     bool markBeatOne(int scene, int track, bool reset);

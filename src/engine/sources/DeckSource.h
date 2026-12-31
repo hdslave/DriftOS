@@ -26,6 +26,7 @@
 //           A seek, a cue, a hand on the song and EXIT end it; reloop starts the last one again.
 //   SLIP    while it loops, is in a hand, is paused or plays a held hot cue, the song goes on unheard, and the deck
 //           returns to where it would be. A hot cue is held by a pad or a finger on the screen (NoteEvent::cueHeld).
+//   jump    by whole beats, joined like a loop's end: the song stays on its beat, and inside the file.
 //   beat one: a place that is the first beat of a bar, whatever the analysis says (BeatGrid::anchored).
 //
 // The same player is installed in every scene that has the song on the same track (app/DeckHost), so a song plays on
@@ -127,6 +128,7 @@ public:
     {
         command({Do::Loop, eighths, 0, action});
     }
+    void jumpBeats(int beats) noexcept { command({Do::Jump, beats}); } // back below 0; nothing without a grid
     struct Mark
     {
         int hotCue = 0; // −1 = CUE's
@@ -166,7 +168,7 @@ private:
     static_assert(kScratch > kMaxStep * kBlockFrames + voice::kernels::kSincTaps + 4);
     static constexpr int kHits = 8; // pad hits in one block
 
-    enum class Do : std::uint8_t { Toggle, CueDown, CueUp, HotCue, HoldHotCue, EndHotCue, RecallHotCue, ClearHotCue, Key, Loop };
+    enum class Do : std::uint8_t { Toggle, CueDown, CueUp, HotCue, HoldHotCue, EndHotCue, RecallHotCue, ClearHotCue, Key, Loop, Jump };
     struct Command
     {
         Do what = Do::Toggle;
@@ -235,6 +237,7 @@ private:
     void returnFrom(Slip) noexcept;
     void relocate(Fixed) noexcept;
     void loopCommand(base::LoopAction, int eighths) noexcept;
+    void beatJump(int beats) noexcept;
     bool validLoop(Fixed first, Fixed length) noexcept;
     void followLoop() noexcept;
     void smoothJoin(float* l, float* r, int n) noexcept;

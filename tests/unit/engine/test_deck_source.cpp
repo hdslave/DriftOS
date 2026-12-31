@@ -2457,3 +2457,61 @@ TEST_CASE("deck: with SLIP a pad in SLICE and a finger on the screen hold a hot 
     }
     CHECK(song.deck->state().position == 30000 + 40 * kBlockFrames - DeckSource::kFadeFrames);
 }
+
+TEST_CASE("deck: a jump by beats keeps the song's place in the beat, inside the file", "[engine][deck][loop]")
+{
+    constexpr double kBeat = 20671.3;
+    Song song(30 * 20672, 44100, tone(200), dsp::SongWindow::kDefaultBits);
+    Player player(song);
+    song.grid->publish({kBeat, 100});
+    auto& d = *song.deck;
+    const auto place = [&] { return static_cast<double>(d.state().position); };
+    d.setPlaying(true);
+    auto out = player.run(700);
+    REQUIRE(place() == 700 * kBlockFrames);
+    double expected = place();
+    for (const int beats : {4, 16, -4, -16, 1})
+    {
+        CAPTURE(beats);
+        d.jumpBeats(beats);
+        const auto more = player.run(50);
+        out.insert(out.end(), more.begin(), more.end());
+        expected += beats * kBeat + 50 * kBlockFrames;
+        CHECK(std::abs(place() - expected) <= 1.0);
+        CHECK(d.state().playing);
+        CHECK(song.restarts == 1);
+    }
+    CHECK(worstStep(out) < 0.06f); // 32 frames from one place of the wave to another
+
+    // Before the start and past the end there is nothing: as far as whole beats go.
+    d.jumpBeats(-64);
+    player.run(1);
+    CHECK(place() >= kBlockFrames);
+    CHECK(place() < kBeat + kBlockFrames);
+    d.jumpBeats(64);
+    player.run(1);
+    CHECK(d.state().playing);
+    CHECK(place() > static_cast<double>(song.frames) - kBeat - 1);
+
+    // It ends a loop; paused, the song stays paused.
+    d.jumpBeats(-20);
+    d.loop(base::LoopAction::Auto, 8);
+    player.run(4);
+    REQUIRE(d.state().loop.active);
+    d.jumpBeats(1);
+    player.run(4);
+    CHECK_FALSE(d.state().loop.active);
+    d.setPlaying(false);
+    player.run(10);
+    expected = place() + 2 * kBeat;
+    d.jumpBeats(2);
+    CHECK(peak(player.run(4)) == 0.0f);
+    CHECK(std::abs(place() - expected) <= 1.0);
+    CHECK_FALSE(d.state().playing);
+
+    song.grid->publish({});
+    player.run(1);
+    d.jumpBeats(4);
+    player.run(1);
+    CHECK(std::abs(place() - expected) <= 1.0);
+}

@@ -801,6 +801,12 @@ void DeckHost::loop(int scene, int track, base::LoopAction action, int eighths)
         player->loop(action, eighths);
 }
 
+void DeckHost::jumpBeats(int scene, int track, int beats)
+{
+    if (auto* player = playerAt(scene, track))
+        player->jumpBeats(beats);
+}
+
 bool DeckHost::markBeatOne(int scene, int track, bool reset)
 {
     if (playerAt(scene, track) == nullptr)

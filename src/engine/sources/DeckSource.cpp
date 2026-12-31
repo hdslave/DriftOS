@@ -531,6 +531,23 @@ void DeckSource::loopCommand(base::LoopAction action, int eighths) noexcept
         align_ = locked();
 }
 
+// From where the song is now, which the interface knows only from a moment ago.
+void DeckSource::beatJump(int beats) noexcept
+{
+    if (! grid_.known())
+        return;
+    const auto from = kernels::fromFixed(jump_ == kNoCue ? pos_ : jump_ * kernels::kOne);
+    const int back = static_cast<int>(from / grid_.beat);
+    const int ahead = static_cast<int>(std::max(0.0, static_cast<double>(frames_ - 1) - from) / grid_.beat);
+    const int by = std::clamp(beats, -back, ahead);
+    if (by == 0)
+        return;
+    loop_.active = false;
+    diversion_ = Slip::Off;
+    loop_.returning = -1;
+    relocate(kernels::toFixed(from + by * grid_.beat));
+}
+
 bool DeckSource::validLoop(Fixed first, Fixed length) noexcept
 {
     using Error = base::LoopError;
@@ -581,6 +598,9 @@ void DeckSource::act(const Command& c) noexcept
             break;
         case Do::Loop:
             loopCommand(c.action, c.value);
+            break;
+        case Do::Jump:
+            beatJump(c.value);
             break;
         case Do::EndHotCue:
             if (c.value == heldCue_) // (another one pressed meanwhile plays on)
