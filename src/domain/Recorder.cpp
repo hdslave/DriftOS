@@ -581,7 +581,13 @@ bool Recorder::recordLength(const engine::EngineEvent& e)
     const auto hold = holds_.find(key);
     if (! open_ || ! bus_.inGroup() || hold == holds_.end())
         return true;
-    hold->second = std::max(hold->second, e.amount); // the longest hold on the step this pass
+    const auto& sc = bus_.project().scenes[static_cast<std::size_t>(e.scene)];
+    const auto& tr = sc.tracks[static_cast<std::size_t>(track)];
+    const auto& pat = sc.patterns[static_cast<std::size_t>(e.pattern)];
+    const bool ownGrid =
+        pat.loops.grid(model::playedSteps(pat.length, maxSteps_), static_cast<std::size_t>(track)).independent;
+    const float held = e.amount + static_cast<float>(bus_.project().swingInLength(tr.type, ownGrid, step));
+    hold->second = std::max(hold->second, held); // the longest hold on the step this pass
     const edit::StepAt at {base::SceneIndex {e.scene}, base::PatternIndex {e.pattern}, base::TrackIndex {track}, step};
     bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::MidiLength,
                                                      edit::SetStepLock::Lock {lengthOf(hold->second)}));
@@ -591,11 +597,10 @@ bool Recorder::recordLength(const engine::EngineEvent& e)
     if (e.pitched) // that key's own hold
     {
         auto& chord = it->second;
-        const auto& sc = bus_.project().scenes[static_cast<std::size_t>(e.scene)];
-        const int note = recordedPitch(sc.tracks[static_cast<std::size_t>(track)], e.semitones, e.ownTranspose);
+        const int note = recordedPitch(tr, e.semitones, e.ownTranspose);
         const auto keys = std::span(chord.keys).first(static_cast<std::size_t>(chord.count));
         if (const auto k = std::ranges::find(keys, note, &Key::note); k != keys.end())
-            k->length = std::max(k->length, e.amount);
+            k->length = std::max(k->length, held);
     }
     writeOwnValues(key, it->second);
     return true;

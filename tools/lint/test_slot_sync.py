@@ -1,9 +1,58 @@
 """Regression checks for the effect slot comparison. No network or second checkout needed."""
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from check_slot_sync import REQUIRED, differences, snapshot
+from check_slot_sync import REQUIRED, differences, slot_changes, snapshot
+
+
+class SlotChangeScope(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.git("init", "-q")
+        self.edit("src/fx/effects/Example.cpp")
+        self.commit()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, stderr=subprocess.PIPE)
+
+    def edit(self, path):
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(path)
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "--no-gpg-sign", "-qm", "Test")
+
+    def test_unrelated_merge(self):
+        self.edit("docs/guide.md")
+        self.edit("src/gui/Window.cpp")
+        self.commit()
+        self.assertFalse(slot_changes(self.root, "HEAD^"))
+
+    def test_shared_paths(self):
+        for path in ("src/fx/New.cpp", "src/dsp/Filter.h", "src/base/simd/Vec.h",
+                     "tests/unit/fx/test.cpp", "tests/bench/bench_fx.cpp", ".github/workflows/slot-sync.yml"):
+            with self.subTest(path=path):
+                self.edit(path)
+                self.commit()
+                self.assertTrue(slot_changes(self.root, "HEAD^"))
+
+    def test_move_out_of_scope_followed_by_unrelated_edit(self):
+        (self.root / "src/fx/effects/Example.cpp").rename(self.root / "old.cpp")
+        self.commit()
+        self.edit("README.md")
+        self.commit()
+        self.assertTrue(slot_changes(self.root, "HEAD^^"))
+
+    def test_missing_base_fails_closed(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            slot_changes(self.root, "missing-base")
 
 
 class SlotSync(unittest.TestCase):

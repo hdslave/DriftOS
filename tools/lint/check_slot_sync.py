@@ -2,6 +2,7 @@
 """Compare the shared effect slots in two source trees, including uncommitted edits."""
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -15,6 +16,18 @@ REQUIRED = {
 INCLUDE = re.compile(rb'^\s*#\s*include\s*["<]((?:base|dsp)/[\w./-]+)[">]', re.MULTILINE)
 DIMENSIONS = ("kEngineRate", "kBlockFrames", "kTracks", "kKnobs", "kEffectPage",
               "kEffectKnobs", "kEffectTelemetry", "kInsertsPerTrack")
+
+
+def slot_changes(repo, base):
+    """Only a successful, empty diff can skip the peer checkout."""
+    # Include newly referenced helpers. Disable rename detection to catch moves out of scope.
+    paths = sorted(REQUIRED.union(TREES, {"src/base", "src/dsp"}))
+    diff = subprocess.run(["git", "diff", "--quiet", "--no-renames", "--no-ext-diff",
+                           base, "HEAD", "--", *paths], cwd=repo, stderr=subprocess.PIPE, text=True)
+    if diff.returncode == 1:
+        return True
+    diff.check_returncode()
+    return False
 
 
 def dimensions(source, app):

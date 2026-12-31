@@ -918,9 +918,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   as before. A stock project imported by an earlier build keeps its number, which is the stock file's, so it now
   plays as the unit does; a SWING you changed after such an import keeps its number too and plays a third as late as
   it did. Opening the stock `.prj` again imports it afresh.
-- **Stock MIDI note length with swing** follows the unit on imported MIDI and AS-1 tracks. Swing delays the
-  onset and the release uses the note's length and offset on the straight grid. When the swing delay reaches
-  the end of a very short note, DriftOS plays its programmed length from the delayed start.
+- **Stock MIDI note length with swing** follows the unit on imported MIDI and AS-1 tracks, MIDI OUT included. Swing
+  delays the onset and the release uses the note's length and offset on the straight grid. When the swing delay
+  reaches the end of a very short note, DriftOS plays its programmed length from the delayed start. Recording, WRITE
+  STEPS and FREEZE TO PATTERN add the swing to the LENGTH they store on such a step, so it lasts as long as it did.
 - **Stock QUANTIZE** comes across as the unit has it: OFF, 1/32, 1/16T, 1/16, 1/8T and 1/8, and live recording on a
   track without its own POLYMETER loop follows that grid. PATTERN QUANTIZE keeps STEP, BAR and PATTERN. A stock
   project imported by an earlier build keeps the QUANTIZE that build gave it; open the stock `.prj` again for these.

@@ -38,6 +38,12 @@ constexpr double offsetFrom24ths(double v) noexcept
 constexpr int kSwingPerStep = 300;
 constexpr int kStockMaxSwing = 100;
 constexpr int kMaxSwing = 225;
+// How long a LENGTH sounds from a start that is `late`, all in one unit. In a stock project's MIDI notes SWING delays
+// the start, and the end stays where LENGTH puts it on the straight grid. A LENGTH over by then counts from the start.
+constexpr double soundingLength(double length, double late) noexcept
+{
+    return length > late ? length - late : length;
+}
 // A SWING in % of a step (earlier DriftOS builds, freesp16 and LiveSP16 counted in it) as the unit's %, within
 // kMaxSwing: 75 % of a step, their most, becomes 225 %.
 constexpr int swingFromStepPercent(int v) noexcept

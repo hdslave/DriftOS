@@ -461,6 +461,31 @@ engine::seq::RollRow GenerateContext::row(const engine::seq::GenPosition& pos, e
     return row;
 }
 
+namespace
+{
+// A rhythm's notes last the track's LENGTH, where a written step loses what SWING takes of it (Project::swingInLength):
+// a LENGTH of its own keeps the note as it plays. Returns how many steps got one.
+int keepLengths(const model::Project& project, model::Pattern& p, base::Scope where, const model::trackloop::Grid& grid)
+{
+    const int t = where.track.value();
+    const auto& track =
+        project.scenes[static_cast<std::size_t>(where.scene.value())].tracks[static_cast<std::size_t>(t)];
+    int kept = 0;
+    for (int s = grid.start; s < grid.start + grid.length; ++s)
+    {
+        const double late = project.swingInLength(track.type, grid.independent, s);
+        const auto& c = p.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(s)];
+        if (late <= 0.0 || track.midi.length <= late || c.empty() || c.trig == model::Trig::Param ||
+            p.lock(s, t, model::LockSlot::MidiLength) != nullptr)
+            continue;
+        p.setLock({static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(t), model::LockSlot::MidiLength,
+                   std::round((track.midi.length + late) * 100.0) / 100.0, model::LockChange::Revert});
+        ++kept;
+    }
+    return kept;
+}
+} // namespace
+
 int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::GenPosition& pos, int maxSteps,
                     double liveBpm)
 {
@@ -537,7 +562,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
             const auto* slice = next.lock(s, static_cast<int>(track), model::LockSlot::Slice);
             const bool sliced = slice != nullptr && slice->value >= 0;
             const auto notes = context.line(pos, d, sliced, clock, length, phase, oddStart);
-            const double held = static_cast<double>(notes.length) * stepScale;
+            const double held = static_cast<double>(notes.length) * stepScale +
+                                bus.project().swingInLength(type, grid.independent, s);
             if (bakeNotes(bus.project(), next, s, lane, notes, held) && ! d.bare)
                 ++changed;
         }
@@ -546,6 +572,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
         std::erase_if(next.locks, [&](const model::StepLock& l) {
             return l.track == track && l.step < base::kStepsPerPattern && clear[l.step];
         });
+    if (! spec.tonal())
+        if (const int kept = keepLengths(bus.project(), next, lane, grid); changed == 0)
+            changed = kept;
     if (next == now)
         return 0;
     // The written steps now hold the timing. Clear the printed depths in the same undo step so they cannot
