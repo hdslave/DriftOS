@@ -5,6 +5,7 @@
 // and glibc expf differ by 1 ulp in rare arguments, research oscillator.md "Math library").
 #include "fx/effects/Oscillator.h"
 
+#include "base/Compiler.h"
 #include "base/simd/StereoPair.h"
 #include "dsp/Numerics.h"
 #include "fx/effects/OscillatorRandomTable.h"
@@ -788,6 +789,15 @@ void ModOscillator::processDelay(float* l, float* r, int n, DelayGlide& glide) n
         return;
     }
 
+    runDelayGlide(l, r, n, glide);
+}
+
+// Keep the extra ramp state out of the settled oscillator's call frame.
+APP_NOINLINE void ModOscillator::runDelayGlide(float* l, float* r, int n, DelayGlide& glide) noexcept
+{
+    APP_FX_NOFUSE
+    auto& d = glide.depth;
+    auto& p = glide.phase;
     // Generate the sine and its quadrature once. Interpolating between phase vectors keeps
     // the right tap inside the delay range even on a 180 degree edit.
     runSine<true>(l, r, n);
@@ -797,26 +807,53 @@ void ModOscillator::processDelay(float* l, float* r, int n, DelayGlide& glide) n
     const float da = (amp_ - d.x) * di, dOff = (off_ - d.y) * di;
     const float dc = (ph_ - p.x) * pi, ds = (ph2_ - p.y) * pi;
     float y0 = sm_[0], y1 = sm_[1];
-    for (int i = 0; i < n; ++i)
-    {
-        const float x = p.x * l[i] - r[i] * p.y;
-        y0 = a_ * (d.y + d.x * l[i]) + b_ * y0;
-        y1 = a_ * (d.y + d.x * x) + b_ * y1;
+    // The two ramps can finish on different frames. Only those endpoints
+    // snap to their targets. Keep uninterrupted ramps in registers and
+    // advance each by one rounded addition per frame.
+    float amp = d.x, off = d.y, cosine = p.x, sine = p.y;
+    const auto sample = [&](int i) {
+        const float x = cosine * l[i] - r[i] * sine;
+        y0 = a_ * (off + amp * l[i]) + b_ * y0;
+        y1 = a_ * (off + amp * x) + b_ * y1;
         l[i] = y0;
         r[i] = y1;
-        if (d.remaining > 0)
+    };
+    if (n > 0 && d.remaining > n && p.remaining > n)
+    {
+        for (int i = 0; i < n; ++i)
         {
-            --d.remaining;
-            d.x = d.remaining ? d.x + da : amp_;
-            d.y = d.remaining ? d.y + dOff : off_;
+            sample(i);
+            amp += da;
+            off += dOff;
+            cosine += dc;
+            sine += ds;
         }
-        if (p.remaining > 0)
+        d.remaining -= n;
+        p.remaining -= n;
+    }
+    else
+    {
+        for (int i = 0; i < n; ++i)
         {
-            --p.remaining;
-            p.x = p.remaining ? p.x + dc : ph_;
-            p.y = p.remaining ? p.y + ds : ph2_;
+            sample(i);
+            if (d.remaining > 0)
+            {
+                --d.remaining;
+                amp = d.remaining ? amp + da : amp_;
+                off = d.remaining ? off + dOff : off_;
+            }
+            if (p.remaining > 0)
+            {
+                --p.remaining;
+                cosine = p.remaining ? cosine + dc : ph_;
+                sine = p.remaining ? sine + ds : ph2_;
+            }
         }
     }
+    d.x = amp;
+    d.y = off;
+    p.x = cosine;
+    p.y = sine;
     sm_[0] = y0;
     sm_[1] = y1;
 }

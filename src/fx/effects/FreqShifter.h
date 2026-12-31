@@ -62,6 +62,7 @@ private:
     void targets(bool snap) noexcept;
     void clearState() noexcept;
 
+    const float* delaysMs_ = nullptr;
     double fs_ = 44100.0;
     float v_[base::kKnobs]{0.645f, 0.0f, 0.37f, 0.0f, 0.0f, 0.5f};
     float lastV_[5]{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
