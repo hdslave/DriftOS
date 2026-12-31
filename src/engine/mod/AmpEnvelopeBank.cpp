@@ -408,12 +408,12 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     // HALF goes on with the sounding sample. As on stock, its ATTACK starts from silence, so the sample closes first;
     // without an ATTACK it goes straight to the new peak. Its repeats (stock has none) climb from the level they find.
     const bool closes = e.kind == notes::NoteKind::Half && e.source != notes::NoteSource::Retrigger && l.level > 0.0f &&
-                        attack.frames > 0 && ! p.bypass;
-    if (! closes && l.level > 0.0f && attack.frames < AmpEnvTables::kDeclickFrames) // from a level: never a step
-        attack = tables_.declickAttack();
+                        attack > 0 && ! p.bypass;
+    if (! closes && l.level > 0.0f && attack < AmpEnvTables::kDeclickFrames) // from a level: never a step
+        attack = AmpEnvTables::kDeclickFrames;
     // HOLD counts from the trigger and includes the attack, but never cuts it short (ENV-002, as stock 1.60 plays
     // it): the release starts at whichever ends later, so HOLD 0 releases from the peak once the attack is done.
-    l.holdEnd = hold == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : std::max(hold, attack.frames);
+    l.holdEnd = hold == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : std::max(hold, attack);
     if (p.bypass)
     {
         l.peak = peak;
@@ -603,23 +603,18 @@ void AmpEnvelopeLanes<N>::setGeo(int lane, AmpEnvStage st, float asymptote, doub
 }
 
 template <int N>
-void AmpEnvelopeLanes<N>::startAttack(int lane, float peak, AmpEnvTables::Segment attack, std::int32_t holdEnd) noexcept
+void AmpEnvelopeLanes<N>::startAttack(int lane, float peak, std::int32_t attack, std::int32_t holdEnd) noexcept
 {
     auto& l = lanes_[static_cast<std::size_t>(lane)];
     const float from = l.level;
     l.peak = peak;
     // holdEnd ≥ the attack (restart()): the attack runs to the peak, the rest of HOLD follows it.
-    l.holdAfter = holdEnd == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : holdEnd - attack.frames;
-    if (l.base.attackCurve == EnvCurve::Linear || attack.frames == 0)
-        setLinear(lane, AmpEnvStage::Attack, from, peak, attack.frames);
-    else if (stockProfile())
-    {
-        setLinear(lane, AmpEnvStage::Attack, from, peak, attack.frames);
-        l.shape = Cubic;
-    }
-    else
-        setGeo(lane, AmpEnvStage::Attack, peak, static_cast<double>(from) - static_cast<double>(peak), attack.rho, peak,
-               attack.frames, true);
+    l.holdAfter = holdEnd == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : holdEnd - attack;
+    setLinear(lane, AmpEnvStage::Attack, from, peak, attack);
+    if (l.base.attackCurve == EnvCurve::Linear || attack == 0)
+        return;
+    l.shape = stockProfile() ? Cubic : CubicAttack;
+    l.d = 1.0f / static_cast<float>(attack);
 }
 
 template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
@@ -730,6 +725,9 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                     }
                     break;
                 }
+                case CubicAttack: // the same curve in single precision, four frames at a time
+                    k_->fillCubic(g, m, l.target, l.a - l.target, static_cast<float>(l.len - l.pos - 1), l.d);
+                    break;
                 case M2k:
                 {
                     l.m2k.render(g, m, m2kShutdown_.data(), m2kShutdownFrames_, l.a); // the velocity knob
