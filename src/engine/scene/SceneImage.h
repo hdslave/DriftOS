@@ -60,6 +60,8 @@ notes::mfx::TrackImage midiFxOf(const model::Track& track) noexcept;
 std::uint64_t pluginKeyOf(const model::Track& track) noexcept;
 // DRUM MACHINE: the drums and notes of a track that plays a whole kit, off for any other.
 seq::drums::Kit drumKitOf(const model::Track& track) noexcept;
+// GENERATE's notes: whether the track plays chords, one note at a time, or a sample at other pitches.
+seq::Sounds soundsOf(const model::Track& track) noexcept;
 
 struct TrackImage
 {

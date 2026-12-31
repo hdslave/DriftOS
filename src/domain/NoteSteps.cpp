@@ -148,11 +148,11 @@ std::optional<int> stepKeyOf(const model::Track& track, int semitones, bool ownT
     return key;
 }
 
-double stepPitchOf(const model::Project& project, base::Scope track, int semitones)
+double stepPitchOf(const model::Project& project, base::Scope track, int semitones, bool ofStep)
 {
     const auto of = [&](params::ParamId id) { return params::get(project, id, track).value_or(0.0); };
-    return std::clamp(of(params::ParamId::PlaybackPitch) + semitones - of(params::ParamId::SeqTranspose), -kMaxPitch,
-                      kMaxPitch);
+    const double transpose = ofStep ? 0.0 : of(params::ParamId::SeqTranspose);
+    return std::clamp(of(params::ParamId::PlaybackPitch) + semitones - transpose, -kMaxPitch, kMaxPitch);
 }
 
 NoteLocks stepNoteLocks(const model::Track& track, std::span<const int> keys, bool pads) noexcept

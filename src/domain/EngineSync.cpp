@@ -134,6 +134,18 @@ void EngineSync::sendParam(const model::Project& project, const edit::ParamChang
         ++stats_.failed;
     if (c.scope.isTrack() && movesDrumKit(c.id))
         sendDrumKit(project, c.scope.scene.value(), c.scope.track.value());
+    if (c.scope.isTrack() && (c.id == params::ParamId::TrackType || c.id == params::ParamId::PlaybackStretch))
+        sendSounds(project, c.scope.scene.value(), c.scope.track.value());
+}
+
+void EngineSync::sendSounds(const model::Project& project, int scene, int track)
+{
+    const auto& t = project.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    const auto sounds = static_cast<float>(engine::scene::soundsOf(t));
+    if (bridge_.control(engine::bridge::ControlId::KitSounds, sounds, false, scene, track))
+        ++stats_.controls;
+    else
+        ++stats_.failed;
 }
 
 void EngineSync::sendDrumKit(const model::Project& project, int scene, int track, bool switched)
@@ -676,6 +688,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                         sent(bridge_.post(engine::bridge::PluginKeyMsg {s, t, engine::scene::pluginKeyOf(track)}));
                     if ((change.midi | change.plugin) & bit)
                         sendDrumKit(project, s, t); // another DRUM MAP or instrument can move AUTO's notes
+                    if ((change.midi & bit) && track.type == model::TrackType::As1)
+                        sendSounds(project, s, t); // the AS-1 plays one note at a time, another synth chords
                 }
             }
             const auto index = static_cast<std::size_t>(s);

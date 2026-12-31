@@ -8,6 +8,7 @@
 
 #include "app/EngineHost.h"
 #include "app/UiSync.h"
+#include "domain/Chords.h"
 #include "domain/GenerateContext.h"
 #include "domain/GenerateKitSteps.h"
 #include "domain/NoteSteps.h"
@@ -21,6 +22,7 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/notes/TrackSettings.h"
+#include "engine/seq/GenNotes.h"
 #include "engine/seq/Generative.h"
 #include "engine/seq/Sequencer.h"
 #include "gui/core/Popup.h"
@@ -42,6 +44,8 @@
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace app::track
@@ -115,6 +119,7 @@ struct SequencePart
     gui::screens::GenerateControls genControls;
     gui::screens::GenerateView genView;
     gui::screens::GenerateKitView kitView;
+    gui::screens::GenerateNotesView notesView;
     gui::screens::GenerateDrumsView drumsView;
     base::StepMask stepSpeeds; // explicit RETRIGGER SPEED locks
     base::StepMask stepCounts; // explicit counts from stored cells or RETRIGGER CNT locks
@@ -348,7 +353,7 @@ struct SequencePart
         view.genRoute = spec.route;
         view.genWoggle = spec.woggle;
         view.genGroove = spec.groove;
-        view.genBurst = spec.roll != 0 ? spec.roll : spec.burst;
+        view.genBurst = spec.tonal() ? 0 : spec.roll != 0 ? spec.roll : spec.burst; // notes never roll
         if (context.kit.on)
             return paintDrums(context, pos, cycle, oddStart, grid);
         engine::seq::RandomHalf half;
@@ -448,6 +453,12 @@ struct SequencePart
             v.drumName = model::kit::names[spec.role];
         }
         v.kit = v.drums ? 0 : model::kit::checked(track.seq.gen.kitRole);
+        using Controls = gui::screens::GenerateControls;
+        static_assert(Controls::kBass == model::kit::Bass && Controls::kLead == model::kit::Lead &&
+                      Controls::kChords == model::kit::Chords && Controls::kTechno == model::kit::Techno);
+        using engine::seq::Sounds;
+        v.sampled = spec.sounds == Sounds::Sample || spec.sounds == Sounds::OneSample;
+        v.oneNote = spec.sounds == Sounds::OneKey || spec.sounds == Sounds::OneSample;
         v.kitCell = v.drums ? track.seq.gen.kitCell : spec.kitCell;
         v.fixed = spec.fixed;
         v.activity = spec.activity;
@@ -665,6 +676,131 @@ struct SequencePart
             }
         }
         return &drumsView;
+    }
+
+    // NOTES: the chords of the phrase that plays, and the track's own notes over the bar on show, as they will sound
+    // this pass. GEN OFF previews them.
+    const gui::screens::GenerateNotesView* notes()
+    {
+        const auto& project = sh.project();
+        const auto& pat =
+            project.scenes[static_cast<std::size_t>(sh.scene())].patterns[static_cast<std::size_t>(sh.pattern())];
+        const auto ti = static_cast<std::size_t>(sh.track());
+        auto& v = notesView;
+        v = {};
+        const domain::GenerateContext context(project, at(sh.track()), tempo(), sh.maxSteps());
+        auto spec = context.selected();
+        if (! spec.tonal())
+            return &v;
+        spec.enabled = true;
+        namespace seq = engine::seq;
+        const int length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
+        const auto loop = model::trackloop::effectiveLoop(length, pat.loops.start[ti], pat.loops.length[ti]);
+        const auto* state = sh.ctx.state();
+        const int first = state != nullptr ? state->bars.shown() * base::kStepsPerBar : 0;
+        const auto pos = position();
+        bool oddStart = false;
+        const auto grid = pat.loops.grid(length, ti);
+        const auto cycle = pos.cycle(grid, pat.loops.reset, &oddStart);
+        const auto clockAt = [&](int phase) { return cycle.advance(grid.firstPoint(phase)); };
+
+        const auto shown = clockAt(std::clamp(first - loop.start, 0, std::max(0, loop.length - 1)));
+        const auto& tune = spec.kit.tune;
+        const auto phrase = seq::barOf(shown) & ~static_cast<long long>(model::kGenChords - 1);
+        static_assert(gui::screens::GenerateNotesView::kPhraseBars == model::kGenChords);
+        // Every part names them at the size the kit's CHORDS play.
+        const auto stacks = [](const seq::GenSpec& g) { return g.role == model::kit::Chords && g.plays(); };
+        const auto part = std::find_if(context.tracks.begin(), context.tracks.end(), stacks);
+        const auto& stacked = spec.role == model::kit::Chords || part == context.tracks.end() ? spec : *part;
+        const auto size = stacked.role == model::kit::Chords && stacked.tones
+                              ? static_cast<seq::harmony::Size>(stacked.tones)
+                              : seq::harmony::kSizes[tune.style];
+        for (int i = 0; i < model::kGenChords; ++i)
+            nameChord(v.chords[static_cast<std::size_t>(i)], tune.key, size, seq::barChord(tune, phrase + i));
+        v.bar = seq::phraseBar(shown);
+        if (sh.ctx.engine != nullptr)
+            if (const auto& feed = sh.ctx.engine->feed();
+                feed.playing && feed.scene == sh.scene() && feed.pattern == sh.pattern())
+                v.playing = seq::phraseBar(seq::GenClock::at(feed.heardPpq - feed.runStartPpq));
+        const auto chord = seq::barChord(tune, seq::barOf(shown));
+        v.root = seq::harmony::within(tune.key + chord.root);
+        v.tones = static_cast<std::uint16_t>(1u << v.root);
+        for (std::size_t i = 0; i < 3; ++i) // to the seventh
+            v.tones = static_cast<std::uint16_t>(v.tones | 1u << seq::harmony::within(v.root + chord.tones[i]));
+        const auto type = project.scenes[static_cast<std::size_t>(sh.scene())].tracks[ti].type;
+        if (pat.generatorFrozen(ti) || ! model::playsSteps(type))
+            return &v;
+
+        seq::RandomHalf half;
+        for (int i = 0; i < base::kStepsPerBar; ++i)
+        {
+            const int step = first + i, phase = step - loop.start;
+            if (phase < 0 || phase >= loop.length || step >= length)
+                continue;
+            const auto trig = pat.cells[ti][static_cast<std::size_t>(step)].trig;
+            const auto clock = clockAt(phase);
+            const auto parts = spec.rolls() || spec.reacts() ? context.rolls(pos, clock, length, phase, oddStart)
+                                                             : seq::RollContext{};
+            const auto d = seq::decide(spec, trig != model::Trig::Off, phase, loop.length, clock, pos.seed, pos.starts,
+                                       &half, parts);
+            const bool param = trig == model::Trig::Param;
+            const bool noted = trig != model::Trig::Off && ! param;
+            if (! seq::playsLine(spec, d, noted) || (param && ! d.bare && ! d.hit))
+                continue;
+            const int lane = static_cast<int>(ti);
+            const auto* slice = pat.lock(step, lane, model::LockSlot::Slice);
+            auto sung = seq::sungOn(spec, slice != nullptr && slice->value >= 0, phase, loop.length, clock, pos.seed,
+                                    pos.starts);
+            keepLocked(sung, project, pat, lane, step);
+            for (int k = 0; k < sung.count; ++k)
+                v.notes[static_cast<std::size_t>(v.count++)] = {
+                    static_cast<float>(i), std::min(sung.length, static_cast<float>(base::kStepsPerBar - i)),
+                    sung.keys[static_cast<std::size_t>(k)]};
+        }
+        return &v;
+    }
+
+    // What the player locked on a step wins over the line there: NOTE, a whole sample's PITCH, and LENGTH.
+    void keepLocked(engine::seq::GenNotes& sung, const model::Project& project, const model::Pattern& pat, int track,
+                    int step) const
+    {
+        const auto scope = base::Scope::ofTrack(base::SceneIndex{sh.scene()}, base::TrackIndex{track});
+        using model::LockSlot;
+        const auto key = [](double note) { return static_cast<std::int8_t>(std::clamp(std::lround(note), 0L, 127L)); };
+        if (const auto* own = pat.lock(step, track, sung.whole ? LockSlot::Pitch : LockSlot::MidiNote))
+        {
+            sung.count = 1;
+            sung.keys[0] = key(own->value);
+            if (sung.whole)
+                sung.keys[0] = key(engine::seq::kSampleKey + own->value -
+                                   params::get(project, params::ParamId::PlaybackPitch, scope).value_or(0.0));
+            else
+                for (std::size_t i = 1; i < model::kNoteSlots.size(); ++i)
+                    if (const auto* note = pat.lock(step, track, model::kNoteSlots[i]); note && note->value != 0)
+                        sung.keys[static_cast<std::size_t>(sung.count++)] = key(own->value + note->value);
+        }
+        if (const auto* length = pat.lock(step, track, LockSlot::MidiLength))
+            sung.length = static_cast<float>(length->value);
+    }
+
+    // "Cm7", at the size CHORDS stacks it. The root alone when the player's SCALE bends it out of every name.
+    static void nameChord(std::span<char> out, int key, engine::seq::harmony::Size size,
+                          const engine::seq::harmony::Chord& chord)
+    {
+        namespace harmony = engine::seq::harmony;
+        const int root = harmony::within(key + chord.root);
+        const auto name = model::kGenKeys[static_cast<std::size_t>(root)];
+        domain::chords::Shape shape{{root}, root, {}};
+        for (int i = 0; i < 4; ++i)
+            if (i == 1 || (i == 0 && size != harmony::Fifth) || (i == 2 && size >= harmony::Seventh) ||
+                (i == 3 && size >= harmony::Ninth))
+                shape.keys.push_back(root + chord.tones[static_cast<std::size_t>(i)]);
+        std::string full;
+        if (size == harmony::Fifth)
+            full = std::string(name) + "5";
+        else if (full = domain::chords::symbol(shape); ! full.starts_with(name))
+            full = name;
+        std::snprintf(out.data(), out.size(), "%s", full.c_str());
     }
 
     const gui::screens::GenerateView* fillGenerate()
@@ -1081,6 +1217,7 @@ void registerSequence(UiRouter& r, Shared& sh)
     r.addView("generate", [part] { return static_cast<const void*>(part->fillGenerate()); });
     r.addView("generate.kit", [part] { return static_cast<const void*>(part->kit()); });
     r.addView("generate.drums", [part] { return static_cast<const void*>(part->drums()); });
+    r.addView("generate.notes", [part] { return static_cast<const void*>(part->notes()); });
     r.addCommand("seq.gen.perform",
                  [part](const gui::UiCommand& c)
                  {

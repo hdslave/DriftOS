@@ -90,7 +90,11 @@ std::vector<domain::GenerateEdit> generateEdits(const model::Project& project, c
 {
     if (! s.isTrack() || ! std::string_view(p.key).starts_with("seq.gen."))
         return {};
-    if (auto first = domain::firstGenerateEdits(project, s); ! first.empty())
+    auto first = domain::firstGenerateEdits(project, s);
+    if (p.id == params::ParamId::SeqGenKit && model::kit::melodic(static_cast<int>(v)))
+        for (const auto& e : domain::melodyEdits(project, s))
+            first.push_back(e);
+    if (! first.empty())
         return first;
     auto g = project.scenes[static_cast<std::size_t>(s.scene.value())]
                  .tracks[static_cast<std::size_t>(s.track.value())]
@@ -129,10 +133,10 @@ std::unique_ptr<edit::Command> generateChange(const params::ParamSpec& p,
         change->add(std::move(e));
     return change;
 }
-// KIT STYLE and its beats belong to the whole kit.
+// KIT STYLE and its beats belong to the whole kit, KEY and the chords to all of its notes.
 bool isKitWide(params::ParamId id) noexcept
 {
-    return id == params::ParamId::SeqGenStyle || domain::isKitBeat(id);
+    return id == params::ParamId::SeqGenStyle || domain::isKitBeat(id) || domain::isKitTune(id);
 }
 } // namespace
 
@@ -345,6 +349,8 @@ void ModelParamSource::setKit(const params::ParamSpec& p, base::Scope s, double 
     const int value = static_cast<int>(v);
     auto edits = p.id == params::ParamId::SeqGenStyle
                      ? domain::KitBeatEdits{{}, domain::kitStyleEdits(project, s, value)}
+                 : domain::isKitTune(p.id)
+                     ? domain::KitBeatEdits{{}, domain::kitTuneEdits(project, s, p.id, value)}
                      : domain::kitBeatEdits(project, s, p.id, value, generatePart && generatePart());
     auto& all = edits.first;
     all.insert(all.end(), edits.kit.begin(), edits.kit.end());

@@ -10,6 +10,7 @@ namespace engine::seq
 {
 struct GenPerformance
 {
+    static constexpr int kDrums = -1; // Hit::notes: DRUM MACHINE's
     struct Hit
     {
         double time;
@@ -17,7 +18,7 @@ struct GenPerformance
         std::uint8_t track, step, velocity, count, speed, shape, rests;
         notes::NoteKind kind;
         bool dry;
-        bool drums; // DRUM MACHINE: `keys` are its notes. Another pattern's step at its place has other drums
+        std::int8_t notes; // of `keys`: a melodic part's, or kDrums. Another pattern's step at its place has others
         std::array<std::int8_t, base::kMidiNotesPerStep> keys;
     };
     struct Bar
@@ -105,8 +106,11 @@ struct GenPerformance
     static void hold(GenSpec& g, std::uint16_t hits) noexcept
     {
         g.kit.now.hits = g.kit.next.hits = hits;
+        g.kit.now.turns = g.kit.next.turns = {};
         g.kit.own = 0;
         g.kit.keeps = false;
+        for (auto* around : {&g.kit.beats, &g.kit.taken, &g.kit.still}) // they are in the voice's own steps
+            *around = static_cast<std::uint16_t>(turned(*around, kKitCycle, g.rotate & (kKitCycle - 1)));
         g.rotate = 0;
     }
 
@@ -151,7 +155,7 @@ struct GenPerformance
                     kick = i + 1;
                 if (role == Snare && ! snare)
                     snare = i + 1;
-                voices += generated;
+                voices += generated && ! melodic(role);
                 if (generated && role && ! first[role])
                     first[role] = i + 1;
             }
@@ -190,6 +194,7 @@ struct GenPerformance
                 const int late = role == Kick                       ? (voices == 1 ? 14 : 0)
                                  : role == Snare || role == Clap    ? 16
                                  : role == Closed || role == Shaker ? 10
+                                 : role == Bass                     ? 8
                                                                     : 14;
                 g.pocket = static_cast<std::int8_t>(std::min(24, g.pocket + late));
                 g.retimePocket(bpm);
@@ -204,6 +209,33 @@ struct GenPerformance
                 const int near = answersKick ? kick : snare, lead = near ? near : kick ? kick : snare;
                 if (foundation)
                     g.lead = i + 1 == kick || i + 1 == snare;
+                else if (g.tonal())
+                {
+                    // The bass keeps the ground. Chords come right after the kick, the lead right after the backbeat,
+                    // and TECHNO an eighth after both.
+                    if (role != Bass && g.kit.now.hits)
+                    {
+                        const int beat = g.kit.morphs && morphAt(g, GenClock::at(ppq)) > 50 ? g.nextBeat : g.beat;
+                        const unsigned calls = style::backbeat(g.style, beat) & 0xffffu;
+                        const unsigned kicks = style::figure(g.style, beat, Kick).still() & 0xffffu;
+                        // TECHNO knows where the kit really plays them.
+                        const unsigned busy =
+                            kicks | calls | turned(g.kit.beats, kKitCycle, g.rotate & (kKitCycle - 1));
+                        const auto answers = role == Lead
+                                                 ? turned(calls, kKitCycle, 1) | turned(calls, kKitCycle, 3)
+                                                 : turned(role == Techno ? kicks | calls : kicks, kKitCycle,
+                                                          role == Techno ? 2 : 1) &
+                                                       ~busy;
+                        hold(g, static_cast<std::uint16_t>(answers));
+                        if (! answers) // nothing to say: without a figure its own cell would play
+                        {
+                            g.activity = g.phrase = 0;
+                            g.balance = 50;
+                        }
+                        g.kit.ghosts = false;
+                        g.fixed = g.fixed || role != Techno; // it moves along with the kick's phrase
+                    }
+                }
                 else if (role == Open && ! traders && g.kit.now.hits)
                 {
                     const int beat = g.kit.morphs && morphAt(g, GenClock::at(ppq)) > 50 ? g.nextBeat : g.beat;
@@ -246,7 +278,7 @@ struct GenPerformance
                 else
                 {
                     g.fillBar = true;
-                    if (runs != Snare)
+                    if (runs != Snare && ! g.tonal())
                     {
                         g.run = carries ? 1 : hatsRun ? 2 : 0;
                         g.holds = carries;
@@ -261,7 +293,7 @@ struct GenPerformance
     }
 
     void remember(double ppq, const notes::NoteEvent& e, int step, float gate,
-                  const std::array<int, base::kMidiNotesPerStep>* keys = nullptr) noexcept
+                  const std::array<std::int8_t, base::kMidiNotesPerStep>& keys = {}, int notes = 0) noexcept
     {
         const auto n = barOf(ppq);
         if (n < 0 || held >= 0)
@@ -289,10 +321,8 @@ struct GenPerformance
         }
         b.hits[i] = {at,          gate,      e.track,        static_cast<std::uint8_t>(step),
                      e.velocity,  e.ratchet, e.ratchetSpeed, e.rollShape,
-                     e.restNotes, e.kind,    e.dry,          keys != nullptr,
-                     {}};
-        for (std::size_t k = 0; keys != nullptr && k < keys->size(); ++k)
-            b.hits[i].keys[k] = static_cast<std::int8_t>((*keys)[k]);
+                     e.restNotes, e.kind,    e.dry,          static_cast<std::int8_t>(notes),
+                     keys};
     }
 };
 } // namespace engine::seq

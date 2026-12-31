@@ -85,6 +85,7 @@
 #include "engine/seq/GenPerformance.h"
 #include "engine/seq/Generative.h"
 #include "engine/seq/KitWindow.h"
+#include "engine/seq/LentNotes.h"
 #include "engine/seq/PatternData.h"
 #include "engine/seq/Quantize.h"
 
@@ -567,6 +568,8 @@ private:
     static constexpr GenDecision kNoDecision{};
     static void dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
+    // Whether a SAMPLE step ends at its LENGTH, a chord's or a recorded pad's (STRUM marks them), and that length.
+    static bool gatesSample(const notes::NoteEvent& e, model::TrackType type, float& steps) noexcept;
     static double gatePpq(float steps, double swingDelay) noexcept; // a gate from its swung start, in quarter notes
     std::int32_t framesForGate(float steps, double swingDelay = 0.0) const noexcept; // rounded down, at least 1
     bool conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept;
@@ -588,8 +591,14 @@ private:
     int lfoTrack_ = -1; // a kit's sequencer: the track whose drums it plays, and whose LFO moves them. -1 = none
     std::uint8_t restingNotes(int scene, int track, const GenSpec& spec, const GenDecision* d, bool stored,
                               GenClock clock, const notes::LockSet* locks) const noexcept;
-    void rememberHit(const Where& w, const GenSpec& spec, double at, const notes::NoteEvent& e, int step,
-                     float gate) noexcept; // for CATCH BAR
+    void rememberHit(const Where& w, const GenSpec& spec, double at, const notes::NoteEvent& e, int step, float gate,
+                     const GenNotes* sung = nullptr) noexcept; // for CATCH BAR
+    // NOTES: what a melodic part's stroke at the point plays, and how long in sixteenths. Its grid steps are `step`
+    // quarter notes long, and SWING moves this one by `swing`. No notes: the step plays its own.
+    GenNotes notesFor(const GenSpec& spec, const GenDecision& d, const notes::NoteEvent& e,
+                      model::TrackType type, bool noted, int phase, int span, GenClock clock, double step,
+                      double swing) const noexcept;
+    LentNotes lentNotes_;
     int lfoTrack(int track) const noexcept { return lfoTrack_ < 0 ? track : lfoTrack_; }
     bool starting_ = false;
     std::array<std::array<const PatternData*, base::kPatterns>, kScenes> patterns_ {};
@@ -603,7 +612,7 @@ private:
     std::array<std::uint16_t, kScenes> kitVoices_ {}; // active roles that can supply bare notes
     std::array<std::uint16_t, kScenes> genEnabled_{}; // includes GATE for CATCH BAR
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
-    std::array<std::uint16_t, kScenes> genMine_{};   // bit t: GENERATE plays around the pattern's steps (MY PARTS)
+    std::array<std::uint16_t, kScenes> genMine_{};   // bit t: GENERATE plays around the pattern's steps
     std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: DRIFT or GROOVE can time a note off its step
     std::array<std::uint16_t, kScenes> genDrums_{};    // bit t: a DRUM MACHINE, whose kit DrumMachine.h plays
     std::array<std::uint16_t, kScenes> genRests_{};    // ... whose written notes rest (GenSpec::playsWritten)

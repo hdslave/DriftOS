@@ -560,7 +560,7 @@ A linked kit can leave space for its neighbours. A programmed rim shot can tell 
 
 ### Control the conversation
 
-Knobs 5 and 6 are WOGGLE and RATE on most tabs, with SEED and CLOCK on SHIFT. On FEEL and JAM, knobs 1 to 4 are GROOVE, FUNKY ROLL, ACTIVITY and POCKET, and SHIFT gives ROTATE, MAX COUNT, RESPONSE and DRIFT. Knob 6 is KIT STYLE there and, with a style, knob 5 is MORPH. POCKET shifts placement in milliseconds. Choosing a rhythm retains the role. ROLE BEAT on KIT recalls its suggestion. Set one role OFF or use UNLINK ALL for the scene.
+Knobs 5 and 6 are WOGGLE and RATE on most tabs, with SEED and CLOCK on SHIFT. NOTES has knobs of its own. On FEEL and JAM, knobs 1 to 4 are GROOVE, FUNKY ROLL, ACTIVITY and POCKET, and SHIFT gives ROTATE, MAX COUNT, RESPONSE and DRIFT. Knob 6 is KIT STYLE there and, with a style, knob 5 is MORPH. POCKET shifts placement in milliseconds. Choosing a rhythm retains the role. ROLE BEAT on KIT recalls its suggestion. Set one role OFF or use UNLINK ALL for the scene.
 
 ## Play a whole kit on one track {drummachine}
 
@@ -618,6 +618,25 @@ With **MY PARTS** on, tracks that have steps play them as you wrote them, and th
 | HATS | Closed hats, open hats and shakers share the steps you leave them. |
 | PERCUSSION | Toms and percussion answer in the gaps. |
 | ADD | Your steps stay and the generated part fills in around them. |
+
+## Give the kit a bass and chords {melody}
+
+A track can play a bass, a lead, chords or a techno riff in the kit. They follow the KIT STYLE and share one key.
+
+![CHORDS in E minor. The tiles name the four bars of the phrase and the roll shows one of them.](images/melody.png)
+
+1. Set up a kick, snare and hat with a KIT STYLE. Select a track with a bass sound, open **NOTES**, tap **BASS** and turn GEN on.
+2. Set **KEY** to your song's key. SCALE starts on the style's own.
+3. On two more tracks, tap **CHORDS** and **LEAD**. They join in the same key, over the same four chords, and follow MASTER KEY.
+4. To change a chord, tap its bar and a degree from **I** to **VII**. STYLE undoes it.
+5. Try another **LINE**, then raise **MOVEMENT**. **LENGTH** goes from short stabs to held notes.
+
+| BASS, LEAD | One note at a time. The bass stays with the kick, except in DRIVE, CLAVE and TRAIN. |
+| TECHNO | A percussive riff for a strange sound, off the kick and backbeat. MOVEMENT 0 is one note. |
+| CHORD SIZE | Fifths to ninths. The AS-1, slices and TIME STRETCH get only the root. |
+| SAMPLE NOTE | The note the sample holds, on a Sample track. |
+
+MORPH brings in BEAT B's chords, FILL leads into the next chord and STRIP BACK drops to the drums. With MY PARTS on, a track with steps plays your own notes. **WRITE STEPS** writes the line as steps to edit. A pattern of 64 steps holds all four chords.
 
 ## Perform and save a variation {jam}
 
@@ -1824,7 +1843,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Files and Trash | [[storage]] |
 | Follow actions | [[chain]] |
 | Freeze | [[midifx]], [[freeze]] |
-| Generate | [[generate]], [[rhythms]], [[woggle]], [[kit]], [[drummachine]], [[kitstyle]], [[beats]], [[jam]] |
+| Generate | [[generate]], [[rhythms]], [[woggle]], [[kit]], [[kitstyle]], [[beats]], [[melody]], [[jam]] |
 | Glossary | [[glossary]] |
 | Grain | [[grain]] |
 | HOME | [[home]], [[track]] |

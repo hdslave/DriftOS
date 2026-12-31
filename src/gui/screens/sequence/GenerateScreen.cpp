@@ -1,12 +1,14 @@
-// GENERATE: seven flat tabs over one constant frame. The wheel with its ROUTE, the step strip and the top row stay
+// GENERATE: eight flat tabs over one constant frame. The wheel with its ROUTE, the step strip and the top row stay
 // where they are; a tab only changes the panel on the right and its knobs. Knobs 5 and 6 are WOGGLE and RATE. FEEL and
-// JAM have MORPH and KIT STYLE there while the kit has a style, and BEAT has the kit's own six.
+// JAM have MORPH and KIT STYLE there while the kit has a style, BEAT has the kit's own six and NOTES the part's.
 //   RHYTHM  where the hits fall: the rhythm library by region, the four parts, HITS / LENGTH / ROTATE
 //   MOTION  what moves them: FIXED / REACT / EVOLVE, the woggle scope, its destinations and clock
 //   BEAT    what the whole kit plays: its style, two of the style's beats and MORPH between them, MY PARTS
 //   FEEL    how they are played: activity and pocket, groove, rolls, pinned steps
 //   KIT     this track's role and the track it listens to, or DRUM MACHINE: all eight drums on the notes of one
 //           instrument, and the one the wheel and the steps show
+//   NOTES   the melodic parts: this track as the kit's BASS, LEAD, CHORDS or TECHNO, the key and the chords they
+//           share, the notes this one plays and how it plays them
 //   TRACKS  all tracks: mute, select, steps and chance (the full width, without the wheel)
 //   JAM     the four-bar phrase, FILL, CATCH BAR and the held gestures
 // The selector stops at every control in use (stops()): a push presses it or takes hold of its value.
@@ -46,14 +48,37 @@ using Kind = hal::ControlEvent::Kind;
 constexpr float kTwoPi = 6.283185307179586f;
 constexpr float kHalfPi = 1.5707963267948966f;
 
-// The top row is 35 px high on the 800 x 480 panel. Every key shares its painted bounds with the touch handler.
-constexpr RectF kActiveBtn{16, 152, 132, 56};
+// Every row lies on the panel's own pixels, so its keys are equally tall and their titles can stand in the middle. The
+// page runs from 7 pixels below the context bar to 4 above the knob strip's name. Every key shares its painted bounds
+// with the touch handler.
+constexpr float kPx = 1.6f; // lpx of one of the SP-16's pixels
+constexpr RectF inRow(float x, int top, float width, int height) noexcept
+{
+    return {x, kPx * static_cast<float>(top), width, kPx * static_cast<float>(height)};
+}
+constexpr RectF topKey(int left, int width) noexcept
+{
+    return inRow(kPx * static_cast<float>(left), 92, kPx * static_cast<float>(width), 37);
+}
+// The selector's frame around a group of keys, from its first to its last.
+inline RectF around(RectF first, RectF last) noexcept
+{
+    constexpr float kOut = 2 * kPx;
+    return {first.x - kOut, first.y - kOut, last.right() - first.x + 2 * kOut, last.bottom() - first.y + 2 * kOut};
+}
+// The middle of a caption over a key.
+constexpr float over(RectF r) noexcept
+{
+    return r.y - kPx * 8.5f;
+}
+constexpr RectF kActiveBtn = topKey(10, 82);
 // The rhythm badge: a green lit loop when the same hits repeat, a colour-shifting die when they can change. A tap says
 // what can change them.
-constexpr RectF kRhythmBadge{156, 152, 56, 56};
-constexpr RectF kTabBar{220, 152, 690, 56};
-constexpr RectF kWriteBtn{918, 152, 218, 56};
-constexpr RectF kStepBtn{1144, 152, 120, 56};
+constexpr RectF kRhythmBadge = topKey(97, 35);
+constexpr int kTabPx = 57;
+constexpr RectF kTabBar = topKey(137, 8 * kTabPx);
+constexpr RectF kWriteBtn = topKey(598, 112);
+constexpr RectF kStepBtn = topKey(715, 75);
 constexpr float kTopMid = kActiveBtn.y + kActiveBtn.h * 0.5f;
 
 enum Tab
@@ -63,36 +88,39 @@ enum Tab
     Beat,
     Feel,
     Kit,
+    Notes,
     Tracks,
     Jam
 };
-constexpr std::string_view kTabNames[] = {"RHYTHM", "MOTION", "BEAT", "FEEL", "KIT", "TRACKS", "JAM"};
+constexpr std::string_view kTabNames[] = {"RHYTHM", "MOTION", "BEAT", "FEEL", "KIT", "NOTES", "TRACKS", "JAM"};
 constexpr int kTabCount = static_cast<int>(std::size(kTabNames));
-constexpr float kTabW = kTabBar.w / static_cast<float>(kTabCount);
+static_assert(kTabCount == 8); // kTabBar's width
+constexpr float kTabW = kPx * kTabPx;
 
 // The constant left panel: ROUTE over the wheel.
-constexpr RectF kWheelPanel{16, 216, 360, 328};
-constexpr RectF kRouteSeg{24, 222, 344, 48};
-constexpr float kWheelCx = 196, kWheelCy = 404, kWheelOuterR = 112, kWheelInnerR = 76, kWheelHubR = 36;
-constexpr RectF kPage{384, 216, 880, 328}; // the tab's own panel
+constexpr RectF kWheelPanel = inRow(16, 134, 360, 207);
+constexpr RectF kRouteSeg = inRow(24, 138, 344, 31);
+constexpr float kWheelNames = kPx * 332.5f; // the middle of the names under the wheel
+constexpr float kWheelCx = 196, kWheelCy = kPx * 253, kWheelOuterR = 112, kWheelInnerR = 76, kWheelHubR = 36;
+constexpr RectF kPage = inRow(384, 134, 880, 207); // the tab's own panel: its keys stand in the rows 139 to 336
 
 // RHYTHM
 constexpr RectF rhythmTile(int i) noexcept
 {
-    return {394 + 144.0f * static_cast<float>(i % 4), 226 + 64.0f * static_cast<float>(i / 4), 138, 58};
+    return inRow(394 + 144.0f * static_cast<float>(i % 4), 139 + 41 * (i / 4), 138, 37);
 }
 constexpr RectF partRowRect(int i) noexcept
 {
-    return {976, 226 + 64.0f * static_cast<float>(i), 278, 58};
+    return inRow(976, 139 + 41 * i, 278, 37);
 }
-constexpr RectF kLibraryPage{394, 486, 138, 50}; // names the region on show and opens the index of all of them
+constexpr RectF kLibraryPage = inRow(394, 304, 138, 32); // names the region on show and opens the index of all of them
 constexpr RectF regionTile(int i) noexcept
 {
-    return {394 + 144.0f * static_cast<float>(i % 4), 226 + 128.0f * static_cast<float>(i / 4), 138, 122};
+    return inRow(394 + 144.0f * static_cast<float>(i % 4), 139 + 82 * (i / 4), 138, 78);
 }
 constexpr RectF stepperRect(int i) noexcept
 {
-    return {540 + 240.0f * static_cast<float>(i), 486, 234, 50};
+    return inRow(540 + 240.0f * static_cast<float>(i), 304, 234, 32);
 }
 constexpr RectF adjustButton(int i, int side) noexcept
 {
@@ -103,27 +131,27 @@ constexpr std::string_view kAdjustKeys[] = {"seq.gen.hits", "seq.gen.length", "s
 constexpr std::string_view kAdjustNames[] = {"HITS", "LENGTH", "ROTATE"};
 
 // MOTION
-constexpr RectF kModeSeg{394, 226, 396, 48};
-constexpr RectF kClearMotion{1134, 226, 120, 48};
+constexpr RectF kModeSeg = inRow(394, 139, 396, 31);
+constexpr RectF kClearMotion = inRow(1134, 139, 120, 31);
 constexpr std::string_view kModeNames[] = {"FIXED", "REACT", "EVOLVE"};
 constexpr std::string_view kModeHints[] = {"One bar, ignores the kit", "Phrase, answers the kit",
                                            "Phrase, WOGGLE moves the hits"};
-constexpr RectF kScope{394, 284, 520, 150};
+constexpr RectF kScope = inRow(394, 175, 520, 95);
 // A destination per row beside the scope: the jack at the left switches it, the bar sets its depth.
 constexpr int kJacks = 3;
 constexpr RectF jackRect(int i) noexcept
 {
-    return {926, 284 + 52.0f * static_cast<float>(i), 328, 46};
+    return inRow(926, 175 + 33 * i, 328, 29);
 }
 constexpr float kJackW = 122;
 constexpr std::string_view kJackKeys[kJacks] = {"seq.gen.toHits", "seq.gen.toRotate", "seq.gen.toVel"};
 constexpr std::string_view kDepthKeys[kJacks] = {"seq.gen.hitDepth", "seq.gen.turnDepth", "seq.gen.velDepth"};
 constexpr std::string_view kJackNames[kJacks] = {"HITS", "ROTATE", "VEL"};
-constexpr RectF kWoggleBar{394, 444, 520, 44}, kDriftBar{394, 492, 520, 44};
-constexpr RectF kInputKey{926, 444, 160, 44}, kClockKey{1094, 444, 160, 44};
+constexpr RectF kWoggleBar = inRow(394, 275, 520, 29), kDriftBar = inRow(394, 307, 520, 29);
+constexpr RectF kInputKey = inRow(926, 275, 160, 29), kClockKey = inRow(1094, 275, 160, 29);
 constexpr RectF seedButton(int side) noexcept
 {
-    return {926 + 264.0f * static_cast<float>(side), 492, 64, 44};
+    return inRow(926 + 264.0f * static_cast<float>(side), 307, 64, 29);
 }
 constexpr int kSeeds = 17; // LINK, then S01-S16
 constexpr std::string_view kInputNames[2] = {"WOGGLED", "STEPPED"};
@@ -131,7 +159,7 @@ constexpr const char* kRateNames[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "
 
 // BEAT
 constexpr int kStyleRow = 6;
-constexpr RectF kStyleSegs[] = {{394, 250, 560, 44}, {394, 298, 560, 44}};
+constexpr RectF kStyleSegs[] = {inRow(394, 152, 560, 29), inRow(394, 184, 560, 29)};
 constexpr std::string_view kStyleHints[] = {
     "STEADY AND STRAIGHT", "OPEN HAT ANSWERS",    "STRAIGHT AND PUSHING", "SWUNG",
     "BEHIND THE BEAT",     "BACKBEAT ON THREE",   "AROUND YOUR RHYTHM",   "HARD, IN TRIPLETS",
@@ -142,41 +170,46 @@ static_assert(kStyles == kStyleRow * static_cast<int>(std::size(kStyleSegs)));
 constexpr int kBeats = GenerateControls::kBeats, kBeatPicks = GenerateControls::kBeatPicks;
 constexpr RectF beatTile(int i) noexcept
 {
-    return {394 + 158.0f * static_cast<float>(i % 3), 352 + 62.0f * static_cast<float>(i / 3), 150, 56};
+    return inRow(394 + 158.0f * static_cast<float>(i % 3), 218 + 40 * (i / 3), 150, 36);
 }
-constexpr RectF kSeedKey{868, 352, 86, 118}; // a whole new beat for the kit
-constexpr RectF kMorphBar{394, 478, 560, 58};
-constexpr RectF kDeckSeg{966, 250, 288, 46}, kTravelSeg{966, 330, 288, 46}, kPartSeg{966, 410, 288, 46},
-    kMineSeg{966, 490, 288, 46};
+constexpr RectF kSeedKey = inRow(868, 218, 86, 76); // a whole new beat for the kit
+constexpr RectF kMorphBar = inRow(394, 299, 560, 37);
+// The four sections at the right of BEAT and FEEL: a caption over a row of choices.
+constexpr RectF sideRow(int i) noexcept
+{
+    return inRow(966, 152 + 51 * i, 288, 31);
+}
+constexpr RectF kDeckSeg = sideRow(0), kTravelSeg = sideRow(1), kPartSeg = sideRow(2), kMineSeg = sideRow(3);
 constexpr std::string_view kDeckNames[] = {"BEAT A", "BEAT B"};
 constexpr std::string_view kTravelNames[] = {"OFF", "4", "8", "16", "32"};
 constexpr std::string_view kPartNames[] = {"WHOLE KIT", "THIS PART"};
 constexpr std::string_view kOffOnNames[] = {"OFF", "ON"};
 
 // FEEL
-constexpr RectF kPad{394, 250, 560, 286}; // across: pocket, up: activity. A touch can reach its centre
+constexpr RectF kPad = inRow(394, 152, 560, 184); // across: pocket, up: activity. A touch can reach its centre
 constexpr float kPadInset = 16;
 constexpr int kPocketMs = 24;
-constexpr RectF kGrooveSeg{966, 250, 288, 46}, kRollSeg{966, 330, 288, 46}, kCountSeg{966, 410, 288, 46},
-    kClearPins{966, 490, 288, 46};
+constexpr RectF kGrooveSeg = sideRow(0), kRollSeg = sideRow(1), kCountSeg = sideRow(2), kClearPins = sideRow(3);
 constexpr std::string_view kQuarterNames[] = {"0", "25", "50", "75", "100"};
 constexpr std::string_view kCountNames[] = {"1", "2", "3", "4"};
 
-// KIT
+// KIT: OFF, AUTO and the drums, then the parts that play notes.
+constexpr int kRoleRow = 7;
 constexpr RectF roleTile(int i) noexcept
 {
-    return {394 + 173.0f * static_cast<float>(i % 5), 250 + 52.0f * static_cast<float>(i / 5), 168, 46};
+    return inRow(394 + 123.6f * static_cast<float>(i % kRoleRow), 152 + 34 * (i / kRoleRow), 118, 31);
 }
-constexpr RectF kBeatSeg{394, 380, 306, 44}, kLinkKit{394, 432, 306, 48}, kUnlinkKit{394, 488, 306, 48};
+constexpr RectF kBeatSeg = inRow(394, 237, 306, 29), kLinkKit = inRow(394, 270, 306, 31),
+                kUnlinkKit = inRow(394, 305, 306, 31);
 constexpr std::string_view kBeatNames[] = {"ROLE BEAT", "MY RHYTHM"};
 constexpr RectF listenTile(int i) noexcept
 {
-    return {716 + 68.0f * static_cast<float>(i % 8), 380 + 48.0f * static_cast<float>(i / 8), 62, 44};
+    return inRow(716 + 68.0f * static_cast<float>(i % 8), 237 + 32 * (i / 8), 62, 29);
 }
 // ... on a track that can play the whole kit, and with DRUM MACHINE on: eight drums, then the selected one's switch and
 // note, and whether PERC plays its beat or the library's rhythm.
-constexpr RectF kDrumsKey{394, 488, 306, 48};
-constexpr RectF kLinkHalf{394, 432, 150, 48}, kUnlinkHalf{550, 432, 150, 48};
+constexpr RectF kDrumsKey = kUnlinkKit;
+constexpr RectF kLinkHalf = inRow(394, 270, 150, 31), kUnlinkHalf = inRow(550, 270, 150, 31);
 constexpr RectF linkKey(const GenerateControls& v) noexcept
 {
     return v.drumsFit ? kLinkHalf : kLinkKit;
@@ -188,50 +221,109 @@ constexpr RectF unlinkKey(const GenerateControls& v) noexcept
 constexpr int kDrums = GenerateControls::kDrums, kDrumRow = kDrums / 2;
 constexpr RectF drumTile(int i) noexcept
 {
-    return {394 + 216.0f * static_cast<float>(i % kDrumRow), 250 + 88.0f * static_cast<float>(i / kDrumRow), 212, 84};
+    return inRow(394 + 216.0f * static_cast<float>(i % kDrumRow), 152 + 58 * (i / kDrumRow), 212, 55);
 }
-constexpr RectF kDrumOnKey{394, 432, 306, 48}, kDrumNote{716, 432, 412, 48}, kDrumAuto{1134, 432, 120, 48};
+constexpr RectF kDrumOnKey = kLinkKit, kDrumNote = inRow(716, 270, 412, 31), kDrumAuto = inRow(1134, 270, 120, 31);
 constexpr RectF drumNoteKey(int side) noexcept
 {
     return {kDrumNote.x + (kDrumNote.w - 64) * static_cast<float>(side), kDrumNote.y, 64, kDrumNote.h};
 }
-constexpr RectF kPercSeg{716, 488, 538, 48};
+constexpr RectF kPercSeg = inRow(716, 305, 538, 31);
 constexpr std::string_view kPercNames[] = {"PERC: ROLE BEAT", "PERC: MY RHYTHM"};
 constexpr std::string_view kDrumNoteKeys[kDrums] = {"seq.gen.drumNote.p1", "seq.gen.drumNote.p2", "seq.gen.drumNote.p3",
                                                     "seq.gen.drumNote.p4", "seq.gen.drumNote.p5", "seq.gen.drumNote.p6",
                                                     "seq.gen.drumNote.p7", "seq.gen.drumNote.p8"};
-constexpr RectF kRelationSeg{716, 484, 362, 52}, kResponseBar{1086, 484, 168, 52};
+constexpr RectF kRelationSeg = inRow(716, 303, 362, 33), kResponseBar = inRow(1086, 303, 168, 33);
 constexpr std::string_view kRelations[] = {"AUTO", "WITH", "ANSWER", "AVOID"};
 constexpr int kAnswer = 2;
+
+// NOTES: the part, the key and the scale over the four chords, the chosen bar's degree and the notes of the bar on
+// show. At the right how the part plays them.
+constexpr std::string_view kVoiceNames[] = {"OFF", "BASS", "LEAD", "CHORDS", "TECHNO"};
+constexpr int kVoices = static_cast<int>(std::size(kVoiceNames)) - 1;
+constexpr std::string_view kVoiceHints[kVoices][2] = {{"A SINGLE LOW NOTE", "WITH THE KICK"},
+                                                      {"A MELODY", "OVER THE CHORDS"},
+                                                      {"A CHORD FOR EACH BAR", "THE OTHERS FOLLOW"},
+                                                      {"A PERCUSSIVE RIFF", "BETWEEN THE DRUMS"}};
+constexpr RectF kVoiceSeg = inRow(394, 139, 372, 31), kKeyStep = inRow(776, 139, 196, 31),
+                kScaleStep = inRow(982, 139, 272, 31);
+constexpr int kPhraseBars = GenerateNotesView::kPhraseBars;
+constexpr RectF voiceTile(int i) noexcept // while the track has no part yet
+{
+    return inRow(394 + 217.0f * static_cast<float>(i), 152, 209, 160);
+}
+constexpr RectF chordTile(int bar) noexcept
+{
+    return inRow(394 + 141.0f * static_cast<float>(bar), 174, 133, 41);
+}
+constexpr RectF kDegreeSeg = inRow(394, 219, 556, 29);
+constexpr RectF kNoteRoll = inRow(394, 252, 556, 84);
+constexpr std::string_view kChordKeys[kPhraseBars] = {"seq.gen.chord.p1", "seq.gen.chord.p2", "seq.gen.chord.p3",
+                                                      "seq.gen.chord.p4"};
+struct NoteRow
+{
+    std::string_view key{}, label{};
+    bool drag = false; // a level under the finger, else a value between two keys
+    bool live = true;
+};
+struct NoteRows
+{
+    std::array<NoteRow, 5> all{};
+    int count = 0;
+    constexpr void add(NoteRow row) noexcept { all[static_cast<std::size_t>(count++)] = row; }
+    constexpr const NoteRow& at(int i) const noexcept { return all[static_cast<std::size_t>(i)]; }
+    constexpr RectF rect(int i) const noexcept // four taller rows end where five do
+    {
+        const int height = count == 5 ? 30 : 36, gap = count == 5 ? 3 : 6;
+        return inRow(966, 174 + (height + gap) * i, 288, height);
+    }
+};
+constexpr NoteRows noteRows(const GenerateControls& v) noexcept
+{
+    NoteRows rows;
+    rows.add({"seq.gen.line", "LINE"});
+    rows.add({"seq.gen.motion", "MOVEMENT", true});
+    rows.add({"seq.gen.noteLength", "LENGTH", true});
+    rows.add({"seq.gen.octave", "OCTAVE"});
+    if (v.kit == GenerateControls::kChords)
+        rows.add({"seq.gen.tones", "CHORD SIZE", false, ! v.oneNote});
+    else if (v.sampled)
+        rows.add({"seq.gen.sampleKey", "SAMPLE NOTE"});
+    return rows;
+}
+constexpr RectF stepKey(RectF r, int side) noexcept
+{
+    constexpr float kWide = 52;
+    return {r.x + (r.w - kWide) * static_cast<float>(side), r.y, kWide, r.h};
+}
 
 // TRACKS
 constexpr float kTrackStepX = 320, kTrackStepW = 51; // a row's steps, then its chance
 constexpr float kChanceX = 1140, kChanceW = 116;
-constexpr RectF kBankSeg{16, 218, 212, 52};
+constexpr RectF kBankSeg = inRow(16, 134, 212, 35);
 constexpr std::string_view kBanks[] = {"1 - 8", "9 - 16"};
 constexpr int kBankRows = base::kTracks / 2;
 constexpr RectF kitRow(int i) noexcept
 {
-    return {16, 275 + 45.0f * static_cast<float>(i), 1248, 43};
+    return inRow(16, 173 + 28 * i, 1248, 27);
 }
 
 // JAM
-constexpr int kPhraseBars = 4;
 constexpr std::string_view kShapeNames[] = {"BODY", "ANSWER", "BREAK", "FILL"};
 constexpr RectF shapeTile(int bar, int shape) noexcept
 {
-    return {394 + 106.0f * static_cast<float>(bar), 254 + 56.0f * static_cast<float>(shape), 98, 50};
+    return inRow(394 + 106.0f * static_cast<float>(bar), 152 + 37 * shape, 98, 33);
 }
-constexpr RectF kBalanceBar{394, 482, 416, 54};
-constexpr RectF kFillKey{826, 226, 211, 56}, kCatchKey{1043, 226, 211, 56};
-constexpr RectF kHoldSeg{826, 292, 428, 48};
+constexpr RectF kBalanceBar = inRow(394, 301, 416, 35);
+constexpr RectF kFillKey = inRow(826, 139, 211, 38), kCatchKey = inRow(1043, 139, 211, 38);
+constexpr RectF kHoldSeg = inRow(826, 181, 428, 31);
 constexpr std::string_view kHoldNames[] = {"HOLD", "LATCH"};
 constexpr std::string_view kJamNames[] = {"STRIP BACK", "LAY BACK", "TRADE HITS", "TURNAROUND"};
 constexpr RectF jamKey(int i) noexcept
 {
-    return {826 + 217.0f * static_cast<float>(i % 2), 350 + 64.0f * static_cast<float>(i / 2), 211, 58};
+    return inRow(826 + 217.0f * static_cast<float>(i % 2), 216 + 42 * (i / 2), 211, 38);
 }
-constexpr RectF kRollStrip{826, 480, 428, 56};
+constexpr RectF kRollStrip = inRow(826, 301, 428, 35);
 
 // A touch bar: its label at the left, the track from x0 to x1, its readout at the right.
 struct BarSpan
@@ -253,13 +345,13 @@ constexpr BarSpan wholeSpan(RectF r) noexcept
     return {r.x, r.x + r.w};
 }
 
-// Bottom 16-step interaction strip (y 552..632, h 80)
-constexpr RectF kStepPanel{16, 552, 1248, 80};
-constexpr RectF kBarTag{24, 560, 84, 64};
+// Bottom 16-step interaction strip
+constexpr RectF kStepPanel = inRow(16, 346, 1248, 50);
+constexpr RectF kBarTag = inRow(24, 350, 84, 42);
 constexpr float kStepX0 = 114, kStepPitch = 72, kStepW = 64;
 constexpr RectF stepCellRect(int n) noexcept
 {
-    return {kStepX0 + kStepPitch * static_cast<float>(n), 560.0f, kStepW, 64.0f};
+    return inRow(kStepX0 + kStepPitch * static_cast<float>(n), 350, kStepW, 42);
 }
 
 constexpr std::string_view kRouteLabels[3] = {"PLAY", "GATE", "ADD"};
@@ -281,7 +373,8 @@ struct Stop
         Phrase,
         Roll,
         Drum,
-        Note
+        Note,
+        Voice
     };
     RectF r{};
     Act act = Act::Press;
@@ -348,6 +441,7 @@ enum class Drag
     Response,
     Balance,
     Roll,
+    Row,   // + dragIndex_: NOTES' row
     Chance // + dragIndex_: the track, 1-based
 };
 
@@ -509,8 +603,8 @@ bool fallbackEuclid(int hits, int steps, int rotate, int part, int index) noexce
 // so a turn cannot change a value that is not heard.
 constexpr StripSpec tabStrip(Tab tab, bool free, bool fixedRhythm, bool styled, int drum = -1)
 {
-    constexpr std::string_view titles[] = {"RHYTHM SHIFT", "MOTION SHIFT", "BEAT SHIFT", "FEEL SHIFT",
-                                           "KIT SHIFT",    "TRACKS SHIFT", "JAM SHIFT"};
+    constexpr std::string_view titles[] = {"RHYTHM SHIFT", "MOTION SHIFT", "BEAT SHIFT",   "FEEL SHIFT",
+                                           "KIT SHIFT",    "NOTES SHIFT",  "TRACKS SHIFT", "JAM SHIFT"};
     StripSpec s{
         kTabNames[tab],
         {"seq.gen.cell", "seq.gen.roll", "seq.gen.activity", "seq.gen.pocket", "seq.gen.woggle",
@@ -562,6 +656,23 @@ constexpr StripSpec tabStrip(Tab tab, bool free, bool fixedRhythm, bool styled, 
             s.shiftColumns[4] = "seq.gen.beat";
             s.shiftColumns[5] = "seq.gen.seed";
         }
+    }
+    return s;
+}
+
+// NOTES has the part's own six. Before the track has a part, the first knob picks it, and the last one the kit's style.
+constexpr StripSpec notesStrip(bool part, bool chords, bool sampled)
+{
+    StripSpec s = tabStrip(Notes, false, false, false);
+    s.groupMask = 1u << 5;
+    s.columns = {"seq.gen.kit", "", "", "", "", "seq.gen.style"};
+    s.shiftColumns = {};
+    if (part)
+    {
+        s.columns = {"seq.gen.line",   "seq.gen.motion",                       "seq.gen.noteLength",
+                     "seq.gen.octave", chords ? "seq.gen.tones" : "", "seq.gen.key"};
+        s.shiftColumns = {kChordKeys[0], kChordKeys[1], kChordKeys[2],
+                          kChordKeys[3], sampled ? "seq.gen.sampleKey" : "", "seq.gen.scale"};
     }
     return s;
 }
@@ -632,6 +743,9 @@ public:
                 break;
             case Kit:
                 buildKit(dl, ctx, v);
+                break;
+            case Notes:
+                buildNotes(dl, ctx, v, liveInk);
                 break;
             case Jam:
                 buildJam(dl, ctx, v);
@@ -719,7 +833,17 @@ public:
                     all[static_cast<std::size_t>(d)][free] = tabStrip(Kit, free != 0, false, false, d);
             return all;
         }();
+        static constexpr auto noteStrips = []
+        {
+            std::array<StripSpec, 8> all{};
+            for (unsigned i = 0; i < 8; ++i)
+                all[i] = notesStrip((i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
+            return all;
+        }();
         const auto v = currentControls();
+        if (tab_ == Notes)
+            return &noteStrips[(v.melodic() ? 1u : 0u) | (v.kit == GenerateControls::kChords ? 2u : 0u) |
+                               (v.sampled ? 4u : 0u)];
         if (tab_ == Kit && v.drums)
             return &drumStrips[static_cast<std::size_t>(v.drum)][v.clock == 1 ? 1 : 0];
         return &strips[static_cast<std::size_t>(tab_)]
@@ -1021,6 +1145,9 @@ private:
         case Kit:
             kitStops(s, v);
             break;
+        case Notes:
+            noteStops(s, v);
+            break;
         case Tracks:
             trackStops(s, held);
             return s;
@@ -1037,9 +1164,10 @@ private:
             s.press(stepCellRect(i), ! held && v.editable(shownBar() * base::kStepsPerBar + i));
         ++s.group;
         if (tab_ != Rhythm) // it has ROTATE
-            s.set({kWheelCx - kWheelOuterR - 18, kWheelCy - kWheelOuterR - 18, 2 * kWheelOuterR + 36,
-                   2 * kWheelOuterR + 36},
-                  kAdjustKeys[2], 1, ! held);
+        {
+            constexpr float kOut = 81 * kPx;
+            s.set({kWheelCx - kOut, kWheelCy - kOut, 2 * kOut, 2 * kOut}, kAdjustKeys[2], 1, ! held);
+        }
         if (notHeard(v))
             s.press(kRouteSeg, ! held);
         else
@@ -1048,9 +1176,9 @@ private:
     }
     static void rhythmStops(Stops& s, const GenerateControls& v)
     {
-        s.turn({390, 222, 578, 258}, Stop::Act::Library);
+        s.turn(around(rhythmTile(0), rhythmTile(15)), Stop::Act::Library);
         s.turn(kLibraryPage, Stop::Act::Region);
-        s.set({972, 222, 286, 258}, "seq.gen.part");
+        s.set(around(partRowRect(0), partRowRect(3)), "seq.gen.part");
         for (int i = 0; i < 3; ++i)
             s.set(stepperRect(i), kAdjustKeys[i], 1, i == 2 || ! v.fixedRhythm());
     }
@@ -1075,8 +1203,8 @@ private:
     void beatStops(Stops& s, const GenerateControls& v) const
     {
         const bool styled = v.style != kOriginal;
-        s.set({390, 246, 568, 100}, "seq.gen.style");
-        s.set({390, 348, 474, 126}, deckKey(), 1, styled);
+        s.set(around(kStyleSegs[0], kStyleSegs[1]), "seq.gen.style");
+        s.set(around(beatTile(0), beatTile(kBeats - 1)), deckKey(), 1, styled);
         s.press(kSeedKey, styled);
         s.set(kMorphBar, "seq.gen.morph", 5, styled);
         s.flip(kDeckSeg, deck_ == 1, styled);
@@ -1088,8 +1216,8 @@ private:
     int deckBeat(const GenerateControls& v) const noexcept { return deck_ == 0 ? v.beat : v.nextBeat; }
     static void feelStops(Stops& s, const GenerateControls& v)
     {
-        s.set({kPad.x, kPad.y, 190, 36}, "seq.gen.activity", 5);
-        s.set({kPad.right() - 190, kPad.y, 190, 36}, "seq.gen.pocket");
+        s.set({kPad.x, kPad.y, 190, 23 * kPx}, "seq.gen.activity", 5);
+        s.set({kPad.right() - 190, kPad.y, 190, 23 * kPx}, "seq.gen.pocket");
         s.set(kGrooveSeg, "seq.gen.feel", 25);
         s.set(kRollSeg, "seq.gen.roll", 25);
         s.set(kCountSeg, "seq.gen.maxCount");
@@ -1099,9 +1227,7 @@ private:
     {
         if (v.drums)
         {
-            const auto first = drumTile(0), last = drumTile(kDrums - 1);
-            s.turn({first.x - 4, first.y - 4, last.right() - first.x + 8, last.bottom() - first.y + 8},
-                   Stop::Act::Drum);
+            s.turn(around(drumTile(0), drumTile(kDrums - 1)), Stop::Act::Drum);
             s.press(kDrumOnKey, v.drumNote >= 0);
             s.turn(kDrumNote, Stop::Act::Note);
             s.press(kDrumAuto);
@@ -1109,15 +1235,34 @@ private:
             s.press(kDrumsKey);
             return;
         }
-        s.set({390, 246, 868, 106}, "seq.gen.kit");
+        s.set(around(roleTile(0), roleTile(2 * kRoleRow - 1)), "seq.gen.kit");
         s.flip(kBeatSeg, v.kitCell, v.kit != 0);
         s.press(linkKey(v));
         s.press(unlinkKey(v), v.linked != 0);
         if (v.drumsFit)
             s.press(kDrumsKey);
-        s.turn({712, 376, 546, 100}, Stop::Act::Lead);
+        if (v.melodic()) // it follows the whole kit
+            return;
+        s.turn(around(listenTile(0), listenTile(base::kTracks - 1)), Stop::Act::Lead);
         s.turn(kRelationSeg, Stop::Act::Relation, v.listen != 0 && ! trackFlag(*host_, "seq.gen.on", v.listen));
         s.set(kResponseBar, "seq.gen.response", 5);
+    }
+    static void noteStops(Stops& s, const GenerateControls& v)
+    {
+        if (! v.melodic())
+        {
+            for (int i = 0; i < kVoices; ++i)
+                s.press(voiceTile(i));
+            return;
+        }
+        s.turn(kVoiceSeg, Stop::Act::Voice);
+        s.set(kKeyStep, "seq.gen.key");
+        s.set(kScaleStep, "seq.gen.scale");
+        for (int bar = 0; bar < kPhraseBars; ++bar)
+            s.set(chordTile(bar), kChordKeys[bar]);
+        const auto rows = noteRows(v);
+        for (int i = 0; i < rows.count; ++i)
+            s.set(rows.rect(i), rows.at(i).key, rows.at(i).drag ? 5 : 1, rows.at(i).live);
     }
     void trackStops(Stops& s, bool held) const
     {
@@ -1134,9 +1279,7 @@ private:
     {
         for (int bar = 0; bar < kPhraseBars; ++bar)
         {
-            const auto top = shapeTile(bar, 0);
-            s.turn({top.x - 4, top.y - 4, top.w + 8, shapeTile(bar, kPhraseBars - 1).bottom() - top.y + 8},
-                   Stop::Act::Phrase, ! held, bar);
+            s.turn(around(shapeTile(bar, 0), shapeTile(bar, kPhraseBars - 1)), Stop::Act::Phrase, ! held, bar);
         }
         s.set(kBalanceBar, "seq.gen.balance", 5, ! held);
         s.press(kFillKey, ! held);
@@ -1260,6 +1403,9 @@ private:
         case Stop::Act::Note:
             turnNote(v, detents);
             break;
+        case Stop::Act::Voice:
+            pickVoice(v, std::clamp(voiceOf(v) + detents, 1, kVoices)); // OFF, for the finger, takes this control away
+            break;
         case Stop::Act::Roll:
             setRibbon(v, std::clamp(ribbon(v) + detents * (host_->state().shift ? 1 : 5), 0, 100));
             break;
@@ -1273,6 +1419,8 @@ private:
         const auto* spec = host_->values().spec(stop.key);
         if (spec == nullptr || ! stop.live)
             return;
+        if (const auto* bar = std::ranges::find(kChordKeys, stop.key); bar != std::end(kChordKeys))
+            chordBar_ = static_cast<int>(bar - std::begin(kChordKeys));
         const bool journey = stop.key == "seq.gen.morph" && v.travel != 0; // on from where AUTO MORPH has taken the kit
         const float value = journey ? static_cast<float>(v.morphNow) : host_->values().get(stop.key, scope);
         float next = spec->step(value, detents, false);
@@ -1403,7 +1551,9 @@ private:
         case Feel:
             return v.feel != 0 || v.burst != 0 || v.activity != 50 || v.pocket != 0 || (v.pins | v.rests) != 0;
         case Kit:
-            return v.kit != 0 || v.listen != 0 || v.drums;
+            return (v.kit != 0 && ! v.melodic()) || v.listen != 0 || v.drums;
+        case Notes:
+            return v.melodic();
         case Jam:
             return v.phrase != 0;
         default:
@@ -1421,9 +1571,13 @@ private:
         if (on)
             dl.stroke({kActiveBtn.x + 1, kActiveBtn.y + 1, kActiveBtn.w - 2, kActiveBtn.h - 2}, trackInk, 2,
                       tk::radiusS);
-        draw::toggleLamp(dl, p, {kActiveBtn.x + 12, kTopMid - 6, 22, 12}, on, trackInk);
-        dl.text(kActiveBtn.x + 44, CapMid{kTopMid}, Align::Left, TextStyleId::Label, on ? p.text1 : p.text3,
-                on ? "GEN ON" : "GEN OFF");
+        // The lamp and the name are centred together.
+        constexpr float kLamp = 22, kToName = 10;
+        const std::string_view name = on ? "GEN ON" : "GEN OFF";
+        const float width = kLamp + kToName + (ctx.measure ? ctx.measure(TextStyleId::Label, name) : 0.0f);
+        const float left = kActiveBtn.x + (kActiveBtn.w - width) * 0.5f;
+        draw::toggleLamp(dl, p, {left, kTopMid - 6, kLamp, 12}, on, trackInk);
+        dl.text(left + kLamp + kToName, CapMid{kTopMid}, Align::Left, TextStyleId::Label, on ? p.text1 : p.text3, name);
 
         buildRhythmBadge(dl, ctx, v, rhythmChange(v).any());
 
@@ -1431,20 +1585,23 @@ private:
         for (int i = 0; i < kTabCount; ++i)
         {
             const RectF cell{kTabBar.x + kTabW * static_cast<float>(i), kTabBar.y, kTabW, kTabBar.h};
+            // A tab's first pixel is the line before it, so its middle lies half a pixel further right.
+            const float mid = cell.x + (cell.w + kPx) * 0.5f;
             const bool chosen = i == tab_;
             if (chosen)
-                dl.fill({cell.x + 3, cell.y + 3, cell.w - 6, cell.h - 6}, p.accent, tk::radiusXs);
+                dl.fill({cell.x + 2 * kPx, cell.y + 2 * kPx, cell.w - 3 * kPx, cell.h - 4 * kPx}, p.accent,
+                        tk::radiusXs);
             else if (i > 0 && i - 1 != tab_)
-                draw::vline(dl, cell.x, cell.y + 8, cell.bottom() - 8, p.border);
+                dl.fill({cell.x, cell.y + 5 * kPx, kPx, cell.h - 10 * kPx}, p.border);
             const bool shut = held && i != Tracks && i != Jam;
-            dl.text(cell.x + cell.w * 0.5f, CapMid{kTopMid}, Align::Centre,
+            dl.text(mid, CapMid{kTopMid}, Align::Centre,
                     fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, kTabNames[i], cell.w - 14),
                     chosen ? p.onAccent
                     : shut ? p.text3
                            : p.text1,
                     kTabNames[i]);
             if (tabInUse(static_cast<Tab>(i), v))
-                dl.fill({cell.x + cell.w * 0.5f - 9, cell.bottom() - 13, 18, 4}, chosen ? p.onAccent : trackInk, 2);
+                dl.fill({mid - 6 * kPx, cell.bottom() - 8 * kPx, 12 * kPx, 3 * kPx}, chosen ? p.onAccent : trackInk, 2);
         }
 
         // Keep the edit range and the number of changed triggers visible before the tap.
@@ -1681,9 +1838,9 @@ private:
         if (v.drums && v.roleName.empty()) // whose rhythm it is
             std::snprintf(drumRhythm, sizeof drumRhythm, "%.*s  %.*s", static_cast<int>(v.drumName.size()),
                           v.drumName.data(), static_cast<int>(name.size()), name.data());
-        dl.text(kWheelPanel.x + 14, CapMid{530}, Align::Left, TextStyleId::Label, p.text2,
+        dl.text(kWheelPanel.x + 14, CapMid{kWheelNames}, Align::Left, TextStyleId::Label, p.text2,
                 v.drums && v.roleName.empty() ? std::string_view{drumRhythm} : name);
-        dl.text(kWheelPanel.right() - 14, CapMid{530}, Align::Right, TextStyleId::Label, p.text2,
+        dl.text(kWheelPanel.right() - 14, CapMid{kWheelNames}, Align::Right, TextStyleId::Label, p.text2,
                 kPartLabels[v.part & 3]);
 
         // Subtle crosshairs & concentric orbits
@@ -2093,8 +2250,8 @@ private:
         const auto& p = ctx.palette;
         // The style belongs to the whole kit and is heard while GROOVE is up. A tap brings GROOVE on.
         const bool original = v.style == kOriginal, grooves = v.feel > 0 && ! original;
-        caption(dl, ctx, kStyleSegs[0].x, kStyleSegs[0].y - 15, "KIT STYLE");
-        dl.text(kStyleSegs[0].right(), CapMid{kStyleSegs[0].y - 15}, Align::Right, TextStyleId::Label,
+        caption(dl, ctx, kStyleSegs[0].x, over(kStyleSegs[0]), "KIT STYLE");
+        dl.text(kStyleSegs[0].right(), CapMid{over(kStyleSegs[0])}, Align::Right, TextStyleId::Label,
                 grooves || original ? p.text1 : p.text3,
                 grooves || original ? kStyleHints[static_cast<std::size_t>(v.style)] : std::string_view{"GROOVE OFF"});
         if (const auto* spec = params::find("seq.gen.style"))
@@ -2113,8 +2270,8 @@ private:
         const auto section = [&](RectF r, std::string_view name, std::string_view readout, bool lit,
                                  std::span<const std::string_view> items, int chosen, bool shut)
         {
-            caption(dl, ctx, r.x, r.y - 15, name);
-            dl.text(r.right(), CapMid{r.y - 15}, Align::Right, TextStyleId::Label, lit ? p.text1 : p.text3, readout);
+            caption(dl, ctx, r.x, over(r), name);
+            dl.text(r.right(), CapMid{over(r)}, Align::Right, TextStyleId::Label, lit ? p.text1 : p.text3, readout);
             drawPillBar(dl, ctx, r, items, chosen, p.accent, true, shut);
         };
         char text[40];
@@ -2161,7 +2318,7 @@ private:
                         lit ? p.accent : p.text1, letter);
                 x -= kBadge + 4;
             }
-        constexpr float kGridX = 10, kPitch = 8, kCell = 6;
+        constexpr float kGridX = 10, kPitch = 8, kCell = 6, kSnare = 19 * kPx, kKick = 27 * kPx;
         for (int step = 0; step < base::kStepsPerBar; ++step)
         {
             const float left =
@@ -2169,10 +2326,14 @@ private:
             const auto cell = [&](float top, unsigned hits)
             {
                 const bool on = (hits >> step & 1u) != 0;
-                dl.fill({left, top, kCell, 8}, on ? ink : lit ? theme::withOpacity(p.onAccent, 0.22f) : p.surface3, 1);
+                dl.fill({left, r.y + top, kCell, 5 * kPx},
+                        on    ? ink
+                        : lit ? theme::withOpacity(p.onAccent, 0.22f)
+                              : p.surface3,
+                        1);
             };
-            cell(r.y + 30, beat.snare);
-            cell(r.y + 42, beat.kick);
+            cell(kSnare, beat.snare);
+            cell(kKick, beat.kick);
         }
     }
 
@@ -2241,9 +2402,9 @@ private:
     {
         const auto& p = ctx.palette;
         const bool original = v.style == kOriginal, grooves = v.feel > 0 && ! original;
-        caption(dl, ctx, kPad.x, kPad.y - 15, "ACTIVITY AND POCKET");
+        caption(dl, ctx, kPad.x, over(kPad), "ACTIVITY AND POCKET");
         if (const auto* spec = params::find("seq.gen.style"))
-            dl.text(kPad.right(), CapMid{kPad.y - 15}, Align::Right, TextStyleId::Label, p.text2,
+            dl.text(kPad.right(), CapMid{over(kPad)}, Align::Right, TextStyleId::Label, p.text2,
                     spec->enumLabels[static_cast<std::size_t>(v.style)]);
         dl.fill(kPad, p.bg, tk::radiusS);
         dl.stroke(kPad, p.border, 1, tk::radiusS);
@@ -2272,16 +2433,16 @@ private:
         drawCircleFill(dl, x, y, 13, p.accent);
         drawCircleFill(dl, x, y, 5, p.onAccent);
 
-        caption(dl, ctx, kGrooveSeg.x, kGrooveSeg.y - 15, "GROOVE");
+        caption(dl, ctx, kGrooveSeg.x, over(kGrooveSeg), "GROOVE");
         std::snprintf(text, sizeof text, "%d%%", v.feel);
-        dl.text(kGrooveSeg.right(), CapMid{kGrooveSeg.y - 15}, Align::Right, TextStyleId::Label,
+        dl.text(kGrooveSeg.right(), CapMid{over(kGrooveSeg)}, Align::Right, TextStyleId::Label,
                 grooves ? p.text1 : p.text3,
                 grooves    ? text
                 : original ? "PICK A STYLE"
                            : "OFF");
         drawPillBar(dl, ctx, kGrooveSeg, kQuarterNames, ! original && v.feel % 25 == 0 ? v.feel / 25 : -1);
 
-        caption(dl, ctx, kRollSeg.x, kRollSeg.y - 15, "FUNKY ROLL");
+        caption(dl, ctx, kRollSeg.x, over(kRollSeg), "FUNKY ROLL");
         if (v.burst == 0)
             std::snprintf(text, sizeof text, "OFF");
         else if (v.legacyBurst)
@@ -2292,16 +2453,16 @@ private:
             std::snprintf(text, sizeof text, "%d%%  STAYS SINGLE", v.burst);
         else
             std::snprintf(text, sizeof text, "%d%%  %d ROLL%s", v.burst, v.rollCount, v.rollCount == 1 ? "" : "S");
-        dl.text(kRollSeg.right(), CapMid{kRollSeg.y - 15}, Align::Right, TextStyleId::Label,
+        dl.text(kRollSeg.right(), CapMid{over(kRollSeg)}, Align::Right, TextStyleId::Label,
                 v.rollCount > 0 ? p.mod : p.text3, text);
         drawPillBar(dl, ctx, kRollSeg, kQuarterNames, v.burst % 25 == 0 ? v.burst / 25 : -1, p.accent);
 
-        caption(dl, ctx, kCountSeg.x, kCountSeg.y - 15, "MOST HITS IN A ROLL");
+        caption(dl, ctx, kCountSeg.x, over(kCountSeg), "MOST HITS IN A ROLL");
         drawPillBar(dl, ctx, kCountSeg, kCountNames, v.maxCount - 1, p.accent);
 
         const int pins = std::popcount(static_cast<unsigned>(v.pins)),
                   rests = std::popcount(static_cast<unsigned>(v.rests));
-        caption(dl, ctx, kClearPins.x, kClearPins.y - 15, "FIXED STEPS");
+        caption(dl, ctx, kClearPins.x, over(kClearPins), "FIXED STEPS");
         if (v.drums)
             std::snprintf(text, sizeof text, "OFF IN DRUM MACHINE");
         else if (pins + rests == 0)
@@ -2309,7 +2470,7 @@ private:
         else
             std::snprintf(text, sizeof text, "%d PIN%s  %d REST%s", pins, pins == 1 ? "" : "S", rests,
                           rests == 1 ? "" : "S");
-        dl.text(kClearPins.right(), CapMid{kClearPins.y - 15}, Align::Right, TextStyleId::Label,
+        dl.text(kClearPins.right(), CapMid{over(kClearPins)}, Align::Right, TextStyleId::Label,
                 pins + rests > 0 ? p.text1 : p.text3, text);
         Button::draw(dl, ctx, kClearPins, {"CLEAR PINS", ButtonStyle::Plain, pins + rests == 0, pressed_ == PressPins});
     }
@@ -2321,43 +2482,47 @@ private:
         if (v.drums)
             return buildDrums(dl, ctx, v);
         const auto& p = ctx.palette;
-        caption(dl, ctx, roleTile(0).x, 237, "THIS TRACK PLAYS");
+        caption(dl, ctx, roleTile(0).x, over(roleTile(0)), "THIS TRACK PLAYS");
         char text[64];
         if (v.kit == 1 && v.roleName.empty() && ! v.kitCell)
             std::snprintf(text, sizeof text, "Unknown sample: pick a role");
         else
             std::snprintf(text, sizeof text, "%d LINKED", v.linked);
-        dl.text(kPage.right() - 14, CapMid{237}, Align::Right, TextStyleId::Label, p.text2, text);
+        dl.text(kPage.right() - 14, CapMid{over(roleTile(0))}, Align::Right, TextStyleId::Label, p.text2, text);
         if (const auto* spec = params::find("seq.gen.kit"))
             for (int i = 0; i < static_cast<int>(spec->enumLabels.size()); ++i)
                 drawChoice(dl, ctx, roleTile(i), spec->enumLabels[static_cast<std::size_t>(i)], i == v.kit);
 
-        caption(dl, ctx, kBeatSeg.x, 366, "BEAT");
+        caption(dl, ctx, kBeatSeg.x, over(kBeatSeg), "BEAT");
         drawPillBar(dl, ctx, kBeatSeg, kBeatNames, v.kit != 0 && ! v.kitCell ? 0 : 1, p.accent);
         Button::draw(dl, ctx, linkKey(v), {v.drumsFit ? "LINK GEN" : "LINK ACTIVE GEN", ButtonStyle::Plain});
         Button::draw(dl, ctx, unlinkKey(v), {"UNLINK ALL", ButtonStyle::Plain, v.linked == 0});
         if (v.drumsFit)
             lampKey(dl, ctx, kDrumsKey, "DRUM MACHINE", false);
 
-        caption(dl, ctx, listenTile(0).x, 366, "LISTEN TO");
-        if (v.listen == 0)
+        caption(dl, ctx, listenTile(0).x, over(listenTile(0)), "LISTEN TO");
+        const bool melodic = v.melodic();
+        if (melodic)
+            std::snprintf(text, sizeof text, "THE WHOLE KIT");
+        else if (v.listen == 0)
             std::snprintf(text, sizeof text, "THE LINKED KIT");
         else
             std::snprintf(text, sizeof text, "TRACK %d", v.listen);
-        dl.text(kPage.right() - 14, CapMid{366}, Align::Right, TextStyleId::Label, v.listen ? p.text1 : p.text2, text);
+        dl.text(kPage.right() - 14, CapMid{over(listenTile(0))}, Align::Right, TextStyleId::Label,
+                v.listen && ! melodic ? p.text1 : p.text2, text);
         const int self = host_ != nullptr ? host_->state().selectedTrack : 1;
         for (int i = 0; i < base::kTracks; ++i)
         {
             char number[8];
             std::snprintf(number, sizeof number, "%d", i + 1);
             // A track that runs its own generator cannot lead: only programmed steps can be followed.
-            const bool shut =
-                i + 1 == self || (v.listen != i + 1 && host_ != nullptr && trackFlag(*host_, "seq.gen.on", i + 1));
+            const bool shut = melodic || i + 1 == self ||
+                              (v.listen != i + 1 && host_ != nullptr && trackFlag(*host_, "seq.gen.on", i + 1));
             drawChoice(dl, ctx, listenTile(i), number, v.listen == i + 1, shut);
         }
-        drawPillBar(dl, ctx, kRelationSeg, kRelations, v.relation, p.accent);
+        drawPillBar(dl, ctx, kRelationSeg, kRelations, v.relation, p.accent, true, melodic);
         std::snprintf(text, sizeof text, "%d%%", v.response);
-        touchBar(dl, ctx, kResponseBar, wholeSpan(kResponseBar), "RESPONSE", text, v.response, ! v.fixed);
+        touchBar(dl, ctx, kResponseBar, wholeSpan(kResponseBar), "RESPONSE", text, v.response, ! v.fixed && ! melodic);
     }
 
     static void lampKey(DrawList& dl, const UiContext& ctx, RectF r, std::string_view label, bool on, bool shut = false)
@@ -2374,7 +2539,7 @@ private:
         const auto& p = ctx.palette;
         const auto* view = host_ != nullptr ? host_->viewAs<GenerateDrumsView>("generate.drums") : nullptr;
         char text[64];
-        caption(dl, ctx, drumTile(0).x, 237, "DRUM MACHINE");
+        caption(dl, ctx, drumTile(0).x, over(drumTile(0)), "DRUM MACHINE");
         if (view != nullptr)
         {
             if (view->plugin.empty())
@@ -2382,7 +2547,7 @@ private:
             else
                 std::snprintf(text, sizeof text, "PLAYS %.*s",
                               static_cast<int>(std::min<std::size_t>(view->plugin.size(), 40)), view->plugin.data());
-            dl.text(kPage.right() - 14, CapMid{237}, Align::Right, TextStyleId::Label, p.text2, text);
+            dl.text(kPage.right() - 14, CapMid{over(drumTile(0))}, Align::Right, TextStyleId::Label, p.text2, text);
             const int step = v.playStep - 1 - shownBar() * base::kStepsPerBar;
             for (int d = 0; d < kDrums; ++d)
                 buildDrumTile(dl, ctx, drumTile(d), view->drums[static_cast<std::size_t>(d)], d == v.drum,
@@ -2397,12 +2562,12 @@ private:
             plusMinus(dl, p, drumNoteKey(side), side == 1, false);
         const float mid = kDrumNote.x + kDrumNote.w * 0.5f;
         std::snprintf(text, sizeof text, "%.*s NOTE", static_cast<int>(v.drumName.size()), v.drumName.data());
-        dl.text(mid, CapMid{kDrumNote.y + 12}, Align::Centre, TextStyleId::Caption, p.text2, text);
+        dl.text(mid, CapMid{kDrumNote.y + 13}, Align::Centre, TextStyleId::Caption, p.text2, text);
         if (v.drumNote >= 0)
             std::snprintf(text, sizeof text, "%s  %d", PianoRoll::noteName(v.drumNote).data(), v.drumNote);
         else
             std::snprintf(text, sizeof text, "NO NOTE");
-        dl.text(mid, CapMid{kDrumNote.y + 34}, Align::Centre,
+        dl.text(mid, CapMid{kDrumNote.y + 35}, Align::Centre,
                 v.drumNote >= 0 ? TextStyleId::ValueS : TextStyleId::Label, v.drumNote >= 0 ? p.text1 : p.text2, text);
         drawChoice(dl, ctx, kDrumAuto, "AUTO", host_ != nullptr && autoNote(v));
         drawPillBar(dl, ctx, kPercSeg, kPercNames, v.kitCell ? 1 : 0, p.accent);
@@ -2437,18 +2602,214 @@ private:
         dl.text(r.x + 10, CapMid{r.y + 37}, Align::Left, TextStyleId::Caption, plays ? dim : p.text3, line);
         if (! plays)
             return;
-        constexpr float kPitch = 11.6f, kCell = 9.6f, kHeight = 18;
+        constexpr float kPitch = 11.6f, kCell = 9.6f, kHeight = 12 * kPx;
         for (int step = 0; step < base::kStepsPerBar; ++step)
         {
             const float x = r.x + 10 + kPitch * static_cast<float>(step) + 2.0f * static_cast<float>(step / 4);
             const bool hit = (drum.notes >> step & 1u) != 0;
-            const float y = r.y + 52;
+            const float y = r.y + 33 * kPx;
             dl.fill({x, y, kCell, kHeight}, hit ? ink : lit ? theme::withOpacity(p.onAccent, 0.22f) : p.surface3, 1);
             if ((drum.rolls >> step & 1u) != 0)
                 dl.fill({x + 2, y + kHeight - 7, kCell - 4, 4}, lit ? p.accent : p.surface2, 1);
             if (step == playing)
-                dl.fill({x, y + kHeight + 3, kCell, 4}, lit ? p.onAccent : p.playhead, 1);
+                dl.fill({x, y + kHeight + 2 * kPx, kCell, 2 * kPx}, lit ? p.onAccent : p.playhead, 1);
         }
+    }
+
+    // --- NOTES
+    // --------------------------------------------------------------------------------------------------------
+    void buildNotes(DrawList& dl, const UiContext& ctx, const GenerateView& v, std::uint32_t liveInk) const
+    {
+        const auto& p = ctx.palette;
+        if (! v.melodic())
+            return buildVoiceChoice(dl, ctx, v);
+        drawPillBar(dl, ctx, kVoiceSeg, kVoiceNames, voiceOf(v), p.accent);
+        stepper(dl, ctx, kKeyStep, "seq.gen.key", "KEY");
+        stepper(dl, ctx, kScaleStep, "seq.gen.scale", "SCALE");
+
+        const auto* view = host_ != nullptr ? host_->viewAs<GenerateNotesView>("generate.notes") : nullptr;
+        static const GenerateNotesView kNone{};
+        const auto& notes = view != nullptr ? *view : kNone;
+        const auto* degrees = params::find(kChordKeys[0]);
+        const auto labels = degrees != nullptr ? degrees->enumLabels : std::span<const std::string_view>{};
+        const auto degreeOf = [&](int bar)
+        { return std::clamp(ownValue(kChordKeys[bar]), 0, std::max(0, static_cast<int>(labels.size()) - 1)); };
+        char text[24];
+        for (int bar = 0; bar < kPhraseBars; ++bar)
+        {
+            const auto r = chordTile(bar);
+            const bool lit = bar == chordBar_;
+            draw::controlFace(dl, p, r, lit ? p.accent : p.surface2, tk::radiusS);
+            const auto dim = lit ? p.onAccent : p.text2;
+            std::snprintf(text, sizeof text, "BAR %d", bar + 1);
+            dl.text(r.x + 10, CapMid{r.y + 14}, Align::Left, TextStyleId::Caption, dim, text);
+            if (! labels.empty())
+                dl.text(r.right() - 10, CapMid{r.y + 14}, Align::Right, TextStyleId::Caption, dim,
+                        labels[static_cast<std::size_t>(degreeOf(bar))]);
+            const std::string_view name = notes.chords[static_cast<std::size_t>(bar)].data();
+            dl.text(r.x + r.w * 0.5f, CapMid{r.y + 38}, Align::Centre,
+                    fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Label, TextStyleId::Caption}, name,
+                             r.w - 12),
+                    lit ? p.onAccent : p.text1, name);
+            if (bar == notes.playing)
+                dl.fill({r.x + 8, r.bottom() - 8, r.w - 16, 4}, lit ? p.onAccent : p.playhead, 2);
+        }
+        if (! labels.empty())
+            drawPillBar(dl, ctx, kDegreeSeg, labels, degreeOf(chordBar_), p.accent);
+        buildNoteRoll(dl, ctx, v, notes, liveInk);
+
+        const auto rows = noteRows(v);
+        for (int i = 0; i < rows.count; ++i)
+            if (const auto& row = rows.at(i); row.drag)
+                percentBar(dl, ctx, rows.rect(i), wholeSpan(rows.rect(i)), row.label, ownValue(row.key));
+            else
+                stepper(dl, ctx, rows.rect(i), row.key, row.label, ! row.live);
+    }
+
+    // A value between its two keys. The knob turns the same parameter.
+    void stepper(DrawList& dl, const UiContext& ctx, RectF r, std::string_view key, std::string_view label,
+                 bool shut = false) const
+    {
+        const auto& p = ctx.palette;
+        const auto* spec = params::find(key);
+        if (spec == nullptr)
+            return;
+        const int value = ownValue(key);
+        char number[12];
+        std::string_view text = number;
+        if (value >= 0 && static_cast<std::size_t>(value) < spec->enumLabels.size())
+            text = spec->enumLabels[static_cast<std::size_t>(value)];
+        else
+        {
+            std::snprintf(number, sizeof number, value != 0 ? "%+d" : "%d", value);
+            text = number;
+        }
+        const float mid = r.x + r.w * 0.5f, room = r.w - 2 * stepKey(r, 0).w - 8;
+        const float centre = r.y + r.h * 0.5f;
+        dl.text(mid, CapMid{centre - 12}, Align::Centre, TextStyleId::Caption, shut ? p.text3 : p.text2, label);
+        dl.text(mid, CapMid{centre + 9}, Align::Centre,
+                fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Label, TextStyleId::Caption}, text, room),
+                shut ? p.text3 : p.text1, text);
+        const bool round = goesRound(key);
+        for (int side = 0; side < 2; ++side)
+            plusMinus(dl, p, stepKey(r, side), side == 1,
+                      shut || (! round && value == static_cast<int>(side == 0 ? spec->minValue : spec->maxValue)));
+    }
+
+    // The bar on show: the part's notes over the notes of its chord, whose root is the brightest line.
+    void buildNoteRoll(DrawList& dl, const UiContext& ctx, const GenerateView& v, const GenerateNotesView& notes,
+                       std::uint32_t liveInk) const
+    {
+        const auto& p = ctx.palette;
+        const auto& r = kNoteRoll;
+        dl.fill(r, p.bg, tk::radiusS);
+        constexpr float kNames = 44;
+        constexpr int kOctave = 12, kAir = 1;
+        const auto played = std::span{notes.notes}.first(static_cast<std::size_t>(notes.count));
+        if (played.empty())
+        {
+            dl.stroke(r, p.border, 1, tk::radiusS);
+            const std::string_view why = v.keeps    ? "PLAYS MY STEPS"
+                                         : v.frozen ? "THE FROZEN TAKE PLAYS"
+                                                    : "NO NOTES IN THIS BAR";
+            return dl.text(r.x + r.w * 0.5f, CapMid{r.y + r.h * 0.5f}, Align::Centre, TextStyleId::Label, p.text2, why);
+        }
+        int low = played.front().key, high = low;
+        for (const auto& note : played)
+        {
+            low = std::min(low, note.key);
+            high = std::max(high, note.key);
+        }
+        low -= kAir;
+        high += kAir;
+        if (const int more = kOctave - (high - low); more > 0) // at least an octave, so a small line looks small
+        {
+            low -= more / 2;
+            high += more - more / 2;
+        }
+        const float rowH = (r.h - 4) / static_cast<float>(high - low + 1);
+        const float left = r.x + kNames, cell = (r.right() - 4 - left) / static_cast<float>(base::kStepsPerBar);
+        const auto top = [&](int key) { return r.y + 2 + rowH * static_cast<float>(high - key); };
+        float named = r.bottom() + tk::radiusM;
+        for (int key = low; key <= high; ++key)
+        {
+            const int pitch = ((key % kOctave) + kOctave) % kOctave;
+            if ((notes.tones >> pitch & 1u) == 0)
+                continue;
+            const bool root = pitch == notes.root;
+            dl.fill({left, top(key), r.right() - 4 - left, rowH}, root ? p.surface3 : p.surface1);
+            constexpr float kLine = 16;
+            const float mid = top(key) + rowH * 0.5f;
+            if (root && key >= 0 && named - mid >= kLine && mid - kLine * 0.5f >= r.y)
+            {
+                dl.text(r.x + 8, CapMid{mid}, Align::Left, TextStyleId::Caption, p.text2, PianoRoll::noteName(key));
+                named = mid;
+            }
+        }
+        for (int step = 0; step <= base::kStepsPerBar; step += 4)
+            draw::vline(dl, left + cell * static_cast<float>(step), r.y + 2, r.bottom() - 2, p.border);
+        const int playing = v.playStep - 1 - shownBar() * base::kStepsPerBar;
+        if (v.playStep > 0 && playing >= 0 && playing < base::kStepsPerBar)
+            dl.fill({left + cell * static_cast<float>(playing), r.y + 2, cell, r.h - 4},
+                    theme::withOpacity(p.playhead, 0.35f));
+        for (const auto& note : played)
+        {
+            const float tall = std::max(4.0f, rowH - 1);
+            dl.fill({left + cell * note.start + 1, top(note.key) + (rowH - tall) * 0.5f,
+                     std::max(5.0f, cell * note.length - 2), tall},
+                    liveInk, std::min(3.0f, tall * 0.5f));
+        }
+        dl.stroke(r, p.border, 1, tk::radiusS);
+    }
+
+    // The melodic mode starts here: which part of the kit the track is to play.
+    void buildVoiceChoice(DrawList& dl, const UiContext& ctx, const GenerateView& v) const
+    {
+        const auto& p = ctx.palette;
+        caption(dl, ctx, voiceTile(0).x, over(voiceTile(0)), "THIS TRACK PLAYS NOTES");
+        const auto* spec = params::find("seq.gen.kit");
+        const auto now = v.drums ? std::string_view{"DRUM MACHINE"}
+                         : v.kit != 0 && spec != nullptr && static_cast<std::size_t>(v.kit) < spec->enumLabels.size()
+                             ? spec->enumLabels[static_cast<std::size_t>(v.kit)]
+                             : std::string_view{};
+        if (! now.empty())
+        {
+            char text[40];
+            std::snprintf(text, sizeof text, "%.*s NOW", static_cast<int>(now.size()), now.data());
+            dl.text(kPage.right() - 14, CapMid{over(voiceTile(0))}, Align::Right, TextStyleId::Label, p.text2, text);
+        }
+        struct Mark
+        {
+            std::int8_t step, row, length;
+        };
+        static constexpr std::array<std::array<Mark, 9>, kVoices> kPictures{{
+            {{{0, 5, 3}, {3, 5, 2}, {6, 3, 2}, {8, 5, 3}, {11, 5, 1}, {13, 4, 1}, {14, 3, 2}, {}, {}}},
+            {{{0, 3, 2}, {2, 2, 1}, {4, 1, 3}, {7, 2, 1}, {8, 0, 4}, {12, 1, 2}, {14, 3, 2}, {}, {}}},
+            {{{0, 1, 6}, {0, 3, 6}, {0, 5, 6}, {7, 0, 3}, {7, 2, 3}, {7, 4, 3}, {11, 1, 5}, {11, 3, 5}, {11, 4, 5}}},
+            {{{2, 5, 1}, {3, 5, 1}, {6, 5, 1}, {7, 5, 1}, {10, 5, 1}, {11, 5, 1}, {14, 1, 1}, {15, 5, 1}, {}}},
+        }};
+        for (int i = 0; i < kVoices; ++i)
+        {
+            const auto r = voiceTile(i);
+            draw::controlFace(dl, p, r, p.surface2, tk::radiusS);
+            const float mid = r.x + r.w * 0.5f;
+            dl.text(mid, CapMid{r.y + 26}, Align::Centre, TextStyleId::ValueS, p.text1,
+                    kVoiceNames[static_cast<std::size_t>(i) + 1]);
+            const RectF picture{r.x + 20, r.y + 52, r.w - 40, r.h - 124};
+            dl.fill(picture, p.bg, tk::radiusXs);
+            const float w = (picture.w - 16) / static_cast<float>(base::kStepsPerBar), h = (picture.h - 12) / 6;
+            for (const auto& mark : kPictures[static_cast<std::size_t>(i)])
+                if (mark.length > 0)
+                    dl.fill({picture.x + 8 + w * static_cast<float>(mark.step),
+                             picture.y + 7 + h * static_cast<float>(mark.row), w * static_cast<float>(mark.length) - 3,
+                             h - 3},
+                            p.accent, 2);
+            for (int line = 0; line < 2; ++line)
+                dl.text(mid, CapMid{r.bottom() - 48 + 24.0f * static_cast<float>(line)}, Align::Centre,
+                        TextStyleId::Label, p.text2, kVoiceHints[i][line]);
+        }
+        dl.text(kPage.x + kPage.w * 0.5f, CapMid{(voiceTile(0).bottom() + kPage.bottom()) * 0.5f}, Align::Centre,
+                TextStyleId::Label, p.text2, "THEY PLAY THE KIT'S STYLE AND BEAT, IN ONE KEY");
     }
 
     // --- TRACKS
@@ -2459,11 +2820,12 @@ private:
         drawPillBar(dl, ctx, kBankSeg, kBanks, bank_, p.accent);
         const auto* view = host_ != nullptr ? host_->viewAs<GenerateKitView>("generate.kit") : nullptr;
         const bool held = v.performance == 3;
-        dl.text(250, CapMid{244}, Align::Left, TextStyleId::Label, held ? p.accent : p.text1,
+        dl.text(250, CapMid{kBankSeg.y + kBankSeg.h * 0.5f}, Align::Left, TextStyleId::Label, held ? p.accent : p.text1,
                 held                   ? "BAR HELD: MUTES STAY LIVE"
                 : view && view->played ? "LAST BAR PLAYED"
                                        : "SOURCE STEPS");
-        dl.text(kChanceX + kChanceW * 0.5f, CapMid{244}, Align::Centre, TextStyleId::Label, p.text2, "CHANCE");
+        dl.text(kChanceX + kChanceW * 0.5f, CapMid{kBankSeg.y + kBankSeg.h * 0.5f}, Align::Centre, TextStyleId::Label,
+                p.text2, "CHANCE");
         if (view == nullptr)
             return;
         for (int r = 0; r < kBankRows; ++r)
@@ -2473,13 +2835,14 @@ private:
             const int t = static_cast<int>(i) + 1;
             const auto ink = padInk(*host_, t);
             const bool chosen = host_->state().selectedTrack == t;
+            const CapMid mid{row.y + row.h * 0.5f};
             dl.fill(row, chosen ? p.surface3 : p.surface1, 4);
             drawChoice(dl, ctx, {16, row.y, 76, row.h}, view->muted[i] ? "OFF" : "M", view->muted[i]);
             char text[40];
             const auto name = view->names[i];
             std::snprintf(text, sizeof text, "%02d %.*s", t, static_cast<int>(name.size()), name.data());
-            dl.text(100, CapMid{row.y + 21}, Align::Left, TextStyleId::Label, ink, text);
-            dl.text(282, CapMid{row.y + 21}, Align::Centre, TextStyleId::Caption, p.text2,
+            dl.text(100, mid, Align::Left, TextStyleId::Label, ink, text);
+            dl.text(282, mid, Align::Centre, TextStyleId::Caption, p.text2,
                     ! view->enabled[i] ? "STEP"
                     : view->keeps[i]   ? "MINE"
                                        : "GEN");
@@ -2487,12 +2850,12 @@ private:
             {
                 const float x = kTrackStepX + kTrackStepW * static_cast<float>(s);
                 const bool hit = (view->notes[i] & (1u << s)) != 0;
-                dl.fill({x, row.y + 4, 47, 35}, hit ? ink : s % 4 == 0 ? p.surface3 : p.bg, 3);
+                dl.fill({x, row.y + 2 * kPx, 47, row.h - 4 * kPx}, hit ? ink : s % 4 == 0 ? p.surface3 : p.bg, 3);
                 if (view->rolls[i] & (1u << s))
-                    dl.fill({x + 5, row.y + 29, 37, 6}, p.bg, 2);
+                    dl.fill({x + 5, row.bottom() - 13, 37, 6}, p.bg, 2);
             }
             std::snprintf(text, sizeof text, "%d%%", view->chance[i]);
-            dl.fill({kChanceX, row.y + 36, kChanceW * static_cast<float>(view->chance[i]) / 100.0f, 4}, ink);
+            dl.fill({kChanceX, row.bottom() - 7, kChanceW * static_cast<float>(view->chance[i]) / 100.0f, 4}, ink);
             dl.text(kChanceX + kChanceW * 0.5f, CapMid{row.y + 18}, Align::Centre, TextStyleId::Label, p.text1, text);
         }
     }
@@ -2511,10 +2874,10 @@ private:
             const bool now = v.phraseLive() && v.currentBar == bar;
             char text[12];
             std::snprintf(text, sizeof text, "BAR %d", bar + 1);
-            dl.text(top.x + top.w * 0.5f, CapMid{238}, Align::Centre, TextStyleId::Label, now ? p.text1 : p.text2,
+            dl.text(top.x + top.w * 0.5f, CapMid{over(top)}, Align::Centre, TextStyleId::Label, now ? p.text1 : p.text2,
                     text);
             if (now)
-                dl.fill({top.x, 248, top.w, 4}, p.playhead, 1);
+                dl.fill({top.x, top.y - 3 * kPx, top.w, 2 * kPx}, p.playhead, 1);
             for (int shape = 0; shape < kPhraseBars; ++shape)
             {
                 const auto r = shapeTile(bar, shape);
@@ -2562,9 +2925,9 @@ private:
             std::snprintf(barTxt, sizeof barTxt, "BAR 1");
         dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid{kBarTag.y + 14}, Align::Centre, TextStyleId::Caption, p.text1,
                 barTxt);
-        dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid{kBarTag.y + 34}, Align::Centre, TextStyleId::Caption, p.text3,
+        dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid{kBarTag.y + 35}, Align::Centre, TextStyleId::Caption, p.text3,
                 pinsSteps(v) ? "PINS" : "STORED");
-        dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid{kBarTag.y + 52}, Align::Centre, TextStyleId::Caption, liveInk,
+        dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid{kBarTag.y + 54}, Align::Centre, TextStyleId::Caption, liveInk,
                 v.outputLabel());
 
         // 16 step columns
@@ -2586,7 +2949,7 @@ private:
             {
                 char label[8];
                 std::snprintf(label, sizeof label, "%d", i + 1);
-                dl.text(r.x + r.w * 0.5f, CapMid{r.y + 32}, Align::Centre, TextStyleId::Caption,
+                dl.text(r.x + r.w * 0.5f, CapMid{r.y + r.h * 0.5f}, Align::Centre, TextStyleId::Caption,
                         theme::withOpacity(p.text3, 0.50f), label);
                 continue;
             }
@@ -2609,7 +2972,7 @@ private:
             }
 
             // Middle slot: the STORED trigger, or on FEEL and JAM the step's pin
-            const RectF stBox{r.x + 5, r.y + 22, r.w - 10, 14};
+            const RectF stBox{r.x + 5, r.y + 14 * kPx, r.w - 10, 9 * kPx};
             const bool pins = pinsSteps(v);
             const bool pinned = pins && (v.pins & bit) != 0, rested = pins && (v.rests & bit) != 0;
             if (pinned || rested)
@@ -2627,7 +2990,7 @@ private:
             if (! pins && v.param[su])
             {
                 dl.stroke(stBox, p.text2, 1.0f, 2);
-                drawCircleFill(dl, r.x + r.w * 0.5f, stBox.y + 7, 3, p.text2);
+                drawCircleFill(dl, r.x + r.w * 0.5f, stBox.y + stBox.h * 0.5f, 3, p.text2);
             }
             if (! pins && (v.added[su] || gated))
             {
@@ -2642,7 +3005,7 @@ private:
             }
 
             // Bottom slot: ROUTED OUTPUT hit (velocity-scaled height)
-            const RectF outBox{r.x + 5, r.y + 40, r.w - 10, 18};
+            const RectF outBox{r.x + 5, r.y + 25 * kPx, r.w - 10, 13 * kPx};
             dl.fill(outBox, p.surface2, 2);
             if (out)
             {
@@ -2655,8 +3018,8 @@ private:
                     const float mid = outBox.x + outBox.w * 0.5f;
                     const float shift = static_cast<float>(v.stepTiming[su]) / GenerateView::kDriftUnits;
                     const float dx = std::clamp(shift * outBox.w * 3.0f, -23.0f, 23.0f);
-                    dl.fill({mid - 1, outBox.y + 3, 2, 12}, p.bg, 1);
-                    dl.fill({mid + dx - 2, outBox.y + 3, 4, 12}, p.text1, 1);
+                    dl.fill({mid - 1, outBox.y + 4, 2, outBox.h - 8}, p.bg, 1);
+                    dl.fill({mid + dx - 2, outBox.y + 4, 4, outBox.h - 8}, p.text1, 1);
                 }
                 if (burst >= 2)
                     dl.fill({outBox.x, outBox.y, outBox.w, 3}, p.mod, 1);
@@ -2758,6 +3121,10 @@ private:
         case Drag::Roll:
             setRibbon(v, static_cast<int>(along(barSpan(kRollStrip))));
             break;
+        case Drag::Row:
+            if (const auto rows = noteRows(v); dragIndex_ < rows.count && rows.at(dragIndex_).drag)
+                setPercent(rows.at(dragIndex_).key, along(wholeSpan(rows.rect(dragIndex_))));
+            break;
         case Drag::Chance:
         {
             const ParamSource::ParamEdit edit{"seq.probability", percent((x - kChanceX) / kChanceW)};
@@ -2835,6 +3202,9 @@ private:
                 break;
             case Kit:
                 pressKit(v, x, y);
+                break;
+            case Notes:
+                pressNotes(v, x, y);
                 break;
             default:
                 pressRhythm(v, x, y);
@@ -3101,6 +3471,11 @@ private:
         }
         else if (contains(linkKey(v), x, y) || (contains(unlinkKey(v), x, y) && v.linked != 0))
             host_->command({"seq.gen.linkKit", track - 1, contains(linkKey(v), x, y) ? 1 : 0, 0});
+        else if (v.melodic())
+        {
+            if (contains(around(listenTile(0), kResponseBar), x, y))
+                host_->showToast("It follows the whole kit");
+        }
         else if (const int relation = segmentAt(kRelationSeg, static_cast<int>(std::size(kRelations)), x, y);
                  relation >= 0)
         {
@@ -3122,6 +3497,81 @@ private:
                     else
                         follow(v, i + 1, v.relation != 0 ? v.relation : kAnswer);
                 }
+    }
+
+    // NOTES' choice: 0 none, 1 BASS, 2 LEAD, 3 CHORDS, 4 TECHNO.
+    static int voiceOf(const GenerateControls& v) noexcept
+    {
+        return v.melodic() ? v.kit - GenerateControls::kBass + 1 : 0;
+    }
+    void pickVoice(const GenerateControls& v, int voice)
+    {
+        if (voice != voiceOf(v))
+            setParam("seq.gen.kit", static_cast<float>(voice == 0 ? 0 : GenerateControls::kBass + voice - 1));
+    }
+    // A tap on a stepper's key. The lists that have no end go round.
+    void stepValue(std::string_view key, int way, bool round = false)
+    {
+        const auto* spec = params::find(key);
+        if (spec == nullptr)
+            return;
+        const int low = static_cast<int>(spec->minValue), high = static_cast<int>(spec->maxValue);
+        const int now = ownValue(key);
+        int next = now + way;
+        if (next < low || next > high)
+            next = ! round ? now : next < low ? high : low;
+        if (next != now)
+            setParam(key, static_cast<float>(next));
+    }
+    int ownValue(std::string_view key) const
+    {
+        const auto* spec = params::find(key);
+        const auto rest = spec != nullptr ? static_cast<float>(spec->defaultValue) : 0.0f;
+        const float value = host_ == nullptr ? rest : trackParam(*host_, key, host_->state().selectedTrack, rest);
+        return static_cast<int>(std::lround(value));
+    }
+    static bool goesRound(std::string_view key) noexcept
+    {
+        return key == "seq.gen.line" || key == "seq.gen.key" || key == "seq.gen.sampleKey";
+    }
+    bool pressStepper(RectF r, std::string_view key, float x, float y)
+    {
+        for (int side = 0; side < 2; ++side)
+            if (contains(stepKey(r, side), x, y))
+                stepValue(key, side == 0 ? -1 : 1, goesRound(key));
+        return contains(r, x, y);
+    }
+
+    void pressNotes(const GenerateControls& v, float x, float y)
+    {
+        if (! v.melodic())
+        {
+            for (int i = 0; i < kVoices; ++i)
+                if (contains(voiceTile(i), x, y))
+                    pickVoice(v, i + 1);
+            return;
+        }
+        if (const int voice = segmentAt(kVoiceSeg, kVoices + 1, x, y); voice >= 0)
+            return pickVoice(v, voice);
+        if (pressStepper(kKeyStep, "seq.gen.key", x, y) || pressStepper(kScaleStep, "seq.gen.scale", x, y))
+            return;
+        for (int bar = 0; bar < kPhraseBars; ++bar)
+            if (contains(chordTile(bar), x, y))
+                chordBar_ = bar;
+        if (const auto* spec = params::find(kChordKeys[0]))
+            if (const int degree = segmentAt(kDegreeSeg, static_cast<int>(spec->enumLabels.size()), x, y); degree >= 0)
+                return setParam(kChordKeys[chordBar_], static_cast<float>(degree));
+        const auto rows = noteRows(v);
+        for (int i = 0; i < rows.count; ++i)
+            if (const auto& row = rows.at(i); contains(rows.rect(i), x, y))
+            {
+                if (! row.live)
+                    host_->showToast("It plays one note at a time");
+                else if (row.drag)
+                    beginDrag(Drag::Row, v, x, y, i);
+                else
+                    pressStepper(rows.rect(i), row.key, x, y);
+            }
     }
 
     void pressDrums(const GenerateControls& v, float x, float y)
@@ -3304,6 +3754,7 @@ private:
     bool regions_ = false;                         // the index of regions covers the page
     int bank_ = 0;                                 // TRACKS' eight rows
     int deck_ = 0;                                 // BEAT's tiles set BEAT (0) or MORPH TO (1)
+    int chordBar_ = 0;                             // NOTES' chord that the row of degrees sets
     bool latch_ = false;                           // JAM's LATCH
     bool hearing_ = false;                         // a drum sounds under the finger
     int gesture_ = 0, ribbon_ = 0;                 // the running JAM gesture (1-based) and ROLL amount

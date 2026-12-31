@@ -7,8 +7,9 @@
 #include "base/StepMask.h"
 
 #include <array>
-#include <string_view>
+#include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace gui::screens
 {
@@ -71,6 +72,11 @@ struct GenerateControls
     bool roled() const noexcept { return kit != 0 || drums; } // the rhythm comes from a part in the kit
     int kit = 0; // saved role selector, 1 follows the sample
     std::string_view roleName{}; // resolved role, empty for the manual cell
+    // NOTES: the kit's BASS, LEAD, CHORDS and TECHNO, the last of the roles.
+    static constexpr int kBass = 10, kLead = 11, kChords = 12, kTechno = 13;
+    bool melodic() const noexcept { return kit >= kBass; }
+    bool sampled = false; // a SAMPLE track: SAMPLE NOTE counts
+    bool oneNote = false; // it plays one note at a time: CHORDS are their roots
     int linked = 0;
     bool enabled = false;
     std::string_view ownPattern{}; // the track's plug-in, while it plays its own pattern and not the track's notes
@@ -141,6 +147,25 @@ struct GenerateDrumsView
     std::array<Drum, GenerateControls::kDrums> drums{};
     std::string_view plugin{}; // the instrument, empty = MIDI on `channel`
     int channel = 1;
+};
+
+// "generate.notes": NOTES on a BASS, LEAD, CHORDS or TECHNO track: the kit's four chords, and what the track plays in
+// the bar on show.
+struct GenerateNotesView
+{
+    static constexpr int kPhraseBars = 4;
+    struct Note
+    {
+        float start = 0, length = 1; // in steps of the bar
+        int key = 0;                 // a MIDI note
+    };
+    std::array<std::array<char, 12>, kPhraseBars> chords{}; // their names
+    int bar = 0;                                            // the one over the bar on show
+    int playing = -1;                                       // the one that plays now
+    std::array<Note, std::size_t{base::kStepsPerBar} * base::kMidiNotesPerStep> notes{};
+    int count = 0;
+    int root = 0;            // the pitch class of the chord on show
+    std::uint16_t tones = 0; // bit p: pitch class p is in it
 };
 
 struct GenerateView : GenerateControls

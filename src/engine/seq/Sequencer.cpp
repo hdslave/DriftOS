@@ -138,6 +138,7 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     g.morph = std::min<std::uint8_t>(g.morph, 100);
     g.travel = std::min<std::uint8_t>(g.travel, static_cast<std::uint8_t>(model::kGenTravels.size() - 1));
     g.clock = std::min<std::uint8_t>(g.clock, 1);
+    g.fitNotes();
     g.freeRate = std::min<std::uint8_t>(g.freeRate, static_cast<std::uint8_t>(model::kGenFreeHz.size() - 1));
     g.freeSteps = freePeriod(g.freeRate, genBpm_);
     g.retimePocket(genBpm_);
@@ -155,7 +156,7 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
         unarranged_ |= 1u << s;
     const auto bit = static_cast<std::uint16_t>(1u << t);
     const auto other = static_cast<std::uint16_t>(~bit);
-    if (g.plays() && g.mine)
+    if (g.readsSteps())
         genMine_[s] |= bit;
     else
         genMine_[s] &= other;
@@ -256,12 +257,27 @@ std::uint8_t Sequencer::restingNotes(int scene, int track, const GenSpec& spec, 
 }
 
 void Sequencer::rememberHit(const Where& w, const GenSpec& spec, double at, const notes::NoteEvent& e, int step,
-                            float gate) noexcept
+                            float gate, const GenNotes* sung) noexcept
 {
+    if (sung != nullptr && sung->count > 0)
+        return performance_.remember(at - w.runStart, e, step, gate, sung->keys, sung->count);
     if (drumMachines_ == nullptr || ! spec.drums)
         return performance_.remember(at - w.runStart, e, step, gate);
     const auto keys = drumMachines_->keysOf(w.scene, e.track, e.locks);
-    performance_.remember(at - w.runStart, e, step, gate, &keys);
+    std::array<std::int8_t, base::kMidiNotesPerStep> kept{};
+    std::transform(keys.begin(), keys.end(), kept.begin(), [](int key) { return static_cast<std::int8_t>(key); });
+    performance_.remember(at - w.runStart, e, step, gate, kept, GenPerformance::kDrums);
+}
+
+GenNotes Sequencer::notesFor(const GenSpec& spec, const GenDecision& d, const notes::NoteEvent& e,
+                             model::TrackType type, bool noted, int phase, int span, GenClock clock, double step,
+                             double swing) const noexcept
+{
+    if (! playsLine(spec, d, noted) || e.kind == notes::NoteKind::LockOnly || ! model::playsSteps(type))
+        return {};
+    auto sung = sungOn(spec, sliced(e.locks), phase, span, clock, seed_, starts_);
+    sung.length = heldFor(sung, d, step / kStepPpq, swing / kStepPpq);
+    return sung;
 }
 
 // Where a track keeps the point. A loop that starts again within a step of its last one has two points on the same index,
@@ -464,7 +480,7 @@ bool Sequencer::finishGenerated(const Where& w, const PatternData& pattern, cons
             return d.play;
     }
     const int n = cellSteps(spec, point.span);
-    const bool roll = d.hit && spec.roll && (n == 1 || point.phase % n);
+    const bool roll = d.hit && spec.rolls() && (n == 1 || point.phase % n);
     if ((! spec.reacts() && ! roll) || ! router.stepAudible(track, pattern.lockOf(cell)))
         return d.play;
 
@@ -682,6 +698,16 @@ void Sequencer::setGateSteps(int scene, int track, float steps) noexcept
 {
     const float g = steps == steps && steps > 0.0f ? std::clamp(steps, kMinGateSteps, kMaxGateSteps) : 0.0f;
     gate_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)] = g;
+}
+
+bool Sequencer::gatesSample(const notes::NoteEvent& e, model::TrackType type, float& steps) noexcept
+{
+    if (e.kind != notes::NoteKind::On || type != model::TrackType::Sample || e.locks == nullptr ||
+        ! e.locks->has(static_cast<int>(model::LockSlot::Strum)) ||
+        ! e.locks->get(static_cast<int>(model::LockSlot::MidiLength), steps))
+        return false;
+    steps = std::clamp(steps, kMinLockSteps, kMaxGateSteps);
+    return true;
 }
 
 float Sequencer::gateOf(float trackGate, const notes::LockSet* locks) noexcept
@@ -943,6 +969,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
         clips_[static_cast<unsigned>(std::countr_zero(mask))] = {};
     pushed_ = 0;
     numZeroFades_ = 0;
+    lentNotes_.begin();
     numPrintStarts_ = 0;
     top_ = {};
     if (ctx.startedThisBlock)
@@ -1235,14 +1262,23 @@ void Sequencer::replayBar(const Where& w, double a, double b, notes::NoteRouter&
             e.ratchetSpeed = h.speed;
             e.rollShape = h.shape;
             e.restNotes = h.rests;
-            if (h.drums && drumMachines_ != nullptr && ! drumMachines_->keep(e, w.scene, h.keys))
+            const auto type = router.settings(w.scene, h.track).type;
+            if (h.notes == GenPerformance::kDrums && drumMachines_ != nullptr &&
+                ! drumMachines_->keep(e, w.scene, h.keys))
                 continue;
+            GenNotes sung{h.keys, h.notes, h.gate};
+            sung.whole = playingGenerators(w.scene)[h.track].sounds == Sounds::OneSample || sliced(e.locks);
+            if (sung.count > 0 && lentNotes_.lend(e, sung, sung.length, type) <= 0.0f)
+            {
+                ++routerDropped_;
+                continue;
+            }
             if (h.gate > 0.0f)
             {
                 e.noteId = router.newNoteId();
                 e.gateFrames = framesForGate(h.gate, 0.0);
-                e.gate = e.kind == notes::NoteKind::On && router.settings(w.scene, h.track).type == model::TrackType::Sample &&
-                         e.locks && e.locks->has(static_cast<int>(model::LockSlot::Strum));
+                e.gate = e.gate || (e.kind == notes::NoteKind::On && type == model::TrackType::Sample && e.locks &&
+                                    e.locks->has(static_cast<int>(model::LockSlot::Strum)));
             }
             if (! router.push(e))
             {
@@ -1547,7 +1583,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 queueZeroLockFade(w.scene, t, at, a, locks);
                 continue;
             }
-            if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.reacts()))) &&
+            if (gs != nullptr && (d.option || (d.hit && (spec.rolls() || spec.reacts()))) &&
                 ! finishGenerated(w, *pd, router, *gs, d, c, t, gridAt, grid != gridAt))
                 continue;
             if (clipEdge)
@@ -1571,13 +1607,20 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
             double heard = 0.0; // quarter notes it sounds for, not rounded to this tempo's frames
             std::int32_t lastNote = 0; // frames after the trigger
-            if (e.kind == notes::NoteKind::On && trackType == model::TrackType::Sample && locks &&
-                locks->has(static_cast<int>(model::LockSlot::Strum)) &&
-                locks->get(static_cast<int>(model::LockSlot::MidiLength), gate))
+            GenNotes sung;
+            if (spec.tonal())
+                sung = notesFor(spec, d, e, trackType, pd->hasNote(s, t), s, len, clock, kStepPpq, swingDelay);
+            if (sung.count > 0)
             {
-                e.gate = true;
-                gate = std::clamp(gate, kMinLockSteps, kMaxGateSteps);
+                gate = lentNotes_.lend(e, sung, sung.length, trackType);
+                if (gate <= 0.0f)
+                {
+                    ++routerDropped_;
+                    continue;
+                }
             }
+            else if (gatesSample(e, trackType, gate))
+                e.gate = true;
             if (gate > 0.0f)
             {
                 e.noteId = router.newNoteId();
@@ -1598,7 +1641,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             }
             ++pushed_;
             if (recording && ! zeroVelocity && router.stepAudible(t, e.locks))
-                rememberHit(w, spec, at, e, s, static_cast<float>(heard / kStepPpq));
+                rememberHit(w, spec, at, e, s, static_cast<float>(heard / kStepPpq), &sung);
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (e.gateFrames > 0)

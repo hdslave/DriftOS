@@ -317,7 +317,7 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
                 queueZeroLockFade(w.scene, t, at, a, locks);
                 continue;
             }
-            if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.reacts()))) &&
+            if (gs != nullptr && (d.option || (d.hit && (spec.rolls() || spec.reacts()))) &&
                 ! finishGenerated(w, pd, router, *gs, d, c, t, gridAt, swung != gridAt))
                 continue;
             if (clipEdge)
@@ -338,6 +338,22 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             e.restNotes = rests;
             float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
             std::int32_t lastNote = 0; // frames after the trigger
+            GenNotes sung;
+            const auto type = router.settings(w.scene, t).type;
+            if (spec.tonal())
+                sung = notesFor(spec, d, e, type, pd.hasNote(s, t), s - g.start, g.length, clock, g.step,
+                                swung - gridAt);
+            if (sung.count > 0)
+            {
+                gate = lentNotes_.lend(e, sung, sung.length, type);
+                if (gate <= 0.0f)
+                {
+                    ++routerDropped_;
+                    continue;
+                }
+            }
+            else if (gatesSample(e, type, gate))
+                e.gate = true;
             if (gate > 0.0f)
             {
                 e.noteId = router.newNoteId();
@@ -356,7 +372,7 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             }
             ++pushed_;
             if (generators(w.scene) != 0 && ! zeroVelocity && router.stepAudible(t, e.locks))
-                rememberHit(w, spec, at, e, s, gate);
+                rememberHit(w, spec, at, e, s, gate, &sung);
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)

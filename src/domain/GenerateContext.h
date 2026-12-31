@@ -37,7 +37,7 @@ struct GenerateContext
     const model::Project& project;
     TrackPattern at;
     std::array<engine::seq::GenSpec, base::kTracks> tracks{};
-    engine::seq::KitSteps steps{}; // the strokes written in the pattern, filled while a generator has MY PARTS
+    engine::seq::KitSteps steps{}; // the strokes written in the pattern, filled while a generator reads them
     unsigned solo = 0, candidates = 0;
     int linked = 0;
     bool responding = false;
@@ -45,6 +45,8 @@ struct GenerateContext
     int voice = 0; // the track, or a drum
     engine::seq::drums::Kit kit{};
     engine::seq::GenSpec machine{};                      // DRUM MACHINE: the track's own settings
+    // How late SWING plays the point, in 1/300 of the track's step.
+    int swing(int length, int phase, bool oddStart) const noexcept;
     std::array<base::StepMask, base::kTracks> strokes{}; // ... and the written steps of each voice
 
 private:
@@ -52,7 +54,6 @@ private:
     // Every voice of the step, and how late SWING plays it. A kit has one row for all its drums.
     engine::seq::RollRow row(const engine::seq::GenPosition&, engine::seq::GenClock, int length,
                              int phase) const noexcept;
-    int swing(int length, int phase, bool oddStart) const noexcept;
     // One preview or WRITE STEPS pass can revisit the same RANDOM HALF
     // neighbours on every step. Only the deterministic draw parity is cached.
     mutable std::array<engine::seq::RandomHalf, base::kTracks> half_{}, drawn_{};

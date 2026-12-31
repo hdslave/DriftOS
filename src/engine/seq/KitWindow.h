@@ -229,6 +229,8 @@ struct KitWindow
                  long long originTick, std::uint64_t seed, std::uint64_t starts, Read read, RandomHalf* half = nullptr,
                  KitMemory* memory = nullptr, std::uint32_t revision = 0) noexcept
     {
+        if (g.tonal()) // notes neither take a drum's place nor give theirs away
+            return;
         const unsigned bit = 1u << track;
         const int stride = own ? static_cast<int>(std::lround(grid.step * GenClock::kTicks * 4)) : GenClock::kTicks;
         const auto period = own && grid.period > 0.0 ? GenClock::at(grid.period).tick : 0;

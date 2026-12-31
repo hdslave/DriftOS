@@ -223,7 +223,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE and STEP agree on offsets and repeat ov
     CHECK(step.cells[4].offset48 == 0);
 }
 
-TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from seven tabs, and each edit undoes alone",
+TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from eight tabs, and each edit undoes alone",
                  "[app][generative]")
 {
     using hal::Control;
@@ -293,10 +293,11 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from seven tabs
         Beat,
         Feel,
         Kit,
+        Notes,
         Tracks,
         Jam
     };
-    auto open = [&](Tab tab) { tap(269 + 690 * tab / 7, 180); };
+    auto open = [&](Tab tab) { tap(265 + 730 * tab / 8, 180); };
     auto drag = [&](int x0, int x1, int y)
     {
         for (const auto& [action, x] : {std::pair{gui::touch::kDown, x0}, std::pair{gui::touch::kDrag, (x0 + x1) / 2},
@@ -381,7 +382,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from seven tabs
         CHECK(v.output.count() == 5);
         CHECK(v.partMasks[0] == model::kGenRhythms[0].hits);
         CHECK(v.stepTiming[0] == 0);
-        tap(1027, 180); // WRITE STEPS
+        tap(1046, 180); // WRITE STEPS
         REQUIRE(gen.woggle == 0);
         CHECK(gen.groove);
         for (std::size_t s = 0; s < 16; ++s)
@@ -693,7 +694,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from seven tabs
     SECTION("Opening tabs edits nothing, and the steppers and tiles set the rhythm")
     {
         const auto initial = gen;
-        for (const auto tab : {Motion, Beat, Feel, Kit, Tracks, Jam, Rhythm})
+        for (const auto tab : {Motion, Beat, Feel, Kit, Notes, Tracks, Jam, Rhythm})
             open(tab);
         CHECK(gen == initial);
         CHECK_FALSE(bus.canUndo());
@@ -742,7 +743,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from seven tabs
     SECTION("A chosen rhythm replaces the kit role's beat in one undo")
     {
         open(Kit);
-        tap(824, 273); // KICK
+        tap(700, 273); // KICK
         REQUIRE(gen.kitRole == model::kit::Kick);
         CHECK_FALSE(gen.kitCell);
         open(Rhythm);
@@ -813,7 +814,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from seven tabs
         push(); // the tabs in hand
         move(1);
         CHECK(shell.state().generateTab == Motion);
-        move(4);
+        move(5);
         CHECK(shell.state().generateTab == Tracks);
         move(-9);
         CHECK(shell.state().generateTab == Rhythm);
@@ -2331,4 +2332,134 @@ TEST_CASE_METHOD(DrumArea, "Every DRUM MACHINE control on KIT is one edit, and u
     for (int i = 0; i < 5; ++i)
         REQUIRE(bus.undo());
     CHECK(gen == before);
+}
+
+TEST_CASE_METHOD(GenerateArea, "NOTES shows the kit's chords by name, and the notes WRITE STEPS writes",
+                 "[app][generative][notes]")
+{
+    const int index = 0;
+    app::ModelParamSource values(bus, &index);
+    const auto view = [&]() -> const gui::screens::GenerateNotesView&
+    { return *static_cast<const gui::screens::GenerateNotesView*>(router.view("generate.notes")); };
+    CHECK(view().count == 0); // no part yet
+    scene.tracks[0].type = model::TrackType::Midi;
+    gen.feel = model::kGenFeelStart;
+    gen.style = 10; // FUNK
+    values.set("seq.gen.kit", 0, static_cast<float>(model::kit::Chords));
+    values.set("seq.gen.key", 0, 4); // E
+    REQUIRE(gen.kitRole == model::kit::Chords);
+    REQUIRE(gen.key == 4);
+    // The roman degrees of the player's own choice, by name: E minor, then its fourth and its sixth.
+    values.set("seq.gen.scale", 0, static_cast<float>(model::kGenScaleFirst + 6)); // AEOLIAN
+    values.set("seq.gen.tones", 0, 3);                                             // SEVENTH
+    values.set("seq.gen.chord.p1", 0, 1);
+    values.set("seq.gen.chord.p2", 0, 4);
+    values.set("seq.gen.chord.p3", 0, 6);
+    const auto name = [&](std::size_t bar) { return std::string_view(view().chords[bar].data()); };
+    CHECK(name(0) == "Em7");
+    CHECK(name(1) == "Am7");
+    CHECK(name(2) == "Cmaj7");
+    CHECK(view().root == 4);
+    CHECK(view().tones == (1u << 4 | 1u << 7 | 1u << 11 | 1u << 2));
+    CHECK(view().playing == -1);
+
+    for (const auto role : {model::kit::Bass, model::kit::Lead, model::kit::Chords, model::kit::Techno})
+    {
+        CAPTURE(static_cast<int>(role));
+        gen.kitRole = role;
+        gen.enabled = false; // GEN OFF previews it, in its own key and over its own chords
+        CHECK(view().count > 0);
+        // Without a CHORDS part in the kit the others name them as FUNK would stack them.
+        CHECK(name(0) == (role == model::kit::Chords ? "Em7" : "Em9"));
+        CHECK(name(1) == (role == model::kit::Chords ? "Am7" : "Am9"));
+        gen.enabled = true;
+        using Note = std::pair<int, int>;
+        std::set<Note> shown, written;
+        const auto& v = view();
+        for (int i = 0; i < v.count; ++i)
+        {
+            const auto& note = v.notes[static_cast<std::size_t>(i)];
+            CHECK(note.length > 0);
+            CHECK(note.start + note.length <= 16);
+            shown.emplace(static_cast<int>(note.start), note.key);
+        }
+        CHECK((v.count > static_cast<int>(preview().output.count())) == (role == model::kit::Chords));
+        REQUIRE(router.command({"seq.gen.print", 0, 0, 0}));
+        for (int s = 0; s < 16; ++s)
+            if (! pat.cells[0][static_cast<std::size_t>(s)].empty())
+            {
+                const auto chord = domain::chordOf(pat, scene.tracks[0], 0, s, 0);
+                for (int n = 0; n < chord.count; ++n)
+                    written.emplace(s, chord.notes[static_cast<std::size_t>(n)].pitch);
+            }
+        CHECK(shown == written);
+        REQUIRE(bus.undo());
+    }
+
+    // With one, every page names the same chords.
+    auto& stack = scene.tracks[1].seq.gen;
+    stack = gen;
+    stack.kitRole = model::kit::Chords;
+    stack.tones = 1;
+    CHECK(name(0) == "E5");
+    stack.tones = 3;
+    CHECK(name(0) == "Em7");
+    stack.enabled = false;
+    CHECK(name(0) == "Em9");
+    stack = {};
+
+    // FUNKY ROLL is for drums: SEQUENCE names no roll on a part that never plays one.
+    gen.roll = 25;
+    const auto roll = [&] { return static_cast<const gui::screens::SequenceView*>(router.view("sequence"))->genBurst; };
+    CHECK(roll() == 0);
+    gen.kitRole = model::kit::Snare;
+    CHECK(roll() == 25);
+    gen.roll = 0;
+
+    // What the player locked on a step shows in place of the line, as it plays.
+    gen.kitRole = model::kit::Bass;
+    const auto at = [&](int step)
+    {
+        const auto& v = view();
+        const auto* found = std::find_if(v.notes.begin(), v.notes.begin() + v.count,
+                                         [&](const auto& n) { return static_cast<int>(n.start) == step; });
+        return found == v.notes.begin() + v.count ? gui::screens::GenerateNotesView::Note{-1, 0, 0} : *found;
+    };
+    REQUIRE(at(0).start == 0);
+    CHECK(at(0).key != 71);
+    pat.cells[0][0].trig = model::Trig::Full;
+    pat.cells[0][0].velocity = 100;
+    pat.setLock({0, 0, model::LockSlot::MidiNote, 71});
+    pat.setLock({0, 0, model::LockSlot::MidiLength, 3});
+    CHECK(at(0).key == 71);
+    CHECK(at(0).length == 3.0f);
+    scene.tracks[0].type = model::TrackType::Deck; // its steps are hot cues
+    CHECK(view().count == 0);
+}
+
+TEST_CASE_METHOD(GenerateArea, "Choosing BASS, LEAD or CHORDS joins the harmony of the kit in one undo",
+                 "[app][generative][notes]")
+{
+    const int index = 0;
+    app::ModelParamSource values(bus, &index);
+    gen.feel = model::kGenFeelStart;
+    gen.style = 3;
+    values.set("seq.gen.kit", 0, static_cast<float>(model::kit::Bass));
+    values.set("seq.gen.key", 0, 7);
+    values.set("seq.gen.chord.p2", 0, 5);
+    const auto& lead = scene.tracks[4].seq.gen;
+    const auto before = lead;
+    values.set("seq.gen.kit", 4, static_cast<float>(model::kit::Lead));
+    CHECK(lead.kitRole == model::kit::Lead);
+    CHECK(lead.key == 7);
+    CHECK(lead.chords == gen.chords);
+    CHECK(lead.style == 3); // it is a part of the kit
+    REQUIRE(bus.undo());
+    CHECK(lead == before);
+    REQUIRE(bus.redo());
+    values.set("seq.gen.key", 4, 2); // whichever of them turns it, KEY is one
+    CHECK(gen.key == 2);
+    REQUIRE(bus.undo());
+    CHECK(gen.key == 7);
+    CHECK(lead.key == 7);
 }

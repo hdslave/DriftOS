@@ -41,6 +41,8 @@ const char* quality(const Keys& keys, int root)
         return nullptr;
     if (! t(3) && ! t(4))
         return t(5) ? (t(10) ? "7sus4" : "sus4") : t(2) ? "sus2" : nullptr;
+    if (t(4) && t(10) && t(1) != t(3) && ! t(2) && ! t(5) && ! t(6) && ! t(8) && ! t(9) && ! t(11))
+        return t(1) ? "7b9" : "7#9";
     if (t(3) == t(4) || (t(10) && t(11)) || t(1) || t(8))
         return nullptr;
     const bool minor = t(3);

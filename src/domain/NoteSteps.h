@@ -58,8 +58,8 @@ int stepNoteLengthTicks(const model::Pattern&, const model::MidiTrack&, int trac
 // recordedPitch, or none when a step cannot hold it as its NOTE (0–119): the step would play another note.
 std::optional<int> stepKeyOf(const model::Track&, int semitones, bool ownTranspose);
 // The PITCH with which a SAMPLE step replays a pad heard `semitones` above the track's PITCH (−24…+24), less the
-// TRANSPOSE that playback adds to steps only.
-double stepPitchOf(const model::Project&, base::Scope track, int semitones);
+// TRANSPOSE that playback adds to steps only. A step's own notes (`ofStep`) already had it.
+double stepPitchOf(const model::Project&, base::Scope track, int semitones, bool ofStep = false);
 
 // NOTE, STRUM and NOTE2–8 of a step that replays `keys` (1–8 different stepKeyOf notes, any order): NOTE = the lowest,
 // NOTE2–8 = the others above it (0 = OFF); an AS-1 track has no NOTE2–8. No value = the step leaves it to the track:

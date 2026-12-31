@@ -187,7 +187,7 @@ std::vector<GenerateEdit> firstGenerateEdits(const model::Project&, base::Scope 
 // when none of them had any, with MY PARTS. ORIGINAL takes away what is still as it came on.
 std::vector<GenerateEdit> kitStyleEdits(const model::Project&, base::Scope track, int style);
 // So do BEAT, MORPH TO, MORPH, AUTO MORPH and MY PARTS. `part`: only the selected track's own part of the kit (the
-// kick; snare and clap; the hats; shaker, percussion and toms).
+// kick; snare and clap; the hats; shaker, percussion and toms; bass, lead and chords).
 struct KitBeatEdits
 {
     std::vector<GenerateEdit> first; // what has to change before it: GROOVE comes up, AUTO MORPH hands over to MORPH
@@ -196,4 +196,10 @@ struct KitBeatEdits
 bool isKitBeat(params::ParamId) noexcept;
 std::string_view kitSectionName(const model::Project&, const model::Track&) noexcept; // the part `part` changes
 KitBeatEdits kitBeatEdits(const model::Project&, base::Scope track, params::ParamId, int value, bool part);
+// KEY, SCALE and the four chords belong to every melodic part of the scene.
+bool isKitTune(params::ParamId) noexcept;
+std::vector<GenerateEdit> kitTuneEdits(const model::Project&, base::Scope track, params::ParamId, int value);
+// What a track takes on as it becomes one of them: the harmony of the others, or else the project's MASTER KEY. A track
+// that was a DRUM MACHINE stops being one.
+std::vector<GenerateEdit> melodyEdits(const model::Project&, base::Scope track);
 } // namespace domain
