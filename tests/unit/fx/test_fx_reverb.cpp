@@ -696,6 +696,54 @@ TEST_CASE("fx.reverb: Time and Damping edits glide on a ringing tail", "[fx][rev
     }
 }
 
+TEST_CASE("fx.reverb: short room taps keep the first reflection after a clear", "[fx][reverb][automation]")
+{
+    using Network = dsp::reverb::Fdn8;
+    Network room, reference;
+    float capacity[Network::kLines], gains[Network::kLines];
+    for (int i = 0; i < Network::kLines; ++i)
+    {
+        capacity[i] = 256.0f;
+        gains[i] = Network::kRoomGains[i % 4];
+    }
+    for (auto* net : {&room, &reference})
+    {
+        net->prepare(capacity);
+        net->setInputGains(gains);
+        for (int i = 0; i < Network::kLines; ++i)
+            net->setFilter(i, 0.0f, 0.125f);
+    }
+    for (float slope : {0.0f, 1.0f, -1.0f})
+    {
+        room.clear();
+        reference.clear();
+        for (int block = 0; block < 8; ++block)
+        {
+            // Only line 1 can return on the last frame of block two.
+            float start[Network::kLines], end[Network::kLines];
+            for (int i = 0; i < Network::kLines; ++i)
+            {
+                start[i] = (i == 1 ? 127.25f : 213.0f) + slope * static_cast<float>(block - 2);
+                end[i] = start[i] + slope;
+            }
+            alignas(16) float input[N]{}, silence[N]{}, l[N], r[N], a[N], b[N];
+            if (block == 0)
+                input[0] = 1.0f;
+            room.process<true, true>(input, silence, l, r, start, end, N);
+            reference.process<false>(input, silence, a, b, start, end, N);
+            CAPTURE(block, slope);
+            REQUIRE(std::memcmp(l, a, sizeof l) == 0);
+            REQUIRE(std::memcmp(r, b, sizeof r) == 0);
+            if (block == 1)
+            {
+                for (int i = 0; i < N - 1; ++i)
+                    REQUIRE(l[i] == 0.0f);
+                REQUIRE(l[N - 1] > 0.0f);
+            }
+        }
+    }
+}
+
 TEST_CASE("fx.reverb: contiguous and wrapped modulated taps match individual reads", "[fx][reverb]")
 {
     dsp::reverb::Ring ring;
