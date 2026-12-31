@@ -55,12 +55,12 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 **Try it · Prepare the stick**
 
 1. Download [driftos-0.0.7-stick.zip](https://github.com/hdslave/DriftOS/releases/download/v0.0.7/driftos-0.0.7-stick.zip) from the [0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7).
-2. Format a USB flash drive as **FAT32**. This **erases the drive**, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32: DriftOS goes beside what is on it.
+2. Format a USB flash drive as **FAT32** with one partition. This **erases the drive**, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32 [with one partition](../../README.md#check-that-the-stick-has-one-partition): DriftOS goes beside what is on it.
 
    | Computer | How to format |
    | --- | --- |
    | Windows | In **This PC**, right-click the stick, choose **Format**, set **File system** to **FAT32** and press **Start**. |
-   | Mac | In **Disk Utility** choose **View › Show All Devices**, select the stick's top line and click **Erase**. Choose **Master Boot Record** and **MS-DOS (FAT)**. |
+   | Mac | In **Disk Utility** choose **View › Show All Devices**, select the stick's top line and click **Erase**. Choose **Master Boot Record**, not GUID, and **MS-DOS (FAT)**. |
    | Linux | In **Disks** or the file manager, format the stick and pick the type **FAT**. |
 
 3. Extract the ZIP on your computer. On Windows, right-click it and choose **Extract All…**. On a Mac, double-click it. On Linux, right-click it and choose **Extract**.
@@ -75,7 +75,7 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 
 **Back to the stock software.** Nothing is installed on the SP-16. Switch it on without the stick and the stock software starts. From DriftOS, hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds for the menu, then press <kbd>BACK</kbd> twice.
 
-**It doesn't start?** If the stock software stays on the screen, check that the stick is FAT32 and that `autoexec.bin` is at its top level. If the menu shows no DriftOS row, put the ZIP in `updates/` and start again. The README has [every step and more checks](../../README.md#run-on-the-sp-16).
+**It doesn't start?** If the stock software stays on the screen, check that the stick is FAT32 with one partition and that `autoexec.bin` is at its top level. If the menu shows no DriftOS row, put the ZIP in `updates/` and start again. The README has [every step and more checks](../../README.md#run-on-the-sp-16).
 
 **The stick, folder by folder**
 

@@ -779,9 +779,9 @@ footer p + p{margin-top:8px}
     <span class="lab">Try it · Prepare the stick</span>
     <ol>
       <li>Download <a href="https://github.com/hdslave/DriftOS/releases/download/v0.0.7/driftos-0.0.7-stick.zip">driftos-0.0.7-stick.zip</a> from the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.7">0.0.7 release</a>.</li>
-      <li>Format a USB flash drive as <b>FAT32</b>. This <b>erases the drive</b>, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32: DriftOS goes beside what is on it.<ul>
+      <li>Format a USB flash drive as <b>FAT32</b> with one partition. This <b>erases the drive</b>, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32 <a href="https://github.com/hdslave/DriftOS#check-that-the-stick-has-one-partition">with one partition</a>: DriftOS goes beside what is on it.<ul>
         <li><b>Windows:</b> in <b>This PC</b>, right-click the stick, choose <b>Format</b>, set <b>File system</b> to <b>FAT32</b> and press <b>Start</b>.</li>
-        <li><b>Mac:</b> in <b>Disk Utility</b> choose <b>View › Show All Devices</b>, select the stick's top line and click <b>Erase</b>. Choose <b>Master Boot Record</b> and <b>MS-DOS (FAT)</b>.</li>
+        <li><b>Mac:</b> in <b>Disk Utility</b> choose <b>View › Show All Devices</b>, select the stick's top line and click <b>Erase</b>. Choose <b>Master Boot Record</b>, not GUID, and <b>MS-DOS (FAT)</b>.</li>
         <li><b>Linux:</b> in <b>Disks</b> or the file manager, format the stick and pick the type <b>FAT</b>.</li>
       </ul></li>
       <li>Extract the ZIP on your computer. On Windows, right-click it and choose <b>Extract All…</b>. On a Mac, double-click it. On Linux, right-click it and choose <b>Extract</b>.</li>
@@ -797,7 +797,7 @@ footer p + p{margin-top:8px}
       <li>To finish, hold the rear <kbd>POWER</kbd> button until the unit switches off. Leave the stick in while DriftOS writes and the launcher unmounts it.</li>
     </ol>
     <p><b>Back to the stock software.</b> Nothing is installed on the SP-16. Switch it on without the stick and the stock software starts. From DriftOS, hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds for the menu, then press <kbd>BACK</kbd> twice.</p>
-    <p><b>It doesn't start?</b> If the stock software stays on the screen, check that the stick is FAT32 and that <code>autoexec.bin</code> is at its top level. If the menu shows no DriftOS row, put the ZIP in <code>updates/</code> and start again. The README has <a href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">every step and more checks</a>.</p>
+    <p><b>It doesn't start?</b> If the stock software stays on the screen, check that the stick is FAT32 with one partition and that <code>autoexec.bin</code> is at its top level. If the menu shows no DriftOS row, put the ZIP in <code>updates/</code> and start again. The README has <a href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">every step and more checks</a>.</p>
   </div>
   <div class="tree">
     <span class="lab">The stick, folder by folder</span>
