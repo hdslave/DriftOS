@@ -15,6 +15,7 @@ enum class Skin : std::uint8_t
     DriftOS,
     Classic,
     Noir,
+    CloudPop,
 };
 
 // The skin of a saved THEME value; an unknown value is DARK.
@@ -30,6 +31,8 @@ inline Skin skinFromPreference(float value) noexcept
         return Skin::Classic;
     case 4:
         return Skin::Noir;
+    case 5:
+        return Skin::CloudPop;
     default:
         return Skin::Dark;
     }

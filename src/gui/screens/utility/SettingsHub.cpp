@@ -13,6 +13,7 @@
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 
 #include <algorithm>
@@ -38,10 +39,17 @@ std::map<const void*, int>& memory()
     return m;
 }
 
-RectF tile(int i) noexcept
+RectF tile(int i, bool glass) noexcept
 {
     const auto col = static_cast<float>(i % kColumns), row = static_cast<float>(i / kColumns);
-    return {kX + col * (kTileW + kGap), kGridY + row * (kTileH + kGap), kTileW, kTileH};
+    const float h = glass ? 119 * theme::cloud::px : kTileH;
+    const float y = glass ? 137 * theme::cloud::px : kGridY;
+    return {kX + col * (kTileW + kGap), y + row * (h + kGap), kTileW, h};
+}
+
+RectF iconLens(RectF r) noexcept
+{
+    return {r.x + r.w / 2 - 40, r.y + 18, 80, 80};
 }
 
 class HubBody final : public Widget
@@ -66,17 +74,53 @@ public:
     {
         const auto& p = ctx.palette;
         // PanelTitle, as the list pages draw it.
-        dl.fill({kX, 152, kTitleW, 48}, p.surface2, tk::radiusM);
-        dl.fill({kX, 192, kTitleW, 8}, p.surface2);
-        draw::hline(dl, kX, kX + kTitleW, 200, p.border);
-        dl.text(kX + 24, CapMid{176}, Align::Left, TextStyleId::Title, p.text1, title_);
+        constexpr float corner = theme::cloudPadRadius;
+        if (p.cloudPop)
+        {
+            theme::cloud::Panels glass;
+            glass.add(theme::cloud::utilityTitle, 16);
+            for (int i = 0; i < kCount; ++i)
+            {
+                const auto r = tile(i, true);
+                glass.add(r, corner);
+                glass.add(iconLens(r), 40);
+            }
+            glass.draw(dl, p.onAccent);
+        }
+        else
+        {
+            dl.fill({kX, 152, kTitleW, 48}, p.surface2, tk::radiusM);
+            dl.fill({kX, 192, kTitleW, 8}, p.surface2);
+            draw::hline(dl, kX, kX + kTitleW, 200, p.border);
+        }
+        const CapMid mid{p.cloudPop ? 174.0f : 176.0f};
+        dl.text(kX + 24, mid, Align::Left, TextStyleId::Title, p.text1, title_);
         note_.format("%d categories", kCount);
-        dl.text(kX + kTitleW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, note_.view());
+        dl.text(kX + kTitleW - 24, mid, Align::Right, TextStyleId::Body, p.text2, note_.view());
         for (int i = 0; i < kCount; ++i)
         {
             const auto& c = kCategories[static_cast<std::size_t>(i)];
-            const auto r = tile(i);
+            const auto r = tile(i, p.cloudPop);
             const bool focused = i == focus_;
+            if (p.cloudPop)
+            {
+                const auto lens = iconLens(r);
+                const auto hue = theme::trackColour(p, i + 1);
+                const float cx = r.x + r.w / 2;
+                if (focused)
+                {
+                    dl.fill(r, theme::withOpacity(p.accentWeak, 0.61f), corner);
+                    draw::focusRing(dl, p, r, corner);
+                }
+                dl.fill(lens, theme::withOpacity(hue, 0.52f), lens.w / 2);
+                glyph::draw(dl, c.icon, cx - kIcon / 2, lens.y + (lens.h - kIcon) / 2, kIcon,
+                            focused ? p.accent : p.text1);
+                const auto style = fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption},
+                                            c.summary, r.w - 32);
+                dl.text(cx, CapMid{r.y + 122}, Align::Centre, TextStyleId::Title, p.text1, c.title);
+                dl.text(cx, CapMid{r.y + 154}, Align::Centre, style, p.text2, c.summary);
+                continue;
+            }
             draw::controlFace(dl, p, r, focused ? p.surface3 : p.surface2, tk::radiusL, focused);
             if (focused)
                 draw::focusRing(dl, p, r, tk::radiusL);
@@ -86,7 +130,7 @@ public:
         }
     }
 
-    bool handle(const hal::ControlEvent& e, UiContext&) override
+    bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
         if (host_ == nullptr)
             return false;
@@ -105,7 +149,7 @@ public:
         {
             const float x = touch::x(e), y = touch::y(e);
             for (int i = 0; i < kCount; ++i)
-                if (const auto r = tile(i); x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+                if (const auto r = tile(i, ctx.palette.cloudPop); x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
                 {
                     focus_ = i;
                     openFocused();

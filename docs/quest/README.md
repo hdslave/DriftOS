@@ -122,13 +122,13 @@ Add samples from a computer: put a folder or a ZIP of WAV, AIFF, FLAC or MP3 fil
 
 > Pick how your screen looks.
 
-<img src="img/home-themes.gif" alt="DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR." width="100%">
+<img src="img/home-themes.gif" alt="DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP." width="100%">
 
-*Screenshots.* In NOIR, the selected pad turns ivory and a line through a track number marks a mute.
+*Screenshots.* In NOIR, the selected pad turns ivory and a line through a track number marks a mute. In CLOUD POP, the selected pad turns lime green and empty pads show the sky.
 
 | Stock | DriftOS |
 | --- | --- |
-| One look. | Five themes. DriftOS starts in SP-16 CLASSIC unless you've saved another theme. |
+| One look. | Six themes. DriftOS starts in SP-16 CLASSIC unless you've saved another theme. |
 
 **Try it.** <kbd>UTILITY</kbd> › <kbd>DISPLAY</kbd> › <kbd>THEME</kbd>
 
@@ -863,7 +863,7 @@ The ten chapters and selected smaller changes in one table.
 | Knob moves recorded live | Step by step only | **Included**, as motion lanes |
 | Sync | MIDI clock, PRO DJ LINK | Adds **Ableton Link** and **AUDIO IN** beat tracking |
 | Multitrack audio over Ethernet | Not available | **DriftNet** or **VBAN / Emberline** |
-| Screen themes | 1 | **5** |
+| Screen themes | 1 | **6** |
 | Runs on a computer | No | **Linux** desktop build |
 
 <img src="img/divider.svg" alt="" width="100%">

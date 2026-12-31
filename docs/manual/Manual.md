@@ -333,7 +333,7 @@ The 16 keys are a window onto one bar. Selecting a bar moves the window. Selecti
 3. Use **SHIFT + BAR 1 through 4** to reach bars 5 through 8. In LENGTH mode those combinations also set length. To end partway through the last bar, press the step key that should finish that bar while still in LENGTH.
 4. In **UTILITY > PLAYBACK > SEQUENCE**, BAR MODE at 4 BARS hides and skips bars 5 through 8. The saved steps return when you choose 8 BARS.
 
-The strip below the position digits shows all of this at a glance. Solid cells are bars in the pattern and thin lines are past its end. The playing bar takes the play colour and the mark underneath shows the bar you are viewing.
+The strip below the position digits shows the bars in the pattern. Solid cells mark the bars that play. Thin lines mark the bars past the end. In CLOUD POP these appear as glass beads and empty rings. A short final bar fills only part of its space. The playing bar lights up and an underline marks the bar you are viewing.
 
 ### Copy one event
 
@@ -1642,7 +1642,7 @@ Choose a screen theme, adjust the touch response and set the pads to suit your p
 
 ### Screen and touch
 
-**Theme.** Choose SP-16 CLASSIC, DRIFTOS, DARK, LIGHT or NOIR in DISPLAY. Classic is the fresh default. NOIR keeps the screen restrained while track colour remains on the swatch and pad.
+**Theme.** Choose SP-16 CLASSIC, DRIFTOS, DARK, LIGHT, NOIR or CLOUD POP in DISPLAY. Classic is the fresh default. CLOUD POP uses rounded Nunito lettering on frosted glass pads. The selected pad turns lime green. Outlined track numbers mark empty pads. Above the position readout, a lime bubble shows the beat number and bobs with each step. Below the digits, a glass bead lights up for the playing bar. A blue underline marks the bar you are editing. NOIR keeps the screen restrained while track colour remains on the swatch and pad.
 
 **Readability.** Set LCD BRIGHTNESS or SCREEN SAVER as available. TWO TONE waveform shows peak and body separately. SCROLL NAMES off shortens long names. PAD TRIG FLASH starts on and operates the pad lamps. TRACK TRIG FLASH animates tiles. MOTION STEP LEDS lights automation steps dim white.
 
@@ -1775,7 +1775,7 @@ For interactive listening exercises and comparisons with the original SP-16 soft
 
 The stick includes LV2 and Serd notices in **apps/driftos/LICENSES.txt**. The standalone executable comes with a separate notices file.
 
-This manual and the DriftOS imagery follow the repository's AGPL-3.0-only license. Inter and JetBrains Mono are distributed under the SIL Open Font License.
+This manual and the DriftOS imagery follow the repository's AGPL-3.0-only license. Inter, Nunito and JetBrains Mono are distributed under the SIL Open Font License.
 
 
 ## Index A to M {indexam}
