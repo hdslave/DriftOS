@@ -71,9 +71,6 @@ public:
 
     // n samples of L and R (any n >= 0).
     void process(float* l, float* r, int n) noexcept;
-    // Same state as process(). Only the last stereo sample is promised.
-    // Both buffers must have room for n samples for the general path.
-    void processLast(float* l, float* r, int n) noexcept;
     // Chorus and Flanger only. Keep live delay edits separate from the oscillator's phase and 50 Hz filter.
     struct DelayGlide
     {
@@ -107,7 +104,7 @@ private:
     void holdValues(float& l, float& r) const noexcept;
     template <bool quadrature> void runSine(float* l, float* r, int n) noexcept;
     void countFrames(int n) noexcept;
-    void runTriangle(float* l, float* r, int n) noexcept;
+    template <bool scaled> void runTriangle(float* l, float* r, int n) noexcept;
     void runSaw(float* l, float* r, int n) noexcept;
     void runPulse(float* l, float* r, int n) noexcept;
     void runRandom(float* l, float* r, int n) noexcept;
