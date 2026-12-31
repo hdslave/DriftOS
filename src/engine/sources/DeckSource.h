@@ -228,14 +228,16 @@ private:
     void act(const Command&) noexcept;
     void switchTo(bool on) noexcept;
     void goTo(std::int64_t frame) noexcept;
+    Fixed heading() const noexcept; // where it is, or goes next
     std::int64_t here() const noexcept;
+    void rest() noexcept;
     std::int64_t onBeat(std::int64_t frame) const noexcept; // the nearest beat, with QUANTIZE
     void mark(int hotCue, std::int64_t frame) noexcept;
     void jump() noexcept;
     enum class Slip : std::uint8_t { Off, Loop, Scratch, Pause, Hot };
     void divert(Slip) noexcept;
     void returnFrom(Slip) noexcept;
-    void relocate(Fixed) noexcept;
+    void relocate(Fixed, bool runsOn = false) noexcept;
     void loopCommand(base::LoopAction, int eighths) noexcept;
     void beatJump(int beats) noexcept;
     bool validLoop(Fixed first, Fixed length) noexcept;
@@ -250,6 +252,10 @@ private:
         double unit = 1;  // … within half of so many
     };
     bool beatLoop() const noexcept { return loop_.active && loopBeats_ > 0; }
+    bool straight() const noexcept // from place to place in the song, as far as SYNC is concerned
+    {
+        return ! loop_.active && (diversion_ == Slip::Off || diversion_ == Slip::Hot);
+    }
     void alignLoop(const Lock&) noexcept;
     Lock lockAt(const BlockContext&, int at) const noexcept;
     void pickOctave(double bpm, bool afresh) noexcept;
@@ -325,11 +331,12 @@ private:
     double beats_ = 1;    // … the song's for one of DriftOS's: 1, or a half, 2 …
     float gain_ = 0.0f;
     std::int64_t jump_ = kNoCue; // the frame to go on from once it is silent
+    Fixed chase_ = -1; // … or from here: it goes on, unheard, until the song is decoded there (−1: it waits)
     Fixed pos_ = 0, step_; // step_: the song's own speed
     Fixed run_;            // … with the nudge's and the pull to the beat
     // Loop and slip are transports on the same file. The inaudible playhead needs no samples.
     base::DeckLoop<Fixed> loop_;
-    double loopBeats_ = 0; // zero for manual marks, otherwise the requested duration even after grid refinement
+    double loopBeats_ = 0; // zero for marks off the beat, otherwise the loop's duration even after grid refinement
     Slip diversion_ = Slip::Off;
     int heldCue_ = -1; // the hot cue of Slip::Hot, whose release brings the song back
     int errorFrames_ = 0;
