@@ -356,6 +356,50 @@ TEST_CASE("voice.sinc16: transposition up keeps aliasing far below hermite4", "[
     CHECK(10 * std::log10(es) < -30.0);
 }
 
+TEST_CASE("voice.sinc16: every weight is the windowed sinc's", "[voice][interp][sinc]")
+{
+    // The tables are built in fewer steps than this. One frame of sound under each tap in turn reads its weight.
+    constexpr int taps = 16, phases = 256, before = taps / 2 - 1;
+    const auto besselI0 = [](double x) {
+        double sum = 1.0, term = 1.0;
+        for (int i = 1; i < 40; ++i)
+        {
+            term *= (x / (2.0 * i)) * (x / (2.0 * i));
+            sum += term;
+        }
+        return sum;
+    };
+    std::vector<float> frames(64, 0.0f);
+    const float* src[1] = {frames.data()};
+    constexpr int middle = 32;
+    int wrong = 0;
+    for (const double rate : {1.0, 1.4142135623730951, 2.0, 2.8284271247461903, 4.0}) // the bands' highest
+        for (int phase = 0; phase < phases; ++phase)
+        {
+            double weight[taps], sum = 0.0;
+            for (int tap = 0; tap < taps; ++tap)
+            {
+                const double t = tap - before - static_cast<double>(phase) / phases;
+                const double u = 0.92 / rate * t, r = t / (taps / 2);
+                const double sinc = t == 0.0 ? 1.0 : std::sin(M_PI * u) / (M_PI * u);
+                weight[tap] = r * r < 1.0 ? sinc * besselI0(7.0 * std::sqrt(1.0 - r * r)) : 0.0;
+                sum += weight[tap];
+            }
+            for (int tap = 0; tap < taps; ++tap)
+            {
+                float got = -1.0f;
+                float* dst[1] = {&got};
+                const auto at = static_cast<std::size_t>(middle - before + tap);
+                frames[at] = 1.0f;
+                k::sinc16Checked(src, 1, 64, 0, k::toFixed(middle + static_cast<double>(phase) / phases),
+                                 k::toFixed(rate), dst, 1);
+                frames[at] = 0.0f;
+                wrong += std::fabs(static_cast<double>(got) - weight[tap] / sum) > 6.0e-8; // a float's last bit
+            }
+        }
+    CHECK(wrong == 0);
+}
+
 TEST_CASE("voice.sinc16: a low tone is reproduced accurately at fractional positions", "[voice][interp][sinc]")
 {
     const int n = 4096;

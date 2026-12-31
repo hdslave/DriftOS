@@ -195,26 +195,29 @@ TEST_CASE("test_stretcher_contract: wsola at 1.0x plays the input frame for fram
         l[static_cast<std::size_t>(i)] = static_cast<float>(e * std::sin(2.0 * M_PI * 100.0 * p / kRate));
         r[static_cast<std::size_t>(i)] = static_cast<float>(e * std::sin(2.0 * M_PI * 103.0 * p / kRate));
     }
-    auto s = dsp::stretch::findBackend("wsola")();
-    s->prepare(kRate, 64, 2);
-    for (const int tier : {0, 1})
-    {
-        INFO("tier " << tier);
-        s->setQuality(tier);
-        s->setRatios(1.0, 1.0);
-        s->reset();
-        const int out = frames - 8192;
-        const auto o = run(*s, l, r, out);
-        CHECK_FALSE(o.allocated);
-        const int lag = s->latencySamples();
-        float worst = 0.0f;
-        for (int i = 4096 + lag; i < out; ++i)
+    // Two at once: above 64 kHz the grains are twice as long, with a window of their own.
+    auto usual = dsp::stretch::findBackend("wsola")(), fast = dsp::stretch::findBackend("wsola")();
+    usual->prepare(kRate, 64, 2);
+    fast->prepare(96000.0, 64, 2);
+    for (auto* s : {usual.get(), fast.get()})
+        for (const int tier : {0, 1})
         {
-            const auto k = static_cast<std::size_t>(i - lag), j = static_cast<std::size_t>(i);
-            worst = std::max({worst, std::fabs(o.l[j] - l[k]), std::fabs(o.r[j] - r[k])});
+            INFO((s == usual.get() ? "44.1" : "96") << " kHz, tier " << tier);
+            s->setQuality(tier);
+            s->setRatios(1.0, 1.0);
+            s->reset();
+            const int out = frames - 8192;
+            const auto o = run(*s, l, r, out);
+            CHECK_FALSE(o.allocated);
+            const int lag = s->latencySamples();
+            float worst = 0.0f;
+            for (int i = 4096 + lag; i < out; ++i)
+            {
+                const auto k = static_cast<std::size_t>(i - lag), j = static_cast<std::size_t>(i);
+                worst = std::max({worst, std::fabs(o.l[j] - l[k]), std::fabs(o.r[j] - r[k])});
+            }
+            CHECK(worst < 1.0e-6f);
         }
-        CHECK(worst < 1.0e-6f);
-    }
 }
 
 TEST_CASE("TWO BAND: bass stays in tune and the crossover keeps its level", "[stretch][two-band]")
