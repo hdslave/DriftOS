@@ -70,7 +70,8 @@ private:
         std::uint64_t contentId = 0;
         std::shared_ptr<const Overview> overview; // of one that was made just now
     };
-    base::Result<Copy> copyOf(const Path& file, ByteSource&, const AudioFileInfo& info, double engineRate,
+    static std::string copyKey(const Path& file, double engineRate);
+    base::Result<Copy> copyOf(const std::string& key, ByteSource&, const AudioFileInfo& info, double engineRate,
                               DecodeReport&, const DecodeOptions&);
     base::Result<Copy> convert(ByteSource&, const AudioFileInfo& info, double engineRate, dsp::SampleFormat,
                                const std::string& key, DecodeReport&, const DecodeOptions&);

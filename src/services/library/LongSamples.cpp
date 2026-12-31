@@ -206,6 +206,8 @@ std::optional<Result<DecodedAudio>> LongSamples::open(const fs::path& file, doub
     if (options.maxSeconds > 0 || options.keepFloat || ! (engineRate >= Decoder::kMinEngineRate) ||
         engineRate > Decoder::kMaxEngineRate)
         return std::nullopt;
+    // Before the file is opened: if another takes its place while this one is read, the copy must not get the new date.
+    const auto key = copyKey(file, engineRate);
     auto opened = FileSource::open(file);
     if (! opened)
         return std::nullopt; // loading it says what is wrong
@@ -246,14 +248,22 @@ std::optional<Result<DecodedAudio>> LongSamples::open(const fs::path& file, doub
             report.fileId = std::move(id.value());
         return id.ok();
     };
+    // Cancelled, or the file cannot be read to its end: then it has no id, and loading it into memory gives none either.
+    const auto stopped = [&]() -> std::optional<Result<DecodedAudio>> {
+        if (cancelled(options))
+            return Result<DecodedAudio>(cancelledError());
+        if (digest && source.broken())
+            return Result<DecodedAudio>::failure(kCannotRead, file.string());
+        return std::nullopt;
+    };
     if (const auto format = playable(info, engineRate); format && stays(file))
     {
         if (! streamer_.hasRoom(static_cast<std::uint64_t>(source.size())))
             return tooMany();
         auto checked = check(bytes, info, engineRate, *format, options);
         const bool known = checked && takeId();
-        if (cancelled(options))
-            return Result<DecodedAudio>(cancelledError());
+        if (auto why = stopped())
+            return why;
         if (known)
         {
             auto played = play(file, info, *format, engineRate);
@@ -268,11 +278,10 @@ std::optional<Result<DecodedAudio>> LongSamples::open(const fs::path& file, doub
     }
     if (config_.cache.empty() || source.broken())
         return std::nullopt;
-    auto copy = copyOf(file, bytes, info, engineRate, report, options);
-    const bool known = copy && takeId();
-    if (cancelled(options))
-        return Result<DecodedAudio>(cancelledError());
-    if (known)
+    auto copy = copyOf(key, bytes, info, engineRate, report, options);
+    if (auto why = stopped())
+        return why;
+    if (copy)
         if (auto made = FileSource::open(copy.value().file); made)
         {
             made.value()->keepCache(); // it plays from this one
@@ -282,6 +291,10 @@ std::optional<Result<DecodedAudio>> LongSamples::open(const fs::path& file, doub
                     auto played = play(copy.value().file, its.value(), *format, engineRate);
                     if (played)
                     {
+                        // Now that the copy counts as playing: reading all of the file for its id takes long, and
+                        // makeRoom() must not remove the copy meanwhile.
+                        if (! takeId())
+                            return stopped();
                         auto audio = Decoder::finish(std::move(played.value().buffer), info, info.frames, engineRate);
                         return finish(std::move(audio), copy.value().contentId, std::move(copy.value().overview));
                     }
@@ -345,18 +358,27 @@ Result<LongSamples::Checked> LongSamples::check(ByteSource& source, const AudioF
     return Checked {pcm.contentId(), std::make_shared<const Overview>(overview.finish())};
 }
 
-Result<LongSamples::Copy> LongSamples::copyOf(const fs::path& file, ByteSource& source, const AudioFileInfo& info,
-                                              double engineRate, DecodeReport& report, const DecodeOptions& options)
+// What a copy of the file as it is now is found by: its name begins with this. Empty when the file cannot be read.
+std::string LongSamples::copyKey(const fs::path& file, double engineRate)
 {
     std::error_code ec;
     const auto size = fs::file_size(file, ec);
+    if (ec)
+        return {};
     const auto modified = static_cast<long long>(fs::last_write_time(file, ec).time_since_epoch().count());
     if (ec)
-        return Result<Copy>::failure("Could not read a file", file.string());
+        return {};
     const auto name = file.lexically_normal().string() + "\n" + std::to_string(size) + "\n" + std::to_string(modified) +
                       "\n" + std::to_string(std::llround(engineRate * 1000)) + "\n" + std::to_string(kVersion);
-    const auto key = hex(Xxh64::of(name.data(), name.size()));
+    return hex(Xxh64::of(name.data(), name.size()));
+}
 
+Result<LongSamples::Copy> LongSamples::copyOf(const std::string& key, ByteSource& source, const AudioFileInfo& info,
+                                              double engineRate, DecodeReport& report, const DecodeOptions& options)
+{
+    if (key.empty())
+        return Result<Copy>::failure("Could not read a file", "its size and date");
+    std::error_code ec;
     const std::lock_guard lock(copyMutex_);
     fs::create_directories(config_.cache, ec);
     if (! std::exchange(swept_, true))

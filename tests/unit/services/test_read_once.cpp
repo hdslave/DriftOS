@@ -16,14 +16,18 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <random>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace services::library;
@@ -381,6 +385,75 @@ TEST_CASE("lib.digest: a float file that needs a copy after all still gets its i
     CHECK(report.fileId == contentIdOfFile(file).value());
     REQUIRE(played->value().overview);
     checkSame(*played->value().overview, Overview::build(*played->value().buffer));
+}
+
+TEST_CASE("lib.digest: a file replaced while it is read leaves no copy that passes for the new one", "[library][digest][long]")
+{
+    Fixture f;
+    const auto file = f.tmp.dir() / "take.wav", other = f.tmp.dir() / "other.wav";
+    const libtest::Spec spec {C::Wav, PcmEncoding::F32, false, 2, kRate};
+    auto planar = noise(1500000, 2, 1);
+    planar[1][1499000] = 40.0f; // so that it needs a copy, which is known only when nearly all of it has been read
+    REQUIRE(libtest::writeFile(file, libtest::encode(spec, planar)));
+    planar[0][5] += 0.25f; // of the same length
+    REQUIRE(libtest::writeFile(other, libtest::encode(spec, planar)));
+    fs::last_write_time(other, fs::last_write_time(file) + std::chrono::seconds(10));
+    const auto wanted = contentIdOfFile(other).value();
+
+    std::atomic<float> progress {0.0f};
+    DecodeOptions options;
+    options.wantFileId = true;
+    options.progress = &progress;
+    DecodeReport first, second, fresh;
+    {
+        const std::jthread replacing([&] {
+            while (progress.load() <= 0.0f)
+                std::this_thread::yield();
+            fs::rename(other, file);
+        });
+        const auto played = f.longSamples.open(file, kRate, first, options);
+        REQUIRE((played && played->ok()));
+    }
+    const auto again = f.longSamples.open(file, kRate, second, options);
+    REQUIRE((again && again->ok()));
+    CHECK(second.fileId == wanted);
+    const auto loaded = Decoder::decode(file, kRate, fresh, {});
+    REQUIRE(loaded.ok());
+    CHECK(again->value().buffer->contentId == loaded.value().buffer->contentId);
+}
+
+TEST_CASE("lib.digest: a long file that breaks off while it is read says so", "[library][digest][long]")
+{
+    for (const bool copied : {false, true})
+    {
+        INFO((copied ? "copied" : "as it is"));
+        Fixture f;
+        f.longSamples.setOwnFolders({copied ? fs::path("/proc") : f.tmp.dir()});
+        const auto file = f.tmp.dir() / "take.wav";
+        REQUIRE(libtest::writeFile(file, libtest::encode({C::Wav, PcmEncoding::F32, false, 2, kRate}, noise(1500000, 2))));
+        std::atomic<float> progress {0.0f};
+        DecodeOptions options;
+        options.wantFileId = true;
+        options.progress = &progress;
+        DecodeReport report;
+        std::optional<base::Result<DecodedAudio>> played;
+        {
+            const std::jthread cutting([&] {
+                while (progress.load() <= 0.0f)
+                    std::this_thread::yield();
+                fs::resize_file(file, 100000);
+            });
+            played = f.longSamples.open(file, kRate, report, options);
+        }
+        REQUIRE(played); // not left to be loaded into memory, which could call it too large
+        if (played->ok()) // it was read faster than it was cut
+            continue;
+        CHECK(played->error().message == kCannotRead);
+        CHECK(report.fileId.empty());
+        std::error_code none; // the folder is made with the first copy
+        for (const auto& entry : fs::directory_iterator(f.config().cache, none))
+            FAIL_CHECK("a copy was left: " << entry.path().filename().string());
+    }
 }
 
 TEST_CASE("lib.digest: a cancelled long sample stops, id or not", "[library][digest][long]")
