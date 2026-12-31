@@ -283,6 +283,30 @@ TEST_CASE("plug-in files: a plug-in that was mounted while a save had the projec
     CHECK(song.read(song.copy("Samples/kick.wav")) == "kick");
 }
 
+TEST_CASE("plug-in files: a plug-in that opens the project's files as a save takes them away opens them again after it",
+          "[plugin-files]")
+{
+    Song song("app-plugin-files-window");
+    song.reopen(song.bundle);
+    auto away = song.machine.libraries.files().takeAway(); // the names are there still, but not for long
+    auto& bus = song.machine.document->bus();
+    for (const auto type : {model::TrackType::Sample, model::TrackType::Plugin})
+    {
+        bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::TrackType, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kDrums}),
+            static_cast<double>(type)));
+        song.machine.host->frame(song.now += 100, 0, -1);
+    }
+    song.settle();
+    CHECK(song.instance(kDrums).missedCopies());
+    CHECK_FALSE(song.instance(kKeys).missedCopies()); // it had them before
+    away.reset();
+    song.settle();
+    CHECK_FALSE(song.instance(kDrums).missedCopies());
+    CHECK(song.heard(kDrums, 0) == "kick");
+    CHECK(song.namesIn(kDrums, kFoundry) == Names {"Samples/kick.wav", "Samples/snare.wav"});
+}
+
 TEST_CASE("plug-in files: what was picked in a project that was not saved is not another project's", "[plugin-files]")
 {
     Song song("app-plugin-files-discard");

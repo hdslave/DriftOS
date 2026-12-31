@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <random>
 #include <optional>
 #include <set>
@@ -1280,7 +1281,8 @@ Result<void> AtomicWriter::commit()
         }
         return false;
     };
-    bool aside = false; // the old bundle is `previous`
+    std::shared_ptr<void> held; // whileAway()'s
+    bool aside = false;         // the old bundle is `previous`
     const auto undo = [&]
     {
         // First of all there is no B.new any more: half of one would count as a whole one if the power went while it is
@@ -1327,6 +1329,8 @@ Result<void> AtomicWriter::commit()
     {
         if (! present(bundle_))
             return {};
+        if (hold_)
+            held = hold_();
         if (auto r = writeJournal(Step::MoveOld); ! r)
             return r;
         if (injected(Step::MoveOld, bundle_, previous))
@@ -1381,6 +1385,8 @@ Result<void> AtomicWriter::commit()
         if (const auto why = moves.finishMoves(); ! why.empty() || moves.needsDiskCheck())
             return Result<void>::failure("Could not save: some files of the project were not brought over", why);
     }
+
+    held.reset();
 
     // 4. clean
     if (aside)

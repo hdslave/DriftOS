@@ -359,8 +359,7 @@ int correctRetrigSpeeds(store::OpenedProject& opened, const fs::path& bundle)
     auto& project = *opened.project;
     auto& corrected = project.origin.stockRetrigs;
     if (project.origin.format != "sp16-prj" || project.origin.importer >= kStockRetrigImporterVersion ||
-        corrected == kAllStockRetrigs ||
-        std::ranges::none_of(project.scenes, [](const auto& scene) { return retriggering(scene).any(); }))
+        corrected == kAllStockRetrigs)
         return 0;
     const auto source = readExportSource(project, bundle);
     if (! source || ! source->tree || madeInDriftOS(source.value(), bundle))

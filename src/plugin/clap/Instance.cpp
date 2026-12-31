@@ -630,6 +630,8 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     build(ports_.inputs, inPtrs_, inBufs_);
     build(ports_.outputs, outPtrs_, outBufs_);
     routed_.assign(ports_.inputs.size(), {});
+    const ProjectFiles::Opening opening(projectFiles()); // it can read them for another sample rate
+    missedFiles_ = missedFiles_ || opening.missed();
     if (plugin_->activate == nullptr || ! plugin_->activate(plugin_, sampleRate_, 1, maxFrames_))
         return base::Result<void>::failure("The plug-in could not start its audio", info_.id);
     gestureReplayAt_ = gestureReplaySize_ = 0;
@@ -1415,7 +1417,13 @@ base::Result<std::vector<std::byte>> Instance::saveClapState(std::uint64_t& deli
     return dso_ == nullptr ? bytes : registry_->files().fromPlugin({info_.id, sharedFolderOf(info_.path)}, bytes, files_);
 }
 
-bool Instance::missedCopies() const { return dso_ != nullptr && registry_->files().missedCopyOf(files_); }
+ProjectFiles* Instance::projectFiles() const { return dso_ != nullptr && namesFiles(info_.id) ? &registry_->files() : nullptr; }
+
+bool Instance::missedCopies() const
+{
+    const auto* project = projectFiles();
+    return project != nullptr && project->missedCopyOf(files_, missedFiles_);
+}
 
 base::Result<void> Instance::loadState(std::span<const std::byte> bytes)
 {
@@ -1430,6 +1438,8 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
     checkMain("state.load");
     if (stateExt_ == nullptr)
         return base::Result<void>::failure("The plug-in cannot load a state", info_.id);
+    const ProjectFiles::Opening opening(projectFiles());
+    missedFiles_ = opening.missed();
     std::vector<std::byte> named;
     if (dso_ != nullptr)
         bytes = named = registry_->files().toPlugin({info_.id, sharedFolderOf(info_.path)}, bytes, files_);

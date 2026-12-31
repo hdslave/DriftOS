@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -31,6 +32,7 @@ namespace
 static_assert(std::string_view(plugin::clap::kPluginFilesFolder) == services::store::kPluginFiles);
 constexpr std::size_t kPiece = 64 * 1024;
 constexpr std::uint64_t kSpare = 8u << 20;      // what the rest of the save may need
+constexpr std::uint64_t kCluster = 32u << 10;   // of a FAT disk: a file has whole ones
 constexpr std::size_t kMostState = 1024 * 1024; // the settings of these plug-ins are far smaller
 
 bool isPlainFile(const fs::path& p)
@@ -74,8 +76,12 @@ struct Found
 class Finder
 {
 public:
-    // `bundles`: where the project's copies are, the first one first ({}: none).
-    Finder(const Sources& sources, std::array<fs::path, 2> bundles) : sources_(sources), bundles_(std::move(bundles)) {}
+    // `bundles`: where the project's copies are, the first one first ({}: none). Once `stop` is true only what the player
+    // picked is looked for.
+    Finder(const Sources& sources, std::array<fs::path, 2> bundles, const std::atomic<bool>* stop)
+        : sources_(sources), bundles_(std::move(bundles)), stop_(stop)
+    {
+    }
 
     void add(const std::string& id, const std::string& name)
     {
@@ -86,7 +92,8 @@ public:
         const auto it = sources_.picked.find(name);
         const bool picked = it != sources_.picked.end(), replace = picked && it->second.there(),
                    gone = picked && ! replace && ! there.empty(); // or it is another one by now
-        if (! sources_.all && (there.empty() || ! picked))
+        const bool stopped = stop_ != nullptr && stop_->load(std::memory_order_relaxed);
+        if ((! sources_.all || stopped) && (there.empty() || ! picked))
             return;
         if (gone)
             addOnce(found.played.older, to.filename().string());
@@ -94,31 +101,20 @@ public:
         const auto folder = shared != sources_.shared.end() ? shared->second : plugin::clap::sharedFolderOf({});
         auto from = picked ? it->second.file : folder / name; // an absolute name stays as it is
         std::vector<File> files;
-        std::set<fs::path> way; // the folders that the names in an instrument go through
         if (isSfz(to))
         {
             std::error_code ec;
             if (const auto real = fs::canonical(from, ec); ! ec)
                 from = real;
-            for (const auto& file : lib::sfzFiles(there.empty() || replace ? from : there))
-            {
+            // Each is at the same place beside the project's instrument, where Palette's search finds it too. The one that
+            // plays has its own files first, and what it lacks is with the other.
+            const bool first = there.empty() || replace;
+            for (const auto& file : lib::sfzFiles(first ? from : there, first ? there : from))
                 files.push_back({from.parent_path() / file, besideOf(to, file)});
-                auto at = to.parent_path();
-                for (const auto& part : fs::path(file))
-                {
-                    way.insert(at);
-                    at = part == ".." ? at.parent_path() : at / part;
-                }
-            }
         }
         files.push_back({from, to});
-        const auto hasPlace = [](const File& f) { return ! f.to.empty(); };
-        const auto isMade = [&files](const fs::path& p) {
-            return std::ranges::any_of(files, [&p](const File& f) { return isBelow(f.to, p); });
-        };
-        if (! std::ranges::all_of(files, hasPlace) || ! std::ranges::all_of(way, isMade))
-            return addOnce(replace && ! there.empty() ? found.played.older : found.played.missing, // the plug-in would not
-                           to.filename().string());                                               // find all of it there
+        if (std::ranges::any_of(files, [](const File& f) { return f.to.empty(); }))
+            return addOnce(replace && ! there.empty() ? found.played.older : found.played.missing, to.filename().string());
         Unit unit {name, {}, replace && ! there.empty(), gone};
         for (const auto& file : files)
             take(unit, file, replace);
@@ -130,10 +126,6 @@ public:
     Found found;
 
 private:
-    static bool isBelow(const fs::path& file, const fs::path& folder)
-    {
-        return std::mismatch(folder.begin(), folder.end(), file.begin(), file.end()).first == folder.end();
-    }
     fs::path inProject(const fs::path& relative) const
     {
         for (const auto& bundle : bundles_)
@@ -162,20 +154,21 @@ private:
         }
         found.played.files.insert_or_assign(file.to, file.from);
         if (copies_.insert(file.to).second) // else another instrument has it too
-            found.bytes += now->bytes;
+            found.bytes += (now->bytes / kCluster + 1) * kCluster;
         unit.files.push_back(file);
     }
 
     const Sources& sources_;
     std::array<fs::path, 2> bundles_;
+    const std::atomic<bool>* stop_;
     std::set<std::string> seen_; // names
     std::set<fs::path> copies_;  // `to` of those to copy
 };
 
 Found find(const model::Project& project, const services::store::Folder& states, const Sources& sources,
-           std::array<fs::path, 2> bundles)
+           std::array<fs::path, 2> bundles, const std::atomic<bool>* stop = nullptr)
 {
-    Finder finder(sources, std::move(bundles));
+    Finder finder(sources, std::move(bundles), stop);
     std::set<std::pair<std::string, std::string>> seen;
     eachPlugin(project, [&](const auto& plugin) {
         if (! plugin::clap::namesFiles(plugin.id) || ! seen.emplace(plugin.id, plugin.state).second)
@@ -195,8 +188,8 @@ Found find(const model::Project& project, const services::store::Folder& states,
 class Copier
 {
 public:
-    Copier(fs::path staging, fs::path kept, const std::atomic<bool>* stop)
-        : staging_(std::move(staging)), kept_(std::move(kept)), stop_(stop)
+    Copier(fs::path staging, fs::path kept, const std::atomic<bool>* stop, std::chrono::seconds grace)
+        : staging_(std::move(staging)), kept_(std::move(kept)), stop_(stop), grace_(grace)
     {
     }
     ~Copier()
@@ -207,17 +200,30 @@ public:
     }
     Copier(const Copier&) = delete;
     Copier& operator=(const Copier&) = delete;
-    bool stopped() const { return stop_ != nullptr && stop_->load(std::memory_order_relaxed); }
 
-    base::Result<void> add(const std::vector<File>& unit)
+    // Whether no more is copied of a unit that `replaces` what the project has, or of one that does not.
+    bool stopped(bool replaces)
     {
+        using Clock = std::chrono::steady_clock;
+        if (stop_ == nullptr || ! stop_->load(std::memory_order_relaxed))
+            return false;
+        if (! stoppedAt_)
+            stoppedAt_ = Clock::now();
+        return ! replaces || Clock::now() - *stoppedAt_ >= grace_;
+    }
+
+    base::Result<void> add(const Unit& unit)
+    {
+        replaces_ = unit.replaces;
+        if (stopped(replaces_))
+            return cutShort();
         if (! begun_)
             if (auto r = takeShortNames(); ! r)
                 return r;
         begun_ = true;
         const auto before = written_.size();
         for (const bool shortOnes : {true, false}) // a long name could get one of them on a FAT disk
-            for (const auto& file : unit)
+            for (const auto& file : unit.files)
                 if (lib::hasShortName(file.to) == shortOnes && ! done_.contains(file.to))
                 {
                     if (auto r = copy(file); ! r)
@@ -246,12 +252,17 @@ private:
         fs::path to;
         fs::path replaced {}; // in kReplaced
     };
+    static base::Result<void> cutShort() { return base::Result<void>::failure("The save was cut short"); }
     void undo(const Written& file) const
     {
         std::error_code ec;
         fs::remove(staging_ / file.to, ec);
         if (! file.replaced.empty())
-            return fs::rename(staging_ / file.replaced, staging_ / file.to, ec);
+        {
+            fs::rename(staging_ / file.replaced, staging_ / file.to, ec);
+            static_cast<void>(base::os::syncRenamed((staging_ / file.to).string())); // the save takes all here for flushed
+            return;
+        }
         for (auto folder = file.to.parent_path(); ! folder.empty(); folder = folder.parent_path())
             fs::remove(staging_ / folder, ec); // stays when something is in it
     }
@@ -295,7 +306,7 @@ private:
         }
         return written;
     }
-    base::Result<void> write(const fs::path& from, const fs::path& to) const
+    base::Result<void> write(const fs::path& from, const fs::path& to)
     {
         std::error_code ec;
         const auto changed = fs::last_write_time(from, ec);
@@ -309,8 +320,8 @@ private:
         std::vector<std::byte> bytes(kPiece);
         for (std::int64_t at = 0; at < in->size();)
         {
-            if (stopped())
-                return base::Result<void>::failure("The save was cut short");
+            if (stopped(replaces_))
+                return cutShort();
             const auto n = static_cast<std::size_t>(std::min<std::int64_t>(static_cast<std::int64_t>(kPiece), in->size() - at));
             if (in->read(at, bytes.data(), n) != n)
                 return base::Result<void>::failure("The file cannot be read");
@@ -332,6 +343,9 @@ private:
 
     fs::path staging_, kept_;
     const std::atomic<bool>* stop_;
+    std::chrono::seconds grace_;
+    std::optional<std::chrono::steady_clock::time_point> stoppedAt_;
+    bool replaces_ = false; // the unit that is copied
     std::vector<Written> written_;
     std::set<fs::path> done_; // of the units
     int replaced_ = 0;
@@ -346,9 +360,9 @@ Played played(const model::Project& project, const services::store::Folder& stat
 }
 
 Collected collect(const model::Project& project, const services::store::Folder& states, const Sources& sources,
-                  const fs::path& staging, const fs::path& kept, const std::atomic<bool>* stop)
+                  const fs::path& staging, const fs::path& kept, const std::atomic<bool>* stop, std::chrono::seconds grace)
 {
-    const auto found = find(project, states, sources, {staging, kept});
+    auto found = find(project, states, sources, {staging, kept}, stop);
     Collected out {found.played.missing, found.played.older, 0, found.done};
     if (found.units.empty())
         return out;
@@ -363,15 +377,16 @@ Collected collect(const model::Project& project, const services::store::Folder& 
     };
     if (const auto room = base::os::freeBytes(staging.string()); room && room.value() < found.bytes + kSpare)
         return full();
-    Copier copier(staging, kept, stop);
+    std::ranges::stable_partition(found.units, &Unit::replaces); // while there is time
+    Copier copier(staging, kept, stop, grace);
     for (const auto& unit : found.units)
     {
-        const auto copied = copier.add(unit.files);
+        const auto copied = copier.add(unit);
         if (copied && ! unit.gone)
             out.done.insert(unit.name);
         if (copied)
             continue;
-        if (copier.stopped())
+        if (! unit.replaces && copier.stopped(false))
             break;
         if (copied.error().code == ENOSPC || copied.error().code == EDQUOT)
         {
