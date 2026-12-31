@@ -34,6 +34,7 @@ namespace
 {
 constexpr std::size_t kPiece = 64 * 1024;
 constexpr std::uint64_t kSpare = 8u << 20;       // what the rest of the save may need
+constexpr std::uint64_t kCluster = 32u << 10;    // of a FAT disk: a file has whole ones
 constexpr std::size_t kMostTempo = 64 * 1024;    // a tempo file is far smaller
 constexpr std::size_t kLongestName = 64;         // as lib::safeFileName
 constexpr int kMostNames = 1000;                 // "<name> 1000"
@@ -539,7 +540,7 @@ Found find(const model::Project& project, const Sources& sources, const std::arr
         std::error_code ec;
         const std::uint64_t size = item.file.empty() ? LoadedAudio::bytesOf(*item.loaded->buffer.get())
                                                      : fs::file_size(item.file, ec);
-        out.bytes += ec ? 0 : size;
+        out.bytes += ec ? 0 : (size / kCluster + 1) * kCluster;
         out.items.push_back(std::move(item));
     }
     return out;

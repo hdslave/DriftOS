@@ -515,6 +515,50 @@ TEST_CASE("MIDI IN keys on a MIDI track: the keys of one step are its chord, lou
     CHECK(lockOf(bus, 2, 4, LockSlot::MidiVelocity) == nullptr);
 }
 
+TEST_CASE("A take's LENGTH on a stock project's swung step counts from the straight grid: it lasts as it was held",
+          "[midi-in-tracks][stock-midi-gate]")
+{
+    using model::LockSlot;
+    const bool stock = GENERATE(true, false);
+    CAPTURE(stock);
+    auto project = model::newProject();
+    if (stock)
+    {
+        project->origin.format = "sp16-prj";
+        project->origin.sourceVersion = 3;
+    }
+    project->settings.swing = 60; // a fifth of a step
+    auto& scene = project->scenes[0];
+    scene.tracks[2].type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
+    scene.tracks[3].type = model::TrackType::Plugin;
+    scene.tracks[4].type = model::TrackType::Midi; // POLYMETER: a step has no swing of its own there
+    scene.patterns[0].loops.length[4] = 7;
+    const bool mono = scene.tracks[2].type == model::TrackType::As1;
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    for (const int track : {2, 3, 4})
+        for (const int step : {4, 5})
+        {
+            CAPTURE(track, step);
+            REQUIRE(rec.onEvent(key(track, step, 100, 0), 0, 0));
+            REQUIRE(rec.onEvent(key(track, step, 90, 7), 0, 0));
+            auto shorter = released(track, step, 0.5f);
+            shorter.pitched = true;
+            shorter.semitones = mono && track == 2 ? 7 : 0;
+            CHECK(rec.onEvent(shorter, 0, 0));
+            const double late = stock && track == 2 && step == 5 ? 0.2 : 0.0;
+            CHECK(lockValue(bus, track, step, LockSlot::MidiLength) == Catch::Approx(0.5 + late).margin(0.0021));
+            if (mono && track == 2)
+                continue;
+            auto longer = shorter;
+            longer.semitones = 7;
+            longer.amount = 1.5f;
+            CHECK(rec.onEvent(longer, 0, 0));
+            CHECK(lockValue(bus, track, step, LockSlot::MidiLength) == Catch::Approx(1.5 + late).margin(0.0021));
+            CHECK(lockValue(bus, track, step, model::kNoteLenSlots[0]) == Catch::Approx(0.5 + late).margin(0.0021));
+        }
+}
+
 TEST_CASE("MIDI IN keys outside NOTE's range (0–119) are not recorded", "[midi-in-tracks]")
 {
     using model::LockSlot;

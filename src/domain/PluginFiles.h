@@ -15,6 +15,7 @@
 #include "services/store/Bundle.h"
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <set>
@@ -76,8 +77,10 @@ struct Collected
     std::set<std::string> done;       // by their names in the states: the project has these as they are where they come from
 };
 // Copies into `staging`, the bundle that a save is building. `kept`: the bundle whose files it carries over ({}: none; what
-// is there already is in `staging`). On the thread that saves, at its pace. Once `stop` is true no more is copied.
+// is there already is in `staging`). On the thread that saves, at its pace. Once `stop` is true no more is copied, but for
+// what the player picked in the place of the project's copies: only DriftOS knows that, while it runs. That goes on for
+// `grace`, half of what POWER waits for a save (app/StandbyHandoff.h).
 Collected collect(const model::Project&, const services::store::Folder& states, const Sources&,
                   const std::filesystem::path& staging, const std::filesystem::path& kept,
-                  const std::atomic<bool>* stop = nullptr);
+                  const std::atomic<bool>* stop = nullptr, std::chrono::seconds grace = std::chrono::seconds(120));
 } // namespace domain::pluginFiles

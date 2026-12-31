@@ -402,6 +402,7 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     AtomicWriter writer(bundle);
     if (auto r = writer.ready(); ! r)
         return r;
+    writer.whileAway(options.away);
     // Recordings and plug-in states are named by what they hold: those that the bundle has stay in it. Without this each
     // SAVE would write them all again on a FAT disk, which has no links.
     std::set<fs::path> kept;

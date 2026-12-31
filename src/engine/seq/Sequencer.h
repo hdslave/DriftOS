@@ -653,6 +653,7 @@ private:
     }
     std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
+    std::uint8_t swingPercent_ = 0; // as set
     std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern
     std::array<double, kTracks> early_ {}; // negative MIDI FX SHIFT per track, PPQ (≤ 0)
     std::uint32_t earlyTracks_ = 0; // bit t: early_[t] < 0

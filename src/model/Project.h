@@ -5,9 +5,11 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "model/MusicTime.h"
 #include "model/Scene.h"
 #include "model/TouchArp.h"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <optional>
@@ -184,6 +186,15 @@ struct Project
     {
         return scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))].stockEnvelopeTiming.value_or(
             origin.usesStockTiming());
+    }
+    // The part of a step's LENGTH that SWING takes, in steps (musictime::soundingLength): what a LENGTH written from a
+    // note that was heard has to add. `ownGrid`: POLYMETER plays the track, and there no step is always a swung one.
+    double swingInLength(TrackType type, bool ownGrid, int step) const noexcept
+    {
+        const bool sendsNotes = type == TrackType::Midi || type == TrackType::As1;
+        if (! origin.usesStockTiming() || ! sendsNotes || ownGrid || (step & 1) == 0)
+            return 0.0;
+        return std::clamp(settings.swing, 0, musictime::kMaxSwing) / static_cast<double>(musictime::kSwingPerStep);
     }
 };
 

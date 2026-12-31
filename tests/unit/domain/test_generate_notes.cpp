@@ -547,37 +547,98 @@ TEST_CASE("A pasted part of notes joins the harmony of the scene", "[domain][gen
     CHECK(s.bus.project().scenes[1].tracks[kLead].seq.gen.key == 4);
 }
 
-TEST_CASE("A written line ends where it did in a project with stock's timing", "[domain][generative][notes]")
+TEST_CASE("Written steps end where they did in a project with stock's timing", "[domain][generative][notes]")
 {
-    for (const auto rate : {model::TrackRate::Sixteenth, model::TrackRate::Eighth})
+    for (const auto& [role, rate] : {std::pair{kit::Bass, model::TrackRate::Sixteenth},
+                                     std::pair{kit::Bass, model::TrackRate::Eighth},
+                                     std::pair{kit::Closed, model::TrackRate::Sixteenth}})
     {
-        CAPTURE(static_cast<int>(rate));
+        CAPTURE(static_cast<int>(role), static_cast<int>(rate));
         const auto prepare = [&](model::Project& p)
         {
             p.origin.format = "sp16-prj";
             p.origin.sourceVersion = 3;
             p.settings.swing = 60;
-            generate(p.scenes[0].tracks[kBass], kit::Bass, 10, 0);
+            generate(p.scenes[0].tracks[kBass], role, 10, 0);
             p.scenes[0].tracks[kBass].type = model::TrackType::Midi;
+            p.scenes[0].tracks[kBass].midi.length = 0.5; // over before the next hit
             p.scenes[0].patterns[0].loops.rate[kBass] = rate;
         };
-        Rig live(prepare), written(prepare);
+        Rig live(prepare), written(prepare), both(prepare); // both: GENERATE plays on over the steps it wrote
         REQUIRE(live.bus.project().origin.usesStockTiming());
         const engine::seq::GenPosition pos{.seed = live.engine->sequencer().chanceSeed(), .starts = 1};
         REQUIRE(domain::writeGenerative(written.bus, {0, 0, kBass}, pos) > 0);
         written.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, on(kBass), 0, edit::Coalesce::No));
-        for (auto* rig : {&live, &written})
+        REQUIRE(domain::writeGenerative(both.bus, {0, 0, kBass}, pos) > 0);
+        const auto once = both.bus.project().scenes[0].patterns[0];
+        domain::writeGenerative(both.bus, {0, 0, kBass}, pos);
+        CHECK(both.bus.project().scenes[0].patterns[0] == once);
+        for (auto* rig : {&live, &written, &both})
             rig->play(15.6);
-        const auto want = live.byKey(), got = written.byKey();
+        const auto want = live.byKey();
         REQUIRE(want.size() >= 4);
-        REQUIRE(got.size() == want.size());
-        for (std::size_t i = 0; i < want.size(); ++i)
+        for (const auto* rig : {&written, &both})
         {
-            CAPTURE(i, want[i].frame, want[i].end, got[i].end);
-            CHECK(got[i].key == want[i].key);
-            if (got[i].end >= 0 && want[i].end >= 0)
-                CHECK(std::abs(static_cast<double>(got[i].end - want[i].end)) <= live.perStep() / 24 + 128);
+            const auto got = rig->byKey();
+            REQUIRE(got.size() == want.size());
+            for (std::size_t i = 0; i < want.size(); ++i)
+            {
+                CAPTURE(rig == &both, i, want[i].frame, want[i].end, got[i].end);
+                CHECK(got[i].key == want[i].key);
+                if (got[i].end >= 0 && want[i].end >= 0)
+                    CHECK(std::abs(static_cast<double>(got[i].end - want[i].end)) <= live.perStep() / 48 + 64);
+            }
         }
+        if (role == kit::Closed) // GENERATE's own hits last the whole LENGTH from where they start
+        {
+            int swung = 0;
+            for (const auto& n : want)
+            {
+                swung += static_cast<int>(std::lround(static_cast<double>(n.frame) / live.perStep() - 0.2)) % 2;
+                if (n.end >= 0)
+                    CHECK(std::abs(static_cast<double>(n.end - n.frame) - live.perStep() / 2) <= engine::kBlockFrames);
+            }
+            CHECK(swung > 0);
+        }
+    }
+}
+
+TEST_CASE("CATCH BAR holds the note ends of a project with stock's timing", "[domain][generative][notes][perform]")
+{
+    for (const auto& [role, write] : {std::pair{kit::Bass, false}, std::pair{kit::Closed, false},
+                                      std::pair{kit::Closed, true}}) // write: over steps with LENGTHs of their own
+    {
+        CAPTURE(static_cast<int>(role), write);
+        Rig rig([&](model::Project& p)
+                {
+                    p.origin.format = "sp16-prj";
+                    p.origin.sourceVersion = 3;
+                    p.settings.swing = 60;
+                    generate(p.scenes[0].tracks[kBass], role, 10, 0);
+                    p.scenes[0].tracks[kBass].type = model::TrackType::Midi;
+                    p.scenes[0].tracks[kBass].midi.length = 0.5; // over before the next hit
+                });
+        const engine::seq::GenPosition pos{.seed = rig.engine->sequencer().chanceSeed(), .starts = 1};
+        REQUIRE((! write || domain::writeGenerative(rig.bus, {0, 0, kBass}, pos) > 0));
+        rig.play(16.2);
+        rig.engine->sequencer().perform(3, 0);
+        REQUIRE(rig.engine->sequencer().performanceStatus() == 3);
+        rig.play(34.0);
+        const auto bar = static_cast<std::int64_t>(16 * rig.perStep());
+        int swung = 0;
+        for (const auto& n : rig.notes)
+        {
+            if (n.frame >= bar - 64 || n.end < 0)
+                continue;
+            CAPTURE(n.frame, n.end, n.key);
+            const auto repeats = [&](const Sent& m)
+            { return m.key == n.key && std::abs(m.frame - n.frame - bar) <= 2; };
+            const auto again = std::ranges::find_if(rig.notes, repeats);
+            REQUIRE(again != rig.notes.end());
+            CHECK(std::abs(again->end - n.end - bar) <= 2);
+            swung += static_cast<int>(static_cast<double>(n.frame) / rig.perStep()) % 2;
+        }
+        CHECK(swung > 0);
     }
 }
 

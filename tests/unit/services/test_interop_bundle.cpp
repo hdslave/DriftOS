@@ -833,13 +833,29 @@ TEST_CASE("prj bundle: RETRIGGER SPEEDs stay as they are where the file cannot s
                                  writeContainer({"Sp16xSidecar", {{"v", Var::ofInt(42)}}, {{"Item", {{name, settings}}, {}}}}));
         kept();
     }
-    SECTION("nothing retriggers")
-    {
-        auto still = stock;
-        still.children.clear();
-        interop_test::importedBy(17, still, bundle);
-        kept();
-    }
+}
+
+TEST_CASE("prj bundle: RETRIGGER SPEEDs are right before anything retriggers", "[services][interop][retrig]")
+{
+    // The player turns RETRIGGER CNT up later, and the speed that is heard then stays.
+    auto stock = interop_test::retrigStock();
+    stock.children = {stock.children[1]};
+    const auto bundle = interop_test::runDir() / "retrigs-later.sixteen";
+    interop_test::importedBy(17, stock, bundle);
+    const auto right = interop_test::readBy(kImporterVersion, stock);
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    auto& track = opened->project->scenes[1].tracks[0].seq;
+    const int speed = right->scenes[1].tracks[0].seq.retriggerSpeed;
+    REQUIRE(track.retriggerSpeed != speed);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) > 0);
+    CHECK(opened->project->scenes == right->scenes);
+    track.retriggerCount = 4;
+    REQUIRE(store::saveBundle(*opened->project, bundle));
+    opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(correctRetrigSpeeds(opened.value(), bundle) == 0);
+    CHECK(opened->project->scenes[1].tracks[0].seq.retriggerSpeed == speed);
 }
 
 TEST_CASE("prj bundle: RETRIGGER SPEEDs beside another app's settings, a newer chunk and an unread scene",

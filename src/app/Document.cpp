@@ -767,6 +767,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
         job->samples = samples_.sources(bus_.project(), job->bundle);
     if (pluginFiles_.sources)
         job->plugged = pluginFiles_.sources(! job->samples || job->samples->copy);
+    job->options.away = pluginFiles_.away;
     // A restored recording may exist only in the autosave. Finish its write before handing the paths to the worker.
     autosave_.waitForWrite();
     job->options.recordingsFrom = {autosave_.file(), restoredFrom_};
