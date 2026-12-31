@@ -1572,6 +1572,43 @@ TEST_CASE("DriftNet encodes from the engine's blocks exactly as from a copy", "[
     }
 }
 
+TEST_CASE("DriftNet packs every sparse channel mask across a changing block boundary", "[driftnet]")
+{
+    engine::TrackTap::Block a {}, b {};
+    for (int c = 0; c < kChannels; ++c)
+    {
+        // The tap leaves old samples in rows it marks absent.
+        a.samples[c].fill(static_cast<float>(c + 1) / 32.0f);
+        b.samples[c].fill(-a.samples[c][0]);
+    }
+    const Slices slices {{{&a, 48, 16}, {&b, 0, 32}}};
+    VbanTick vban;
+    std::array<base::os::Outgoing, kVbanStreams> batch;
+    Packet packet;
+    for (unsigned mask = 0; mask < 256; ++mask)
+    {
+        CAPTURE(mask);
+        a.present = mask;
+        b.present = mask ^ 0xffu;
+        packet.fill(std::byte {0xaa});
+        vban[1].fill(std::byte {0x55});
+        encode(packet, slices, 0, 42, 96, 123, false);
+        encodeVban(vban, batch, slices, 42);
+        bool exact = true;
+        for (int i = 0; i < kFrames * kChannels; ++i)
+        {
+            const auto sample = (i < 16 * kChannels ? a : b).row(i % kChannels)[0];
+            const auto word = static_cast<std::uint32_t>(static_cast<int>(sample * 0x1p23f));
+            for (int j = 0; j < 3; ++j)
+            {
+                const auto byte = static_cast<std::byte>(word >> (8 * j));
+                exact &= packet[12 + 3 * i + 2 - j] == byte && batch[1].payload[kVbanHeader + 3 * i + j] == byte;
+            }
+        }
+        CHECK(exact);
+    }
+}
+
 TEST_CASE("VBAN sends all 40 Emberline channels in six aligned PCM24 streams", "[driftnet]")
 {
     constexpr std::array<const char*, 6> names {
