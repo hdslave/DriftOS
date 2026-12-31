@@ -8,6 +8,10 @@ font engine runs at run time.
 | `atlas-inter-4.1-0.625.bin` | 0.625 | the unit's 800 × 480 panel (1280 × 768 canvas × 0.625) |
 | `atlas-inter-4.1-1.bin` | 1.0 | the full canvas (desktop window, snapshot tests) |
 
+Format 7 appends the nine CLOUD POP styles. Nunito SemiBold and Bold give this theme its rounded letters
+and figures. Inter supplies missing characters before the shared symbol fallback. Each scale keeps its
+existing texture dimensions. The loader can still read format 6 and falls back to the base face for CLOUD POP.
+
 Format 6 adds the NOIR styles after the base and Classic tables. NOIR uses JetBrains Mono for captions,
 labels and numeric readouts, with proportional Inter for names, words and units. Identical glyphs across
 styles share space in the same texture. Older atlases use the base face when a requested face is absent.
@@ -23,7 +27,7 @@ letter on its own, as v1 did.
 The generator `tools/gen/gen_atlas.py` uses Python 3 and Pillow with FreeType and Raqm.
 These files were generated with Pillow 11.3.0. The text styles come from
 `resources/design/tokens.json`. SP-16 Classic uses the same spacing with lighter captions and slightly narrower
-large readouts. The Inter 4.1, JetBrains Mono 2.304 and DejaVu Sans 2.37 subsets and their licenses are in `resources/fonts/`.
+large readouts. The Inter 4.1, Nunito 3.602, JetBrains Mono 2.304 and DejaVu Sans 2.37 subsets and their licenses are in `resources/fonts/`.
 The generator rasterizes glyphs at 8× resolution and stores the coverage and spacing in the atlas for offline use.
 
 Changing a font, a text style or the charset means running `tools/gen/gen_atlas.py` again and committing both files;

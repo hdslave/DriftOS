@@ -16,6 +16,7 @@ new dependency and its license to this list when it is added to the project.
 | DejaVu Sans (symbol subset) | 2.37 (SHA-256 `abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322`; only the subset is in the repository) | Bitstream Vera + public-domain changes (`resources/fonts/DEJAVU-LICENSE.txt`) | `resources/fonts/DejaVuSans-Symbols.subset.ttf` | atlas fallback for the 11 UI symbols Inter lacks (✕ ⟲ ▸ ▾ ⌂ …) |
 | Inter | 4.1, `Inter-4.1.zip` from github.com/rsms/inter/releases/tag/v4.1, SHA-256 `9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e` | SIL OFL 1.1, no Reserved Font Name (`resources/fonts/INTER-LICENSE.txt`) | `resources/fonts/Inter-{Light,Regular,Medium,SemiBold}.subset.ttf`, rasterised into the glyph atlas (`resources/atlas/`) | UI font in the token weights 300/400/500/600; subsets (Latin-1, Latin Extended-A, UI symbols; Light/Medium with tnum+ss01 frozen) made by `resources/fonts/subset.py` |
 | JetBrains Mono | 2.304, `JetBrainsMono-2.304.zip` from github.com/JetBrains/JetBrainsMono/releases/tag/v2.304, SHA-256 `6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf` | SIL OFL 1.1, no Reserved Font Name (`resources/fonts/JETBRAINSMONO-LICENSE.txt`) | `resources/fonts/JetBrainsMono-Regular.subset.ttf` | NOIR labels and figures, debug readouts (02-tokens.md font.family.mono) |
+| Nunito | 3.602, [Nunito variable](https://github.com/google/fonts/tree/main/ofl/nunito), SHA-256 `bb55a5ca5c2042335b3991af27c4d0705d0ef41cac6164ac737fd8f2a1e85207` | SIL OFL 1.1, no Reserved Font Name (resources/fonts/NUNITO-LICENSE.txt) | resources/fonts/Nunito-{SemiBold,Bold}.subset.ttf | CLOUD POP names, labels and figures |
 | fontTools | 4.55.0 (pip, developer tool only, not shipped) | MIT | — | `resources/fonts/subset.py` (font subsetting, run by hand) |
 | Khronos EGL/GLES headers | Debian bookworm `libegl-dev`/`libgles-dev` (toolchain image), the desktop's packages | MIT / Apache-2.0 (Khronos) | toolchain sysroot, the developer's system | compiling the GLES2 renderer (`src/hal/Gles2.h`, the EGL surfaces); no Khronos code is linked, EGL/GLES are loaded at run time |
 | Linux desktop system libraries (libasound, libX11, libXext, libXi; Wayland: libwayland-client, libwayland-egl, libxkbcommon; Mesa / libglvnd EGL + GLES2; JACK) | the desktop's packages (Ubuntu: `libasound2-dev`, `libx11-dev`, `libxext-dev`, `libxi-dev`, `libegl-dev`, `libgles-dev`; Wayland: `libwayland-dev`, `libxkbcommon-dev`, `wayland-protocols`) | LGPL-2.1 (alsa-lib, JACK's libjack) / MIT (X11, Wayland, xkbcommon, Mesa, libglvnd) | the developer's system | the `linux` platform: libasound, the X11 and Wayland libraries are linked; EGL/GLES and libjack are loaded at run time (no GL or JACK library is linked); not redistributed |
@@ -47,17 +48,18 @@ generated signals run through those models; nothing firmware-derived is loaded (
 
 ## Bundled SP-16 plug-ins
 
-Anvil, Cortex Filter, Echelon, Foundry, Late Night FM, Machine, Mist, MoonBass, Mystik, Necronomicon, Nexus, Psychic, Reverie, Slink, Smooth Drive and Spirals use the
+Anvil, Cortex Filter, Echelon, Foundry, Late Night FM, Machine, Mist, MoonBass, Mystik, Necronomicon, Nexus, Psychic, re:encode, Reverie, Slink, Smooth Drive and Spirals use the
 [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 [Late Night FM](https://github.com/hdslave/LateNightFM/blob/v0.2.4/THIRD_PARTY.md) includes notices for CLAP, the screen interfaces, Inter, Departure Mono and the GCC runtime.
 [Necronomicon](https://github.com/hdslave/hdslave-Necronomicon-Synth/blob/sp16-v0.3.3-sp16.8/THIRD_PARTY.md) includes notices for CLAP, the screen interfaces, Barlow, Departure Mono and the GCC runtime.
 [Psychic](https://github.com/hdslave/hdslave-Psychic-Synth/blob/sp16-v0.3.5-sp16.2/THIRD_PARTY.md) includes notices for CLAP, the screen interfaces, Barlow, Departure Mono and the GCC runtime.
 [Smooth Drive](https://github.com/hdslave/SmoothDrive/tree/v0.1.2/docs) also includes MIT notices for CLAP, the screen SDK and sp16plugins, and the SIL Open Font License 1.1 for Inter.
 [Spirals](https://github.com/hdslave/hdslave-Spirals/blob/v0.2.1/release-docs/LICENSES.txt) includes notices for CLAP, sp16plugins, the Barlow typeface and the GCC runtime.
+[re:encode](https://github.com/hdslave/hdslave-re-encode/blob/v0.2.0/release-docs/LICENSES.txt) includes notices for CLAP, sp16plugins, Departure Mono and the GCC runtime.
 [Cirrus](https://github.com/hdslave/Cirrus/blob/v0.1.0/release-docs/LICENSES.txt) uses the MIT license.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.7.0/release-docs/LICENSES.txt) uses the MIT license for its code and the SIL Open Font License 1.1 for Inter.
 Fonic and Zilla supply their own notices.
-[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The ZIP collects all twenty-one plug-ins’ notices in `app/LICENSES.txt`.
+[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The ZIP collects all twenty-two plug-ins’ notices in `app/LICENSES.txt`.
 On the stick, see `apps/driftos/LICENSES.txt`.
 
 Each plug-in runs as a separate CLAP module. The ZIP brings the original binaries in

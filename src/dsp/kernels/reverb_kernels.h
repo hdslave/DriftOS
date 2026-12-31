@@ -65,6 +65,7 @@ public:
     } // O(1)
     int length() const noexcept { return len_; }
     int maxAge() const noexcept { return len_ - 1; }
+    int filled() const noexcept { return fill_; }
 
     // out[k] = the sample of age `age − k` (k = 0…n−1), measured before this block's writes; n <= age <= maxAge().
     void readInt(int age, float* out, int n) const noexcept
@@ -311,12 +312,17 @@ public:
             {
                 using base::simd::F32x4;
                 float* slot = buf_.get() + pos_;
-                for (int k = 0; k < kMaxN; k += 4)
+                // Every read precedes this block, so both vectors are independent.
+                static_assert(kMaxN % 8 == 0);
+                for (int k = 0; k < kMaxN; k += 8)
                 {
-                    const auto z = F32x4::load(slot + k);
-                    const auto v = F32x4::load(x + k) + z * g;
+                    const auto a = F32x4::load(slot + k), b = F32x4::load(slot + k + 4);
+                    const auto v = addProduct(F32x4::load(x + k), a, F32x4::splat(g));
+                    const auto w = addProduct(F32x4::load(x + k + 4), b, F32x4::splat(g));
                     v.store(slot + k);
-                    (z - v * g).store(x + k);
+                    w.store(slot + k + 4);
+                    (a - v * g).store(x + k);
+                    (b - w * g).store(x + k + 4);
                 }
                 pos_ = pos_ + kMaxN == m_ ? 0 : pos_ + kMaxN;
                 return;
@@ -333,7 +339,7 @@ public:
                 for (; k + 4 <= count; k += 4)
                 {
                     const auto z = full_ ? F32x4::load(slot + k) : F32x4::zero();
-                    const auto v = F32x4::load(x + k) + z * g;
+                    const auto v = addProduct(F32x4::load(x + k), z, F32x4::splat(g));
                     v.store(slot + k);
                     (z - v * g).store(x + k);
                 }
@@ -423,6 +429,17 @@ public:
         for (int i = 0; i < kLines; ++i)
         {
             const float d0 = delay0[i], d1 = delay1[i];
+            if constexpr (room)
+            {
+                // The earliest return of either interpolation neighbour must
+                // already be in the line. Allow a frame for float rounding.
+                const float shortest = d0 < d1 ? d0 : d1;
+                if (static_cast<int>(shortest) - n > ring_[i].filled())
+                {
+                    delay::zero(v[i], n);
+                    continue;
+                }
+            }
             const int di = static_cast<int>(d0);
             if (d0 == d1 && static_cast<float>(di) == d0)
                 ring_[i].readInt(di, v[i], n);

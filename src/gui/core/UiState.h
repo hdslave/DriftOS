@@ -131,7 +131,7 @@ struct UiState
     FixedText<8> ram{};
     bool ramHigh = false;
     FixedText<12> wallClock{}; // the status row: local time, empty while the clock display is off
-    double midiInAtMs = -1e9, midiOutAtMs = -1e9;
+    double midiInAtMs = -1e9, midiOutAtMs = -1e9; // the status row's IN and OUT: when a message last passed (not clock)
     float masterDb[2] = {-120.0f, -120.0f}, masterPeakDb[2] = {-120.0f, -120.0f};
     double masterPeakAtMs[2] = {0, 0};
     float masterGain = 1.0f;

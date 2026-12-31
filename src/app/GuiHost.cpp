@@ -4,6 +4,7 @@
 #include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/PluginHost.h"
+#include "app/MidiHost.h"
 #include "app/MidiMap.h"
 #include "app/PowerHost.h"
 #include "app/SurfaceHost.h"
@@ -28,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace app
 {
@@ -424,6 +426,14 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     shell_->setNow(nowMs);
     auto& state = shell_->state();
     const bool wasPlaying = state.playing;
+    if (context_.midi != nullptr) // the status row's IN and OUT
+    {
+        const auto passed = context_.midi->ports().traffic();
+        if (std::exchange(midiInSeen_, passed.in) != passed.in)
+            state.midiInAtMs = nowMs;
+        if (std::exchange(midiOutSeen_, passed.out) != passed.out)
+            state.midiOutAtMs = nowMs;
+    }
     // While a browser watches the Web Display, the screen draws at most 30 frames a second: a tick that comes sooner
     // than a 30 Hz frame after the last drawn one (less half a tick) waits. On a 60 Hz display that is every other
     // tick, and a tick after a frame that ran late draws at once, so a heavy frame does not cost a second one. The

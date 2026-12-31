@@ -469,7 +469,7 @@ void ModOscillator::runSine(float* l, float* r, int n) noexcept // 0x1021c0
     c_ = c;
 }
 
-void ModOscillator::runTriangle(float* l, float* r, int n) noexcept // 0x101e14 / 0x10252c
+template <bool scaled> void ModOscillator::runTriangle(float* l, float* r, int n) noexcept // 0x101e14 / 0x10252c
 {
     APP_FX_NOFUSE
     const float P = P_, q = P * 0.25f, k = static_cast<float>(slope_), offR = q * ph_, half = P * 0.5f;
@@ -486,7 +486,7 @@ void ModOscillator::runTriangle(float* l, float* r, int n) noexcept // 0x101e14 
     // initial fraction exactly. Otherwise keep the rounded single-frame steps.
     int i = 0;
     const float end = c + static_cast<float>(n);
-    if (pos && c >= 0.0f && end < P && end < 16777216.0f && end - static_cast<float>(n) == c)
+    if (pos && c >= 0.0f)
     {
         using base::simd::F32x4;
         const auto period = F32x4::splat(P), turn = F32x4::splat(half);
@@ -497,26 +497,54 @@ void ModOscillator::runTriangle(float* l, float* r, int n) noexcept // 0x101e14 
             const auto v = t * k;
             return select(greaterThan(bitsOf(t), bitsOf(turn)), three - v, v - one);
         };
-        auto left = F32x4::splat(c) + F32x4::set(1.0f, 2.0f, 3.0f, 4.0f);
-        for (; i < (n & ~3); i += 4)
-        {
+        auto scale = [&](F32x4 v) noexcept {
+            if constexpr (scaled)
+                return addProduct(F32x4::splat(off_), F32x4::splat(amp_), v);
+            return v;
+        };
+        auto render = [&](F32x4 left) noexcept {
             const auto right = left + F32x4::splat(offR);
-            fold(left).store(l + i);
-            fold(select(greaterEqual(bitsOf(right), bitsOf(period)), right - period, right)).store(r + i);
-            left = left + F32x4::splat(4.0f);
+            scale(fold(left)).store(l + i);
+            scale(fold(select(greaterEqual(bitsOf(right), bitsOf(period)), right - period, right))).store(r + i);
+        };
+        if (end < P && end < 16777216.0f && end - static_cast<float>(n) == c)
+        {
+            auto left = F32x4::splat(c) + F32x4::set(1.0f, 2.0f, 3.0f, 4.0f);
+            for (; i < (n & ~3); i += 4)
+            {
+                render(left);
+                left = left + F32x4::splat(4.0f);
+            }
+            c += static_cast<float>(i);
         }
-        c += static_cast<float>(i);
+        else
+        {
+            // Wraps and precision boundaries need sequential increments.
+            // Both channels can still fold and scale four samples together.
+            auto step = [&]() noexcept {
+                c = c + 1.0f;
+                if (c >= P)
+                    c = c - P;
+                return c;
+            };
+            for (; i < (n & ~3); i += 4)
+            {
+                const float a = step(), b = step(), d = step(), e = step();
+                render(F32x4::set(a, b, d, e));
+            }
+        }
     }
     for (; i < n; ++i)
     {
         c = c + 1.0f;
         if (c >= P)
             c = c - P;
-        l[i] = tri(c);
+        const auto scale = [&](float v) { return scaled ? off_ + amp_ * v : v; };
+        l[i] = scale(tri(c));
         float cr = c + offR;
         if (cr >= P)
             cr = cr - P;
-        r[i] = tri(cr);
+        r[i] = scale(tri(cr));
     }
     const double ck = static_cast<double>(c) * static_cast<double>(k);
     d40_ = pos ? ck : -ck;
@@ -822,7 +850,16 @@ void ModOscillator::process(float* l, float* r, int n) noexcept // 0x101bdc
             runSine<false>(l, r, n);
             break;
         case kTriangle:
-            runTriangle(l, r, n);
+            // Phaser exposes the whole LFO block. Apply its gain and offset
+            // at the first store, keeping the raw path for the smoother.
+            if (smoothOff_)
+            {
+                runTriangle<true>(l, r, n);
+                countFrames(n);
+                sm_[0] = sm_[1] = 0.0f;
+                return;
+            }
+            runTriangle<false>(l, r, n);
             break;
         case kSaw:
             runSaw(l, r, n);

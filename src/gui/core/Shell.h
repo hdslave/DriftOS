@@ -156,6 +156,7 @@ private:
     void resolveStrip();
     void updateFrameModels(double nowMs);
     bool dspShown() const; // ui.showDsp is ON
+    static bool midiLit(double atMs, double nowMs) noexcept; // IN or OUT, whose last message passed at `atMs`
     void updateStripModel(double nowMs);
     std::string_view muteModeSummary();
     void turnEncoder(int n0, int detents, double nowMs);
@@ -187,7 +188,7 @@ private:
     const PopupRegistry* popups_;
     ParamSource* values_;
     TextMeasure measure_;
-    TextMeasure classicMeasure_, noirMeasure_;
+    TextMeasure classicMeasure_, noirMeasure_, cloudPopMeasure_;
     std::function<void(const std::string&)> log_;
     std::function<bool(const UiCommand&)> commands_;
     std::function<const void*(std::string_view)> views_;
@@ -252,6 +253,7 @@ private:
     TouchStripView drawnStrip_{};
     TouchStripView touchStrip() const;
     UiState::PadMuteView drawnPadMuteView_ = UiState::PadMuteView::None;
+    bool drawnMidiIn_ = false, drawnMidiOut_ = false; // its IN and OUT, lit
     FixedText<12> drawnWallClock_ {};
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
     FixedText<8> drawnRam_ {};      // and its RAM USAGE (UiState::ram)

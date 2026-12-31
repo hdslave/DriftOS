@@ -44,7 +44,7 @@ inline std::string pluginLabel(std::string_view id, std::string_view name, std::
 }
 
 // What each bundled plug-in is, in the few words a picker has room for: their own descriptions are whole sentences.
-inline constexpr std::array<std::pair<std::string_view, std::string_view>, 14> kPluginSummaries {{
+inline constexpr std::array<std::pair<std::string_view, std::string_view>, 15> kPluginSummaries {{
     {"com.hdslave.anvil", "Morphing percussion synthesizer"},
     {"com.hdslave.cortex-filter", "Morphing stereo filter"},
     {"com.hdslave.echelon", "Eight-oscillator synth and sequencer"},
@@ -56,6 +56,7 @@ inline constexpr std::array<std::pair<std::string_view, std::string_view>, 14> k
     {"com.hdslave.moonbass", "Analog-style kick synth"},
     {"com.hdslave.mystik", "Hand percussion synth"},
     {"com.hdslave.nexus", "Macro oscillator synth"},
+    {"com.hdslave.re-encode", "Rhythmic echo and beat cutter"},
     {"com.hdslave.reverie", "Pad and chord synth"},
     {"com.hdslave.slink", "Acid bass synth and step sequencer"},
     {"com.hdslave.zilla", "Vocal harmony and vocoder"},

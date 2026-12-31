@@ -9,6 +9,7 @@
 #include "gui/theme/Theme.h"
 #include "gui/theme/ThemeArt.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 
@@ -79,6 +80,26 @@ void selectedRow(DrawList&, const tk::Palette&, RectF);
 void classicFocusRing(DrawList&, const tk::Palette&, RectF);
 
 // Keep focus inside the touch target. SP-16 CLASSIC keeps its diagonal cursor.
+inline float cloudRadius(RectF r, float minimum)
+{
+    const bool large = r.w >= tk::sizeHitMin && r.h >= tk::sizeHitMin;
+    const float round = large ? std::max(minimum, std::min(20.0f, 0.28f * r.h)) : minimum;
+    return std::min({round, r.w / 2, r.h / 2});
+}
+
+// A pane on a pre-rendered sheet needs only its state tint.
+inline void panelFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill, float radius,
+                      bool selected = false)
+{
+    if (! p.cloudPop)
+    {
+        controlFace(dl, p, r, fill, radius, selected);
+        return;
+    }
+    const float opacity = fill == p.surface1 ? 0.62f : selected ? 0.50f : 0.14f;
+    dl.fill(r, theme::withOpacity(selected ? p.accentWeak : p.surface1, opacity), cloudRadius(r, radius));
+}
+
 inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRadius)
 {
     if (p.classic && ! p.driftos)
@@ -86,6 +107,8 @@ inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRad
         classicFocusRing(dl, p, r);
         return;
     }
+    if (p.cloudPop)
+        itemRadius = cloudRadius(r, itemRadius);
     constexpr float inset = 1.6f;
     dl.stroke({r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset}, p.accent, 2 * inset,
               p.noir ? 0.0f : std::max(0.0f, itemRadius - inset));

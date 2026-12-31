@@ -156,14 +156,15 @@ public:
     void holdPadState() noexcept { ++padStateHolds_; }
     void releasePadState() noexcept;
     int selected() const noexcept { return selected_; }
-    // The SCALE pad hit last on the selected track (with the pads held at that moment: a chord) gives its pitch to the
-    // FULL or HALF steps entered there, until the pad mode, the track, the scene or the project changes or a screen
-    // (Chord Lock) takes a pad. Without one, a step of a DRUM MAP track whose NOTE is not a drum of the map takes pad 1's drum.
+    // In SCALE mode the pad hit last on the selected track (with the pads held at that moment: a chord) gives its pitch
+    // to the FULL or HALF steps entered there. Each track of each scene keeps its own, through other pad modes, tracks and
+    // scenes, until a screen (Chord Lock) takes a pad there or the project changes. Without one, a step of a DRUM MAP
+    // track whose NOTE is not a drum of the map takes pad 1's drum.
     PadPitches entryPitches(int scene, int track) const;
     // SCALE pad `pad` was hit while steps are held: they take its pitch, with those of the pads still held
     // (setStepPitches). False for a pad without a pitch: a DRUM MAP's that is OFF.
     bool padToSteps(int pad, const HeldSteps& held, int entry);
-    void forgetPads() noexcept { played_.clear(); }
+    void forgetPads() noexcept { played_[playedAt(currentScene(), selected_)].clear(); } // the selected track's
     // The track's steps can hold the pitch of a SCALE pad (not THRU, not a frozen plug-in).
     bool stepsTakePitch(int scene, int track) const noexcept;
     // LINK PADS (the feed, once per UI frame): the notes the strip's arpeggiator gives the SCALE pads of a track in
@@ -329,8 +330,13 @@ private:
     std::optional<int> padPitch(int scene, int track, int pad) const noexcept; // semitones above the track's own
     PadPitches playedPitches(int scene, int track) const; // entryPitches without a DRUM MAP's default
     PadPitches noPitches(int scene, int track) const noexcept; // none yet, for the track's instrument
-    PlayedPads played_, heldPlayed_; // SCALE pads: hit last, and during the step hold padHold_
-    int playedScene_ = 0;
+    static std::size_t playedAt(int scene, int track) noexcept
+    {
+        return static_cast<std::size_t>(scene) * base::kTracks + static_cast<std::size_t>(track);
+    }
+    // SCALE pads: hit last on each track (playedAt) of project playedGeneration_, and during the step hold padHold_.
+    std::array<PlayedPads, static_cast<std::size_t>(base::kScenes) * base::kTracks> played_ {};
+    PlayedPads heldPlayed_;
     std::uint64_t playedGeneration_ = 0;
     std::uint32_t padHold_ = 0;
     std::uint16_t ownTranspose_ = 0; // observeOwnTranspose

@@ -177,11 +177,9 @@ int Performer::padPress(int pad, int rawVelocity) noexcept
     }
     if (const int scene = currentScene(); mode_ == PadMode::Scale && ! shift_ && padPitch(scene, selected_, pad))
     {
-        if (playedScene_ != scene || playedGeneration_ != bus_.generation())
-            forgetPads();
-        playedScene_ = scene;
-        playedGeneration_ = bus_.generation();
-        played_.hit(pad);
+        if (std::exchange(playedGeneration_, bus_.generation()) != bus_.generation())
+            played_.fill({});
+        played_[playedAt(scene, selected_)].hit(pad);
     }
     return v;
 }
@@ -218,7 +216,8 @@ void Performer::padRelease(int pad) noexcept
 {
     if (pad < 0 || pad >= base::kPads || bridge_ == nullptr)
         return;
-    played_.release(pad);
+    for (auto& played : played_)
+        played.release(pad); // hit on one track, let go on another
     heldPlayed_.release(pad);
     if (direct_)
         return;
@@ -231,8 +230,6 @@ void Performer::padRelease(int pad) noexcept
 
 void Performer::setPadMode(PadMode m) noexcept
 {
-    if (m != mode_)
-        forgetPads();
     mode_ = m;
     postPadState();
 }
@@ -274,8 +271,6 @@ void Performer::releasePadState() noexcept
 
 void Performer::setSelected(int track) noexcept
 {
-    if (wrap(track, base::kTracks) != selected_)
-        forgetPads();
     selected_ = wrap(track, base::kTracks);
     if (bridge_ != nullptr)
         bridge_->control(ControlId::SelectedTrack, 0.0f, false, selected_);
@@ -314,8 +309,9 @@ PadPitches Performer::noPitches(int scene, int track) const noexcept
 PadPitches Performer::playedPitches(int scene, int track) const
 {
     auto out = noPitches(scene, track);
-    if (track == selected_ && scene == playedScene_ && playedGeneration_ == bus_.generation())
-        for (const int pad : played_.pads())
+    if (mode_ == PadMode::Scale && track == selected_ && scene == currentScene() &&
+        playedGeneration_ == bus_.generation())
+        for (const int pad : played_[playedAt(scene, track)].pads())
             if (const auto pitch = padPitch(scene, track, pad))
                 out.add(*pitch);
     return out;
@@ -341,7 +337,9 @@ bool Performer::padToSteps(int pad, const HeldSteps& held, int entry)
         return false; // a DRUM MAP pad that is OFF
     const bool first = held.hold != padHold_;
     if (first)
-        heldPlayed_ = held.at.track == selected_ && held.at.scene == playedScene_ ? played_ : PlayedPads {};
+        heldPlayed_ = held.at.track == selected_ && held.at.scene == currentScene()
+                          ? played_[playedAt(held.at.scene, held.at.track)]
+                          : PlayedPads {};
     padHold_ = held.hold;
     heldPlayed_.hit(pad);
     auto pitches = noPitches(held.at.scene, held.at.track);
@@ -504,8 +502,6 @@ void Performer::observe(bool playing, int scene, int pattern, std::uint64_t bloc
     feedBlocks_ = blocks;
     if (blocks == 0)
         return; // no engine block yet: the model's current scene / pattern count
-    if (wrap(scene, base::kScenes) != currentScene())
-        forgetPads();
     feedScene_ = wrap(scene, base::kScenes);
     feedPattern_ = wrap(pattern, base::kPatterns);
     if (pendingPattern_ >= 0 && feedScene_ == pendingScene_ && feedPattern_ == pendingPattern_)

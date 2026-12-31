@@ -157,6 +157,35 @@ TEST_CASE("phaser: opening a low corner under sustained bass does not amplify st
             }
 }
 
+TEST_CASE("phaser: both LFO buffers follow individual triangle steps across wraps and retriggers",
+          "[fx_mod][phaser][automation]")
+{
+    const float knobs[6] = {0.97f, 0.65f, 0.79f, 0.7f, 0.5f, 1.0f};
+    for (double fs : {44100.0, 48000.0, 96000.0})
+    {
+        Phaser p;
+        setup(p, fs, kQuirkProfileSixteen, knobs);
+        run(p, 3, fs);
+        auto oscillator = p.oscillator();
+        for (int block = 0; block < 200; ++block)
+        {
+            if (block == 41)
+            {
+                p.retrigger();
+                oscillator.resetPhase(0.25f);
+            }
+            run(p, 1, fs);
+            float l[N], r[N];
+            for (int i = 0; i < N; ++i)
+                oscillator.process(l + i, r + i, 1);
+            CAPTURE(fs, block);
+            REQUIRE(sameBits(l, p.lfoL(), N));
+            REQUIRE(sameBits(r, p.lfoR(), N));
+            REQUIRE(oscillator.counter() == p.oscillator().counter());
+        }
+    }
+}
+
 TEST_CASE("phaser: retrigger restarts the LFO at its peak (FX-360); reset re-seeds (FX-361)", "[fx_mod][phaser]")
 {
     Phaser p;

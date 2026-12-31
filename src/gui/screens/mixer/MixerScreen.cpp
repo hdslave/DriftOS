@@ -36,6 +36,7 @@
 #include "gui/screens/mixer/LiveStrip.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/theme/ClassicMixer.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
@@ -111,7 +112,9 @@ void stockValue(DrawList& dl, const UiContext& ctx, RectF box, std::string_view 
                 bool compact = false)
 {
     const auto& p = ctx.palette;
-    if (! pressed)
+    if (p.cloudPop)
+        dl.fill(box, theme::withOpacity(pressed ? p.surface3 : p.surface2, 0.72f), 10);
+    else if (! pressed)
         draw::readoutWell(dl, p, box);
     else
         dl.fill(box, p.surface3, 3);
@@ -206,9 +209,25 @@ public:
     {
         const bool anySolo = soloCount() != 0;
         const bool classic = wideMixer();
+        // Sample the live controls once. The track colours and meter wells go
+        // under the common glass, the actual levels and numbers stay sharp.
+        std::array<ChannelStripModel, kTracks> models;
         for (int t = 1; t <= kTracks; ++t)
         {
-            const auto model = strip(t, anySolo);
+            auto& model = models[static_cast<std::size_t>(t - 1)];
+            model = strip(t, anySolo);
+            if (classic && ctx.palette.cloudPop)
+                ChannelStrip::drawClassic(dl, ctx, model, ChannelStrip::Layer::UnderGlass);
+        }
+        if (classic && ctx.palette.cloudPop)
+        {
+            constexpr auto first = ChannelStrip::glassFace(1);
+            theme::cloud::drawBank(dl, theme::cloud::Bank::Mixer, first, ChannelStrip::glassFace(2).x - first.x,
+                                   ctx.palette.onAccent);
+        }
+        for (const auto& model : models)
+        {
+            const int t = model.track;
             if (classic)
                 ChannelStrip::drawClassic(dl, ctx, model);
             else
