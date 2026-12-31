@@ -1,6 +1,7 @@
 // File → SampleBuffer at the engine rate (Decoder.h).
 #include "services/library/Decoder.h"
 
+#include "services/library/DigestSource.h"
 #include "services/library/PcmReader.h"
 #include "services/library/Resampler.h"
 
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <utility>
 
 namespace services::library
 {
@@ -138,6 +140,20 @@ Result<DecodedAudio> Decoder::decode(const std::filesystem::path& file, double e
 Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, DecodeReport& report,
                                      const DecodeOptions& options)
 {
+    if (options.wantFileId)
+    {
+        DigestSource file(stream);
+        auto rest = options;
+        rest.wantFileId = false;
+        auto decoded = decode(file, engineRate, report, rest);
+        if (! decoded)
+            return decoded;
+        auto id = file.contentId(options.cancel);
+        if (! id)
+            return id.error();
+        report.fileId = std::move(id.value());
+        return decoded;
+    }
     auto probed = probeAudio(stream);
     if (! probed)
         return probed.error();

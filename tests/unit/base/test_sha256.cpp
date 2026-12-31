@@ -45,3 +45,19 @@ TEST_CASE("sha256: any split into updates gives the one-shot digest", "[base]")
         }
     }
 }
+
+TEST_CASE("sha256: thousands of different blocks, each hash the next one's input", "[base]")
+{
+    // The digest was worked out with another implementation (Python's hashlib).
+    std::vector<std::byte> data(64 * 40);
+    for (std::size_t k = 0; k < data.size(); ++k)
+        data[k] = static_cast<std::byte>((k * k + 3 * k + 5) >> 2);
+    for (int round = 0; round < 500; ++round)
+    {
+        const auto d = base::Sha256::of(data);
+        for (std::size_t k = 0; k < d.size(); ++k)
+            data[(static_cast<std::size_t>(round) * 37 + k) % data.size()] ^= static_cast<std::byte>(d[k]);
+    }
+    CHECK(base::Sha256::hex(base::Sha256::of(data)) ==
+          "9237f37d0214926a15b2899c1d9eb733862e7af915a1ad2683fce62c1f1a0005");
+}
