@@ -690,6 +690,8 @@ TEST_CASE("plug-in pickers: what a plug-in is, in the app's words or its own fir
     CHECK(gui::pluginDescription("com.hdslave.anvil", "Two VCOs, noise and a filter") ==
           "Morphing percussion synthesizer");
     CHECK(gui::pluginDescription("com.hdslave.anvil", "") == "Morphing percussion synthesizer");
+    CHECK(gui::pluginDescription("com.hdslave.re-encode", "A 12-bit memory whose read address two instructions bend") ==
+          "Rhythmic echo and beat cutter");
     CHECK(says("").empty());
     CHECK(says(" \r\n\t ").empty());
     CHECK(says("A bass") == "A bass");

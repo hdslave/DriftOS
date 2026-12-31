@@ -1789,8 +1789,10 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs twenty-one plug-ins.
+All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs twenty-two plug-ins.
 Cirrus works as a granular effect and as an instrument you can play from the pads.
+re:encode cuts the last bars into eight steps and repeats, swaps or reverses them, with clear or rough echoes.
+Projects saved with re:encode 0.2.0 do not open in 0.1.0.
 Smooth Drive adds Tube or Tape saturation to a stereo track. Drag across the curve to adjust Drive.
 Spirals shifts the frequency of each echo. Smear sounds different in 0.2.1. Keep a copy of projects made with
 Spirals 0.1.x before saving them.
@@ -1837,6 +1839,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Nexus | [0.1.12-sp16.2](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.12-sp16.2) | Macro oscillator synth |
 | PRO1 | [1.3.0](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.3.0) | Mono synth with up to four voices |
 | Psychic | [0.3.5-sp16.2](https://github.com/hdslave/hdslave-Psychic-Synth/releases/tag/sp16-v0.3.5-sp16.2) | Generative synth with two eight-step sequencers |
+| re-encode | [0.2.0](https://github.com/hdslave/hdslave-re-encode/releases/tag/v0.2.0) | Rhythmic echo and beat cutter |
 | Reverie | [0.4.4-sp16.36](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.36) | Pad and chord synth |
 | Slink | [0.9.34](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.34) | Acid bass synth and step sequencer |
 | Smooth Drive | [0.1.2](https://github.com/hdslave/SmoothDrive/releases/tag/v0.1.2) | Stereo Tube and Tape saturation |
@@ -1847,7 +1850,7 @@ The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.7.0/release-docs/LICENSES.txt) uses the MIT license for its code.
 Cirrus, Fonic and Zilla include their own notices.
-[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining sixteen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining seventeen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
 To add a plug-in made for the SP-16, put its ZIP, unopened, in `updates/`. The launcher puts it in `Plugins/` at the next
 start and leaves its manual out. Or copy its `.clap` file into `Plugins/` yourself, with the folder beside it if there is

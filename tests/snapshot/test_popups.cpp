@@ -80,9 +80,9 @@ struct PluginLists
 // The plug-ins the stick brings, by the names they show, each with DriftOS's words for it.
 std::vector<gui::popups::PluginChoice> bundledPlugins(std::string_view version)
 {
-    constexpr std::array<std::string_view, 14> names {"Anvil", "Cortex Filter", "Echelon", "Fonic",    "Foundry",
+    constexpr std::array<std::string_view, 15> names {"Anvil", "Cortex Filter", "Echelon", "Fonic",    "Foundry",
                                                       "Kerf",  "Machine",       "Mist",    "MoonBass", "Mystik",
-                                                      "Nexus", "Reverie",       "Slink",   "Zilla"};
+                                                      "Nexus", "re:encode",     "Reverie", "Slink",    "Zilla"};
     static_assert(names.size() == gui::kPluginSummaries.size());
     std::vector<gui::popups::PluginChoice> plugins;
     for (std::size_t i = 0; i < names.size(); ++i)
