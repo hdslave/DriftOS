@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 
 using namespace services::interop::sp16;
 namespace store = services::store;
@@ -682,8 +683,10 @@ TEST_CASE("prj bundle: RETRIGGER SPEEDs that an older importer read too fast are
     const auto stock = interop_test::retrigStock();
     const auto bundle = interop_test::runDir() / "retrigs.sixteen";
     auto edited = interop_test::importedBy(importer, stock, bundle);
-    const auto was = *edited;
-    const auto is = *interop_test::readBy(kImporterVersion, stock);
+    // Not on the stack: a project has 4 MB.
+    const auto readThen = std::make_unique<const model::Project>(*edited);
+    const auto readNow = interop_test::readBy(kImporterVersion, stock);
+    const auto &was = *readThen, &is = *readNow;
     constexpr auto kSpeed = model::LockSlot::RetriggerSpeed;
     const auto speed = [](const model::Project& p, std::size_t track) { return p.scenes[0].tracks[track].seq.retriggerSpeed; };
     const auto lock = [](const model::Project& p, int track) {
@@ -720,7 +723,8 @@ TEST_CASE("prj bundle: RETRIGGER SPEEDs that an older importer read too fast are
     edited->scenes[5].tracks[1].seq.retriggerCount = 3;
     REQUIRE(store::saveBundle(*edited, bundle));
 
-    auto expected = *edited;
+    const auto wanted = std::make_unique<model::Project>(*edited);
+    auto& expected = *wanted;
     expected.origin.stockRetrigs = kAllStockRetrigs;
     for (std::size_t s : {0u, 2u})
     {
@@ -776,9 +780,9 @@ TEST_CASE("prj bundle: RETRIGGER SPEEDs stay as they are where the file cannot s
     const auto kept = [&] {
         auto opened = store::openBundle(bundle);
         REQUIRE(opened);
-        const auto before = *opened->project;
+        const auto before = std::make_unique<const model::Project>(*opened->project);
         CHECK(correctRetrigSpeeds(opened.value(), bundle) == 0);
-        CHECK(*opened->project == before);
+        CHECK(*opened->project == *before);
         CHECK((! opened->migrated.project && opened->migrated.scenes.none()));
     };
     SECTION("imported by this version")
@@ -816,9 +820,9 @@ TEST_CASE("prj bundle: RETRIGGER SPEEDs stay as they are where the file cannot s
             REQUIRE(base::os::writeFileSynced((bundle / kOriginalSidecarFile).string(), {}));
         auto opened = store::openBundle(bundle);
         REQUIRE(opened);
-        const auto before = opened->project->scenes;
+        const auto before = std::make_unique<const model::Project>(*opened->project);
         CHECK(correctRetrigSpeeds(opened.value(), bundle) == 0);
-        CHECK(opened->project->scenes == before);
+        CHECK(opened->project->scenes == before->scenes);
         CHECK(opened->migrated.scenes.none());
     }
     SECTION("a DriftOS project that EMBER16 saved")
