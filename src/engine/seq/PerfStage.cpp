@@ -22,6 +22,12 @@ bool isStep(const notes::NoteEvent& e) noexcept
     return e.source == NoteSource::Sequencer && (e.kind == NoteKind::On || e.kind == NoteKind::Half);
 }
 
+// A step that a FULL's repeats go on past (RetriggerScheduler::carryOn).
+bool isPassedStep(const notes::NoteEvent& e) noexcept
+{
+    return e.source == NoteSource::Sequencer && (e.kind == NoteKind::Half || e.kind == NoteKind::LockOnly);
+}
+
 // The router and the sequencer's Off heap as one RepeatSink.
 struct Sink
 {
@@ -72,7 +78,7 @@ void PerfStage::cutGroup(const notes::NoteRouter& router, int scene, const notes
     const int group = router.settings(scene, t).chokeGroup;
     if (group == 0)
         return;
-    const std::uint32_t others = router.chokeMask(scene, group) & ~(1u << t) & retrig.pendingMask();
+    const std::uint32_t others = router.chokeMask(scene, group) & ~(1u << t) & retrig.runMask();
     for (std::uint32_t m = others; m != 0; m &= m - 1)
         retrig.cancel(__builtin_ctz(m));
 }
@@ -117,7 +123,7 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
     for (std::size_t i = 0; i < count; ++i)
     {
         const auto& e = events[i];
-        const bool step = isStep(e);
+        const bool step = isStep(e) || isPassedStep(e);
         if (! step && e.kind != NoteKind::On && e.kind != NoteKind::Choke)
             continue;
         // This block can arm repeats before a pad hits, even if none were pending on entry.
@@ -159,7 +165,7 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
             retrig.cancel(t);
             continue;
         }
-        if (e.kind == NoteKind::On && retrig.pendingMask() != 0 && ! router.muted(t))
+        if (e.kind == NoteKind::On && retrig.runMask() != 0 && ! router.muted(t))
         {
             // Repeats of the other group members due before this hit still fire (the router chokes them in order).
             const int group = router.settings(routerScene, t).chokeGroup;
@@ -168,6 +174,15 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
                      m &= m - 1)
                     emitted_ += retrig.emitUntil(__builtin_ctz(m), e.frame, sink);
             cutGroup(router, routerScene, e);
+        }
+        // Not a step that MUTE MODE = STOP STEPS silences, one with a length of its own (a chord), or a DECK track's: its
+        // repeats are cue recalls, which a step without a cue has none of.
+        if (isPassedStep(e) && retrig.carries(t) && e.gateFrames == 0 && ! router.stepsMuted(t) &&
+            router.settings(routerScene, t).type != notes::TrackType::Deck)
+        {
+            emitted_ += retrig.emitUntil(t, e.frame - retrig.onStepFrames(t), sink);
+            if (retrig.carryOn(e, specOf(scene_, e), stepSamples, swing))
+                continue;
         }
         if (isStep(e))
         {
@@ -189,7 +204,7 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
 
 void PerfStage::afterRouter(const notes::NoteRouter& router) noexcept
 {
-    if (emitted_ == 0 || retrig.pendingMask() == 0)
+    if (emitted_ == 0 || retrig.runMask() == 0)
         return;
     const int scene = router.scene();
     for (const auto& e : router.blockEvents())
@@ -200,7 +215,7 @@ void PerfStage::afterRouter(const notes::NoteRouter& router) noexcept
         const int group = router.settings(scene, t).chokeGroup;
         if (group == 0)
             continue;
-        for (std::uint32_t m = router.chokeMask(scene, group) & ~(1u << t) & retrig.pendingMask(); m != 0; m &= m - 1)
+        for (std::uint32_t m = router.chokeMask(scene, group) & ~(1u << t) & retrig.runMask(); m != 0; m &= m - 1)
         {
             const int u = __builtin_ctz(m);
             if (armedAt_[static_cast<std::size_t>(u)] <= e.frame) // re-armed after this repeat: keep

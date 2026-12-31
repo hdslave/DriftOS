@@ -147,6 +147,7 @@ public:
     void countNoteIdsFrom(std::int32_t id) noexcept { nextId_ = id; }
 
     bool muted(int track) const noexcept;
+    bool stepsMuted(int track) const noexcept; // MUTE MODE = STOP STEPS, and muted: its steps do nothing
     bool stepAudible(int track, const LockSet* locks) const noexcept;
     void setChoke(int scene, int track, int group) noexcept; // 0 = none, 1–8 (TRK-020)
     // Parameter changes of the [scene][track] settings; type and input changes of the current scene reach the sinks.

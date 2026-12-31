@@ -231,6 +231,95 @@ TEST_CASE("perf.retrig: HALF ratchets stay HALF, PARAM steps never ratchet; the 
     CHECK_FALSE(s.pending(3));
 }
 
+TEST_CASE("perf.retrig: a run carried on for bars keeps its exact grid", "[perf][retrig][carry]")
+{
+    RetriggerScheduler s;
+    const double step = seq::stepSamplesAt(44100.0, 127.3);
+    s.onStep(0, 0, 100, {16, 0}, step); // eight repeats a step
+    NoteEvent e {};
+    e.kind = NoteKind::LockOnly;
+    e.source = NoteSource::Sequencer;
+    Recorder r;
+    r.events.reserve(1024);
+    r.abs.reserve(1024);
+    int next = 1;
+    for (; s.pendingMask() != 0 && s.clock() < static_cast<long long>(80 * step);)
+    {
+        r.blockStart = s.clock();
+        base::rt::ScopedRealtimeThread realtime;
+        const auto at = static_cast<long long>(next * step + 1e-6);
+        if (next <= 64 && at < s.clock() + engine::kBlockFrames)
+        {
+            e.frame = static_cast<std::uint8_t>(at - s.clock());
+            s.emitUntil(0, e.frame - s.onStepFrames(0), r);
+            CHECK(s.carryOn(e, {16, 0}, step, 0.0));
+            ++next;
+        }
+        s.emitBlock(r);
+    }
+    // One that comes a frame before its step, in an earlier block, is played again on the step.
+    std::vector<long long> grid;
+    for (const auto at : r.abs)
+        if (grid.empty() || at - grid.back() > 1)
+            grid.push_back(at);
+    REQUIRE(grid.size() == 64u * 8u + 15u); // the last step's own 16 include the one on it
+    for (std::size_t k = 0; k < grid.size(); ++k)
+        CHECK(std::abs(static_cast<double>(grid[k]) - static_cast<double>(k + 1) * step / 8.0) <= 1.0);
+}
+
+TEST_CASE("perf.retrig: which runs a HALF or PARAM step can take over", "[perf][retrig][carry]")
+{
+    RetriggerScheduler s;
+    NoteEvent e {};
+    e.track = 3;
+    e.velocity = 100;
+    e.kind = NoteKind::On;
+    e.source = NoteSource::Sequencer;
+    CHECK_FALSE(s.carries(3));
+    s.onStep(e, {2, 5}, 639.0, 0);
+    CHECK(s.carries(3));
+    CHECK_FALSE(s.carries(4));
+    s.cancel(3); // a choke
+    CHECK_FALSE(s.carries(3));
+    s.onStep(e, {2, 5}, 639.0, 100); // a note with a gate
+    CHECK_FALSE(s.carries(3));
+
+    // The last repeat has played: the run can still be taken over by a step at that very moment, and follows its track.
+    s.onStep(e, {2, 5}, 639.0, 0);
+    Recorder r;
+    drain(s, r);
+    REQUIRE(r.events.size() == 1u);
+    CHECK(s.carries(3));
+    s.exchangeTracks(3, 7);
+    CHECK_FALSE(s.carries(3));
+    REQUIRE(s.carries(7));
+    auto param = e;
+    param.track = 7;
+    param.kind = NoteKind::LockOnly;
+    const auto last = r.abs[0];
+    param.frame = 1;
+    REQUIRE(s.clock() == last + 1); // it was on the last frame of the block before
+    CHECK(s.carryOn(param, {2, 5}, 639.0, 0.0));
+    drain(s, r);
+    REQUIRE(r.events.size() == 3u);
+    CHECK(r.abs[1] == last + 2); // once more, on the step
+    CHECK(r.abs[2] == last + 639);
+    s.cancel(7); // a choke right after the last one
+    CHECK_FALSE(s.carries(7));
+    CHECK_FALSE(s.pending(7));
+
+    // Later than that it is over.
+    s.onStep(e, {2, 5}, 639.0, 0);
+    drain(s, r);
+    for (int b = 0; b < 3; ++b)
+        s.endBlock();
+    param.track = 3;
+    CHECK_FALSE(s.carryOn(param, {4, 5}, 639.0, 0.0));
+    CHECK_FALSE(s.pending(3));
+    s.cancelAll(); // STOP
+    CHECK_FALSE(s.carries(3));
+}
+
 TEST_CASE("perf.retrig: the step's locks are copied, so repeats outlive the pattern object", "[perf][retrig]")
 {
     RetriggerScheduler s;
@@ -333,6 +422,98 @@ TEST_CASE("perf.retrig: from a switch on, a step's repeats drop its LATCH locks 
             s.emitBlock(sink);
         REQUIRE(sink.masks.size() == 1u);
         CHECK(sink.masks[0] == (switches ? 1ull << pan : slots));
+    }
+}
+
+TEST_CASE("perf.retrig: a run carried on past a PARAM step has that step's LATCH locks up to the next switch",
+          "[perf][retrig][lockend][carry]")
+{
+    const int volume = static_cast<int>(model::LockSlot::Volume), pan = static_cast<int>(model::LockSlot::Pan);
+    const std::uint64_t slots = (1ull << volume) | (1ull << pan);
+    std::vector<float> values(model::kLockSlotCount, 0.5f);
+    std::vector<std::uint8_t> change(model::kLockSlotCount, 0);
+    change[static_cast<std::size_t>(volume)] = 1; // Hold (LATCH)
+    const LockSet set {slots, values.data(), change.data()};
+    struct Given
+    {
+        int block, frame, speed;
+        bool latched;
+    };
+    // A FULL at 0 with a repeat at 200, and a PARAM step at 100: frame 36 of block 1. The switch: never, before the PARAM
+    // (which is the new pattern's then), after it in the same block, and a block later. Speed 10 is not the FULL's.
+    // In their common block either may be told first.
+    for (const bool stepFirst : {false, true})
+        for (const auto g : {Given {-1, 0, 5, true}, Given {1, 10, 5, true}, Given {1, 10, 10, true},
+                             Given {1, 50, 5, false}, Given {1, 50, 10, false}, Given {2, 10, 5, false},
+                             Given {2, 10, 10, false}})
+        {
+            CAPTURE(g.block, g.frame, g.speed, stepFirst);
+            RetriggerScheduler s;
+            NoteEvent e {};
+            e.track = 3;
+            e.velocity = 100;
+            e.kind = NoteKind::On;
+            e.source = NoteSource::Sequencer;
+            e.locks = &set;
+            s.onStep(e, {2, 5}, 200.0, 0);
+            e.kind = NoteKind::LockOnly;
+            e.frame = 36;
+            Recorder r;
+            for (int b = 0; b < 4; ++b)
+            {
+                if (b == g.block && ! stepFirst)
+                    s.endLatchesAt(g.frame, slots);
+                if (b == 1)
+                    REQUIRE(s.carryOn(e, {1, static_cast<std::uint8_t>(g.speed)}, 200.0, 0.0));
+                if (b == g.block && stepFirst)
+                    s.endLatchesAt(g.frame, slots);
+                s.emitBlock(r);
+            }
+            REQUIRE(r.events.size() == 1u);
+            REQUIRE(r.events[0].locks != nullptr);
+            CHECK(r.events[0].locks->mask == (g.latched ? slots : 1ull << pan));
+        }
+}
+
+TEST_CASE("perf.retrig: a repeat keeps its locks when a step follows in the same block", "[perf][retrig][carry]")
+{
+    const int slice = static_cast<int>(model::LockSlot::Slice);
+    std::vector<float> first(model::kLockSlotCount, 1.0f), second(model::kLockSlotCount, 2.0f);
+    const LockSet a {1ull << slice, first.data(), nullptr}, b {1ull << slice, second.data(), nullptr};
+    const auto sliceOf = [&](const NoteEvent& e) {
+        float v = 0.0f;
+        CHECK((e.locks != nullptr && e.locks->get(slice, v)));
+        return v;
+    };
+    for (const auto kind : {NoteKind::On, NoteKind::Half, NoteKind::LockOnly})
+    {
+        CAPTURE(kind);
+        RetriggerScheduler s;
+        NoteEvent e {};
+        e.track = 3;
+        e.velocity = 100;
+        e.kind = NoteKind::On;
+        e.source = NoteSource::Sequencer;
+        e.locks = &a;
+        s.onStep(e, {3, 5}, 200.0, 0); // the first repeat is at frame 8 of block 3
+        Recorder r;
+        for (int i = 0; i < 3; ++i)
+            s.emitBlock(r);
+        e.kind = kind;
+        e.frame = 60;
+        e.locks = &b;
+        REQUIRE(s.emitUntil(3, e.frame - s.onStepFrames(3), r) == 1);
+        if (kind == NoteKind::On)
+            s.onStep(e, {3, 5}, 200.0, 0);
+        else
+            REQUIRE(s.carryOn(e, {3, 5}, 200.0, 0.0));
+        CHECK(sliceOf(r.events[0]) == 1.0f); // pushed before the step, and played after this
+        s.exchangeTracks(3, 9);
+        s.emitBlock(r);
+        drain(s, r);
+        REQUIRE(r.events.size() >= 3u);
+        CHECK(r.events[1].track == 9);
+        CHECK(sliceOf(r.events[1]) == 2.0f);
     }
 }
 
