@@ -187,8 +187,21 @@ constexpr std::uint64_t kRoomToMove = 256u << 10; // for the folders that get mo
 
 // A FAT directory entry with a long name can lie in two sectors, and a file's own flush writes the one of them that has its
 // short name. So a journal that is new has its folder flushed before the rename that it is for.
-Result<void> writeJournalFile(const fs::path& journal, std::string_view text)
+// It fills one sector, and the next step's goes where it is: one write in place of the four that a new file costs, and at
+// no time an empty one. After kTorn there is no more, which an earlier version of the app relies on: such a one is short.
+Result<void> writeJournalFile(const fs::path& journal, std::string_view step)
 {
+    constexpr std::size_t kSector = 512;
+    std::string text(step);
+    if (text.size() < kSector && text.find('\n') == std::string::npos)
+    {
+        text.resize(kSector, '\n');
+        const auto replaced = base::os::overwriteFileSynced(str(journal), bytesOf(text));
+        if (! replaced)
+            return replaced.error();
+        if (replaced.value())
+            return {};
+    }
     const bool made = ! present(journal);
     if (auto r = base::os::writeFileSynced(str(journal), bytesOf(text)); ! r)
         return r;
@@ -714,6 +727,7 @@ AtomicWriter::AtomicWriter(Path bundle, Mode mode) : bundle_(std::move(bundle)),
             }
             syncFolder(bundle_);
         }
+    together_ = mode_ == Mode::Fat && base::os::canWriteOut(str(parent));
     Pace::rest(); // the save was built in memory: from here on it writes
     if (! fs::create_directory(staging_, ec) && ! ec)
         ec = std::make_error_code(std::errc::file_exists);
@@ -754,9 +768,21 @@ Result<void> AtomicWriter::writeFile(const Path& relativePath, std::span<const s
     const auto f = staging_ / relativePath;
     if (auto r = makeFolders(f.parent_path()); ! r)
         return r;
-    if (auto r = base::os::writeFileSynced(str(f), bytes); ! r)
-        return failure("write", r.error());
-    synced_.insert(f);
+    if (together_)
+    {
+        auto file = base::os::OutputFile::create(str(f));
+        if (! file)
+            return failure("write", file.error());
+        if (auto r = file->write(0, bytes); ! r)
+            return failure("write", r.error());
+        synced_.erase(f);
+    }
+    else
+    {
+        if (auto r = base::os::writeFileSynced(str(f), bytes); ! r)
+            return failure("write", r.error());
+        synced_.insert(f);
+    }
     Pace::rest();
     return {};
 }
@@ -1003,29 +1029,95 @@ void AtomicWriter::flushed(const Path& folder)
             synced_.insert(it->path());
 }
 
+std::vector<std::size_t> oneInEachSector(const std::vector<FolderEntry>& entries)
+{
+    constexpr std::size_t kApart = 12; // a sector has 16 slots; four fewer, since a renamed entry leaves some behind
+    std::vector<std::size_t> picked;
+    std::size_t slots = 2; // since the last entry that gets written: at first "." and ".."
+    for (std::size_t i = 0; i < entries.size(); ++i)
+    {
+        const auto own = 1 + (entries[i].name.size() + 12) / 13; // at most: its name in pieces of 13 letters, then itself
+        if (i > 0 && slots + own > kApart && ! entries[i - 1].folder)
+        {
+            picked.push_back(i - 1);
+            slots = 0;
+        }
+        slots = entries[i].folder ? 0 : slots + own;
+    }
+    if (! entries.empty() && ! entries.back().folder)
+        picked.push_back(entries.size() - 1);
+    return picked;
+}
+
+// writeOut() writes in the order of the disk's sectors, and a cut may come at any of them. So `folder` is whole before that,
+// else its name could be there first, and other files' old data would be taken for its entries. The sync of a new folder
+// does not write its own first entries (they wait with the folder it is in). That of a file writes the sector with the
+// file's entry, and the table that says where all is. `needed` has a file for each sector.
+Result<void> AtomicWriter::syncTogether(const Path& folder, const std::vector<Path>& files, const std::vector<Path>& needed,
+                                        const std::vector<Path>& folders)
+{
+    for (const auto& f : files) // one at a time: a sample that plays from this disk waits for one of them at most
+    {
+        if (auto r = base::os::writeOutData(str(f)); ! r)
+            return r;
+        Pace::point();
+    }
+    for (const auto& f : needed)
+    {
+        if (auto r = base::os::syncFile(str(f)); ! r)
+            return r;
+        Pace::point();
+    }
+    for (auto f = folders.rbegin(); f != folders.rend(); ++f)
+        if (auto r = base::os::syncDirectory(str(*f)); ! r)
+            return r;
+    if (auto r = base::os::writeOut(str(folder)); ! r)
+        return r;
+    Pace::rest();
+    return base::os::syncDirectory(str(folder));
+}
+
 Result<void> AtomicWriter::syncTree(const Path& folder)
 {
-    std::vector<Path> folders;
+    std::vector<Path> folders {folder}, files, top;
+    std::vector<FolderEntry> entries; // of `folder` itself
     std::error_code ec;
     for (auto it = fs::recursive_directory_iterator(folder, ec); ! ec && it != fs::recursive_directory_iterator();
          it.increment(ec))
     {
-        if (it->is_directory(ec))
+        const bool inner = it->is_directory(ec);
+        if (it.depth() == 0)
         {
-            folders.push_back(it->path());
-            continue;
+            entries.push_back({it->path().filename().string(), inner});
+            top.push_back(it->path());
         }
-        if (synced_.contains(it->path()))
-            continue;
-        if (auto r = base::os::syncFile(str(it->path())); ! r)
-            return failure("flush", r.error());
-        Pace::point();
+        if (inner)
+            folders.push_back(it->path());
+        else if (! synced_.contains(it->path()))
+            files.push_back(it->path());
     }
     if (ec)
         return failure("read", folder, ec);
-    folders.push_back(folder);
-    for (const auto& f : folders)
-        if (auto r = base::os::syncDirectory(str(f)); ! r)
+    if (together_ && files.size() > 2 && base::os::littleWaits())
+    {
+        std::vector<Path> needed;
+        for (const auto i : oneInEachSector(entries))
+            needed.push_back(top[i]);
+        if (auto r = syncTogether(folder, files, needed, folders); ! r)
+        {
+            static_cast<void>(base::os::writeOut(str(folder))); // else the next save would be told of this error again
+            return failure("flush", r.error());
+        }
+        return {};
+    }
+    for (const auto& f : files)
+    {
+        if (auto r = base::os::syncFile(str(f)); ! r)
+            return failure("flush", r.error());
+        Pace::point();
+    }
+    for (auto f = folders.rbegin(); f != folders.rend(); ++f) // what is in a folder before what names it
+        if (auto r = base::os::syncDirectory(str(*f)); ! r)
             return failure("flush", r.error());
     return {};
 }

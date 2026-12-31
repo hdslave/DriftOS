@@ -21,6 +21,9 @@ namespace base::os
 std::string systemReason(int code, std::string_view disk = "the disk");
 // Writes `bytes` to `path` (created or truncated) and syncs its data to the medium before returning.
 Result<void> writeFileSynced(const std::string& path, std::span<const std::byte> bytes);
+// The same for a file that is there with this very length: its bytes are replaced where they are, so that only they go to
+// the medium. A cut leaves the old bytes or the new ones when all are in one sector of 512. False: not such a file.
+Result<bool> overwriteFileSynced(const std::string& path, std::span<const std::byte> bytes);
 Result<std::vector<std::byte>> readFile(const std::string& path, std::size_t maxBytes = SIZE_MAX);
 // Copies `from` into `to` (created or truncated) through ordinary reads and writes. Not synced. `between`, if any, runs
 // after each piece of 64 KiB (the caller's pace).
@@ -33,6 +36,16 @@ Result<std::uint64_t> readThrough(const std::string& path, std::size_t chunkByte
 // Makes a file's data durable (fdatasync) / a directory's entries durable (fsync of the directory).
 Result<void> syncFile(const std::string& path);
 Result<void> syncDirectory(const std::string& path);
+// Many small files in one folder of a FAT disk: a sync of each writes the sector that names it, which is the same one for up
+// to eight of them. writeOut() writes all that waits for the disk of `path` once, in the disk's order, and tells of any
+// error since the last time, also of an earlier write that no writeOut() has told of. The disk can still hold it in its
+// cache: syncDirectory() afterwards. canWriteOut(): this is such a disk and the kernel does tell (Linux before 5.8 can lose
+// the error of a file here, and so can exFAT). littleWaits(): and there is no large copy that it would write out too.
+bool canWriteOut(const std::string& path);
+bool littleWaits();
+Result<void> writeOut(const std::string& path);
+// Before it, for each of the files: writes the data of this one, and waits for that. Not its folder entry.
+Result<void> writeOutData(const std::string& path);
 // Makes `path` and the folders above it that are not there, and makes their entries durable.
 Result<void> makeDirectories(const std::string& path);
 // After a rename of a file or a folder and before the sync of its directory: on FAT its new entry does not say yet where
