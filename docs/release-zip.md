@@ -76,10 +76,10 @@ type=app
 id=driftos
 name=DriftOS
 version=0.0.8
-launcher=driftos 4
+launcher=driftos 5
 file 9c3c2e39c1255cc98c0a7d1d68e28e1f256db572fb943c5845081cb4cd0d1894 276626 app/LICENSES.txt
 file 3b2652a4b1da62c08d5fe34d5ee43896a2cab378e51b4bf9de8abbadc0259f85 9126040 app/driftos
-file 5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef 610304 autoexec.bin
+file 1b2b074b7aa517081c942d04e9918bbf46f8b1cf142c6a19ab1b10a89caa3bfa 741376 autoexec.bin
 file f614c9feb555444b700dd55e10309689e9a8b9ad81c78cc44f3af4fd25509434 239068 plugins/Anvil.clap
 old 0d43acbe3ca390975ffb3977e172fbd174f3584327208e3f0bbe4b3d3ba32884 plugins/Anvil.clap
 end
