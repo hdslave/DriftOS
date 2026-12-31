@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,7 @@ struct RetrigTrack
 {
     int count, speed;                                        // of the track, the speed as a packed fraction of a beat
     int stepCount, stepSpeed, otherSpeed;                    // on the first step of patterns 1 and 2; -1: none
+    std::size_t steps = 64;                                  // of each pattern, the first so many
 };
 
 inline services::interop::sp16::Node retrigScene(int index, const std::string& name, const std::vector<RetrigTrack>& tracks,
@@ -38,7 +40,7 @@ inline services::interop::sp16::Node retrigScene(int index, const std::string& n
     {
         std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
         for (std::size_t t = 0; t < tracks.size(); ++t)
-            for (const int step : patterns[p])
+            for (const int step : std::span(patterns[p]).first(std::min(patterns[p].size(), tracks[t].steps)))
             {
                 const int track = static_cast<int>(t), speed = p == 0 ? tracks[t].stepSpeed : tracks[t].otherSpeed;
                 auto& record = records[recordIndex(step, track)];
