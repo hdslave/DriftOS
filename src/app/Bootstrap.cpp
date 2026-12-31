@@ -782,6 +782,8 @@ int run(hal::PlatformSettings settings)
             return drew;
         });
         loop.setIdlePredicate([&gui] { return gui->canIdle(); });
+        // Keep SEARCH moves in one batch per frame. A second seek can make the streamer refill twice.
+        loop.setEarlyStripPredicate([&decks] { return ! decks->stripSearchActive(); });
         gui->shell().setDspLoadSource(
             [&audio]
             {
