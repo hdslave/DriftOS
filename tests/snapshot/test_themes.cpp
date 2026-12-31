@@ -8,6 +8,8 @@
 #include "gui/core/Touch.h"
 #include "gui/render/GlesRenderer.h"
 #include "gui/screens/utility/SettingsList.h"
+#include "gui/theme/CloudPop.h"
+#include "gui/theme/ThemeArt.h"
 #include "gui/widgets/EnvelopeEditor.h"
 #include "gui/widgets/Meter.h"
 #include "unit/gui/FakeGles.h"
@@ -102,7 +104,7 @@ TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept
     }
     for (const auto& [saved, skin] :
          {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}, std::pair {2.0f, Skin::DriftOS},
-          std::pair {4.0f, Skin::Noir}})
+          std::pair {4.0f, Skin::Noir}, std::pair {5.0f, Skin::CloudPop}})
     {
         snapshot::ShellFixture fx(false);
         fx.values.set("ui.theme", 0, saved);
@@ -121,6 +123,317 @@ TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept
     snapshot::ShellFixture fx(false);
     REQUIRE(fx.shell->open("utility.display"));
     CHECK(textCmd(fx.settle(), "SP-16 CLASSIC") != nullptr);
+}
+
+TEST_CASE("snapshot.theme: CLOUD POP keeps the sky behind empty pads and backs text with frost", "[snapshot][theme]")
+{
+    gui::screens::utility::forgetUtilityFocus();
+    snapshot::ShellFixture fx(false);
+    REQUIRE(fx.shell->open("utility.display"));
+    fx.settle();
+    push(fx);
+    send(fx, Kind::Turn, hal::Control::Selector, 2);
+    REQUIRE(fx.shell->state().skin == Skin::CloudPop);
+    push(fx);
+    CHECK(fx.values.get("ui.theme", 0) == 5);
+    const auto& p = gui::tokens::cloudPop;
+    CHECK(textCmd(fx.settle(), "CLOUD POP") != nullptr);
+    CHECK(textCmd(fx.dl, "Display") != nullptr);
+    const auto* toolbar = imageAt(fx.dl, L::contextBar);
+    REQUIRE(toolbar != nullptr);
+    CHECK(toolbar->persistent);
+    CHECK(hasFill(fx.dl, gui::theme::cloud::sheet, gui::theme::withOpacity(p.bg, 0.61f)));
+    const auto* plain = imageAt(fx.dl, L::canvas);
+    REQUIRE(plain != nullptr);
+    CHECK(imageAt(fx.dl, gui::theme::cloud::pad(1)) == nullptr);
+
+    fx.shell->back();
+    REQUIRE(fx.shell->current().id == "home");
+    fx.shell->selectTrack(1);
+    const auto& dl = fx.settle();
+    const auto* sky = imageAt(dl, L::canvas);
+    REQUIRE(sky != nullptr);
+    CHECK(imageAt(dl, L::contextBar) == toolbar);
+    // Foreground text stays live. The sky is already refracted in the two
+    // cached backgrounds, with a transparent margin outside each soft shadow.
+    constexpr float pixel = gui::theme::cloud::px;
+    constexpr gui::RectF keyRow {0, 32 * pixel, L::canvasW, 57 * pixel};
+    constexpr gui::RectF stripRow {6 * pixel, 397 * pixel, 788 * pixel, 83 * pixel};
+    const auto* keys = imageAt(dl, keyRow);
+    const auto* dock = imageAt(dl, stripRow);
+    REQUIRE(keys != nullptr);
+    REQUIRE(dock != nullptr);
+    CHECK(keys->persistent);
+    CHECK(dock->persistent);
+    const auto keySerial = keys->serial;
+    CHECK((keys->pixels[28 * keys->stride + 3] >> 24) == 0);
+    CHECK((keys->pixels[28 * keys->stride + 42] >> 24) == 255);
+    CHECK((dock->pixels[0] >> 24) == 0);
+    CHECK((dock->pixels[40 * dock->stride + 400] >> 24) == 255);
+    CHECK(dock->pixels[40 * dock->stride + 400] != dock->pixels[40 * dock->stride + 10]);
+    for (const auto* label : {"Home", "Scene", "Pattern", "Volume", "Time stretch", "Trigger mode", "BPM"})
+        CHECK(textCmd(dl, label) != nullptr);
+    REQUIRE(sky->width == 800);
+    REQUIRE(sky->height == 480);
+    CHECK(sky->persistent);
+    REQUIRE(plain->width == sky->width);
+    REQUIRE(plain->height == sky->height);
+    // Grid and rail share the same outside margin and gutters, measured in panel pixels.
+    const auto panel = gui::theme::cloud::master;
+    const auto inPixels = [](float dx) { return std::lround(dx * 0.625f); };
+    CHECK(inPixels(gui::theme::cloud::pad(1).x) == 10);
+    CHECK(inPixels(L::canvasW - panel.right()) == 10);
+    CHECK(inPixels(panel.x - gui::theme::cloud::pad(4).right()) == 8);
+    CHECK(hasFill(dl, panel, gui::theme::withOpacity(p.surface1, 0.78f)));
+    const auto* rim = imageAt(dl, gui::theme::cloud::pad(1));
+    REQUIRE(rim != nullptr);
+    CHECK(rim->persistent);
+    REQUIRE(rim->width == 170);
+    REQUIRE(rim->height == 68);
+    CHECK((rim->pixels[35 * rim->stride + 85] >> 24) == 0); // no reflection over the middle
+    // The normal glass has no white outline. Keep the reflected light soft,
+    // including at the corners. The independent blue focus ring can be opaque.
+    CHECK((rim->pixels[rim->stride + 85] >> 24) > 0);
+    for (int y = 0; y < rim->height; ++y)
+    {
+        const auto* row = rim->pixels + y * rim->stride;
+        CHECK(std::all_of(row, row + rim->width, [](std::uint32_t c) { return (c >> 24) < 96; }));
+    }
+    for (int i = 1; i <= base::kTracks; ++i)
+    {
+        const auto r = gui::theme::cloud::pad(i);
+        CHECK(imageAt(dl, r) == rim);
+        if (i % 4 != 0)
+            CHECK(inPixels(gui::theme::cloud::pad(i + 1).x - r.right()) == 8);
+        if (i > 4)
+            CHECK(inPixels(gui::theme::cloud::pad(i - 4).y - r.bottom()) == 8);
+        // Frost diffuses the sky inside the glass. Details outside each corner remain sharp.
+        const int left = static_cast<int>(std::lround(r.x * 0.625f));
+        const int top = static_cast<int>(std::lround(r.y * 0.625f));
+        CHECK(sky->pixels[top * 800 + left] == plain->pixels[top * 800 + left]);
+    }
+    // Both the rim and the blue selection ring have partially covered pixels
+    // along the diagonal of the upper left arc.
+    const auto checkCorner = [](const gui::Image& layer) {
+        const auto alpha = [&](int n) { return layer.pixels[n * layer.stride + n] >> 24; };
+        CHECK(alpha(0) == 0);
+        CHECK(alpha(5) > 0);
+        CHECK(alpha(5) < 255);
+    };
+    checkCorner(*rim);
+    const auto ring = std::find_if(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c) {
+        return c.op == DrawCmd::Op::Image && same(c.rect, gui::theme::cloud::pad(1)) && c.image != rim;
+    });
+    REQUIRE(ring != dl.commands().end());
+    REQUIRE(ring->image != nullptr);
+    CHECK(ring->image->persistent);
+    checkCorner(*ring->image);
+    const auto* name = textCmd(dl, fx.shell->state().tracks[0].name);
+    REQUIRE(name != nullptr);
+    CHECK(&*ring < name);
+    CHECK(gui::baseTextStyle(name->style) != name->style);
+    CHECK(name->style == gui::faceTextStyle(gui::TextFace::CloudPop, gui::baseTextStyle(name->style)));
+
+    // The bubble at the right bends near its pad edge on HOME only.
+    const auto right = gui::theme::cloud::pad(12);
+    const auto edge = static_cast<int>(std::lround(right.y * 0.625f) + 2) * 800 +
+                      static_cast<int>(std::lround(right.x * 0.625f));
+    CHECK_FALSE(std::equal(sky->pixels + edge + 16, sky->pixels + edge + 154, plain->pixels + edge + 16));
+    // Frost softens the fine detail inside the pad without erasing the bubble.
+    const auto detail = [edge](const gui::Image& image) {
+        int energy = 0;
+        for (int y = 12; y < 54; ++y)
+            for (int x = 16; x < 154; ++x)
+            {
+                const auto* px = image.pixels + edge + y * image.stride + x;
+                const int delta = static_cast<int>((px[1] >> 8) & 255u) - static_cast<int>((px[0] >> 8) & 255u);
+                energy += delta * delta;
+            }
+        return energy;
+    };
+    CHECK(detail(*sky) > detail(*plain) / 3);
+    CHECK(detail(*sky) < detail(*plain));
+    const auto frost = [&](int track, bool selected) {
+        return gui::theme::withOpacity(selected ? p.accentWeak : p.surface1, gui::theme::cloudPadOpacity(track, selected));
+    };
+    CHECK(hasFill(dl, gui::theme::cloud::pad(1), frost(1, true)));
+    CHECK(hasFill(dl, gui::theme::cloud::pad(2), frost(2, false)));
+    CHECK(hasFill(dl, gui::theme::cloud::pad(16), gui::theme::withOpacity(p.surface1, 0.05f)));
+    const auto frame = snapshot::render(dl, 800, 480);
+    constexpr auto gap = 150 * 800 + 184; // between the top two left pads
+    CHECK(frame.px[gap] == (sky->pixels[gap] & 0x00ffffffu));
+
+    fx.shell->state().tracks[15].missing = true;
+    fx.shell->state().tracks[0].muted = true;
+    fx.shell->selectTrack(2);
+    CHECK(hasFill(fx.settle(), gui::theme::cloud::pad(16), frost(16, false)));
+    CHECK(hasFill(dl, gui::theme::cloud::pad(1), p.surface3));
+    const auto pad = gui::theme::cloud::pad(1);
+    CHECK(hasFill(dl, {pad.x + 19, pad.y + 16, 32, 28}, gui::theme::trackColour(p, 1, true)));
+    CHECK(imageAt(fx.dl, L::canvas) == sky);
+    CHECK(imageAt(fx.dl, keyRow) == keys);
+    CHECK(keys->serial == keySerial);
+    CHECK(imageAt(fx.dl, stripRow) == dock);
+    REQUIRE(fx.shell->open("trackSetting"));
+    const auto& settings = fx.settle();
+    CHECK(imageAt(settings, L::canvas) == sky);
+    CHECK(imageAt(settings, pad) == rim);
+    CHECK(hasFill(settings, panel, gui::theme::withOpacity(p.surface1, 0.78f)));
+    fx.shell->state().skin = Skin::Light;
+    CHECK(imageAt(fx.settle(), L::canvas) == nullptr);
+}
+
+TEST_CASE("snapshot.theme: CLOUD POP keeps a single cached lens row below the channel and step numbers",
+          "[snapshot][theme]")
+{
+    const bool mixer = GENERATE(false, true);
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::CloudPop;
+    REQUIRE(fx.shell->open(mixer ? "mixer" : "track.sequence"));
+    constexpr float px = gui::theme::cloud::px;
+    const gui::RectF row = mixer ? gui::RectF{133 * px, 101 * px, 582 * px, 303 * px}
+                                 : gui::RectF{41 * px, 98 * px, 718 * px, 86 * px};
+    const auto& dl = fx.settle();
+    const auto* glass = imageAt(dl, row);
+    REQUIRE(glass != nullptr);
+    REQUIRE(glass->persistent);
+    const auto serial = glass->serial;
+    const auto* line = glass->pixels + glass->stride * (glass->height / 2);
+    CHECK((line[5] >> 24) > (line[21] >> 24)); // stronger refraction along the edge
+    CHECK(line[21] != line[glass->width - 21]); // the sky changes across the row
+    int rows = 0, numbers = 0;
+    for (const auto& cmd : dl.commands())
+    {
+        if (cmd.op == DrawCmd::Op::Image && cmd.image == glass)
+            ++rows;
+        if (cmd.op == DrawCmd::Op::Text && cmd.rect.x >= row.x && cmd.rect.x < row.right() &&
+            cmd.rect.y > (mixer ? 600 : 165) && cmd.rect.y < (mixer ? 640 : 200))
+        {
+            CHECK(rows == 1);
+            ++numbers;
+        }
+    }
+    CHECK(rows == 1);
+    CHECK(numbers == (mixer ? base::kTracks : base::kStepsPerBar));
+    fx.shell->selectTrack(2);
+    CHECK(imageAt(fx.settle(), row) == glass);
+    CHECK(glass->serial == serial);
+}
+
+TEST_CASE("snapshot.theme: CLOUD POP keeps the glass behind Track Menu and Utility focus", "[snapshot][theme]")
+{
+    const auto id = GENERATE("track.menu", "utility", "utility.display", "utility.touchStrip.user1");
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::CloudPop;
+    REQUIRE(fx.shell->open(id));
+    constexpr float px = gui::theme::cloud::px;
+    constexpr gui::RectF layer{6 * px, 91 * px, 788 * px, 308 * px};
+    const auto* glass = imageAt(fx.settle(), layer);
+    REQUIRE(glass != nullptr);
+    REQUIRE(glass->persistent);
+    const auto serial = glass->serial;
+    CHECK((glass->pixels[0] >> 24) == 0); // outside the panel
+    CHECK((glass->pixels[106 * glass->stride + 58] >> 24) == 255); // inside the first column in every layout
+    send(fx, Kind::Turn, hal::Control::Selector, 1);
+    CHECK(imageAt(fx.dl, layer) == glass);
+    CHECK(glass->serial == serial);
+    fx.shell->state().skin = Skin::Light;
+    CHECK(imageAt(fx.settle(), layer) == nullptr);
+}
+
+TEST_CASE("snapshot.theme: CLOUD POP preserves the skyline and label contrast on all 16 pads", "[snapshot][theme]")
+{
+    const auto& p = gui::tokens::cloudPop;
+    // Keep the lower left skyline visible even when the first pad is selected.
+    CHECK(gui::theme::cloudPadOpacity(1, true) < 0.60f);
+    CHECK(gui::theme::cloudPadOpacity(2, false) < 0.48f);
+    CHECK(gui::theme::cloudPadOpacity(2, false) < gui::theme::cloudPadOpacity(15, false));
+
+    const auto luminance = [](std::uint32_t rgb) {
+        const auto linear = [](unsigned c) {
+            const double v = (c & 255u) / 255.0;
+            return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
+    };
+    // Render the glass without glyphs to sample the actual backing of a name at every scroll offset.
+    for (const bool selected : {false, true})
+    {
+        gui::DrawList dl;
+        gui::theme::drawCloudPop(dl, L::canvas, true);
+        for (int t = 1; t <= base::kTracks; ++t)
+        {
+            const auto pad = gui::theme::cloud::pad(t);
+            const float opacity = gui::theme::cloudPadOpacity(t, selected);
+            const auto colour = gui::theme::withOpacity(selected ? p.accentWeak : p.surface1, opacity);
+            dl.fill(pad, colour, gui::theme::cloudPadRadius);
+            gui::theme::drawCloudPadRim(dl, pad, p.onAccent, false);
+            if (selected)
+                gui::theme::drawCloudPadRim(dl, pad, p.accent, true);
+        }
+        const auto frame = snapshot::render(dl, 800, 480);
+        for (int t = 1; t <= base::kTracks; ++t)
+        {
+            const auto pad = gui::theme::cloud::pad(t);
+            const auto left = std::lround(pad.x * 0.625f), top = std::lround(pad.y * 0.625f);
+            double low = 1.0;
+            for (int y = 10; y < 58; ++y)
+                for (int x = 10; x < 156; ++x)
+                {
+                    const auto i = static_cast<std::size_t>((top + y) * frame.w + left + x);
+                    low = std::min(low, luminance(frame.px[i]));
+                }
+            for (const auto ink : {p.text1, p.text2, p.text3, p.warn})
+            {
+                CAPTURE(selected, t, ink);
+                CHECK((low + 0.05) / (luminance(ink) + 0.05) >= 4.5);
+            }
+        }
+    }
+}
+
+TEST_CASE("snapshot.theme: CLOUD POP keeps names clear of meters and pad gutters clear of touches", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = Skin::CloudPop;
+    const auto& dl = fx.settle();
+    const auto* name = textCmd(dl, state.tracks[0].name);
+    REQUIRE(name);
+    const auto first = gui::theme::cloud::pad(1);
+    const auto px = gui::touch::kToCanvas;
+    CHECK(name->textClip.left >= first.x + 11 * px);
+    CHECK(name->textClip.right <= first.right() - 22 * px);
+    const auto* time = textCmd(dl, state.position.view());
+    REQUIRE(time);
+    CHECK(snapshot::measure(time->style, dl.textOf(*time)) <= L::menuPosition.w - 12 * px);
+    const auto tap = [&](int x, int y) {
+        hal::ControlEvent e;
+        e.kind = Kind::Touch;
+        e.control = hal::Control::Screen;
+        e.x = static_cast<std::int16_t>(x);
+        e.y = static_cast<std::int16_t>(y);
+        e.value = gui::touch::kDown;
+        fx.shell->dispatch(e, fx.now);
+    };
+    for (int t = 1; t <= base::kTracks; ++t)
+    {
+        CAPTURE(t);
+        const int x = 10 + 178 * ((t - 1) % 4), y = 97 + 76 * (3 - (t - 1) / 4);
+        const int other = t == 1 ? 2 : 1;
+        fx.shell->selectTrack(other);
+        tap(x + 170, y + 34);
+        tap(x + 85, y + 68);
+        CHECK(state.selectedTrack == other);
+        tap(x + 169, y + 34);
+        CHECK(state.selectedTrack == t);
+        fx.shell->selectTrack(other);
+        tap(x, y + 34);
+        CHECK(state.selectedTrack == t);
+    }
+    CHECK(fx.shell->current().id == "home");
+    tap(723, 250);
+    CHECK(fx.shell->current().id == "mixer.meter");
 }
 
 TEST_CASE("snapshot.theme: NOIR follows the selector and reverses only the selected pad", "[snapshot][theme]")
@@ -353,14 +666,14 @@ TEST_CASE("snapshot.theme: DRIFTOS draws the TRACK MENU in the track's ink on th
     CHECK(hasRoundedFace(dl, frame, gui::tokens::radiusL));
 }
 
-// What DRIFTOS's frames hand a GLES2 driver (the stub of unit/gui/FakeGles.h): its art (the flare, the knob wash, the
-// selection prints) is persistent and goes up once; a later full redraw (a meter moving while playing redraws HOME
-// whole) uploads none of it, only images that are not theme art, if any.
-TEST_CASE("snapshot.theme: DRIFTOS's art goes to the GPU once, not on every redraw", "[snapshot][theme][gles-uploads]")
+// The GLES2 stub records uploads. Both skins keep the backdrop on the GPU during a full redraw.
+// DRIFTOS keeps its knob wash and selection prints there too.
+TEST_CASE("snapshot.theme: backdrop art goes to the GPU once, not on every redraw", "[snapshot][theme][gles-uploads]")
 {
     const std::string screen = GENERATE("home", "track.menu");
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = Skin::DriftOS;
+    const auto skin = GENERATE(Skin::DriftOS, Skin::CloudPop);
+    fx.shell->state().skin = skin;
     fx.shell->selectTrack(1);
     if (screen != "home")
         REQUIRE(fx.shell->open(screen));
@@ -383,10 +696,15 @@ TEST_CASE("snapshot.theme: DRIFTOS's art goes to the GPU once, not on every redr
         }
     INFO(screen << ": " << art.size() << " art images, " << artBytes << " bytes; " << otherImages
                 << " other image draws, " << otherBytes << " bytes");
-    REQUIRE(art.size() >= 2); // the flare and the wash at least
+    REQUIRE(art.size() >= 2); // backdrop and either the knob wash or a shared key reflection
     REQUIRE(art.size() <= 8); // every one keeps its texture
+    REQUIRE(imageAt(dl, L::canvas) != nullptr);
     CHECK(imageAt(dl, L::canvas)->persistent);
-    CHECK(imageAt(dl, L::knobStrip)->persistent);
+    if (skin == Skin::DriftOS)
+    {
+        REQUIRE(imageAt(dl, L::knobStrip) != nullptr);
+        CHECK(imageAt(dl, L::knobStrip)->persistent);
+    }
 
     fakegles::Surface surface({800, 480});
     std::string error;
@@ -408,6 +726,19 @@ TEST_CASE("snapshot.theme: DRIFTOS's art goes to the GPU once, not on every redr
     CHECK(fakegles::record().texturesMade == 0);
     if (otherImages == 0)
         CHECK(again.textureBytes == 0);
+    if (skin == Skin::CloudPop)
+    {
+        auto& position = fx.shell->state().position;
+        for (int i = 1; i < base::kStepsPerBar; ++i)
+        {
+            position.format("001:%02d:%02d", 1 + i / 4, 1 + i % 4);
+            gles->invalidate();
+            gui::FrameTiming step;
+            REQUIRE(gles->render(fx.settle(), step));
+            CHECK(step.textureAllocs == 0);
+            CHECK(step.textureBytes == gui::theme::cloud::beatWidth * gui::theme::cloud::beatHeight * 4);
+        }
+    }
 }
 
 TEST_CASE("snapshot.theme: DRIFTOS draws a modal popup with its title band and rounded rim over its scrim",
@@ -807,7 +1138,7 @@ TEST_CASE("snapshot.theme: Classic HOME scrolls a full sample title beside its t
 
 TEST_CASE("snapshot.theme: a page opens and closes in its place in every theme, with no slide", "[snapshot][theme]")
 {
-    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop);
     CAPTURE(static_cast<int>(skin));
     snapshot::ShellFixture fx;
     fx.shell->state().skin = skin;
@@ -861,7 +1192,7 @@ TEST_CASE("snapshot.theme: a page opens and closes in its place in every theme, 
 
 TEST_CASE("snapshot.theme: a take on its way has a chip in the status row and a badge on its tile", "[snapshot][theme]")
 {
-    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop);
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();
     state.skin = skin;
@@ -907,7 +1238,7 @@ TEST_CASE("snapshot.theme: a take on its way has a chip in the status row and a 
 TEST_CASE("snapshot.theme: the MUTE badge never covers the page's name, and its detail is there when it has room",
           "[snapshot][theme]")
 {
-    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop);
     const bool take = GENERATE(false, true), readouts = GENERATE(false, true), ram = GENERATE(false, true);
     CAPTURE(static_cast<int>(skin), take, readouts, ram);
     snapshot::ShellFixture fx;
@@ -929,21 +1260,28 @@ TEST_CASE("snapshot.theme: the MUTE badge never covers the page's name, and its 
         fx.values.set("track.muteMode", state.trackScope(t), 1);
     REQUIRE(fx.shell->open("sampling.edit"));
     const auto& dl = fx.settle();
-    const auto* name = textCmd(dl, "SAMPLING/EDIT"); // the row is drawn first
+    const auto title = skin == Skin::CloudPop ? "Sampling/Edit" : "SAMPLING/EDIT";
+    const auto* name = textCmd(dl, title); // the row is drawn first
     const auto* mute = textCmd(dl, "MUTE");
     REQUIRE(name != nullptr);
     REQUIRE(name->rect.y < L::statusH);
     REQUIRE(mute != nullptr);
-    const float width = snapshot::measure(name->style, "SAMPLING/EDIT") + 12 * name->tracking;
+    const float width = snapshot::measure(name->style, title) + 12 * name->tracking;
     CHECK(name->rect.x + width + 4 <= (mute - 1)->rect.x);
-    CHECK((textCmd(dl, "SOUND 6 \xC2\xB7 STEPS 10") != nullptr) == ! (readouts && (take || ram)));
+    // The narrower mixed-case title leaves room for the detail beside the RAM readout in Cloud Pop.
+    constexpr std::string_view detail = "SOUND 6 \xC2\xB7 STEPS 10";
+    const auto* counts = textCmd(dl, detail);
+    const bool crowded = readouts && (take || (ram && skin != Skin::CloudPop));
+    CHECK((counts != nullptr) == ! crowded);
+    if (counts)
+        CHECK((mute - 1)->rect.right() + 4 <= counts->rect.x - snapshot::measure(counts->style, detail));
 }
 
 TEST_CASE("snapshot.theme: with everything on, the readouts and STRIP labels give way to the page's name on every page",
           "[snapshot][theme]")
 {
     using View = gui::UiState::PadMuteView;
-    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir);
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop);
     const auto view = GENERATE(View::None, View::Mute, View::Armed); // MUTES ARMED is the widest badge
     const bool take = GENERATE(false, true);
     const gui::TouchStripView strip{{"DECK", "XFADER", "XY FX"}, GENERATE(0, 1, 2, 3)};
@@ -1171,7 +1509,7 @@ TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; 
     REQUIRE(s != nullptr);
     CHECK(s->column.label == "SCROLL NAMES");
     CHECK(s->defaultValue == 1.0f);
-    for (const auto skin : {Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic, Skin::Noir})
+    for (const auto skin : {Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic, Skin::Noir, Skin::CloudPop})
     {
         CAPTURE(static_cast<int>(skin));
         snapshot::ShellFixture fx;
@@ -1212,7 +1550,7 @@ TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; 
 TEST_CASE("snapshot.theme: HOME scrolls only the selected track name over the stored screen",
           "[snapshot][theme]")
 {
-    const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic, Skin::Noir);
+    const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic, Skin::Noir, Skin::CloudPop);
     CAPTURE(static_cast<int>(skin));
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();
@@ -1234,7 +1572,8 @@ TEST_CASE("snapshot.theme: HOME scrolls only the selected track name over the st
     REQUIRE(name != nullptr);
     CHECK(name->marquee);
     REQUIRE(names.names >= 1);
-    CHECK(names.outlined == (skin != Skin::Classic)); // the outline this test is about (Classic draws a cursor)
+    // Classic draws a cursor. Cloud Pop draws its soft ring before the name.
+    CHECK(names.outlined == (skin != Skin::Classic && skin != Skin::CloudPop));
     CHECK(names.onTop == names.names);
 
     // Even when every name overflows, only the selected name moves.

@@ -34,7 +34,7 @@ float badge(DrawList& dl, const UiContext& ctx, float x, float y, std::string_vi
     const auto style =
         large ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, text, w - 8)
               : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, text, w - 8);
-    dl.fill({x, y + 12, w, 28}, fill, tk::radiusXs);
+    dl.fill({x, y + 12, w, 28}, fill, ctx.palette.cloudPop ? 9 : tk::radiusXs);
     dl.text(x + w / 2, CapMid{y + 26}, Align::Centre, style, ink, text);
     return x + w + 6;
 }
@@ -174,6 +174,8 @@ RectF TrackTile::motionBadge(RectF b, const tokens::Palette& p, const TrackSumma
     const bool classic = p.classic && ! p.driftos; // the Classic geometry: no mini level on the right
     if (p.noir)
         return MotionBadge::at(b.right() - 16, b.y + 83 - MotionBadge::kH / 2);
+    if (p.cloudPop)
+        return MotionBadge::at(b.right() - 36, b.y + 73 - MotionBadge::kH / 2);
     const float right = classic ? b.right() - kHomeInset - (s.missing ? 28.0f : 0.0f) : b.x + b.w - 20 - 8;
     return MotionBadge::at(right, b.y + (b.h + 40) / 2 - MotionBadge::kH / 2);
 }
@@ -258,6 +260,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     const bool setting = m.variant == TrackTileModel::Variant::Setting;
     const bool stock = p.classic && ! p.driftos;
     const bool stockHome = stock && ! setting;
+    const float tileRadius = p.cloudPop ? theme::cloudPadRadius : tk::radiusM;
 
     if (p.noir)
     {
@@ -271,6 +274,22 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             dl.fill({x - 0.8f, y - 8, 1.6f, 16}, p.borderStrong);
         }
     }
+    else if (p.cloudPop)
+    {
+        // Light frost only when there is no name, warning, take, meter or setting to read over the sky.
+        const bool lightFrost = ! setting && ! s.hasContent && ! s.missing && s.name.empty() &&
+                                s.pluginName.empty() && m.takeBadge.empty() && ! s.unsavedTake && s.motion == 0 &&
+                                m.loading < 0;
+        const bool selected = m.selected || m.focused;
+        const auto face = selected     ? theme::withOpacity(p.accentWeak, theme::cloudPadOpacity(m.track, true))
+                          : s.muted    ? p.surface3
+                          : lightFrost ? theme::withOpacity(p.surface1, 0.05f)
+                                       : theme::withOpacity(p.surface1, theme::cloudPadOpacity(m.track, false));
+        dl.fill(b, face, tileRadius);
+        theme::drawCloudPadRim(dl, b, p.onAccent, false);
+        if (lightFrost && ! selected && ! s.muted)
+            dl.fill({b.x + 13, b.y + 11, 110, 38}, theme::withOpacity(p.surface1, 0.86f), 18);
+    }
     else if (p.driftos && ! s.hasContent) // let the backdrop through
     {
         dl.fill(b, theme::withOpacity(p.surface1, s.muted ? 0.4f : 0.76f), tk::radiusM);
@@ -282,13 +301,20 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     if (p.driftos && (m.selected || m.focused))
         theme::drawSelectionInk(dl, b, s.muted ? theme::withOpacity(p.bg, 0.4f) : p.bg);
     if (m.flash > 0) // hit: fill flashes to the track colour at 30 % and decays (motion.pad-flash)
-        dl.fill(b, theme::withOpacity(colour, 0.3f * std::min(1.0f, m.flash)), p.noir ? 0 : (stock ? 2 : tk::radiusM));
+        dl.fill(b, theme::withOpacity(colour, 0.3f * std::min(1.0f, m.flash)), p.noir ? 0 : (stock ? 2 : tileRadius));
+    // Keep the whole-pad image in the backdrop so a long name can scroll independently.
+    if (p.cloudPop && (m.selected || m.focused))
+        theme::drawCloudPadRim(dl, b, p.accent, true);
     if (s.soloed)
-        dl.fill({b.x + 8, b.y + 4, b.w - 16, 2}, p.warn, 1);
+    {
+        const float inset = p.cloudPop ? tileRadius : 8;
+        dl.fill({b.x + inset, b.y + 4, b.w - 2 * inset, 2}, p.warn, 1);
+    }
 
     char number[4];
     std::snprintf(number, sizeof number, p.noir ? "%02d" : "%d", m.track);
-    const RectF plate{b.x + 16, b.y + 12, 32, 28};
+    const RectF plate = p.cloudPop && ! setting ? RectF{b.x + 19, b.y + 16, 32, 28}
+                                                : RectF{b.x + 16, b.y + 12, 32, 28};
     if (p.noir)
     {
         const bool large = s.hasContent || s.missing || reverse;
@@ -299,17 +325,21 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     }
     else if (! stock)
     {
+        const float radius = p.cloudPop ? plate.h / 2 : tk::radiusS;
+        const bool dim = p.cloudPop && s.muted;
         if (s.hasContent)
-            dl.fill(plate, colour, tk::radiusS);
+            dl.fill(plate, dim ? theme::trackColour(p, colourIndex, true) : colour, radius);
         else
-            dl.stroke(plate, theme::trackIndicator(p, colourIndex, true), 1.6f, tk::radiusS);
+            dl.stroke(plate, theme::trackIndicator(p, colourIndex, true), 1.6f, radius);
+        if (dim)
+            dl.fill({plate.x, plate.bottom() + 3, plate.w, 3}, p.text1, 1.5f);
         dl.text(plate.x + plate.w / 2, CapMid{plate.y + plate.h / 2}, Align::Centre, TextStyleId::BodyStrong,
-                s.hasContent ? theme::trackLabelInk(p) : p.text1, number);
+                s.hasContent ? theme::trackLabelInk(p, dim) : p.text1, number);
     }
 
     // The mini level: a vertical bar of 10 segments along the right edge (lit from the bottom), so the header badges
     // and the name keep the tile's width.
-    const float meterX = b.x + b.w - 20;
+    const float meterX = b.right() - (p.cloudPop ? 24 : 20);
     if (stock)
         classicHeader(dl, ctx, b, m, s, colour, number);
     else if (setting && p.noir)
@@ -331,15 +361,15 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     else if (setting)
     {
         const auto ink = s.hasContent ? p.text2 : p.text3;
-        float x = badge(dl, ctx, b.x + 54, b.y, m.velBadge, p.surface1, ink, 72, true);
-        x = badge(dl, ctx, x, b.y, m.chokeBadge, p.surface1, ink, 80, true);
-        badge(dl, ctx, x, b.y, m.colourBadge, colour, theme::trackLabelInk(p), 48, true);
+        float x = badge(dl, ctx, b.x + 54, b.y, m.velBadge, p.surface1, ink, p.cloudPop ? 66 : 72, true);
+        x = badge(dl, ctx, x, b.y, m.chokeBadge, p.surface1, ink, p.cloudPop ? 76 : 80, true);
+        badge(dl, ctx, x, b.y, m.colourBadge, colour, theme::trackLabelInk(p), p.cloudPop ? 46 : 48, true);
     }
     else if (p.noir)
         noirHeader(dl, b, s, p, m.levelDb);
     else
     {
-        const auto modeInk = p.outlined ? theme::trackColour(p, colourIndex, true) : colour;
+        const auto modeInk = p.cloudPop ? p.text2 : p.outlined ? theme::trackColour(p, colourIndex, true) : colour;
         const float mid = plate.y + plate.h / 2;
         const float typeX = plate.right() + 10;
         dl.text(typeX, CapMid{mid}, Align::Left, TextStyleId::BodyStrong, s.hasContent ? modeInk : p.text3,
@@ -349,7 +379,8 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             const float split = typeX + 58;
             draw::vline(dl, split, mid - 9, mid + 9, p.borderStrong);
             dl.text(split + 10, CapMid{mid}, Align::Left, TextStyleId::Body,
-                    s.stretchBadge == "OFF" ? p.text3 : p.text2, s.stretchBadge);
+                    s.stretchBadge == "OFF" ? p.text3 : p.text2,
+                    p.cloudPop && s.stretchBadge == "OFF" ? "Off" : s.stretchBadge);
             const float iconX = meterX - (s.missing ? 62 : 50);
             playbackBadge(dl, {iconX, plate.y, 36, plate.h}, 0, modeInk, s.loopGlyph);
         }
@@ -360,11 +391,15 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     if (! stock && ! setting && ! p.noir && s.hasContent)
     {
         const int segs = levelSegments(m.levelDb);
-        constexpr float segGap = 2;
-        const float segH = (b.h - 24 - segGap * (kLevelSegments - 1)) / kLevelSegments;
+        // At panel size each glass meter segment occupies four rows followed by a one-pixel gap.
+        const float segGap = p.cloudPop ? kPanelPixel : 2;
+        const float inset = p.cloudPop ? 9 * kPanelPixel : 12;
+        const float segH = p.cloudPop ? 4 * kPanelPixel
+                                    : (b.h - 2 * inset - segGap * (kLevelSegments - 1)) / kLevelSegments;
+        const auto unlit = p.cloudPop ? theme::withOpacity(p.border, 0.33f) : p.surface3;
         for (int k = 0; k < kLevelSegments; ++k)
-            dl.fill({meterX, b.y + b.h - 12 - segH - (segH + segGap) * static_cast<float>(k), 8, segH},
-                    k < segs ? meterSegment(p, k, m.levelDb, s.muted) : p.surface3, 1);
+            dl.fill({meterX, b.bottom() - inset - segH - (segH + segGap) * static_cast<float>(k), 8, segH},
+                    k < segs ? meterSegment(p, k, m.levelDb, s.muted) : unlit, p.cloudPop ? 2.4f : 1);
     }
 
     const auto name = ! setting && ! s.pluginName.empty() ? s.pluginName : s.name;
@@ -380,10 +415,10 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         // sampling.md "Take ready (unsaved)": an UNSAVED TAKE badge at the right of the name row until it is saved. A
         // take on its way shows there first, also on an empty track.
         const bool sample = stockHome && s.typeBadge == "SMPL";
-        const float inset = stockHome ? kHomeInset : (stock ? 12 : 16);
+        const float inset = stockHome ? kHomeInset : p.cloudPop ? 19 : (stock ? 12 : 16);
         const float nameX = b.x + inset;
         const float right = stock ? b.right() - inset - (s.missing ? 28.0f : 0.0f)
-                                  : (setting || p.noir ? b.right() - 16 : meterX - 8);
+                                  : (setting || p.noir ? b.right() - 16 : meterX - (p.cloudPop ? 12 : 8));
         float nameW = right - nameX - (s.motion != 0 && ! setting ? MotionBadge::kW + 8 : 0.0f); // the M badge's room
         const bool coming = ! m.takeBadge.empty();
         if (coming || s.unsavedTake)
@@ -397,21 +432,23 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         const bool largeName = p.driftos || sample || (stockHome && s.typeBadge == "PLUG");
         const auto style = largeName ? TextStyleId::Value : TextStyleId::Title;
         // Put the two cap heights on the same upper guide in the name row.
-        const float nameMid = p.noir ? 83 : (b.h + 40) / 2;
-        const float nameY = setting && ! p.noir ? 72 : nameMid + capMidAboveCentre(style)
-                                                             - (stockHome && ! largeName ? 2 * kPanelPixel : 0);
+        const float nameMid = p.noir ? 83 : p.cloudPop ? 73 : (b.h + 40) / 2;
+        const float nameY = setting && ! p.noir && ! p.cloudPop
+                                ? 72
+                                : nameMid + capMidAboveCentre(style) - (stockHome && ! largeName ? 2 * kPanelPixel : 0);
         const auto ink = s.missing || ! s.hasContent || (p.noir && s.muted) ? p.text3 : p.text1;
+        const float tracking = p.cloudPop ? 0.32f : 0.0f;
         if (setting || m.selected || ! ctx.scrollNames)
-            drawName(dl, ctx, nameX, b.y + nameY, nameW, style, ink, name);
+            drawName(dl, ctx, nameX, b.y + nameY, nameW, style, ink, name, tracking);
         else if (nameW > 0)
-            dl.text(nameX, b.y + nameY, Align::Left, style, ink, name, 0, {nameX, nameX + nameW});
+            dl.text(nameX, b.y + nameY, Align::Left, style, ink, name, tracking, {nameX, nameX + nameW});
     }
 
     if (s.motion != 0 && ! setting && m.loading < 0) // MOTION RECORD's M badge at the right end of the name row
         MotionBadge::draw(dl, {p, ctx.measure, ctx.nowMs, ctx.focus}, motionBadge(b, p, s),
                           static_cast<MotionMark>(s.motion));
 
-    if (m.selected || m.focused)
-        draw::focusRing(dl, ctx.palette, b, tk::radiusM);
+    if ((m.selected || m.focused) && ! p.cloudPop)
+        draw::focusRing(dl, ctx.palette, b, tileRadius);
 }
 } // namespace gui

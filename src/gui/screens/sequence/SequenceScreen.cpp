@@ -251,13 +251,16 @@ void drawModeSwitch(DrawList& dl, const UiContext& ctx, RectF r, bool genActive,
                     bool focused, bool threeWay = false, bool rollActive = false)
 {
     const auto& p = ctx.palette;
-    draw::controlFace(dl, p, r, p.surface2, tk::radiusS, false);
+    if (p.cloudPop)
+        dl.fill(r, theme::withOpacity(p.surface1, 0.86f), 22);
+    else
+        draw::controlFace(dl, p, r, p.surface2, tk::radiusS, false);
     const int segs = threeWay ? 3 : 2;
     const float w = r.w / static_cast<float>(segs);
     const auto seg = [&](int i) { return RectF {r.x + w * i + 3, r.y + 3, w - 6, r.h - 6}; };
     const auto label = [&](int i, std::string_view text, bool lit, std::uint32_t ink) {
         if (lit)
-            dl.fill(seg(i), p.accent, tk::radiusXs);
+            dl.fill(seg(i), p.accent, p.cloudPop ? 19 : tk::radiusXs);
         dl.text(r.x + w * i + w * 0.5f, CapMid {r.y + r.h * 0.5f}, Align::Centre, TextStyleId::Label,
                 lit ? p.onAccent : ink, text);
     };

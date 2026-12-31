@@ -1,6 +1,7 @@
 #include "gui/widgets/ContextBar.h"
 
 #include "gui/core/Layout.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Noir.h"
@@ -52,9 +53,36 @@ bool in(const RectF& r, float x, float y) noexcept
     return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
 
-std::uint32_t itemFill(const tk::Palette& p, bool selected, bool pressed)
+// Cloud Pop bakes the frosted faces in a single row, then tints each key for
+// press and focus. The geometry also supplies the hit areas below.
+void keyFace(DrawList& dl, const tk::Palette& p, RectF r, bool selected, bool pressed, bool source = false)
 {
-    return pressed ? p.surface3 : (selected ? p.accentWeak : p.surface2);
+    const auto fill = source && selected ? p.accent : pressed ? p.surface3 : selected ? p.accentWeak : p.surface2;
+    if (!p.cloudPop)
+    {
+        draw::controlFace(dl, p, r, fill, tk::radiusM, selected);
+        return;
+    }
+    const auto tint = selected || pressed ? theme::withOpacity(fill, source && selected ? 1.0f : 0.82f)
+                                          : theme::withOpacity(p.surface1, 0.16f);
+    dl.fill(r, tint, theme::cloud::keyRadius(r));
+}
+
+void glassRow(DrawList& dl, const tk::Palette& p, const ContextBarModel& m, const HeaderLayout& slots, RectF counter)
+{
+    theme::cloud::Toolbar keys {slots.project, slots.tempo, slots.scene, counter, slots.pressure, slots.lfo};
+    if (!m.preset && m.kind == ContextBarKind::Menu)
+        for (int i = 0; i < L::menuCount; ++i)
+            keys[static_cast<std::size_t>(6 + i)] = L::menuButton(i);
+    else if (!m.preset && m.kind == ContextBarKind::TrackTypeBypass)
+    {
+        keys[6] = L::trackTypeBox; // lint-ok: first layout slot after the two source keys
+        keys[7] = L::bypassBox;
+    }
+    else if (!m.preset && m.kind == ContextBarKind::TrackContext)
+        keys[6] = L::slotE; // lint-ok: first layout slot after the two source keys
+    theme::cloud::drawToolbar(dl, keys, p.onAccent);
+    dl.fill(counter, theme::withOpacity(p.surface1, 0.26f), theme::cloud::keyRadius(counter));
 }
 
 // The NOIR navigation strip uses an open field with a single inverted symbol for the current page.
@@ -123,7 +151,10 @@ struct KeyRows
     float captionMid, valueMid;
     float wellInset, wellTop, wellH;
 };
-constexpr KeyRows rows{18.0f, 51.5f, 8, 34, 35};
+constexpr KeyRows keyRows(const tk::Palette& p)
+{
+    return p.cloudPop ? KeyRows{21.2f, 53.1f, 8, 34, 35} : KeyRows{18.0f, 51.5f, 8, 34, 35};
+}
 
 // The type of the header's captions and of its readouts: one size for all of them, the largest in which every one
 // fits its half key (the caption) or its well (the readout).
@@ -150,6 +181,7 @@ HeaderType headerType(const tk::Palette& p, const TextMeasure& m, const HeaderLa
                       : fitStyle(m, {TextStyleId::Value, TextStyleId::ValueS}, text, room);
     };
     // A caption keeps 6 lpx to the key's edge and to the divider; a readout 6 lpx to its well's sides.
+    const auto rows = keyRows(p);
     const float tempoHalf = slots.tempo.w / 2, sceneHalf = slots.scene.w / 2, wells = 2 * rows.wellInset + 12;
     HeaderType t{caption(tempo.capA, tempoHalf - 12), value(tempo.valA, tempoHalf - wells)};
     t.caption = smaller(t.caption, caption(tempo.capB, tempoHalf - 12));
@@ -165,19 +197,21 @@ void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitTe
                bool selected, bool dim, bool pressed, std::array<noir::Number, 2>& numbers, bool animate)
 {
     const auto& p = ctx.palette;
+    const auto rows = keyRows(p);
     if (p.noir)
         dl.fill(r, pressed || selected ? p.surface3 : p.bg);
     else
-        draw::controlFace(dl, p, r, itemFill(p, selected, pressed), tk::radiusM, selected);
+        keyFace(dl, p, r, selected, pressed);
     if (selected)
         selectedBar(dl, p, r);
     if (! p.noir)
-        draw::vline(dl, r.x + r.w / 2, r.y + 12, r.y + 60, p.driftos ? p.border : p.borderStrong);
+        draw::vline(dl, r.x + r.w / 2, r.y + (p.cloudPop ? 16 : 12), r.y + (p.cloudPop ? 62 : 60),
+                    p.cloudPop ? theme::withOpacity(p.border, 0.45f) : p.driftos ? p.border : p.borderStrong);
     const auto cap = dim ? p.text3 : p.text2, val = dim ? p.text3 : p.text1;
     for (int i = 0; i < 2; ++i)
     {
         const float cx = r.x + r.w / 4 + r.w / 2 * static_cast<float>(i);
-        if (! draw::flatFaces(p))
+        if (! draw::flatFaces(p) && ! p.cloudPop)
             dl.fill({cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH},
                     p.driftos ? p.surface1 : p.bg, tk::radiusXs);
         const auto caption = i == 0 ? text.capA : text.capB;
@@ -302,7 +336,18 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     const auto& p = ctx.palette;
     const auto& m = model_;
     const auto slots = headerLayout(m);
-    if (! p.driftos)
+    const auto rows = keyRows(p);
+    // The counter's contents sit a little higher. Give its glass the same top and
+    // bottom margins as its neighbours, including enough room below the bar marks.
+    auto counter = slots.position;
+    if (p.cloudPop)
+    {
+        const float inset = m.showSources ? 6.0f : 0.0f;
+        counter.x += inset;
+        counter.w -= 2 * inset;
+        glassRow(dl, p, m, slots, {counter.x, L::ctlY, counter.w, L::ctlH});
+    }
+    else if (! p.driftos)
         dl.fill(L::contextBar, p.bg);
 
     const auto projectIcon = m.back ? glyph::Kind::Back : glyph::Kind::Project;
@@ -310,12 +355,13 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         noirSymbol(dl, p, slots.project, projectIcon, false, m.pressed == SlotA);
     else
     {
-        draw::controlFace(dl, p, slots.project, m.pressed == SlotA ? p.surface3 : p.surface2, tk::radiusM);
+        keyFace(dl, p, slots.project, false, m.pressed == SlotA);
         glyph::draw(dl, projectIcon, slots.project.x + (slots.project.w - tk::sizeIcon) / 2,
                     slots.project.y + (slots.project.h - tk::sizeIcon) / 2, tk::sizeIcon, p.text1);
     }
 
-    const SplitText tempo{"BPM", m.bpm, "QUANTIZE", m.quantize}, scene{"SCENE", m.scene, "PATTERN", m.pattern};
+    const SplitText tempo{"BPM", m.bpm, p.cloudPop ? "Quantize" : "QUANTIZE", m.quantize};
+    const SplitText scene{p.cloudPop ? "Scene" : "SCENE", m.scene, p.cloudPop ? "Pattern" : "PATTERN", m.pattern};
     const auto type = headerType(p, ctx.measure, slots, tempo, scene);
     splitItem(dl, ctx, slots.tempo, tempo, type, false, false, m.pressed == Bpm || m.pressed == Quantize, tempo_,
               m.animateNumbers);
@@ -323,25 +369,29 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
               m.pressed == Scene || m.pressed == Pattern, scene_, m.animateNumbers);
     // BAR:BEAT:STEP: no key, its two lines on one axis, the readout no larger than the keys' and two pixels nearer its
     // caption, clear of the bars. NOIR shows the readout without its caption.
-    const float readoutCx = slots.position.x + slots.position.w / 2, readoutW = slots.position.w;
-    if (! p.noir)
-        dl.text(readoutCx, CapMid{slots.position.y + rows.captionMid}, Align::Centre,
-                fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, "BAR:BEAT:STEP",
-                         readoutW),
-                p.text2, "BAR:BEAT:STEP");
-    const auto positionStyle =
+    const float readoutCx = counter.x + counter.w / 2;
+    constexpr auto positionCaption = "BAR:BEAT:STEP";
+    const float captionY = slots.position.y + rows.captionMid;
+    if (! p.cloudPop && ! p.noir)
+        dl.text(readoutCx, CapMid{captionY}, Align::Centre,
+                fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, positionCaption,
+                         counter.w),
+                p.text2, positionCaption);
+    // The bubbles, digits and bar beads share one column. Keep the figures at
+    // the same size when a wider track header replaces the Home header.
+    const auto positionStyle = p.cloudPop ? TextStyleId::ValueS :
         smaller(type.value, fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS},
-                                     m.position, readoutW));
+                                     m.position, counter.w));
     position_.centred(dl, ctx, readoutCx, CapMid{slots.position.y + rows.valueMid - L::positionReadoutUp},
                       positionStyle, m.playing ? p.play : p.text1, m.position, m.animateNumbers && m.playing,
                       noir::Glide::Position);
-    BarCounter::build(dl, p, slots.position, m.bars); // its bars, below the readout
+    BarCounter::build(dl, p, counter, m.bars, m.position);
 
     if (m.showSources)
     {
         const auto key = [&](RectF rect, Item item, int source, std::string_view name) {
             const bool on = m.activeSource == source;
-            draw::controlFace(dl, p, rect, on ? p.accent : itemFill(p, false, m.pressed == item), tk::radiusM, on);
+            keyFace(dl, p, rect, on, m.pressed == item, true);
             dl.text(rect.x + rect.w / 2, CapMid{rect.y + rect.h / 2}, Align::Centre, TextStyleId::Label,
                     on ? p.onAccent : p.text1, name);
         };
@@ -373,9 +423,10 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
                 noirSymbol(dl, p, r, icon, sel, m.pressed == Menu0 + i);
                 continue;
             }
-            draw::controlFace(dl, p, r, itemFill(p, sel, m.pressed == Menu0 + i), tk::radiusM, sel);
+            const float radius = p.cloudPop ? theme::cloud::keyRadius(r) : tk::radiusM;
+            keyFace(dl, p, r, sel, m.pressed == Menu0 + i);
             if (sel)
-                draw::focusRing(dl, p, r, tk::radiusM);
+                draw::focusRing(dl, p, r, radius);
             glyph::draw(dl, icon, r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
         }
         break;
@@ -386,8 +437,11 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         const auto r = L::slotE;
         const float mid = r.y + r.h / 2;
         const auto colour = theme::trackIndicator(p, m.trackColour);
-        dl.fill(r, m.pressed == TrackBox ? p.surface3 : p.surface2, p.noir ? 0 : tk::radiusM);
-        if (! p.noir)
+        if (p.cloudPop)
+            keyFace(dl, p, r, false, m.pressed == TrackBox);
+        else
+            dl.fill(r, m.pressed == TrackBox ? p.surface3 : p.surface2, p.noir ? 0 : tk::radiusM);
+        if (!p.noir && !p.cloudPop)
             dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
         // TrackChip 40 × 40 at x + 16.
         if (! p.noir)
@@ -404,7 +458,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         }
         float right = r.x + r.w - 16;
         if (! m.loopGlyph.empty() && (! p.noir || m.loopGlyph != "→"))
-            right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.loopGlyph, colour, true) - 6;
+            right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.loopGlyph, p.cloudPop ? p.text1 : colour, true) - 6;
         if (! m.stretchBadge.empty() && (! p.noir || m.stretchBadge != "OFF"))
             right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.stretchBadge, p.text2, false) - 6;
         if (! m.typeBadge.empty() && (! p.noir || m.typeBadge != "SMPL"))
@@ -419,8 +473,9 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     {
         // TRACK TYPE: use the same caption and readout rows as the other keys.
         const auto t = L::trackTypeBox;
-        draw::controlFace(dl, p, t, m.pressed == TrackType ? p.surface3 : p.surface2, tk::radiusM);
-        draw::readoutWell(dl, p, {t.x + rows.wellInset, t.y + rows.wellTop, t.w - 2 * rows.wellInset, rows.wellH});
+        keyFace(dl, p, t, false, m.pressed == TrackType);
+        if (!p.cloudPop)
+            draw::readoutWell(dl, p, {t.x + rows.wellInset, t.y + rows.wellTop, t.w - 2 * rows.wellInset, rows.wellH});
         dl.text(t.x + t.w / 2, CapMid{t.y + rows.captionMid}, Align::Centre, type.caption, p.text2, "TRACK TYPE");
         dl.text(t.x + t.w / 2, CapMid{t.y + rows.valueMid}, Align::Centre,
                 smaller(type.value, fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, m.trackType,
@@ -428,7 +483,10 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
                 p.text1, m.trackType);
         // BYPASS: a Toggle-styled item, warn LED bar when active (a bypassed track is a caution state).
         const auto b = L::bypassBox;
-        draw::controlFace(dl, p, b, m.pressed == Bypass ? p.surface3 : p.surface2, tk::radiusS);
+        if (p.cloudPop)
+            keyFace(dl, p, b, false, m.pressed == Bypass);
+        else
+            draw::controlFace(dl, p, b, m.pressed == Bypass ? p.surface3 : p.surface2, tk::radiusS);
         dl.fill({b.x + 16, b.y + 8, b.w - 32, 4}, m.bypass ? p.warn : p.borderStrong, 2);
         dl.text(b.x + b.w / 2, CapMid{b.y + b.h / 2 + 6}, Align::Centre, TextStyleId::Label, p.text1, "BYPASS");
         break;

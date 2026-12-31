@@ -3,9 +3,9 @@
 
     tools/gen/gen_atlas.py [--out resources/atlas] [--scale 0.625 --scale 1]
 
-Reads text styles from resources/design/tokens.json, Inter, JetBrains Mono and DejaVu symbol subsets from
-resources/fonts and the code points in src/gui/render/Charset.h. Writes atlas format 6 with the base, Classic
-and NOIR styles in the order GlyphAtlas::loadBytes reads.
+Reads text styles from resources/design/tokens.json, Inter, Nunito, JetBrains Mono and DejaVu symbol subsets from
+resources/fonts and the code points in src/gui/render/Charset.h. Writes atlas format 7 with the base, Classic,
+NOIR and CLOUD POP styles in the order GlyphAtlas::loadBytes reads.
 
 Rasterisation follows v1's atlas builder: one face per weight (Light ≤ 350, Regular
 < 450, Medium < 550, SemiBold), the em at style.size × scale px, the symbol font for code points Inter lacks, unhinted
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STYLE_ORDER = ["caption", "label", "body", "body-strong", "title", "value-s", "value", "value-l", "display"]
 DIRECT_FIRST, DIRECT_LAST = 0x20, 0x17F
 SS = 8  # supersampling factor
-GENERATOR = b"gen_atlas.py 4"
+GENERATOR = b"gen_atlas.py 5"
 KERN_FIRST, KERN_LAST = 0x20, 0x7E
 KERN_COUNT = KERN_LAST - KERN_FIRST + 1
 KERN_UNITS = 256  # signed adjustments in fractions of an em
@@ -50,7 +50,20 @@ NOIR_STYLES = {
     "value-l": {"mono_digits": True, "weight": 400},
     "display": {"mono_digits": True, "weight": 400},
 }
-FACES = {"mono": "JetBrainsMono-Regular.subset.ttf", "light": "Inter-Light.subset.ttf",
+# Rounded counters and a little extra weight keep small text clear over the sky.
+CLOUD_POP_STYLES = {
+    "caption": {"face": "rounded-bold", "tracking": 0.025},
+    "label": {"face": "rounded-bold", "tracking": 0.012},
+    "body": {"face": "rounded"},
+    "body-strong": {"face": "rounded-bold"},
+    "title": {"face": "rounded-bold"},
+    "value-s": {"face": "rounded-bold"},
+    "value": {"face": "rounded-bold"},
+    "value-l": {"face": "rounded"},
+    "display": {"face": "rounded"},
+}
+FACES = {"rounded": "Nunito-SemiBold.subset.ttf", "rounded-bold": "Nunito-Bold.subset.ttf",
+         "mono": "JetBrainsMono-Regular.subset.ttf", "light": "Inter-Light.subset.ttf",
          "regular": "Inter-Regular.subset.ttf", "medium": "Inter-Medium.subset.ttf",
          "semibold": "Inter-SemiBold.subset.ttf"}
 SYMBOLS = "DejaVuSans-Symbols.subset.ttf"
@@ -203,7 +216,7 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
 
         def add(cp):
             source = faces["mono"] if st.get("mono_digits") and ord("0") <= cp <= ord("9") else face
-            if cp not in source.cmap and source is faces["mono"]:
+            if cp not in source.cmap and source in (faces["mono"], faces["rounded"], faces["rounded-bold"]):
                 source = faces["regular"]
             if cp not in source.cmap:
                 source = symbols
@@ -277,7 +290,7 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
     key_src += json.dumps(styles, sort_keys=True).encode() + repr((ranges, syms)).encode()
 
     out = bytearray(b"SXATLAS\0")
-    out += struct.pack("<IIQfii", 6, 0x01020304, fnv(bytes(key_src)), scale, width, height)
+    out += struct.pack("<IIQfii", 7, 0x01020304, fnv(bytes(key_src)), scale, width, height)
     for m in metrics:
         out += struct.pack("<4f", *m)
     for s in range(len(styles)):
@@ -304,6 +317,7 @@ def main():
     styles = [tokens["font"]["style"][k] for k in STYLE_ORDER]
     styles += [{**tokens["font"]["style"][k], **CLASSIC_STYLES.get(k, {})} for k in STYLE_ORDER]
     styles += [{**tokens["font"]["style"][k], **NOIR_STYLES.get(k, {})} for k in STYLE_ORDER]
+    styles += [{**tokens["font"]["style"][k], **CLOUD_POP_STYLES[k]} for k in STYLE_ORDER]
     fonts = ROOT / "resources/fonts"
     faces = {k: Face(fonts / v) for k, v in FACES.items()}
     symbols = Face(fonts / SYMBOLS)
