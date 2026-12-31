@@ -64,6 +64,7 @@ std::int64_t RetriggerScheduler::onStep(const notes::NoteEvent& step, RetrigSpec
     p.kind = step.kind;
     p.dry = step.dry;
     p.gate = gateFrames > 0 ? gateFrames : 0;
+    p.swung = step.swung;
     p.nextAt = p.origin + offsetOf(p, 1);
     p.unlatchAt = p.origin < unlatchAt_ ? unlatchAt_ : kNever; // a step of the old pattern in the switch's block
     copyLocks(t, step);

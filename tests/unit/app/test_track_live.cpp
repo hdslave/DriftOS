@@ -10,6 +10,7 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "domain/Performer.h"
+#include "domain/Recorder.h"
 #include "edit/CommandBus.h"
 #include "engine/BlockContext.h"
 #include "engine/Engine.h"
@@ -227,4 +228,47 @@ TEST_CASE("track live: the roll grows each held key of a recorded chord until it
     holds = held();
     REQUIRE(holds.size() == 1);
     CHECK(holds[0].pitch == -1);
+}
+
+TEST_CASE("track live: the note that grows on the roll is as long as the LENGTH its release records",
+          "[app][track-live][stock-midi-gate]")
+{
+    const bool stock = GENERATE(true, false);
+    CAPTURE(stock);
+    auto project = model::newProject();
+    if (stock)
+    {
+        project->origin.format = "sp16-prj";
+        project->origin.sourceVersion = 3;
+    }
+    project->settings.swing = 60; // a fifth of a step
+    project->settings.tempo = 120;
+    project->scenes[0].tracks[0].type = model::TrackType::Midi;
+    Rig r(std::move(project));
+    domain::Performer perf {r.bus, &r.host.bridge()};
+    domain::Recorder recorder {r.bus};
+    const auto steps = [&r, &recorder](double n)
+    {
+        r.run(static_cast<int>(n * 5512.5 / engine::kBlockFrames)); // 120 BPM at 44.1 kHz
+        engine::EngineEvent e;
+        while (r.host.engine().events().pop(e))
+            recorder.onEvent(e, 0, 0);
+    };
+    r.settle();
+    perf.setSelected(0);
+    perf.toggleRecArm();
+    perf.play();
+    steps(1.3); // past the swung second step
+    perf.padPress(0, 100);
+    steps(1.5);
+    const auto* v = static_cast<const gui::screens::SequenceView*>(r.router.view("sequence"));
+    REQUIRE(v->held.size() == 1);
+    CHECK(v->held[0].step == 1);
+    const double grown = v->held[0].length / 120.0;
+    CHECK(grown == Catch::Approx(1.5 + (stock ? 0.2 : 0.0)).margin(0.05));
+    perf.padRelease(0);
+    steps(0.1);
+    const auto* length = r.bus.project().scenes[0].patterns[0].lock(1, 0, model::LockSlot::MidiLength);
+    REQUIRE(length != nullptr);
+    CHECK(length->value == Catch::Approx(grown).margin(0.05));
 }

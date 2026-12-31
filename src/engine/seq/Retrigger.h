@@ -184,6 +184,7 @@ public:
             e.semitones = p.semitones;
             e.key = p.key;
             e.restNotes = p.rests;
+            e.swung = p.swung;
             e.kind = p.kind;
             e.source = notes::NoteSource::Retrigger;
             e.frame = static_cast<std::uint8_t>(rel < 0 ? 0 : rel);
@@ -266,7 +267,7 @@ private:
         std::int64_t lastAt = kNever;        // the repeat played last
         double step = 0.0, divisor = 1.0, swing = 0.0;
         std::int32_t next = 0, count = 0;    // index of the next repeat (1 …), the step's count (a run can carry on)
-        std::uint8_t velocity = 0, rollShape = 0, rests = 0; // rests: NoteEvent::restNotes of the step
+        std::uint8_t velocity = 0, rollShape = 0, rests = 0, swung = 0; // NoteEvent::restNotes and swung of the step
         std::int8_t semitones = 0;
         std::uint8_t key = 60;
         notes::NoteKind kind = notes::NoteKind::On;

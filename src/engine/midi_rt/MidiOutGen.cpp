@@ -80,6 +80,11 @@ double stepFrames(double bpm, double sampleRate) noexcept
 {
     return 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate;
 }
+// How late the note starts for its LENGTH, in steps (NoteEvent::swung).
+double lateOf(const notes::NoteEvent& e) noexcept
+{
+    return e.swung == 0 ? 0.0 : e.swung / static_cast<double>(model::musictime::kSwingPerStep);
+}
 // The own velocities, lengths and starts of a step's chord notes, for a trigger at `velocity`: one test for a step
 // without any.
 // A strummed chord's event is one note of it and brings its own (NoteEvent::memberVelocity, memberLength).
@@ -91,7 +96,7 @@ notes::OwnNotes ownNotes(const notes::NoteEvent& e, int velocity, double bpm, do
     if (e.locks == nullptr || (e.locks->maskHi & kOwnLocks) == 0 || e.locks->values == nullptr || e.absoluteNote >= 0)
         return own;
     own.any = true;
-    const double framesPerStep = stepFrames(bpm, sampleRate);
+    const double framesPerStep = stepFrames(bpm, sampleRate), late = lateOf(e);
     for (std::size_t i = 0; i < own.lengths.size(); ++i)
     {
         float v = 0.0f;
@@ -99,8 +104,9 @@ notes::OwnNotes ownNotes(const notes::NoteEvent& e, int velocity, double bpm, do
             own.velocities[i] = static_cast<std::uint8_t>(model::ownVelocity(velocity, v));
         if (e.locks->get(static_cast<int>(model::kNoteLenSlots[i]), v))
             // Rounded down, as the step's own LENGTH is: it ends no later than a step that starts there.
-            own.lengths[i] =
-                std::max(1, static_cast<std::int32_t>(static_cast<double>(v) * framesPerStep + 1e-6));
+            own.lengths[i] = std::max(1, static_cast<std::int32_t>(
+                                             model::musictime::soundingLength(static_cast<double>(v), late) *
+                                                 framesPerStep + 1e-6));
         if (e.locks->get(static_cast<int>(model::kNoteDelaySlots[i]), v))
             own.delays[i] = static_cast<std::int32_t>(static_cast<double>(v) * framesPerStep + 1e-6);
         own.delayed |= own.delays[i] > 0;
@@ -771,7 +777,8 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     r.velocity = e.memberVelocity > 0 ? e.memberVelocity : vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100);
     const float steps = lockOr(e, LockSlot::MidiLength, strip.length >= 0 ? strip.length : s.length);
     // Rounded down, as the steps' own frames are (Sequencer::framesForGate): one step's note never outlasts the step.
-    r.length = std::max<std::int64_t>(1, static_cast<std::int64_t>(static_cast<double>(steps) * framesPerStep + 1e-6));
+    const double sounds = model::musictime::soundingLength(static_cast<double>(steps), lateOf(e));
+    r.length = std::max<std::int64_t>(1, static_cast<std::int64_t>(sounds * framesPerStep + 1e-6));
     if (e.memberLength > 0)
         r.length = e.memberLength;
     r.keys = pitchesOf(e, s, mono);

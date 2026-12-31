@@ -107,6 +107,7 @@ struct NoteEvent
     bool toStep = false;            // a pad press that a held step took, or a repeat of it: not recorded
     std::uint8_t restNotes = 0;     // bit i: the step's NOTE i + 1 is left out (DRUM MACHINE: the kit dropped it)
     std::int32_t gateFrames = 0;    // a sequenced note's scheduled duration, also used by retriggers and MIDI FX
+    std::uint8_t swung = 0;         // SWING, 1/300 step, that delays the start and not the end (a stock project's MIDI)
     std::int8_t transposed = 0;     // of `semitones`, the TRANSPOSE the router added (a step's)
     bool ownTranspose = false;      // the track's plug-in adds TRANSPOSE itself, live notes included: none is in here
 

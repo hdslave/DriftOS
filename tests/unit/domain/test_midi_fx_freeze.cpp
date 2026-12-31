@@ -416,6 +416,34 @@ TEST_CASE("FREEZE TO PATTERN: the frozen pattern played dry = the live chain (EC
     sameNotes(bus.project(), bus.project(), r.target, 4.0 * period, period);
 }
 
+TEST_CASE("FREEZE TO PATTERN: the notes of a stock project's swung steps last as they did",
+          "[domain][midi-fx][freeze][stock-midi-gate]")
+{
+    auto p = midiProject(16);
+    p->origin.format = "sp16-prj";
+    p->origin.sourceVersion = 3;
+    p->settings.swing = 90; // 0.3 of a step
+    chord(*p, 3, {100, 90, 80, 70}, {2.0, 1.0, 2.0, 1.5});
+    chord(*p, 8, {100, 90, 80, 70}, {2.0, 1.0, 2.0, 1.5});
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    const int target = f.report.target;
+    bus.execute(std::move(f.command));
+    for (const int s : {3, 8})
+    {
+        CAPTURE(s);
+        const auto notes = soundingOn(bus.project(), target, s);
+        REQUIRE(notes.size() == 4);
+        // Each is as long as before, so the frozen step holds the LENGTHs of the first one.
+        const std::array length {2.0, 1.0, 2.0, 1.5};
+        for (std::size_t i = 0; i < notes.size(); ++i)
+            CHECK(notes[i].length == Catch::Approx(length[i]).margin(0.01));
+    }
+}
+
 TEST_CASE("FREEZE TO PATTERN: a note just before the loop's end stays there (the last step's +47) or on step 1",
           "[domain][midi-fx][freeze]")
 {

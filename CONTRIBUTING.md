@@ -32,8 +32,12 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 Push shared effect changes to the **same branch name** in both DriftOS and DriftMix before opening the two PRs.
 [Effect slot sync](.github/workflows/slot-sync.yml) compares the proposed merge with the matching branch in the
 other repository. Without a companion branch, or for a PR from a fork, it compares against the other app's
-`main`. If the companion arrived later, rerun the check. The daily check and manual runs compare both
-`main` branches directly so a missing second merge is visible.
+`main`. If the companion arrived later, rerun the check.
+
+Both apps require this check before merging into `main`. Pull requests that leave slot code, helpers,
+tests and the check itself untouched pass without fetching the other app. Merge both PRs together.
+The daily run compares both `main` branches to catch a missed merge. A manual run compares the
+selected revision with the other app's `main`.
 
 To check local edits, supply the two checkout paths in this order from either repository.
 
