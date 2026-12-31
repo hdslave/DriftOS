@@ -512,13 +512,17 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     REQUIRE(rig.wait([&] { return ! rig.status(0).waiting; }));
     draw();
     finger(hal::TouchEvent::Kind::Down, 700, 270);
+    rig.run(60);
+    CHECK_FALSE(rig.status(0).held); // it may be a tap
     draw();
-    CHECK(rig.status(0).held);
+    rig.run(60);
+    CHECK(rig.status(0).held); // it stayed
+    draw();
     CHECK(drew("SCRATCH"));
-    finger(hal::TouchEvent::Kind::Move, 700 - 96, 270); // 60 pixels, half a second
+    finger(hal::TouchEvent::Kind::Move, 700 - 12 - 96, 270); // it sets off, then 60 pixels, half a second
     rig.run(200);
     CHECK(rig.status(0).position == Catch::Approx(22080).margin(400));
-    finger(hal::TouchEvent::Kind::Up, 700 - 96, 270);
+    finger(hal::TouchEvent::Kind::Up, 700 - 12 - 96, 270);
     rig.run(60);
     draw();
     CHECK_FALSE(rig.status(0).held);

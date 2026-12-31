@@ -1253,7 +1253,7 @@ A DECK plays a song from the stick. The pattern can trigger hot cues. Plain step
 
 1. Choose **DECK** in TRACK TYPE, then tap **BROWSE** and load a WAV, AIFF, FLAC or MP3 file. The song waits at its start.
 2. Tap **PLAY** in TRACK MENU or strike the track's pad. The same action pauses it.
-3. Put a finger on the large waveform and move it to scratch, or to nudge the song with JOG on NUDGE. On the small waveform of the whole song, slide to the place you want and lift to jump there. **SEEK** moves one second at a time, or a twentieth with SHIFT.
+3. Put a finger on the large waveform and move it to scratch, or to nudge the song with JOG on NUDGE. A short tap leaves the song alone. On the small waveform of the whole song, tap a place to jump there, or slide to it and lift. **SEEK** moves one second at a time, or a twentieth with SHIFT.
 4. Turn **TEMPO** for up to 50% slower or faster. Pitch follows the speed. **KEY** changes the pitch alone, up to 12 semitones either way.
 5. Tap the large waveform to select it. Tap it again to open the full **DECK** page.
 
@@ -1275,7 +1275,7 @@ The full DECK page has the same song with more keys. The tab at the top right sh
 | RESTART | Back to the start, playing on or paused as it was. |
 | SYNC | The song follows DriftOS's tempo and beats. It needs the song's BPM first. Switched off, the song keeps the speed it has. |
 | QUANTIZE | Cues and jumps land on the beat. |
-| JOG | What a finger on the large waveform does. SCRATCH: the song follows it like a record under a hand. NUDGE: the song plays on, a little faster while the finger moves the song forward, a little slower while it holds it back. |
+| JOG | What a finger on the large waveform does. SCRATCH: the song follows it like a record under a hand, and stops while the finger rests on it. NUDGE: the song plays on, a little faster while the finger moves the song forward, a little slower while it holds it back. |
 | STRIP | Hands the touch strip to this deck. SEARCH moves through the whole song, SCRATCH or NUDGE does what JOG says, RIBBON gives the strip back. |
 
 1. Turn SLICE mode on: the sixteen pads are the song's **hot cues**. Strike an empty pad to set one where the song is, a lit one to play from it. The same cues are on the DECK page. Hold SHIFT with the pad, or tap it there with SHIFT, to remove one.

@@ -39,33 +39,69 @@ DeckWave::DeckWave(ScreenHost* host, float x, float y, int width, int near) noex
 
 void DeckWave::hand(bool on) { host_->command({kDeckGrab, on ? 1 : 0}); }
 
-void DeckWave::press(const DeckView& v, float x, Grip grip)
+// The finger has the song. `settled`: it follows from here on; else once the finger has moved on from `x`.
+void DeckWave::take(float x, bool settled)
+{
+    grip_ = Grip::Hand;
+    fromX_ = x;
+    settled_ = settled;
+    hand(true);
+}
+
+float DeckWave::aimAt(float x) const noexcept { return std::clamp((x - whole_.x) / whole_.w, 0.0f, 1.0f); }
+
+void DeckWave::press(const DeckView& v, float x, float y, Grip grip, double nowMs)
 {
     drop();
     grip_ = v.ready() ? grip : Grip::Rest;
-    fromX_ = x;
-    fromY_ = -1;
-    if (grip_ == Grip::Hand)
-        hand(true);
-    else if (grip_ == Grip::Aim)
-        aim_ = std::clamp((x - whole_.x) / whole_.w, 0.0f, 1.0f);
+    downMs_ = nowMs;
+    fromX_ = x_ = x;
+    fromY_ = y;
+    settled_ = false;
+    if (grip_ == Grip::Aim)
+        aim_ = aimAt(x);
 }
 
-void DeckWave::drag(const DeckView& v, float x, float y)
+void DeckWave::tick(double nowMs)
 {
-    if (fromY_ < 0)
-        fromY_ = y;
-    if (grip_ == Grip::Rest && v.ready() && touch::pastTap(x - fromX_, y - fromY_))
+    if (grip_ == Grip::Touch && nowMs - downMs_ >= kHoldMs)
+        take(x_, false); // what it drifted until now does not move the song
+}
+
+void DeckWave::drag(const DeckView& v, float x, float y, double nowMs)
+{
+    tick(nowMs);
+    x_ = x;
+    const float by = x - fromX_;
+    switch (grip_)
     {
-        grip_ = Grip::Hand;
-        fromX_ = x; // from here on: the song does not jump by what a tap may wander
-        hand(true);
+    case Grip::Rest:
+        if (v.ready() && touch::pastTap(by, y - fromY_))
+            take(x, true); // from here on: the song does not jump by what a tap may wander
+        break;
+    case Grip::Touch:
+        if (std::abs(by) >= kSetOff)
+            take(x, true);
+        break;
+    case Grip::Hand:
+        if (! settled_)
+        {
+            if (std::abs(by) < kSettle)
+                break;
+            settled_ = true;
+            fromX_ += std::copysign(kSettle, by);
+        }
+        if (v.wave.perSecond > 0)
+            host_->command({kDeckDrag, static_cast<int>(std::lround(static_cast<double>((fromX_ - x) / px) /
+                                                                    v.wave.perSecond * kDeckDragSpan))});
+        break;
+    case Grip::Aim:
+        settled_ = settled_ || touch::pastTap(by, 0) || (nowMs - downMs_ >= kHoldMs && std::abs(by) >= kSettle);
+        if (settled_)
+            aim_ = aimAt(x);
+        break;
+    case Grip::None: break;
     }
-    else if (grip_ == Grip::Hand && v.wave.perSecond > 0)
-        host_->command({kDeckDrag, static_cast<int>(std::lround(static_cast<double>((fromX_ - x) / px) /
-                                                                v.wave.perSecond * kDeckDragSpan))});
-    else if (grip_ == Grip::Aim)
-        aim_ = std::clamp((x - whole_.x) / whole_.w, 0.0f, 1.0f);
 }
 
 bool DeckWave::lift()
@@ -75,7 +111,7 @@ bool DeckWave::lift()
     drop();
     if (was == Grip::Aim)
         host_->command({kDeckSeek, static_cast<int>(std::lround(to * static_cast<float>(kDeckSeekSpan)))});
-    return was == Grip::Rest;
+    return was == Grip::Rest || was == Grip::Touch;
 }
 
 void DeckWave::drop()
@@ -94,7 +130,8 @@ double DeckWave::seconds(const DeckView& v) const noexcept
 
 bool DeckWave::dirty(const DeckView& v, double nowMs) const noexcept
 {
-    return v.ready() && (picture_ == nullptr || picture_->dirty(v, nowMs) || marksOf(v) != drawn_);
+    return v.ready() && (picture_ == nullptr || picture_->dirty(v, nowMs) || marksOf(v) != drawn_ ||
+                         grip_ == Grip::Touch); // (tick)
 }
 
 void DeckWave::draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::uint32_t colour)

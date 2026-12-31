@@ -2,11 +2,11 @@
 // cues in it, over the whole song; below them its time, tempo, key and place in the bar, the deck's keys, its sixteen hot
 // cues and its own XY pad. Hold a step to assign a hot cue. SEQUENCE shows those steps.
 //
-// A finger on the song scratches at once here, or nudges it (JOG), one on the whole song jumps. CUE plays as long as it is held. A tap on a
-// hot cue sets it or jumps to it, SHIFT and a tap takes it off, as the pads do in SLICE. STRIP hands the touch strip to
-// this deck: SEARCH moves through the song, SCRATCH or NUDGE does what a finger on the song does. The rotary goes from
-// key to key and presses them;
-// the knobs are the deck's (DeckKnobs.h), the pad's own while its name is selected.
+// A finger that moves on the song or stays on it scratches here, or nudges it (JOG); a tap leaves the song alone. One on
+// the whole song jumps. CUE plays as long as it is held. A tap on a hot cue sets it or jumps to it, SHIFT and a tap takes
+// it off, as the pads do in SLICE. STRIP hands the touch strip to this deck: SEARCH moves through the song, SCRATCH or
+// NUDGE does what a finger on the song does. The rotary goes from key to key and presses them; the knobs are the deck's
+// (DeckKnobs.h), the pad's own while its name is selected.
 #include "gui/core/Owners.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/ScreenSpec.h"
@@ -157,7 +157,7 @@ public:
         if (lifted)
             wave_.lift();
         else if (v != nullptr)
-            wave_.drag(*v, x, y);
+            wave_.drag(*v, x, y, ctx.nowMs);
         return true;
     }
     void releaseHold() override { drop(); }
@@ -180,6 +180,7 @@ public:
     {
         if (host_ == nullptr)
             return;
+        wave_.tick(ctx.nowMs);
         const auto* v = view();
         shown_ = shownOf(v);
         const auto colour = trackColour();
@@ -316,9 +317,9 @@ private:
         if (v == nullptr)
             return false;
         if (v->ready() && contains(wave_.wholeHit(), x, y))
-            wave_.press(*v, x, DeckWave::Grip::Aim);
+            wave_.press(*v, x, y, DeckWave::Grip::Aim, nowMs);
         else if (v->ready() && contains(wave_.nearArea(), x, y))
-            wave_.press(*v, x, DeckWave::Grip::Hand);
+            wave_.press(*v, x, y, DeckWave::Grip::Touch, nowMs);
         else if (y >= kWaveY && y < kInfo.y - 8 && v->state == DeckView::State::Empty)
             return browse();
         else if (const int i = itemAt(x, y); i >= 0)

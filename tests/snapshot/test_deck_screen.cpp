@@ -280,6 +280,111 @@ TEST_CASE("snapshot.deck: on TRACK MENU a tap selects the song, a second one ope
     CHECK(fx.shell->current().id == gui::screens::kDeckScreen);
 }
 
+TEST_CASE("snapshot.deck: on DECK a tap leaves the song alone, a finger that stays or moves takes it", "[snapshot][deck]")
+{
+    using namespace gui::screens;
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    fx.view.nudge = GENERATE(false, true);
+    REQUIRE(fx.shell->open(kDeckScreen));
+    fx.settle();
+    const auto grabs = [&] { return fx.sentOf(kDeckGrab); };
+    const auto drags = [&] { return fx.sentOf(kDeckDrag); };
+    const auto frame = [&](double ms) { // one of the screen's, so much later
+        fx.now += ms;
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, fx.now);
+    };
+    fx.finger(gui::touch::kDown, kFullMiddle, kFullNear);
+
+    SECTION("a tap, as one wanders on the panel")
+    {
+        for (const float x : {5.0f, -8.0f, 14.0f, 24.0f})
+        {
+            fx.finger(gui::touch::kDrag, kFullMiddle + x, kFullNear + 30);
+            frame(16);
+        }
+        fx.finger(gui::touch::kUp, kFullMiddle + 24, kFullNear + 30);
+        frame(500);
+        CHECK(grabs().empty());
+        CHECK(drags().empty());
+        CHECK(fx.shell->current().id == kDeckScreen);
+    }
+    SECTION("one that stays has the song, which moves once the finger moves on")
+    {
+        fx.view.playing = false;
+        fx.finger(gui::touch::kDrag, kFullMiddle + 16, kFullNear);
+        frame(100);
+        CHECK(grabs().empty());
+        CHECK(fx.shell->dirty(fx.now)); // the panel need not report anything: a frame sees that it stays
+        frame(100);
+        REQUIRE(grabs().size() == 1);
+        frame(16);
+        CHECK_FALSE(fx.shell->dirty(fx.now));
+        CHECK(grabs()[0].a == 1);
+        fx.finger(gui::touch::kDrag, kFullMiddle + 8, kFullNear);
+        CHECK(drags().empty());
+        fx.finger(gui::touch::kDrag, kFullMiddle + 16 - 12 - 19.2f, kFullNear); // 12 pixels further: a tenth of a second
+        REQUIRE(drags().size() == 1);
+        CHECK(std::abs(drags()[0].a - kDeckDragSpan / 10) <= kDeckDragSpan / 120);
+        fx.finger(gui::touch::kDrag, kFullMiddle + 16 - 12, kFullNear); // … and back
+        REQUIRE(drags().size() == 2);
+        CHECK(std::abs(drags()[1].a) <= kDeckDragSpan / 120);
+        fx.finger(gui::touch::kUp, kFullMiddle + 4, kFullNear);
+        REQUIRE(grabs().size() == 2);
+        CHECK(grabs()[1].a == 0);
+    }
+    SECTION("one that moves has it at once, and the song does not jump")
+    {
+        fx.finger(gui::touch::kDrag, kFullMiddle - 32, kFullNear);
+        REQUIRE(grabs().size() == 1);
+        CHECK(drags().empty());
+        fx.finger(gui::touch::kDrag, kFullMiddle - 32 - 192, kFullNear); // 120 pixels: a second onwards
+        REQUIRE(drags().size() == 1);
+        CHECK(drags()[0].a == kDeckDragSpan);
+        fx.finger(gui::touch::kUp, kFullMiddle - 224, kFullNear);
+        REQUIRE(grabs().size() == 2);
+        CHECK(grabs()[1].a == 0);
+    }
+    SECTION("the page is left before it has the song")
+    {
+        REQUIRE(fx.shell->open("track.menu"));
+        frame(500);
+        CHECK(grabs().empty());
+    }
+}
+
+TEST_CASE("snapshot.deck: a tap on the whole song jumps to where the finger came down", "[snapshot][deck]")
+{
+    const bool full = GENERATE(false, true);
+    CAPTURE(full);
+    constexpr double kLength = 200.1; // half of it is well inside a tenth
+    DeckScreen fx(gui::theme::Skin::Classic);
+    fx.view = {.state = DeckView::State::Ready, .name = "Night Train", .playing = true, .seconds = 10, .length = kLength};
+    if (full)
+        REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
+    fx.settle();
+    const float y = full ? kFullWhole : kMenuWhole, middle = full ? kFullMiddle : kMenuMiddle;
+    const auto seconds = [&] {
+        const auto seeks = fx.sentOf(gui::screens::kDeckSeek);
+        REQUIRE_FALSE(seeks.empty());
+        return seeks.back().a * kLength / gui::screens::kDeckSeekSpan;
+    };
+    fx.finger(gui::touch::kDown, middle, y);
+    fx.finger(gui::touch::kDrag, middle + 32, y);
+    fx.finger(gui::touch::kUp, middle + 32, y);
+    CHECK(seconds() == Catch::Approx(100.0).margin(0.3));
+
+    fx.finger(gui::touch::kDown, middle, y); // it lies there, then goes on a little: placed as finely as it moves
+    fx.now += 200;
+    fx.finger(gui::touch::kDrag, middle + 8, y);
+    CHECK(fx.drew("1:40.0"));
+    fx.finger(gui::touch::kDrag, middle + 32, y);
+    fx.finger(gui::touch::kUp, middle + 32, y);
+    CHECK(seconds() == Catch::Approx(100.0 + 200.0 * 32 / (full ? 1209.6 : 857.6)).margin(0.3));
+}
+
 TEST_CASE("snapshot.deck: a hand lets go when the page is left or a popup takes the finger", "[snapshot][deck]")
 {
     DeckScreen fx(gui::theme::Skin::Classic);
@@ -287,7 +392,8 @@ TEST_CASE("snapshot.deck: a hand lets go when the page is left or a popup takes 
     fx.view = playing(song);
     REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
     fx.settle();
-    fx.finger(gui::touch::kDown, kFullMiddle, kFullNear); // here it scratches at once
+    fx.finger(gui::touch::kDown, kFullMiddle, kFullNear);
+    fx.finger(gui::touch::kDrag, kFullMiddle + 32, kFullNear);
     REQUIRE(fx.sentOf(gui::screens::kDeckGrab).size() == 1);
     REQUIRE(fx.shell->open("track.menu"));
     REQUIRE(fx.sentOf(gui::screens::kDeckGrab).size() == 2);

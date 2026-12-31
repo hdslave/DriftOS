@@ -4,6 +4,10 @@
 // reads (0, 0), always outside). A finger is down after kStableFrames consecutive in-rectangle samples that do not
 // jump by more than jumpMax raw units (the firmware's 4-sample debounce); it is up after releaseFrames samples outside.
 //
+// As a finger lifts, its last sample often leaps to the side. So a step of more than leapMin raw units, and of more than
+// twice the one before it, counts once another sample in contact follows; a lift instead leaves the finger where it was.
+// A finger that sets off speeds up over several samples and is followed at once.
+//
 // Mapping raw → logical 800 × 480: the hal::TouchCalibration affine map (TOUCH PANEL CALIBRATION writes it; the
 // default is the factory calibration: x = (940 − rawX)·720/868 + 40, y = (rawY − 87)·405/779 + 29), clamped.
 #pragma once
@@ -21,6 +25,7 @@ struct TouchContact
     int jumpMax = 48;
     int releaseFrames = 2;
     int deadbandPx = 2;
+    int leapMin = 8;
 };
 
 // The factory calibration as an affine map.
@@ -48,5 +53,7 @@ private:
     bool down_ = false;
     int candidate_ = 0, outside_ = 0, lastRawX_ = 0, lastRawY_ = 0, x_ = 0, y_ = 0;
     int contactX_ = -1, contactY_ = -1; // the last steady sample of this contact
+    int step_ = 0;       // from the last sample but one to the last
+    bool leapt_ = false; // … which leapt: the next one decides
 };
 } // namespace platform::imx6::io
