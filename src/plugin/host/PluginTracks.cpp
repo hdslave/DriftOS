@@ -234,7 +234,7 @@ base::Result<int> PluginTracks::saveDirty(const clap::StateStore& store, bool se
             if (s.node != nullptr && s.phase == Phase::Live)
             {
                 auto& inst = s.node->instance();
-                if ((inst.stateDirty() || (settle && inst.snapshotStateOnDemand())) && inst.canSaveState())
+                if ((inst.stateDirtyNow() || (settle && inst.snapshotStateOnDemand())) && inst.canSaveState())
                 {
                     auto st = settle ? inst.saveSettledState() : inst.saveState();
                     if (! st)
@@ -415,7 +415,7 @@ void PluginTracks::beginDown(int scene, int track, bool ringOut)
     auto& inst = s.node->instance();
     if (! s.unmountWhenDown)
         s.recent = inst.recentParams();
-    if (! s.unmountWhenDown && (inst.stateDirty() || inst.snapshotStateOnDemand() || s.state.empty()))
+    if (! s.unmountWhenDown && (inst.stateDirtyNow() || inst.snapshotStateOnDemand() || s.state.empty()))
         if (auto st = inst.saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
         {
             s.state = std::move(st.value());
@@ -485,7 +485,7 @@ base::Result<std::vector<std::byte>> PluginTracks::stateNow(int scene, int track
     if (s.node != nullptr && s.phase == Phase::Live)
     {
         auto& inst = s.node->instance();
-        if (inst.stateDirty() || inst.snapshotStateOnDemand())
+        if (inst.stateDirtyNow() || inst.snapshotStateOnDemand())
             if (auto st = inst.saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
             {
                 s.state = std::move(st.value());

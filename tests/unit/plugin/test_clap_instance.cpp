@@ -558,6 +558,7 @@ TEST_CASE("clap: engine automation (PARAM_VALUE, into the cache) and modulation 
     fx.reset();
     plugintest::Block out;
     const auto edits = h.inst->stateEdits();
+    h.inst->clearDirty();
     // A sleeping plug-in wakes for them; frames are kept (sample-accurate automation).
     h.audio.run([&] {
         REQUIRE(h.inst->automate(1, 1.5, 12));
@@ -572,6 +573,7 @@ TEST_CASE("clap: engine automation (PARAM_VALUE, into the cache) and modulation 
     h.inst->idle(0);
     CHECK(h.inst->value(1) == 1.5); // the value cache follows automation; modulation is not stored
     CHECK(h.inst->stateEdits() == edits); // and it is no edit: the sequence plays it again
+    CHECK_FALSE(h.inst->stateDirty());
     while (! h.inst->detach())
         h.block();
     h.audio.run([&] { CHECK_FALSE(h.inst->automate(1, 0.5)); }); // detached: refused
@@ -680,13 +682,15 @@ TEST_CASE("clap: a value the plug-in reports as derived (DONT_RECORD) changes it
     CHECK(h.inst->value(kSeed) == 1.0);
     CHECK(h.inst->stateChanges() == changes + 1); // what a save holds changed
     CHECK(h.inst->stateEdits() == edits);         // but nobody edited it
-    CHECK_FALSE(h.inst->stateDirty());            // (a plug-in with its own state: nothing is marked dirty for it)
+    CHECK_FALSE(h.inst->stateDirty());            // so it leaves nothing to save, however long the sequence plays
     // The same report as an edit (as from its own screen) is one.
     fx.seedDerived = false;
     toBar();
     h.inst->idle(0);
     CHECK(h.inst->value(kSeed) == 2.0);
     CHECK(h.inst->stateEdits() == edits + 1);
+    CHECK(h.inst->stateDirty());
+    h.inst->clearDirty();
     // An edit and a derived value taken in by the same UI frame: an edit.
     fx.seedDerived = true;
     fx.selfGain = 0.5; // the next block reports Gain as an edit
@@ -696,6 +700,8 @@ TEST_CASE("clap: a value the plug-in reports as derived (DONT_RECORD) changes it
     CHECK(h.inst->value(kSeed) == 3.0);
     CHECK(h.inst->stateEdits() == edits + 2);
     CHECK(h.inst->stateChanges() == changes + 3);
+    CHECK(h.inst->stateDirty());
+    h.inst->clearDirty();
     // A derived value with reports that change nothing taken in by the same UI frame (Gain as it is, and the read-only
     // Velocity of a note): no edit.
     fx.seedEveryBar = false;
@@ -708,6 +714,7 @@ TEST_CASE("clap: a value the plug-in reports as derived (DONT_RECORD) changes it
     CHECK(h.inst->value(5) == 1.0); // the note's Velocity, reported
     CHECK(h.inst->stateEdits() == edits + 2);
     CHECK(h.inst->stateChanges() == changes + 4);
+    CHECK_FALSE(h.inst->stateDirty());
 }
 
 TEST_CASE("clap: the controller messages from MIDI IN a plug-in gets are counted (liveControls), no other",

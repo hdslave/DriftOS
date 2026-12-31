@@ -62,6 +62,8 @@ base::Result<std::unique_ptr<clap::Instance>> OfflinePlugins::make(const std::st
                                                                    const std::string& presetRef, int track,
                                                                    bool strictState)
 {
+    // What it renders is kept: it waits for a save that has the project's files away.
+    const clap::ProjectFiles::Opening opening(clap::namesFiles(pluginId) ? &registry_.files() : nullptr, true);
     auto made = clap::Instance::create(registry_, path, pluginId, role, info_);
     if (! made)
         return made.error();

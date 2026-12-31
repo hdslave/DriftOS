@@ -15,11 +15,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -96,12 +98,32 @@ public:
     AllPicked picked() const;
     // A save that knew of the picks in `taken` has made the project's copies of those in `done`.
     void saved(const AllPicked& taken, const std::set<std::string>& done);
-    // The player picked a file in the place of one of the project's copies since the last call. That is a change to save,
-    // also when the state stays the same.
-    bool replacedOne() noexcept { return replaced_.exchange(false); }
-    // A plug-in was given one of `files` because the project's copy was away: on a FAT disk a save moves the project's
-    // files for a moment. The copy is back, and it is another file or the one given is gone.
-    bool missedCopyOf(const Files& files) const;
+    // The player picked a file since the last call. That is a change to save, also when the state stays the same: it can
+    // take the place of one of the project's copies.
+    bool pickedOne() noexcept { return pickedOne_.exchange(false); }
+
+    // A save has the project's files away for a moment (services/store/AtomicWriter.h), on a FAT disk for longer. It waits
+    // for the plug-ins that are opening theirs, each while its Opening lives. One that comes meanwhile waits for the save
+    // (`wait`), or finds what is there.
+    class Opening
+    {
+    public:
+        explicit Opening(ProjectFiles* files, bool wait = false); // null: it opens none
+        ~Opening();
+        Opening(const Opening&) = delete;
+        Opening& operator=(const Opening&) = delete;
+        bool missed() const noexcept { return missed_; } // the project's files are away
+
+    private:
+        ProjectFiles* files_;
+        bool missed_ = false;
+    };
+    // The project's files are away until what this returns is gone.
+    std::shared_ptr<void> takeAway();
+    bool cameBack() noexcept { return back_.exchange(false); } // since the last call
+    // A plug-in was given one of `files` while the project's copy was away, or could not open it then (`missed`). The copy
+    // is back, and it is another file or the one given is gone.
+    bool missedCopyOf(const Files& files, bool missed) const;
 
 private:
     bool has(const std::string& name) const; // the project has a copy of the file by this name
@@ -111,6 +133,12 @@ private:
     std::set<std::string> away_; // names of those that were missing nevertheless
     AllPicked picked_;
     std::uint64_t picks_ = 0;
-    std::atomic<bool> replaced_ {false};
+    std::atomic<bool> pickedOne_ {false};
+
+    std::mutex gate_;
+    std::condition_variable gateMoved_;
+    int opening_ = 0;       // Openings
+    bool takenAway_ = false;
+    std::atomic<bool> back_ {false};
 };
 } // namespace plugin::clap

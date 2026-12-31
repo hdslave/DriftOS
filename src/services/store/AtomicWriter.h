@@ -51,6 +51,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -118,6 +119,9 @@ public:
     // Why every call would fail (no staging folder, or an earlier save that cannot be finished), before any work is done.
     base::Result<void> ready() const { return initError_ ? base::Result<void>(*initError_) : base::Result<void> {}; }
 
+    // commit() calls it just before the bundle that is there moves aside. What it returns goes when the new one, with all
+    // that it keeps of the old, is in its place.
+    void whileAway(std::function<std::shared_ptr<void>()> hold) { hold_ = std::move(hold); }
     base::Result<void> commit();
     // The destination was installed. The result of commit still reports any subsequent sync error.
     bool installed() const noexcept { return done_; }
@@ -200,6 +204,7 @@ private:
     std::set<Path> moving_; // files of the own bundle that stay as they are
     std::set<Path> split_;     // its folders that do not move whole: something in them does not come along
     std::function<Fault(Step)> faultHook_;
+    std::function<std::shared_ptr<void>()> hold_;
 };
 
 // A single file too long to hold in memory, as safe as with writeFileAtomically: it grows as <file>.tmp-<pid>-<random> in

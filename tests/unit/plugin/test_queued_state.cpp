@@ -175,6 +175,34 @@ TEST_CASE("queued state: a save right after the plug-in changed a value itself h
     CHECK_FALSE(h.inst->stateDirty()); // saved with it: nothing left for the autosave
 }
 
+TEST_CASE("queued state: a value a plug-in with clap.state changed itself is there to save, without its mark_dirty",
+          "[plugin][state][queued]")
+{
+    // CLAP (ext/state.h): a parameter value that changes says by itself that the state is dirty.
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    h.inst->idle(0);
+    h.inst->clearDirty();
+    h.block();
+    h.inst->idle(1);
+    REQUIRE_FALSE(h.inst->stateDirty()); // it plays, and changes nothing
+    fx.selfGain = 0.25;                  // its own screen moves Gain: a value among the next block's events
+    h.block();
+    h.inst->idle(2);
+    REQUIRE(h.inst->value(kGain) == 0.25);
+    CHECK(h.inst->stateDirty());
+    auto state = h.inst->saveState();
+    REQUIRE(state);
+    CHECK(gainIn(state.value()) == 0.25);
+    CHECK_FALSE(h.inst->stateDirty());
+    fx.selfGain = 0.25; // where it is already
+    h.block();
+    h.inst->idle(3);
+    CHECK_FALSE(h.inst->stateDirty());
+}
+
 namespace
 {
 // What a plug-in does when the texts or values of its parameters are others: params.rescan on the main thread, which
@@ -212,6 +240,121 @@ TEST_CASE("queued state: a rescan keeps the knob turns the audio thread has not 
     h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
     rescan(*h.inst, flags);
     CHECK(h.inst->value(kGain) == 0.25);
+}
+
+TEST_CASE("queued state: a value a rescan read before the plug-in reported it is an edit still",
+          "[plugin][state][queued]")
+{
+    // A plug-in whose own screen moves a value can ask for a rescan too (the texts read otherwise now), and the next
+    // UI frame can come before the block that reports the value.
+    const auto flags = GENERATE(as<clap_param_rescan_flags> {}, CLAP_PARAM_RESCAN_TEXT, CLAP_PARAM_RESCAN_VALUES);
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    REQUIRE(h.inst->setValue(kGain, 0.25));
+    h.block();
+    const auto quarter = h.inst->saveState();
+    REQUIRE(quarter);
+    REQUIRE(h.inst->setValue(kGain, 1.0));
+    h.block();
+    h.inst->idle(0);
+    REQUIRE(h.inst->saveState());
+    REQUIRE_FALSE(h.inst->stateDirty());
+    fx.quietGain = 0.25; // it has the value, and has not said so yet
+    h.block();
+    const auto edits = h.inst->stateEdits();
+    rescan(*h.inst, flags);
+    REQUIRE(h.inst->value(kGain) == 0.25);
+    CHECK_FALSE(h.inst->stateDirty()); // it can be one its own sequence chose
+    SECTION("the report marks it")
+    {
+        rescan(*h.inst, flags); // read once more, as it was
+        fx.selfGain = 0.25;
+        h.block();
+        h.inst->idle(1);
+        CHECK(h.inst->stateDirty());
+        CHECK(h.inst->stateEdits() == edits + 1);
+        h.inst->clearDirty();
+        fx.selfGain = 0.25; // said again: no edit
+        h.block();
+        h.inst->idle(2);
+        CHECK_FALSE(h.inst->stateDirty());
+        CHECK(h.inst->stateEdits() == edits + 1);
+    }
+    SECTION("it went back to what it was before it said anything")
+    {
+        fx.quietGain = 1.0;
+        h.block();
+        rescan(*h.inst, flags);
+        fx.selfGain = 1.0;
+        h.block();
+        h.inst->idle(1);
+        CHECK(h.inst->value(kGain) == 1.0);
+        CHECK_FALSE(h.inst->stateDirty());
+        CHECK(h.inst->stateEdits() == edits);
+    }
+    SECTION("a state loaded meanwhile brought it")
+    {
+        REQUIRE(h.inst->loadState(quarter.value()));
+        const auto loaded = h.inst->stateEdits();
+        fx.selfGain = 0.25;
+        h.block();
+        h.inst->idle(1);
+        CHECK_FALSE(h.inst->stateDirty());
+        CHECK(h.inst->stateEdits() == loaded);
+    }
+    SECTION("a save meanwhile has it already")
+    {
+        const auto state = h.inst->saveState();
+        REQUIRE(state);
+        REQUIRE(gainIn(state.value()) == 0.25);
+        fx.selfGain = 0.25;
+        h.block();
+        h.inst->idle(1);
+        CHECK_FALSE(h.inst->stateDirty());
+        CHECK(h.inst->stateEdits() == edits);
+    }
+}
+
+TEST_CASE("queued state: a value a rescan reads to another rounding is no edit", "[plugin][state][queued]")
+{
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    h.inst->idle(0);
+    h.inst->clearDirty();
+    const double rounded = 1.0 + 1.0e-8; // as from a plug-in that keeps it as a float
+    fx.quietGain = rounded;
+    h.block();
+    rescan(*h.inst, CLAP_PARAM_RESCAN_TEXT);
+    REQUIRE(h.inst->value(kGain) == rounded);
+    fx.selfGain = rounded;
+    h.block();
+    h.inst->idle(1);
+    CHECK_FALSE(h.inst->stateDirty());
+    CHECK(h.inst->stateEdits() == 0);
+}
+
+TEST_CASE("queued state: a save takes in what the plug-in reported since the last UI frame", "[plugin][state][queued]")
+{
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    h.inst->idle(0);
+    h.inst->clearDirty();
+    fx.selfGain = 0.25;
+    h.block();
+    const auto state = h.inst->saveState();
+    REQUIRE(state);
+    REQUIRE(gainIn(state.value()) == 0.25);
+    CHECK_FALSE(h.inst->stateDirty());
+    const auto edits = h.inst->stateEdits();
+    h.inst->idle(1);
+    CHECK_FALSE(h.inst->stateDirty()); // the report was in that save: nothing to write again
+    CHECK(h.inst->stateEdits() == edits);
 }
 
 TEST_CASE("queued state: a restart keeps the knob turns the audio thread has not taken yet", "[plugin][state][queued]")

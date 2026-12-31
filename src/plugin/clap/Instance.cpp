@@ -542,6 +542,8 @@ void Instance::refreshParams(bool keepQueued)
     params_.clear();
     values_.clear();
     paramIndex_.clear();
+    if (! keepQueued)
+        reread_.clear();
     ++paramsSerial_;
     if (paramsExt_ == nullptr)
     {
@@ -571,13 +573,20 @@ void Instance::refreshParams(bool keepQueued)
         if (paramsExt_->get_value != nullptr)
             paramsExt_->get_value(plugin_, p.id, &v);
         // A rescan while a step is playing reports the temporary plug-in value.
-        if (const auto* old = snapshot_ ? snapshot_->find(p.id) : nullptr;
-            old && old->base->playingAt(completed))
+        const auto* old = snapshot_ ? snapshot_->find(p.id) : nullptr;
+        if (old && old->base->playingAt(completed))
             v = old->base->value.load(std::memory_order_acquire);
         else if (const auto* q = p.readOnly() ? nullptr : queuedAfter(p.id, delivered))
         {
             v = std::clamp(q->value, p.minValue, p.maxValue);
             readBackAfter(*q);
+        }
+        if (keepQueued && old && ! p.readOnly())
+        {
+            const double was = old->base->value.load(std::memory_order_acquire);
+            const double near = 1.0e-6 * std::max(p.maxValue - p.minValue, std::fabs(v)); // it may keep it as a float
+            if (std::fabs(v - was) > near && std::ranges::find(reread_, p.id, &Reread::id) == reread_.end())
+                reread_.push_back({p.id, was});
         }
         paramIndex_[p.id] = params_.size();
         params_.push_back(std::move(p));
@@ -621,6 +630,8 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     build(ports_.inputs, inPtrs_, inBufs_);
     build(ports_.outputs, outPtrs_, outBufs_);
     routed_.assign(ports_.inputs.size(), {});
+    const ProjectFiles::Opening opening(projectFiles()); // it can read them for another sample rate
+    missedFiles_ = missedFiles_ || opening.missed();
     if (plugin_->activate == nullptr || ! plugin_->activate(plugin_, sampleRate_, 1, maxFrames_))
         return base::Result<void>::failure("The plug-in could not start its audio", info_.id);
     gestureReplayAt_ = gestureReplaySize_ = 0;
@@ -722,6 +733,7 @@ void Instance::idle(std::uint32_t nowMs)
     checkMain("idle");
     if (callbackRequested_.exchange(false, std::memory_order_acq_rel) && plugin_->on_main_thread != nullptr)
         plugin_->on_main_thread(plugin_);
+    dropEndedTouches();
     drainFromAudio();
     if (! activated_ && flushRequested_.exchange(false, std::memory_order_acq_rel) &&
         paramsExt_ != nullptr && paramsExt_->flush != nullptr)
@@ -793,9 +805,9 @@ void Instance::settleTouches() noexcept
     touchDrains_ = 0;
 }
 
-void Instance::trackTouches()
+void Instance::dropEndedTouches()
 {
-    // The gestures that had ended by the last drain: their last values have been taken, so automation may go on.
+    // The gestures that had ended by the last UI frame: their last values have been taken, so automation may go on.
     std::erase_if(touches_, [this](const Touch& t) {
         if ((t.gesture & 1u) != 0)
             return false;
@@ -805,6 +817,10 @@ void Instance::trackTouches()
     });
     if (touchDrains_ > 0 && --touchDrains_ == 0)
         settleTouches();
+}
+
+void Instance::trackTouches()
+{
     const auto changes = gestureChanges_.load(std::memory_order_acquire);
     if (std::exchange(gesturesSeen_, changes) == changes || snapshot_ == nullptr)
         return;
@@ -896,7 +912,12 @@ void Instance::drainFromAudio()
                     readBackAfter(*q);
                     continue;
                 }
-                const double before = values_[it->second];
+                double before = values_[it->second];
+                if (const auto told = std::ranges::find(reread_, p.id, &Reread::id); told != reread_.end())
+                {
+                    before = told->from;
+                    reread_.erase(told);
+                }
                 const bool changed = ! params_[it->second].readOnly() && before != p.value;
                 own = own || changed;
                 if (changed && ! p.derived)
@@ -918,12 +939,16 @@ void Instance::drainFromAudio()
     readBack(delivered);
     if (any)
         ++paramsSerial_;
-    // CLAP: a parameter the plug-in changed changes its state, with clap.state or without (counted; the flag below
-    // stays as it was for a plug-in that saves its own state). Values it derived alone are not edits (stateEdits).
+    // CLAP: a parameter the plug-in changed changes its state, with clap.state or without. An edit (made on its own
+    // screen, say) is to be saved, whether or not the plug-in calls mark_dirty for it too. Values it derived alone are
+    // no edits (stateEdits), only counted: its own sequence may choose some at every bar, and playing it leaves nothing
+    // to save.
     if (own)
         edits_.fetch_add(1, std::memory_order_acq_rel);
     if (own && ! ownEdit)
         derived_.fetch_add(1, std::memory_order_acq_rel);
+    if (ownEdit)
+        dirty_.store(true, std::memory_order_release);
     // A plug-in without clap.state that changed its own values (not the engine's automation): the host's params-v1
     // state is out of date.
     if (edited && stateExt_ == nullptr)
@@ -1367,6 +1392,7 @@ base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const s
 
 base::Result<std::vector<std::byte>> Instance::saveClapState(std::uint64_t& delivered)
 {
+    drainFromAudio(); // what it has reported by now is in the state: no reason to save again
     delivered = delivered_.load(std::memory_order_acquire); // edits the plug-in has processed before this call
     std::vector<std::byte> bytes;
     clap_ostream_t os {};
@@ -1391,7 +1417,13 @@ base::Result<std::vector<std::byte>> Instance::saveClapState(std::uint64_t& deli
     return dso_ == nullptr ? bytes : registry_->files().fromPlugin({info_.id, sharedFolderOf(info_.path)}, bytes, files_);
 }
 
-bool Instance::missedCopies() const { return dso_ != nullptr && registry_->files().missedCopyOf(files_); }
+ProjectFiles* Instance::projectFiles() const { return dso_ != nullptr && namesFiles(info_.id) ? &registry_->files() : nullptr; }
+
+bool Instance::missedCopies() const
+{
+    const auto* project = projectFiles();
+    return project != nullptr && project->missedCopyOf(files_, missedFiles_);
+}
 
 base::Result<void> Instance::loadState(std::span<const std::byte> bytes)
 {
@@ -1406,6 +1438,8 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
     checkMain("state.load");
     if (stateExt_ == nullptr)
         return base::Result<void>::failure("The plug-in cannot load a state", info_.id);
+    const ProjectFiles::Opening opening(projectFiles());
+    missedFiles_ = opening.missed();
     std::vector<std::byte> named;
     if (dso_ != nullptr)
         bytes = named = registry_->files().toPlugin({info_.id, sharedFolderOf(info_.path)}, bytes, files_);
