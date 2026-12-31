@@ -24,7 +24,6 @@ static_assert(store::kStockMixerLockImporter == kStockMixerLockImporterVersion,
 
 namespace
 {
-constexpr std::string_view kOriginalSidecarFile = "source/original.prj.sp16x";
 constexpr std::string_view kForeignSidecarFile = "source/foreign.prj.sp16x";
 
 Result<std::vector<std::byte>> readOptionalSidecar(const fs::path& file)

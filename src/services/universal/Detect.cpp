@@ -122,7 +122,8 @@ void driftOsTrace(int chunk, const Value& v, Trace& trace)
                                             tag<&model::ProjectSettings::mode2000>(),
                                             tag<&model::ProjectSettings::stockPlayback>(),
                                             tag<&model::ProjectSettings::retriggerSwing>()});
-        trace.driftOs |= anyOf(member(v, tag<&Project::origin>()), {tag<&model::ProjectOrigin::nativeEnvelopeTiming>()});
+        trace.driftOs |= anyOf(member(v, tag<&Project::origin>()), {tag<&model::ProjectOrigin::nativeEnvelopeTiming>(),
+                                                                    tag<&model::ProjectOrigin::stockRetrigs>()});
         if (const auto* ribbon = member(v, tag<&Project::ribbon>()))
         {
             trace.driftOs |= anyOf(ribbon, {tag<&model::RibbonSettings::aftertouch>(),

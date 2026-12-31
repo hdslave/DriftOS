@@ -121,7 +121,8 @@ struct OpenedProject
 {
     std::unique_ptr<model::Project> project;
     DecodeReport report;
-    Dirty migratedPlugins = Dirty::none(); // rewrite these chunks on the next save without creating an edit
+    // Rewrite these chunks on the next save without creating an edit: renamed plug-ins, corrected RETRIGGER SPEEDs.
+    Dirty migrated = Dirty::none();
     // Project settings, then scenes 1–16. Damaged chunks require a new destination for a user save.
     std::bitset<1 + base::kScenes> damagedChunks {};
     bool readOnly = false;      // a chunk is newer than this build: saving would lose what it does not understand

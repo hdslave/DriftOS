@@ -1004,8 +1004,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   files. If the original sample path is missing and two files share the name, OPEN leaves the sample missing
   instead of guessing. All nine stock retrigger speeds carry through track settings and step locks and play as
   stock plays them, from a quarter step to four steps apart. Earlier versions played them four times too fast. A
-  project they imported is corrected when it opens, unless it was changed since. To correct a changed one, reopen the
-  original stock file. Keep a separate save of any edits first.
+  project they imported is corrected when it opens, also one that was changed since. A speed you set yourself stays,
+  and so does the speed of single steps you moved or shifted. The next SAVE keeps the correction.
 - **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
   copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,

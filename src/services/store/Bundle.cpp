@@ -720,9 +720,9 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         if (parts[i].report.migratedPluginIds && parts[i].report.warnings.empty())
         {
             if (i == 0)
-                out.migratedPlugins.project = true;
+                out.migrated.project = true;
             else
-                out.migratedPlugins.scenes.set(i - 1);
+                out.migrated.scenes.set(i - 1);
         }
         out.report.merge(std::move(parts[i].report));
     }

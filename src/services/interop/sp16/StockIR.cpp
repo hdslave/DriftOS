@@ -538,10 +538,17 @@ void readRibbon(const Node& n, Ribbon& rb, Reader& r)
 
 Result<Project> read(const Node& root, MigrationReport& report, std::vector<TableCoverage>* coverage)
 {
-    if (root.type != "ProjectData")
-        return Result<Project>::failure("This is not a project (the tree is a " + root.type + ")");
-    Reader r {report, coverage};
     Project p;
+    if (auto done = read(root, p, report, coverage); ! done)
+        return done.error();
+    return p;
+}
+
+Result<void> read(const Node& root, Project& p, MigrationReport& report, std::vector<TableCoverage>* coverage)
+{
+    if (root.type != "ProjectData")
+        return Result<void>::failure("This is not a project (the tree is a " + root.type + ")");
+    Reader r {report, coverage};
     r.props(root, p.props, kProject, "ProjectData", "Project");
     Placement place;
     for (const auto& c : root.children)
@@ -577,7 +584,7 @@ Result<Project> read(const Node& root, MigrationReport& report, std::vector<Tabl
         else
             r.unknownNode(c, "Project");
     }
-    return p;
+    return {};
 }
 } // namespace services::interop::sp16::ir
 

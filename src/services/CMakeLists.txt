@@ -38,6 +38,7 @@ app_module(services
         library/StreamScheduler.cpp
         library/TrackSamples.cpp
         library/Workers.cpp
+        interop/sp16/EarlierRetrigs.cpp
         interop/sp16/Exporter.cpp
         interop/sp16/Importer.cpp
         interop/sp16/MigrationReport.cpp

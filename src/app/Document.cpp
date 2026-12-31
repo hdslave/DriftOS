@@ -9,6 +9,7 @@
 #include "base/os/Time.h"
 #include "base/threads/Spawn.h"
 #include "model/Project.h"
+#include "services/interop/sp16/EarlierRetrigs.h"
 #include "services/library/Locations.h"
 #include "services/store/AtomicWriter.h"
 #include "services/store/Bundle.h"
@@ -66,6 +67,13 @@ fs::path onUsb(const base::os::OpenDirectory& directory, const Document::UsbVolu
     if (relative.empty() || *relative.begin() == "..")
         return {};
     return fs::path(directory.path()) / relative;
+}
+
+// A stock project that an earlier version imported, from the stock file that its bundle has.
+void correctOlderImport(store::OpenedProject& opened, const fs::path& bundle)
+{
+    if (const int speeds = services::interop::sp16::correctRetrigSpeeds(opened, bundle); speeds > 0)
+        APP_LOG_INFO("doc", "%d RETRIGGER speeds of an older import corrected", speeds);
 }
 
 // Whether a save of `dirty` writes chunk `i` of store::OpenedProject::unknownValues (0: project.cbor, 1 + s: scene s).
@@ -423,6 +431,7 @@ std::vector<std::string> Document::start(double nowMs)
         autosave_.refreshBase(d.source); // the resume copy's state while the project's stick is out
     const auto& home = d.identity.empty() ? place_->session() : d.identity;
     samplesOfInsideStart(*opened->project, home, disks());
+    correctOlderImport(opened.value(), d.source);
     bus_.replaceProject(std::move(opened.value().project));
     APP_LOG_INFO("doc", "read in %lld ms, handed to the engine in %lld ms",
                  static_cast<long long>((openedNs - openingNs) / 1'000'000),
@@ -441,6 +450,7 @@ std::vector<std::string> Document::start(double nowMs)
             // A good autosave does not remove the protection on a damaged original.
             restoredCopy = *d.newerAutosave;
             samplesOfInsideStart(*copy->project, home, disks());
+            correctOlderImport(copy.value(), d.source); // the copy has no source files
             protection_.damagedChunks |= copy->damagedChunks;
             protection_.readOnly |= copy->readOnly;
             // To save: the chunks the copy changes. A scene it holds as the bundle does is carried as it is, so one the
@@ -473,7 +483,7 @@ std::vector<std::string> Document::start(double nowMs)
             restored(*d.newerAutosave);
             log.push_back("restored the unsaved changes of the last session (autosave)");
         }
-    bus_.restoreDirtyChunks({opened->migratedPlugins.project, opened->migratedPlugins.scenes});
+    bus_.restoreDirtyChunks({opened->migrated.project, opened->migrated.scenes});
     if (d.newerAutosave && restoredCopy.empty())
     {
         startNotice_ = "The unsaved changes of the last session could not be read.";
@@ -611,6 +621,7 @@ base::Result<Document::PreparedOpen> Document::readProject(const fs::path& bundl
     if (! opened)
         return opened.error();
     samplesOfInsideStart(*opened->project, bundle, disks);
+    correctOlderImport(opened.value(), path);
     auto manifest = volume ? store::bundleManifestId(path) : std::string {};
     return PreparedOpen {bundle, std::move(opened).value(), std::move(volume), std::move(manifest)};
 }
@@ -634,7 +645,7 @@ base::Result<void> Document::applyOpen(PreparedOpen prepared)
     else
         target(std::move(prepared.bundle), std::move(prepared.volume), std::move(prepared.manifest));
     bus_.replaceProject(std::move(opened.project));
-    bus_.restoreDirtyChunks({opened.migratedPlugins.project, opened.migratedPlugins.scenes});
+    bus_.restoreDirtyChunks({opened.migrated.project, opened.migrated.scenes});
     selection_ = {};
     if (imported_)
         bus_.markModified(edit::DirtyChunks::all());
