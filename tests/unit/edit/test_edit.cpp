@@ -724,6 +724,33 @@ TEST_CASE("edit: the app undoes and redoes 16 steps, fewer only when they fill t
     CHECK(history.redoDepth() == 1);
     CHECK(f.bus.redo());
     CHECK(f.track(0, 0).name.front() == 'a' + 5);
+
+    // Steps that grow as they are undone: what can still be undone stays, and the farthest redo goes.
+    history.clear();
+    const auto small = [&](int number)
+    {
+        auto track = std::make_unique<model::Track>();
+        track->name = std::to_string(number);
+        REQUIRE(f.bus.execute(edit::makeExchange(
+            "LOAD TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {number}), std::move(track))));
+        auto big = std::make_unique<model::Track>(f.track(0, number));
+        big->name = std::string(300'000, 'x');
+        REQUIRE(f.bus.execute(edit::makeExchange(
+            "PASTE TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {number}), std::move(big))));
+    };
+    history.setMaxMemory(1'000'000);
+    for (int i = 1; i <= 8; ++i)
+        small(i);
+    REQUIRE(history.undoDepth() == 16);
+    for (int i = 0; i < 16; ++i)
+    {
+        CAPTURE(i);
+        REQUIRE(f.bus.undo());
+        CHECK(history.bytes() <= 1'000'000);
+    }
+    CHECK(f.track(0, 1).name.size() < 100);
+    CHECK(history.redoDepth() < 16);
+    CHECK(history.redoDepth() >= 5);
 }
 
 TEST_CASE("edit: the history counts a recording's file once, and only while nothing else holds it", "[edit]")
