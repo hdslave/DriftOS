@@ -43,6 +43,7 @@
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/utility/SongDataView.h"
 #include "gui/screens/utility/UtilityView.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
 #include "gui/widgets/LoadingWave.h"
@@ -846,17 +847,42 @@ public:
             drawnNoteTracks_ = v->noteTracks;
         }
         // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The name and the
-        // values are set in Value in every theme; SP-16 CLASSIC's title band is in the accent wash (others: surface-2).
+        // values share a size. Cloud Pop uses Title to allow air above and below the text in its inset rows.
         const auto titleFill = p.classic && ! p.driftos ? p.accentWeak : p.surface2;
-        dl.fill({kX, 152, kTitleW, 48}, titleFill, p.classic ? 1 : tk::radiusM);
-        dl.fill({kX, 192, kTitleW, 8}, titleFill);
-        draw::hline(dl, kX, kX + kTitleW, 200, p.border);
-        dl.text(kX + 24, CapMid{176}, Align::Left, TextStyleId::Value, p.text1, title_);
+        float listWidth = kW;
+        if (p.cloudPop)
+        {
+            // Only reserve the scrollbar gutter on pages that actually scroll.
+            int end = first_;
+            float bottom = kListY;
+            while (end < static_cast<int>(rows_.size()) && bottom + heightOf(end) <= kListBottom + 0.5f)
+                bottom += heightOf(end++);
+            const bool scrolls = first_ != 0 || end < static_cast<int>(rows_.size());
+            listWidth = kTitleW - (scrolls ? 16 : 0); // 12 lpx of air, then the 4 lpx thumb
+            theme::cloud::Panels panels;
+            panels.add(theme::cloud::utilityTitle, 16);
+            float top = kListY;
+            for (int i = first_; i < end; ++i)
+            {
+                const float height = heightOf(i);
+                panels.add(theme::cloud::listFace({kX, top, listWidth, height}), 14);
+                top += height;
+            }
+            panels.draw(dl, p.onAccent);
+        }
+        else
+        {
+            dl.fill({kX, 152, kTitleW, 48}, titleFill, p.classic ? 1 : tk::radiusM);
+            dl.fill({kX, 192, kTitleW, 8}, titleFill);
+            draw::hline(dl, kX, kX + kTitleW, 200, p.border);
+        }
+        const CapMid mid{p.cloudPop ? 174.0f : 176.0f};
+        dl.text(kX + 24, mid, Align::Left, p.cloudPop ? TextStyleId::Title : TextStyleId::Value, p.text1, title_);
         if (isCategory(page_))
             note_.format("%d setting%s", settings_, settings_ == 1 ? "" : "s");
         else
             note_.set(pageNote(page_));
-        dl.text(kX + kTitleW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, note_.view());
+        dl.text(kX + kTitleW - 24, mid, Align::Right, TextStyleId::Body, p.text2, note_.view());
         float y = kListY;
         int shown = 0;
         for (int i = first_; i < static_cast<int>(rows_.size()); ++i)
@@ -866,8 +892,9 @@ public:
             const float h = head ? kHeaderH : kRowH;
             if (y + h > kListBottom + 0.5f)
                 break;
-            const RectF r {kX, y, kW, h};
+            const RectF r {kX, y, listWidth, h};
             ListRowModel m;
+            m.glassBacking = p.cloudPop;
             m.label = row.label;
             m.header = head;
             m.zebra = zebra_[static_cast<std::size_t>(i)]; // per section, so a row keeps its fill while scrolling
@@ -901,9 +928,14 @@ public:
                 m.trailingValueWidth = 16 + (ctx.measure ? ctx.measure(TextStyleId::Caption, warning)
                                                          : 12.0f * static_cast<float>(warning.size()));
             m.scrollValue = true;
+            const bool waiting = live && ((row.info == "audio.usb.state" && live->interfaceBusy) ||
+                                          (row.info == "clock.status" && live->clockSyncing));
+            if (p.cloudPop && waiting)
+                m.trailingValueWidth += 144; // the activity wave lives at the right end of the value
             if (editingHere)
             {
                 m.editing = true;
+                editRight_ = r.right() - 8; // the step target follows the cell when the scrollbar moves
                 m.value = value;
             }
             ListRow::draw(dl, ctx, r, m);
@@ -911,13 +943,12 @@ public:
                 dl.fill({kDividerX + 1, y + 1, r.right() - kDividerX - 2, h - 3}, theme::withOpacity(p.bg, 0.28f));
             if (row.kind == SettingsRow::Kind::Value || row.kind == SettingsRow::Kind::Info)
                 if (! editingHere)
-                    draw::vline(dl, kDividerX, y + 8, y + h - 8, p.border);
+                    draw::vline(dl, kDividerX, y + 8, y + h - 8,
+                                p.cloudPop ? theme::withOpacity(p.borderStrong, 0.55f) : p.border);
             if (! editingHere && ! value.empty())
                 ListRow::drawValue(dl, ctx, kValueX, r.right() - (m.opens ? 48 : 24) - m.trailingValueWidth, y + h / 2,
-                                   TextStyleId::Value,
+                                   p.cloudPop ? TextStyleId::Title : TextStyleId::Value,
                                    m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value, m.focused);
-            const bool waiting = live && ((row.info == "audio.usb.state" && live->interfaceBusy) ||
-                                          (row.info == "clock.status" && live->clockSyncing));
             if (waiting)
             {
                 waitShown_ = true;
@@ -936,7 +967,7 @@ public:
         sm.total = static_cast<float>(rows_.size());
         sm.visible = static_cast<float>(shown);
         sm.first = static_cast<float>(first_);
-        Scrollbar::draw(dl, ctx, {1256, 204, 4, 400}, sm);
+        Scrollbar::draw(dl, ctx, {p.cloudPop ? kX + kTitleW - 4 : 1256, 204, 4, 400}, sm);
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -1542,7 +1573,7 @@ private:
         const int i = rowAt(y);
         if (i == focus_ && x >= kCellX && x < kCellX + 40)
             editTurn(-1, false);
-        else if (i == focus_ && x >= kCellX + kCellW - 40 && x < kCellX + kCellW)
+        else if (i == focus_ && x >= editRight_ - 40 && x < editRight_)
             editTurn(1, false);
         else
             editCommit();
@@ -1720,6 +1751,7 @@ private:
     std::vector<int> syncPorts_;           // the SYNC PORT of each SYNC SOURCE value (0 = INTERNAL)
     int settings_ = 0, focus_ = -1, first_ = 0;
     bool editing_ = false;
+    mutable float editRight_ = kCellX + kCellW;
     float editValue_ = 0, savedValue_ = 0;
     int editOutputs_ = 0;
     std::vector<AudioInterfaceChoice> editInterfaces_;

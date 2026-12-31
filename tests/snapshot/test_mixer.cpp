@@ -102,7 +102,8 @@ TEST_CASE("snapshot.mixer: one thin outline follows the selected strip in every 
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();
     state.skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS,
-                          gui::theme::Skin::Light, gui::theme::Skin::Dark, gui::theme::Skin::Noir);
+                          gui::theme::Skin::Light, gui::theme::Skin::Dark, gui::theme::Skin::Noir,
+                          gui::theme::Skin::CloudPop);
     REQUIRE(fx.shell->open("mixer"));
     fx.values.set("track.mute", state.trackScope(6), 1);
     for (int t = 1; t <= base::kTracks; ++t)
@@ -114,14 +115,38 @@ TEST_CASE("snapshot.mixer: one thin outline follows the selected strip in every 
         auto strip = gui::ChannelStrip::mixerLayout(t, true, true).strip;
         if (state.skin == gui::theme::Skin::Classic)
             strip.h -= 4 * gui::touch::kToCanvas; // ends above the lifted strip tab
+        constexpr float px = gui::touch::kToCanvas;
+        const bool glass = state.skin == gui::theme::Skin::CloudPop;
+        if (glass)
+        {
+            // The glass is centred over the meter and key. It clears the lower dock.
+            const auto chip = wideChip(t);
+            const auto lens = gui::ChannelStrip::glassFace(t);
+            CHECK(lens.x + lens.w / 2 == Catch::Approx(chip.x + chip.w / 2));
+            CHECK(lens.w == Catch::Approx(chip.w + 2 * px));
+            CHECK(lens.bottom() == Catch::Approx(chip.bottom() + 3 * px));
+            CHECK(lens.x >= strip.x);
+            CHECK(lens.right() <= strip.right());
+            CHECK(lens.bottom() < strip.bottom());
+            strip = lens;
+        }
         int outlines = 0;
         for (const auto& c : fx.settle().commands())
         {
             if (c.op != gui::DrawCmd::Op::Stroke || std::abs(c.rect.h + c.strokeWidth - strip.h) > 0.01f)
                 continue;
             ++outlines;
-            CHECK(c.strokeWidth == gui::touch::kToCanvas);
-            CHECK((c.argb >> 24) <= 128u); // Keep the selection at most half opaque.
+            if (glass)
+            {
+                CHECK(c.strokeWidth == 2 * px);
+                CHECK(c.argb == gui::tokens::cloudPop.accent);
+                CHECK(c.radius + c.strokeWidth / 2 == Catch::Approx(11 * px));
+            }
+            else
+            {
+                CHECK(c.strokeWidth == px);
+                CHECK((c.argb >> 24) <= 128u);
+            }
             CHECK(c.rect.x - c.strokeWidth / 2 == Catch::Approx(strip.x));
             CHECK(c.rect.y - c.strokeWidth / 2 == Catch::Approx(strip.y));
             CHECK(c.rect.w + c.strokeWidth == Catch::Approx(strip.w));
@@ -134,7 +159,8 @@ TEST_CASE("snapshot.mixer: horizontal pan spans left to right above each meter",
 {
     snapshot::ShellFixture fx;
     fx.shell->state().skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS,
-                                      gui::theme::Skin::Light, gui::theme::Skin::Dark, gui::theme::Skin::Noir);
+                                      gui::theme::Skin::Light, gui::theme::Skin::Dark, gui::theme::Skin::Noir,
+                                      gui::theme::Skin::CloudPop);
     REQUIRE(fx.shell->open("mixer"));
     const auto& state = fx.shell->state();
     fx.values.set("track.pan", state.trackScope(1), -64);
@@ -244,7 +270,7 @@ TEST_CASE("snapshot.mixer.busFx: the mixer's DEVICE CHAIN on SEND", "[snapshot]"
 TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snapshot][wide-mixer]")
 {
     for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light,
-                            gui::theme::Skin::Dark, gui::theme::Skin::Noir})
+                            gui::theme::Skin::Dark, gui::theme::Skin::Noir, gui::theme::Skin::CloudPop})
     {
         snapshot::ShellFixture fx;
         fx.shell->state().skin = skin;
@@ -314,7 +340,7 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
 TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot][wide-mixer]")
 {
     for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light,
-                            gui::theme::Skin::Dark, gui::theme::Skin::Noir})
+                            gui::theme::Skin::Dark, gui::theme::Skin::Noir, gui::theme::Skin::CloudPop})
     {
         snapshot::ShellFixture fx;
         auto& state = fx.shell->state();
@@ -411,17 +437,18 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                 CHECK(filled(dl, wideChip(11), solo ? palette.text1 : palette.bg));
                 CHECK(filled(dl, wideChip(1), palette.bg));
             }
-            if (skin == gui::theme::Skin::Light)
+            if (palette.outlined)
             {
-                // The new layout must retain LIGHT's clear white meter wells, and distinguish the three
+                // Light skins have bright meter wells and distinguish the three
                 // solo states: a coloured solo face, an outlined washed chip, and the explicitly muted chip.
                 CHECK(filled(dl, gui::ChannelStrip::classicWell(2, true), palette.surface2));
                 CHECK(filled(dl, wideChip(6), palette.borderStrong));
                 if (solo)
                 {
                     const auto colour = gui::theme::trackColour(palette, 2);
-                    CHECK(filled(dl, gui::ChannelStrip::mixerLayout(2, true, true).strip,
-                                 gui::theme::mix(palette.surface2, colour, 0.35f)));
+                    const auto face = palette.cloudPop ? gui::ChannelStrip::glassFace(2)
+                                                       : gui::ChannelStrip::mixerLayout(2, true, true).strip;
+                    CHECK(filled(dl, face, gui::theme::mix(palette.surface2, colour, 0.35f)));
                     CHECK(filled(dl, wideChip(1), gui::theme::mix(gui::theme::trackColour(palette, 1), palette.bg, 0.88f)));
                     const auto excludedMeter = gui::ChannelStrip::classicWell(1, true);
                     CHECK(filled(dl, excludedMeter, palette.surface1));
@@ -457,7 +484,8 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                 }
             }
             const auto frame = snapshot::render(dl, 800, 480);
-            const char* theme = skin == gui::theme::Skin::Noir ? "noir" :
+            const char* theme = skin == gui::theme::Skin::CloudPop ? "cloud-pop" :
+                                skin == gui::theme::Skin::Noir ? "noir" :
                                 skin == gui::theme::Skin::Light ? "light" :
                                 skin == gui::theme::Skin::Dark ? "dark" :
                                 skin == gui::theme::Skin::Classic ? "classic" : "driftos";
@@ -499,7 +527,7 @@ float amplitude(double db) { return static_cast<float>(std::pow(10.0, db / 20.0)
 TEST_CASE("snapshot.mixer: a changing peak readout keeps every figure in its place", "[snapshot][wide-mixer][readout]")
 {
     const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light,
-                               gui::theme::Skin::Dark, gui::theme::Skin::Noir);
+                               gui::theme::Skin::Dark, gui::theme::Skin::Noir, gui::theme::Skin::CloudPop);
     CAPTURE(static_cast<int>(skin));
     snapshot::ShellFixture fx;
     fx.shell->state().skin = skin;
@@ -810,7 +838,7 @@ TEST_CASE("snapshot.mixer: only the selected strip's fader is drawn armed, in ev
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();
     state.skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light,
-                          gui::theme::Skin::Dark, gui::theme::Skin::Noir);
+                          gui::theme::Skin::Dark, gui::theme::Skin::Noir, gui::theme::Skin::CloudPop);
     REQUIRE(fx.shell->open("mixer"));
     const auto& p = gui::theme::mixerPalette(state.skin);
     constexpr float px = gui::touch::kToCanvas;
@@ -837,7 +865,8 @@ TEST_CASE("snapshot.mixer: only the selected strip's fader is drawn armed, in ev
     }
     // A picture of each theme with a silent track (4) selected, for a person to look at.
     fx.shell->selectTrack(4);
-    const char* theme = state.skin == gui::theme::Skin::Noir ? "noir" :
+    const char* theme = state.skin == gui::theme::Skin::CloudPop ? "cloud-pop" :
+                        state.skin == gui::theme::Skin::Noir ? "noir" :
                         state.skin == gui::theme::Skin::Light ? "light" :
                         state.skin == gui::theme::Skin::Dark ? "dark" :
                         state.skin == gui::theme::Skin::Classic ? "classic" : "driftos";

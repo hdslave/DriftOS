@@ -18,6 +18,25 @@ void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill
     constexpr float px = 1.6f; // one panel pixel
     const float corner =
         p.noir ? 0.0f : std::min({std::max(radius, static_cast<float>(tk::radiusS)), r.w / 2, r.h / 2});
+    if (p.cloudPop)
+    {
+        const bool raised = r.w >= tk::sizeHitMin && r.h >= tk::sizeHitMin;
+        const float round = cloudRadius(r, corner);
+        const bool recessed = fill == p.surface3 || fill == p.accent;
+        if (raised && !recessed)
+        {
+            dl.fill({r.x, r.y + 3 * px, r.w, r.h}, theme::withOpacity(p.text1, 0.06f), round);
+            dl.fill({r.x, r.y + px, r.w, r.h}, theme::withOpacity(p.text1, 0.10f), round);
+        }
+        const auto face = fill == p.surface2
+                              ? theme::withOpacity(selected ? p.accentWeak : p.surface1, selected ? 0.62f : 0.46f)
+                              : fill;
+        dl.fill(r, face, round);
+        const bool smallKey = fill == p.surface2 && r.w >= tk::sizeHitMin && r.h >= 2 * tk::space[4];
+        if ((raised || smallKey) && ! recessed && r.h <= 2 * tk::sizeContextBar)
+            theme::drawCloudGloss(dl, {r.x + px, r.y + px, r.w - 2 * px, r.h - 2 * px}, p.onAccent);
+        return;
+    }
     dl.fill(r, fill, corner);
     if (p.noir)
         return; // The fill is the entire key. Only focus gets an outline.
@@ -77,7 +96,13 @@ std::uint32_t plotPanelInk(const tk::Palette& p) noexcept
 void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
 {
     const auto fill = plotPanelInk(p);
-    if (p.outlined)
+    if (p.cloudPop)
+    {
+        const float round = cloudRadius(r, radius);
+        dl.fill(r, fill, round);
+        dl.stroke(r, theme::withOpacity(p.border, 0.30f), tk::borderHairline, round);
+    }
+    else if (p.outlined)
         controlFace(dl, p, r, fill, radius);
     else
         dl.fill(r, fill, p.noir ? 0 : radius);
@@ -85,6 +110,12 @@ void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
 
 void selectedRow(DrawList& dl, const tk::Palette& p, RectF r)
 {
+    if (p.cloudPop)
+    {
+        dl.fill({r.x, r.y + 1, r.w, r.h - 2}, p.accentWeak, tk::radiusL);
+        dl.fill({r.x + 5, r.y + 8, 4, r.h - 16}, p.accent, 2);
+        return;
+    }
     dl.fill(r, p.accentWeak);
     if (p.noir)
         dl.fill({r.x, r.y, 3.2f, r.h}, p.accent);
@@ -150,6 +181,14 @@ void panel(DrawList& dl, const tk::Palette& p, RectF r)
         controlFace(dl, p, r, p.surface1, 2);
         return;
     }
+    if (p.cloudPop)
+    {
+        // Keep the modal interior opaque so covered text cannot bleed through.
+        dl.fill({r.x, r.y + 9, r.w, r.h}, theme::withOpacity(p.text1, 0.13f), 22);
+        dl.fill({r.x, r.y + 4, r.w, r.h}, theme::withOpacity(p.text1, 0.18f), 22);
+        dl.fill(r, p.surface1, 22);
+        return;
+    }
     // Elevation 2: the token's drop shadow (offset y, 40 % black) drawn as one rect 1 lpx larger (mock.py panel()).
     dl.fill({r.x - 1, r.y + tk::elevation2OffsetY - 1, r.w + 2, r.h + 2},
             theme::withOpacity(tk::elevation2Shadow, (p.bg >> 24) / 255.0f), tk::radiusL + 1);
@@ -160,11 +199,16 @@ void panel(DrawList& dl, const tk::Palette& p, RectF r)
 void titleBand(DrawList& dl, const tk::Palette& p, RectF r, float bandH, std::string_view title, bool centred,
                bool close, bool hairline)
 {
-    const auto band = p.classic ? p.accentWeak : p.surface2;
-    dl.fill({r.x, r.y, r.w, bandH}, band, p.noir ? 0 : (p.classic && ! p.driftos ? 2 : tk::radiusL));
-    dl.fill({r.x, r.y + bandH - tk::radiusL, r.w, static_cast<float>(tk::radiusL)}, band);
-    if (hairline)
-        hline(dl, r.x, r.x + r.w, r.y + bandH, p.border);
+    const auto band = p.cloudPop ? theme::withOpacity(p.surface2, 0.72f) : p.classic ? p.accentWeak : p.surface2;
+    if (p.cloudPop)
+        dl.fill({r.x + 6, r.y + 5, r.w - 12, bandH - 8}, band, 18);
+    else
+    {
+        dl.fill({r.x, r.y, r.w, bandH}, band, p.noir ? 0 : (p.classic && ! p.driftos ? 2 : tk::radiusL));
+        dl.fill({r.x, r.y + bandH - tk::radiusL, r.w, static_cast<float>(tk::radiusL)}, band);
+        if (hairline)
+            hline(dl, r.x, r.x + r.w, r.y + bandH, p.border);
+    }
     const float cy = r.y + bandH / 2;
     if (centred)
         dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Title, p.text1, title);
@@ -177,9 +221,21 @@ void titleBand(DrawList& dl, const tk::Palette& p, RectF r, float bandH, std::st
 void captionLine(DrawList& dl, const tk::Palette& p, float x, float y, float w, std::string_view caption,
                  float captionW, std::uint32_t background)
 {
-    hline(dl, x, x + w, y, p.border);
     const float cw = captionW + 20;
-    dl.fill({x + w / 2 - cw / 2, y - 8, cw, 16}, background);
+    if (p.cloudPop)
+    {
+        const auto hair = theme::withOpacity(p.border, 0.45f);
+        if (w > cw + 12)
+        {
+            hline(dl, x + 6, x + (w - cw) / 2, y, hair);
+            hline(dl, x + (w + cw) / 2, x + w - 6, y, hair);
+        }
+    }
+    else
+    {
+        hline(dl, x, x + w, y, p.border);
+        dl.fill({x + w / 2 - cw / 2, y - 8, cw, 16}, background);
+    }
     dl.text(x + w / 2, CapMid{y}, Align::Centre, TextStyleId::Caption, p.text2, caption);
 }
 } // namespace gui::draw

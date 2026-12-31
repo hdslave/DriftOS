@@ -22,7 +22,10 @@ void StripPreview::draw(DrawList& dl, const UiContext& ctx, const StripPreviewMo
 {
     const auto& p = ctx.palette;
     const float cx = kPanel.x + kPanel.w / 2;
-    draw::plotPanel(dl, p, kPanel, tk::radiusM);
+    if (p.cloudPop)
+        draw::panelFace(dl, p, kPanel, p.surface1, tk::radiusM);
+    else
+        draw::plotPanel(dl, p, kPanel, tk::radiusM);
     dl.text(cx, 172, Align::Centre, TextStyleId::Caption, p.text2, "STRIP PREVIEW");
     dl.text(cx, 204, Align::Centre, p.driftos ? TextStyleId::Body : TextStyleId::Caption, p.driftos ? p.text2 : p.text3,
             "TOP");

@@ -76,6 +76,7 @@
 #include "gui/screens/miditrack/MidiCcStrip.h"
 #include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/screens/mixer/MidiMix.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/LoadingWave.h"
@@ -425,9 +426,17 @@ public:
         ccNames_ = focusedCcPage() > 0 ? h.viewAs<SynthCcNames>(kSynthCcNamesView) : nullptr;
         const auto colour = padInk(h, t);
         const float corner = p.noir ? 0 : (p.driftos ? tk::radiusL : (p.classic ? 2 : tk::radiusM));
-        dl.fill({16, 152, 1248, 472}, p.classic ? p.bg : p.surface1, corner);
-        dl.stroke({16, 152, 1248, 472}, colour, tk::borderTrackFrame, corner);
-        draw::hline(dl, 32, 1248, 256, p.border);
+        if (p.cloudPop)
+        {
+            dl.fill({16, 152, 1248, 472}, theme::withOpacity(p.surface1, 0.25f), 26);
+            glassPanels(dl, p, t);
+        }
+        else
+        {
+            dl.fill({16, 152, 1248, 472}, p.classic ? p.bg : p.surface1, corner);
+            dl.stroke({16, 152, 1248, 472}, colour, tk::borderTrackFrame, corner);
+        }
+        draw::hline(dl, 32, 1248, 256, p.cloudPop ? theme::withOpacity(p.border, 0.5f) : p.border);
         identity(dl, ctx, t, colour);
         const auto& c = chain();
         for (int s = 0; s < 4; ++s)
@@ -825,6 +834,52 @@ private:
         const auto rack = rackRect();
         return ! chain().cards[static_cast<std::size_t>(s)].id.empty() || r.right() <= rack.x ||
                r.x >= rack.right();
+    }
+
+    RectF namePanel() const noexcept
+    {
+        const auto row = mode_ == kExternalMidi ? kNameRowMidi : kNameRow;
+        return {row.x + 4, row.y, row.w - 8, row.h};
+    }
+
+    void glassPanels(DrawList& dl, const tk::Palette& p, int track) const
+    {
+        theme::cloud::Panels glass;
+        const auto add = [&](RectF r) { glass.add(r, draw::cloudRadius(r, tk::radiusM)); };
+        const auto& c = chain();
+        if (state().tracks[static_cast<std::size_t>(track - 1)].loading < 0)
+            glass.add(namePanel(), 14);
+        glass.add(kMuteMode, 12);
+        if (mode_ == kExternalMidi)
+        {
+            glass.add(kSynthPreset, 12);
+            glass.add(kAudioIn, 12);
+        }
+        if (mode_ == kPluginMode)
+            add(kFreeze);
+        for (int slot = 0; slot < static_cast<int>(c.actions.size()); ++slot)
+            if (c.actions[static_cast<std::size_t>(slot)].kind != AK::None)
+                add(actionRect(slot));
+        for (int slot = 0; slot < kCards; ++slot)
+            if (drawsCard(slot))
+                add(cardRect(slot));
+        if (hasRack())
+            add(rackRect());
+        if (mode_ != kDeckMode && c.sequence)
+        {
+            add(sequenceRect());
+            add(generateRect());
+            if (midiFx() != nullptr)
+                for (int slot = 0; slot < kMidiFxSlots; ++slot)
+                    add(midiFxTile(slot));
+            add(kMotion);
+        }
+        else if (mode_ != kDeckMode)
+        {
+            add(kSequenceRow);
+            add(kMotion);
+        }
+        glass.draw(dl, p.onAccent);
     }
 
     std::array<int, 2> mixerLevel() const noexcept
@@ -1373,19 +1428,20 @@ private:
         const auto layout = rackLayout(v, slots);
         const auto panel = layout.panel;
         const int cursor = state().stepHeld == 0 ? rackCursor() : -1;
-        draw::controlFace(dl, p, panel, p.surface2, tk::radiusM);
         const bool focused = focus_ == kCard0 + rackCard();
+        draw::panelFace(dl, p, panel, p.surface2, tk::radiusM, p.cloudPop && focused);
         const bool classic = p.classic && ! p.driftos;
         if (focused && ! classic)
             draw::focusRing(dl, p, panel, tk::radiusM);
-        dl.text(panel.x + 12, panel.y + 21, Align::Left, TextStyleId::Label, p.text1, "DEVICE CHAIN");
+        const float titleY = panel.y + (p.cloudPop ? 22 + capMidAboveCentre(TextStyleId::Label) : 21);
+        dl.text(panel.x + (p.cloudPop ? 18 : 12), titleY, Align::Left, TextStyleId::Label, p.text1, "DEVICE CHAIN");
         char count[16]; // lint-ok: text size. Device count and capacity.
         std::snprintf(count, sizeof count, "%d / %d", layout.occupied, static_cast<int>(slots.size()));
         const bool slim = layout.slim();
         if (slim)
             dl.text(panel.x + 12, panel.y + 43, Align::Left, TextStyleId::Caption, p.text2, count);
         else
-            dl.text(panel.right() - 12, panel.y + 21, Align::Right, TextStyleId::Caption, p.text2, count);
+            dl.text(panel.right() - (p.cloudPop ? 18 : 12), titleY, Align::Right, TextStyleId::Caption, p.text2, count);
         for (int i = 0; i < layout.count; ++i)
         {
             const auto slot = slots[static_cast<std::size_t>(i)];
@@ -1400,8 +1456,8 @@ private:
                 ModuleCard::emptyPlace(dl, ctx, face, tk::radiusS, true);
             else
             {
-                draw::controlFace(dl, p, face, p.surface1, tk::radiusS);
-                dl.stroke(face, sv.bypass ? p.warn : colour, 1, tk::radiusS);
+                draw::panelFace(dl, p, face, p.surface1, tk::radiusS);
+                dl.stroke(face, sv.bypass ? p.warn : colour, 1, p.cloudPop ? draw::cloudRadius(face, tk::radiusS) : tk::radiusS);
             }
             // The place under the finger, or the one a dragged device goes to.
             if (rackTouch_.active &&
@@ -1499,7 +1555,7 @@ private:
         const bool focused = focus_ == kMidiFx0 + s && state().stepHeld == 0;
         const bool held = frozenHeld(kMidiFx0 + s); // disabled: the print holds what the slot did to the notes
         const auto* d = params::midifx::def(slot.type);
-        draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focused);
+        draw::panelFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focused);
         dl.text(r.x + 10, r.y + 18, Align::Left, TextStyleId::Caption, held ? p.text3 : p.text2,
                 kMidiFxTitles[static_cast<std::size_t>(s)]);
         if (d != nullptr && (slot.bypass || v.patternOff))
@@ -1747,11 +1803,11 @@ private:
         {
             if (w <= 0)
                 w = textW(text) + 16;
-            dl.fill({x, 173, w, 22}, fill, tk::radiusXs);
+            dl.fill({x, 173, w, 22}, fill, p.cloudPop ? 11 : tk::radiusXs);
             dl.text(x + w / 2, CapMid{184}, Align::Centre, TextStyleId::Caption, ink, text);
             return x + w + 6;
         };
-        dl.fill({32, 172, 32, 24}, s.hasContent ? colour : padInk(*host_, t, true), tk::radiusXs);
+        dl.fill({32, 172, 32, 24}, s.hasContent ? colour : padInk(*host_, t, true), p.cloudPop ? 12 : tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, p.noir ? "%02d" : "%d", t);
         dl.text(48, CapMid{184}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
@@ -1778,11 +1834,11 @@ private:
             const auto shortName = TrackTile::middleTruncate(name, roomForName, TextStyleId::Caption, ctx.measure,
                                                            nameBuffer, sizeof nameBuffer);
             const bool focused = focus_ == kSynthItem;
-            draw::controlFace(dl, p, kSynthPreset, p.surface2, tk::radiusS, focused);
+            draw::panelFace(dl, p, kSynthPreset, p.surface2, p.cloudPop ? 12 : tk::radiusS, focused);
             dl.text(kSynthPreset.x + 10, CapMid{184}, Align::Left, TextStyleId::Caption, p.text2, label);
             dl.text(kSynthPreset.x + kSynthPreset.w - 14, CapMid{184}, Align::Right, TextStyleId::Caption, p.text1, shortName);
             if (focused)
-                draw::focusRing(dl, p, kSynthPreset, tk::radiusS);
+                draw::focusRing(dl, p, kSynthPreset, p.cloudPop ? 12 : tk::radiusS);
         }
         if (mode_ == kPluginMode)
         {
@@ -1820,28 +1876,33 @@ private:
         const auto& p = ctx.palette;
         const bool focused = focus_ == kNameItem;
         constexpr float kPencil = 24, kGap = 12;
-        const float kPencilX = mode_ == kExternalMidi ? kNameRowMidi.right() - 32 : 540.0f; // before AUDIO IN
-        const float room = kPencilX - kGap - 32; // the name and the sample's name end before the pencil
+        const auto panel = namePanel();
+        const float left = p.cloudPop ? panel.x + 14 : 32;
+        const float kPencilX = p.cloudPop ? panel.right() - 34 : mode_ == kExternalMidi ? kNameRowMidi.right() - 32 : 540;
+        if (p.cloudPop)
+            draw::panelFace(dl, p, panel, p.surface2, 14, focused);
+        const float room = kPencilX - kGap - left; // the name and the sample's name end before the pencil
         const auto measure = [&ctx](TextStyleId st, std::string_view x)
         { return ctx.measure ? ctx.measure(st, x) : 9.0f * static_cast<float>(x.size()); };
         if (s.name.empty())
-            dl.text(32, 224, Align::Left, TextStyleId::Title, p.text3, "----");
+            dl.text(left, 224, Align::Left, TextStyleId::Title, p.text3, "----");
         else
         {
-            TrackTile::drawName(dl, ctx, 32, 224, room, TextStyleId::Title,
+            TrackTile::drawName(dl, ctx, left, 224, room, TextStyleId::Title,
                                 s.missing || ! s.hasContent ? p.text3 : p.text1, s.name);
-            const float after = 32 + measure(TextStyleId::Title, s.name) + kGap;
-            if (! s.ownName.empty() && ! s.sampleName.empty() && room - (after - 32) > 48)
+            const float after = left + measure(TextStyleId::Title, s.name) + kGap;
+            if (! s.ownName.empty() && ! s.sampleName.empty() && room - (after - left) > 48)
             {
                 char sbuf[96];
-                const auto sample = TrackTile::middleTruncate(s.sampleName, room - (after - 32), TextStyleId::Body,
+                const auto sample = TrackTile::middleTruncate(s.sampleName, room - (after - left), TextStyleId::Body,
                                                               ctx.measure, sbuf, sizeof sbuf);
                 dl.text(after, 224, Align::Left, TextStyleId::Body, p.text3, sample);
             }
         }
         glyph::draw(dl, glyph::Kind::Edit, kPencilX, 224 - kPencil / 2, kPencil, focused ? p.accent : p.text2);
         if (focused)
-            draw::focusRing(dl, p, mode_ == kExternalMidi ? kNameRowMidi : kNameRow, tk::radiusS);
+            draw::focusRing(dl, p, p.cloudPop ? panel : (mode_ == kExternalMidi ? kNameRowMidi : kNameRow),
+                            p.cloudPop ? 14 : tk::radiusS);
     }
 
     // MUTE MODE: "MUTE" and the mode, SOUND (default) in text-1, STEPS in accent (the MIXER's MUTE colour); the focus
@@ -1851,11 +1912,14 @@ private:
         const auto& p = ctx.palette;
         const bool steps = trackFlag(*host_, "track.muteMode", t);
         const auto& r = kMuteMode;
-        dl.fill(r, p.surface2, tk::radiusS);
+        if (p.cloudPop)
+            draw::panelFace(dl, p, r, p.surface2, 12, focus_ == kMuteItem);
+        else
+            dl.fill(r, p.surface2, tk::radiusS);
         if (p.driftos && focus_ == kMuteItem)
             theme::drawSelectionInk(dl, r, p.bg);
         if (steps)
-            dl.stroke(r, p.accent, 1, tk::radiusS);
+            dl.stroke(r, p.accent, 1, p.cloudPop ? 12 : tk::radiusS);
         const float cy = r.y + r.h / 2;
         // Both in Caption while they fit the button with a 4 lpx gap; the mode alone (centred) when not.
         const auto mode = steps ? std::string_view("STEPS") : std::string_view("SOUND");
@@ -1868,7 +1932,7 @@ private:
         else
             dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
         if (focus_ == kMuteItem)
-            draw::focusRing(dl, p, r, tk::radiusS);
+            draw::focusRing(dl, p, r, p.cloudPop ? 12 : tk::radiusS);
     }
 
     // AUDIO IN (EXTERNAL MIDI): the unit's INPUT 1-2 played through the track. "AUDIO" and the choice, OFF in text-1,
@@ -1884,11 +1948,14 @@ private:
         const auto& p = ctx.palette;
         const int mode = audioIn(t);
         const auto& r = kAudioIn;
-        dl.fill(r, p.surface2, tk::radiusS);
+        if (p.cloudPop)
+            draw::panelFace(dl, p, r, p.surface2, 12, focus_ == kAudioInItem);
+        else
+            dl.fill(r, p.surface2, tk::radiusS);
         if (p.driftos && focus_ == kAudioInItem)
             theme::drawSelectionInk(dl, r, p.bg);
         if (mode != 0)
-            dl.stroke(r, p.accent, 1, tk::radiusS);
+            dl.stroke(r, p.accent, 1, p.cloudPop ? 12 : tk::radiusS);
         const float cy = r.y + r.h / 2;
         const auto value = kChoices[static_cast<std::size_t>(mode)];
         const auto w = [&ctx](std::string_view s) { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 0.0f; };
@@ -1901,7 +1968,7 @@ private:
         else
             dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, value);
         if (focus_ == kAudioInItem)
-            draw::focusRing(dl, p, r, tk::radiusS);
+            draw::focusRing(dl, p, r, p.cloudPop ? 12 : tk::radiusS);
     }
 
     void action(DrawList& dl, const UiContext& ctx, int slot, const Action& a, bool focused) const
@@ -1925,7 +1992,7 @@ private:
             return;
         }
         case AK::Value:
-            draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focused);
+            draw::panelFace(dl, p, r, p.surface2, tk::radiusM, focused);
             if (a.binds == "track.input")
                 sourceValue(dl, ctx, r);
             else
@@ -2106,17 +2173,19 @@ private:
             return;
         }
         const bool held = frozenHeld(kSeqItem); // disabled: the print holds the notes
-        draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kSeqItem);
-        dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "SEQUENCE");
+        draw::panelFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kSeqItem);
+        const float titleY = r.y + (p.cloudPop ? 15 + capMidAboveCentre(TextStyleId::Label) : 14);
+        dl.text(r.x + r.w / 2, titleY, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "SEQUENCE");
         if (! held) // the held step's chance, else the track's (knob 6)
         {
             FixedText<16> chance; // lint-ok: text size. "100% !1ST"
             chanceText(chanceOf(state().heldPatternStep()), chance);
             FixedText<24> prob;
             prob.format("PROB %.*s", static_cast<int>(chance.view().size()), chance.view().data());
-            dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, p.text2, prob.view());
+            dl.text(r.x + (p.cloudPop ? 22 : 16), CapMid {r.y + (p.cloudPop ? 15 : 14)}, Align::Left, TextStyleId::Caption, p.text2, prob.view());
         }
-        dl.fill({r.x + 16, r.y + 26, r.w - 32, 54}, p.surface1, tk::radiusS);
+        dl.fill({r.x + 16, r.y + 26, r.w - 32, 54},
+                p.cloudPop ? theme::withOpacity(p.surface1, 0.74f) : p.surface1, p.cloudPop ? 12 : tk::radiusS);
         const float ix = r.x + 32, iw = r.w - 64;
         static constexpr std::string_view steps[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8",
                                                      "9", "10", "11", "12", "13", "14", "15", "16"};
@@ -2156,11 +2225,12 @@ private:
         const bool held = frozenHeld(kGenerateItem);
         const auto* v = host_->viewAs<SequenceView>("sequence");
         const bool on = ! held && v != nullptr && (v->generative || v->genFrozen);
-        draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kGenerateItem);
+        draw::panelFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kGenerateItem);
         const float mid = r.x + r.w / 2;
-        dl.text(mid, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "GENERATE");
+        const float titleY = r.y + (p.cloudPop ? 15 + capMidAboveCentre(TextStyleId::Label) : 14);
+        dl.text(mid, titleY, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "GENERATE");
         const RectF well{r.x + 12, r.y + 26, r.w - 24, 54};
-        dl.fill(well, p.surface1, tk::radiusS);
+        dl.fill(well, p.cloudPop ? theme::withOpacity(p.surface1, 0.74f) : p.surface1, p.cloudPop ? 12 : tk::radiusS);
         const std::string_view rhythm = ! on ? "" : v->genFrozen ? "FROZEN" : v->genCell;
         const float line = on ? well.y + 17 : well.y + well.h / 2;
         draw::toggleLamp(dl, p, {mid - 28, line - 6, 22, 12}, on, colour, held);
@@ -2189,7 +2259,7 @@ private:
             ModuleCard::emptyPlace(dl, ctx, r, tk::radiusM);
             return;
         }
-        draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kMotionItem);
+        draw::panelFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kMotionItem);
         const float cy = r.y + r.h / 2;
         dl.text(r.x + 24, CapMid{cy}, Align::Left, TextStyleId::Label, p.text1, "AUTOMATION");
         const float labelW =

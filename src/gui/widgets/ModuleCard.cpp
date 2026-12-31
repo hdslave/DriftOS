@@ -101,6 +101,13 @@ void ModuleCard::outline(DrawList& dl, const tk::Palette& p, RectF r, std::uint3
 void ModuleCard::emptyPlace(DrawList& dl, const UiContext& ctx, RectF r, float radius, bool strong)
 {
     const auto& p = ctx.palette;
+    if (p.cloudPop)
+    {
+        const float round = draw::cloudRadius(r, radius);
+        dl.fill(r, theme::withOpacity(p.surface1, strong ? 0.57f : 0.25f), round);
+        outline(dl, p, r, theme::withOpacity(p.borderStrong, strong ? 0.58f : 0.32f), round);
+        return;
+    }
     outline(dl, p, r, strong ? p.borderStrong : p.border, radius);
 }
 
@@ -124,19 +131,21 @@ void ModuleCard::drawTitle(DrawList& dl, const UiContext& ctx, RectF r, std::str
 {
     const auto style = controlLabelStyle(ctx, title, r.w);
     // A title is centred whenever it shows whole inside the card, an 8 lpx edge each side ("FX1 : TAPE ECHO").
-    const float room = r.w - 2 * tk::space[2];
+    const float inset = ctx.palette.cloudPop ? 12 : tk::space[2];
+    const float room = r.w - 2 * inset;
+    const float y = ctx.palette.cloudPop ? r.y + 22 + capMidAboveCentre(style) : r.y + 22;
     if (nameAt == 0 || nameAt >= title.size() || ! ctx.measure || ctx.measure(style, title) <= room)
     {
         char fitted[96];
         title = TrackTile::middleTruncate(title, room, style, ctx.measure, fitted, sizeof fitted);
-        dl.text(r.x + r.w / 2, r.y + 22, Align::Centre, style, ink, title);
+        dl.text(r.x + r.w / 2, y, Align::Centre, style, ink, title);
         return;
     }
     // Too wide: the slot's caption stays at the left edge, the name after it is a track name's marquee (TrackTile).
     const auto lead = title.substr(0, nameAt);
-    const float x = r.x + tk::space[2], leadW = ctx.measure(style, lead);
-    dl.text(x, r.y + 22, Align::Left, style, ink, lead);
-    TrackTile::drawName(dl, ctx, x + leadW, r.y + 22, room - leadW, style, ink, title.substr(nameAt));
+    const float x = r.x + inset, leadW = ctx.measure(style, lead);
+    dl.text(x, y, Align::Left, style, ink, lead);
+    TrackTile::drawName(dl, ctx, x + leadW, y, room - leadW, style, ink, title.substr(nameAt));
 }
 
 void ModuleCard::connector(DrawList& dl, const UiContext& ctx, int slot, bool compact)
@@ -156,14 +165,25 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         return;
     }
     const bool dis = m.state == ModuleCardModel::State::Disabled;
-    draw::controlFace(dl, p, r, dis ? p.surface1 : p.surface2, tk::radiusM, m.state == ModuleCardModel::State::Focused);
-    if (tile)
+    draw::panelFace(dl, p, r, dis ? p.surface1 : p.surface2, tk::radiusM, m.state == ModuleCardModel::State::Focused);
+    if (tile && p.cloudPop)
+    {
+        char title[96];
+        const float room = r.w - 20;
+        const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, m.title, room);
+        dl.text(r.x + r.w / 2, CapMid{r.y + 15}, Align::Centre, style, dis ? p.text3 : p.text1,
+                TrackTile::middleTruncate(m.title, room, style, ctx.measure, title, sizeof title));
+    }
+    else if (tile)
         dl.text(r.x + r.w / 2, r.y + 16, Align::Centre, TextStyleId::Label, dis ? p.text3 : p.text1, m.title);
     else
         drawTitle(dl, ctx, r, m.title, m.nameAt, dis ? p.text3 : p.text1);
     // The thumbnail's well: bg in the Classic geometry (DRIFTOS keeps surface-1 on its darker panel).
     const RectF t = thumb(r);
-    dl.fill(t, dis || (p.classic && ! p.driftos) ? p.bg : p.surface1, p.classic && ! p.driftos ? 2 : tk::radiusS);
+    if (p.cloudPop)
+        dl.fill(t, theme::withOpacity(p.surface1, dis ? 0.38f : 0.78f), tile ? 7 : 12);
+    else
+        dl.fill(t, dis || (p.classic && ! p.driftos) ? p.bg : p.surface1, p.classic && ! p.driftos ? 2 : tk::radiusS);
     if (! dis)
         switch (m.thumb)
         {
@@ -264,7 +284,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     if (m.state == ModuleCardModel::State::Focused)
     {
         draw::focusRing(dl, p, r, tk::radiusM);
-        if (! p.classic)
+        if (! p.classic && ! p.cloudPop)
             cornerTriangle(dl, r, p.accent);
     }
     if (m.locked)
