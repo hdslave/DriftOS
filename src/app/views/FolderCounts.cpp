@@ -45,7 +45,7 @@ std::optional<std::size_t> countFiles(const fs::path& path)
 
 std::string_view FolderCounts::label(Cell& cell, const fs::path& path, View view, lib::Workers& workers,
                                      std::function<void()> redraw, std::string_view prefix,
-                                     std::span<const fs::path> older)
+                                     std::span<const fs::path> older, lib::BrowseFiles files)
 {
     if (cell)
         return *cell;
@@ -55,10 +55,10 @@ std::string_view FolderCounts::label(Cell& cell, const fs::path& path, View view
     cell = std::make_shared<std::string>(prefix);
     auto result = std::make_shared<std::optional<std::size_t>>();
     std::weak_ptr<std::string> row = cell;
-    workers.run([result, path, view, row, older = std::vector(older.begin(), older.end())] {
+    workers.run([result, path, view, row, files, older = std::vector(older.begin(), older.end())] {
         if (! row.expired())
             *result = view == View::Files ? countFiles(path)
-                                          : lib::SampleLibrary::countChildren(path, view == View::LibraryRoot, older);
+                                          : lib::SampleLibrary::countChildren(path, view == View::LibraryRoot, older, files);
     }, [result, row, redraw = std::move(redraw), busy = busy_] {
         *busy = false;
         if (const auto value = row.lock(); value && *result)
