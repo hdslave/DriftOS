@@ -13,7 +13,9 @@
 #include "base/threads/ThreadMap.h"
 #include "domain/SystemSettings.h"
 #include "domain/FxEdits.h"
+#include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
+#include "gui/render/DrawList.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/widgets/ChannelStrip.h"
 #include "edit/CommandBus.h"
@@ -349,6 +351,114 @@ TEST_CASE("MidiHost: MIDI IN TO MIDI TRACKS, a machine setting, reaches the engi
     r.settings.set("midi.inToMidiTracks", 0, 1);
     r.step();
     CHECK(r.midi().inToNoteTracks());
+}
+
+TEST_CASE("the status row's IN and OUT light when a message passes, not for clock", "[midi-lights]")
+{
+    Rig r;
+    r.system.add("keys", "Keys", 0);
+    r.system.add("synth", "Synth", 1);
+    r.system.infos[0].output = false; // the loopbacks must not hand OUT's messages to IN
+    r.system.infos[1].input = false;
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Midi;
+    r.bus.replaceProject(std::move(project));
+    r.engine.sync().installProject(r.bus.project());
+    r.start();
+    r.step();
+    app::AppContext ctx;
+    ctx.settings = &r.settings;
+    ctx.midi = r.host.get();
+    app::GuiHost gui(r.bus, &r.engine, APP_SOURCE_DIR "/resources/atlas", {}, ctx);
+    auto& shell = gui.shell();
+    platform::shared::MemorySurface screen({800, 480});
+    const auto draw = [&] { // true = the screen was drawn
+        r.step();
+        return gui.frame(screen, r.now);
+    };
+    const auto inkOf = [&](std::string_view label) { // as the top row draws it now
+        gui::DrawList dl;
+        shell.frame(dl, r.now);
+        std::uint32_t ink = 0;
+        for (const auto& cmd : dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && cmd.rect.y < gui::layout::statusH && dl.textOf(cmd) == label)
+                ink = cmd.argb;
+        REQUIRE(ink != 0);
+        return ink;
+    };
+    const auto waitFor = [&](auto done) {
+        const auto until = base::os::monotonicNs() + 2'000'000'000;
+        while (! done() && base::os::monotonicNs() < until)
+            base::os::sleepForNs(200'000);
+        REQUIRE(done());
+    };
+    auto& ports = r.host->ports();
+    std::uint64_t received = 0;
+    const auto receive = [&](std::initializer_list<std::uint8_t> bytes, std::uint64_t messages, std::uint32_t lights) {
+        REQUIRE(ports.port(0)->write(std::vector<std::uint8_t>(bytes)) == static_cast<int>(bytes.size()));
+        received += messages;
+        waitFor([&] { return ports.stats(0).messagesIn == received && ports.traffic().in == lights; });
+    };
+    REQUIRE(ports.attached(0));
+    REQUIRE(ports.attached(1));
+    for (int i = 0; i < 200; ++i) // the screen comes to rest
+        draw();
+    REQUIRE_FALSE(draw());
+    const auto dark = inkOf("IN");
+    REQUIRE(inkOf("OUT") == dark);
+    const auto lit = [&](std::string_view label) { return inkOf(label) != dark; };
+
+    SECTION("IN, for 100 ms, with a frame drawn to light it and one to put it out")
+    {
+        const auto status = GENERATE(as<std::uint8_t> {}, 0x9F, 0xBF); // a note and a CC on a channel no track takes
+        receive({status, 100, 1}, 1, 1);
+        CHECK(draw());
+        CHECK(lit("IN"));
+        CHECK_FALSE(lit("OUT"));
+        int drawn = 0;
+        for (int i = 0; i < 5; ++i) // 80 ms
+            drawn += draw() ? 1 : 0;
+        CHECK(drawn == 0);
+        CHECK(lit("IN"));
+        for (int i = 0; i < 5; ++i)
+            drawn += draw() ? 1 : 0;
+        CHECK(drawn == 1);
+        CHECK_FALSE(lit("IN"));
+    }
+    SECTION("a clock received leaves IN dark and the screen at rest")
+    {
+        for (int i = 0; i < 10; ++i)
+        {
+            receive({0xF8, 0xFE}, 2, 0);
+            CHECK_FALSE(draw());
+            CHECK_FALSE(lit("IN"));
+        }
+    }
+    SECTION("OUT, for a note sent and not for the clock that runs on")
+    {
+        gui.control({hal::ControlEvent::Kind::Press, hal::Control::Play}, r.now);
+        const auto written = [&] { return ports.stats(1).written; };
+        for (int i = 0; i < 40; ++i) // Start has passed
+        {
+            draw();
+            base::os::sleepForNs(1'000'000);
+        }
+        const auto before = written();
+        for (int i = 0; i < 400 && written() < before + 12; ++i)
+        {
+            draw();
+            CHECK_FALSE(lit("OUT"));
+            base::os::sleepForNs(1'000'000);
+        }
+        REQUIRE(written() >= before + 12); // the clock ran
+        const auto sent = ports.traffic().out;
+        gui.control({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Pad1, .value = 100}, r.now);
+        r.step();
+        waitFor([&] { return ports.traffic().out != sent; });
+        CHECK(draw());
+        CHECK(lit("OUT"));
+        CHECK_FALSE(lit("IN"));
+    }
 }
 
 TEST_CASE("Touch-n-Turn: panel, touchscreen and real MIDI readers", "[midi-map]")

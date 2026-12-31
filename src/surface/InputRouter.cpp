@@ -21,6 +21,14 @@ constexpr std::string_view destinationName(Destination d) noexcept
 bool isBar(Control c) noexcept { return c >= Control::Bar1 && c <= Control::Bar4; }
 int barOf(Control c) noexcept { return static_cast<int>(c) - static_cast<int>(Control::Bar1) + 1; }
 
+constexpr std::int16_t kFingerDown = 1; // a Touch on Control::Screen: 0 = lifted, 1 = down, 2 = moved
+
+// When the event happened: a busy frame can hand over a press and its release at other times.
+double timeOf(const hal::ControlEvent& e, double nowMs) noexcept
+{
+    return e.timeNs != 0 ? static_cast<double>(e.timeNs) / 1e6 : nowMs;
+}
+
 // The pad mode a key set and the silence worked out after it reach the engine as one message (Performer).
 class PadStateHold
 {
@@ -82,8 +90,7 @@ void InputRouter::knob(const hal::ControlEvent& e, double nowMs)
     if (options_.accelerate && e.source == hal::kSourcePanel && ! shift_)
     {
         const int n0 = hal::indexOf(e.control) - 1;
-        const double t = e.timeNs != 0 ? static_cast<double>(e.timeNs) / 1e6 : nowMs;
-        const auto turn = accel_.turn(n0, e.value, t);
+        const auto turn = accel_.turn(n0, e.value, timeOf(e, nowMs));
         out.value = static_cast<std::int16_t>(turn.scaled(EncoderAccel::maxMultiplier(shell_.knobSteps(n0))));
     }
     shell_.forward(out, nowMs);
@@ -126,7 +133,7 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
                                                                                            : "off");
         return true;
     case ChordAction::CopyPasteStep:
-        return ! steps_.ownsStepKeys() && steps_.stepKey(hal::indexOf(e.control), true, true);
+        return ! steps_.ownsStepKeys() && steps_.stepKey(hal::indexOf(e.control), true, nowMs, true);
     case ChordAction::ClearTriggers:
     {
         if (padsCaptured)
@@ -286,6 +293,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         else
             pads_.keyWhileTrackHeld();
     }
+    if (c == Control::Screen && e.kind == Kind::Touch && e.value == kFingerDown)
+        steps_.screenTouched();
     if (c == Control::Shift && (press || release))
     {
         shift_ = press;
@@ -360,17 +369,18 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     if (hal::isStep(c) && (press || release))
     {
         const int step = hal::indexOf(c);
+        const double ms = timeOf(e, nowMs);
         const auto key = static_cast<std::uint16_t>(1u << (step - 1));
         auto& shellKeys = shellStepKeys_[e.source];
         if (press)
         {
             if (steps_.ownsStepKeys())
             {
-                steps_.stepKey(step, true, shift_);
+                steps_.stepKey(step, true, ms, shift_);
                 return;
             }
             if ((cap & kCaptureSteps) == 0)
-                steps_.stepKey(step, true);
+                steps_.stepKey(step, true, ms);
             shellKeys |= key;
         }
         else
@@ -378,11 +388,11 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             if ((shellKeys & key) == 0)
             {
                 if (steps_.ownsStepKeys())
-                    steps_.stepKey(step, false); // a mode's own key (TRACK LENGTH's held step)
+                    steps_.stepKey(step, false, ms); // a mode's own key (TRACK LENGTH's held step)
                 return;
             }
             shellKeys = static_cast<std::uint16_t>(shellKeys & ~key);
-            steps_.stepKey(step, false);
+            steps_.stepKey(step, false, ms);
         }
         shell_.forward(e, nowMs);
         return;

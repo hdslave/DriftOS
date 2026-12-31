@@ -350,3 +350,65 @@ TEST_CASE("ports: a tapped input (a controller port) goes to takeTapped, not to 
     CHECK_FALSE(hub.popIn(0, e));
     CHECK(pm.takeTapped(3, buf) == 0); // nothing attached there
 }
+
+TEST_CASE("ports: traffic counts what lights IN and OUT, on any path, and not the streams that run by themselves",
+          "[midi-lights]")
+{
+    MidiHub hub;
+    const auto map = base::threads::desktopThreadMap();
+    midi::PortManager pm(hub, map);
+    platform::shared::LoopbackMidiSystem sys(2);
+    midi::PortOptions in, out;
+    in.output = false;
+    in.cc.channels[74] = 1; // a mapped CC: not for the engine
+    in.tap = GENERATE(false, true); // a controller port
+    out.input = false;
+    REQUIRE(pm.attach(0, loop(sys, 1), in).ok());
+    REQUIRE(pm.attach(1, loop(sys, 2), out).ok());
+    const auto settle = [&](std::uint64_t received, std::uint64_t written, std::uint32_t lightIn, std::uint32_t lightOut) {
+        const auto there = [&] {
+            return pm.stats(0).messagesIn == received && pm.stats(1).written == written &&
+                   pm.traffic().in == lightIn && pm.traffic().out == lightOut;
+        };
+        const auto until = base::os::monotonicNs() + 2000 * kMs;
+        while (! there() && base::os::monotonicNs() < until)
+            base::os::sleepForNs(200'000);
+        CHECK(pm.stats(0).messagesIn == received);
+        CHECK(pm.stats(1).written == written);
+        CHECK(pm.traffic().in == lightIn);
+        CHECK(pm.traffic().out == lightOut);
+    };
+    settle(0, 0, 0, 0);
+    writeAll(*pm.port(0), {0xF8, 0xFE, 0xF1, 0x12, 0xF8}); // clock, active sensing, MTC
+    settle(4, 0, 0, 0);
+    writeAll(*pm.port(0), {0x90, 60, 100, 0xB0, 74, 5, 0xC0, 3, 0xFA}); // a note, the mapped CC, a program, Start
+    settle(8, 0, 4, 0);
+
+    const auto send = [&](std::uint8_t status, std::uint8_t size) {
+        MidiOutEvent e;
+        e.port = 1;
+        e.size = size;
+        e.bytes = {status, 60, 100};
+        REQUIRE(hub.pushOut(e));
+        hub.signalOut(1);
+    };
+    send(0xF8, 1);
+    settle(8, 1, 4, 0);
+    send(0x90, 3);
+    settle(8, 2, 4, 1);
+
+    midi::Routing thru;
+    thru.thru = 2;
+    thru.from[1] = 1;
+    pm.setRouting(thru, {});
+    writeAll(*pm.port(0), {0xF8, 0x80, 60, 0}); // passed on to the output
+    settle(10, 4, 5, 2);
+    writeAll(*pm.port(0), {0xF0, 0x7E, 0x01, 0xF7}); // a SysEx is one message
+    const auto until = base::os::monotonicNs() + 2000 * kMs;
+    while ((pm.traffic().in < 6 || pm.traffic().out < 3) && base::os::monotonicNs() < until)
+        base::os::sleepForNs(200'000);
+    CHECK(pm.traffic().in == 6);
+    CHECK(pm.traffic().out == 3);
+    pm.detach(0); // an unplugged port takes nothing back
+    CHECK(pm.traffic().in == 6);
+}

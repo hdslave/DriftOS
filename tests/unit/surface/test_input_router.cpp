@@ -15,6 +15,7 @@
 #include "model/Project.h"
 #include "params/Params.h"
 #include "surface/ShellPort.h"
+#include "surface/StepKeys.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -2491,6 +2492,63 @@ TEST_CASE("SHIFT + step copies once and replaces each destination with the cell 
     CHECK(pat.cells[2][6] == before.cells[2][4]);
 }
 
+TEST_CASE("a tap of its key takes a lit step off, a long hold or a touch on the screen under it does not", "[step-hold]")
+{
+    constexpr double kHold = surface::StepKeys::kLongHoldMs;
+    constexpr int kDown = 1; // a Touch on Control::Screen: 0 = lifted, 1 = down, 2 = moved
+    const bool defer = GENERATE(false, true); // a plug-in strip is open: entry waits for the release
+    CAPTURE(defer);
+    Rig r;
+    r.shell.deferEntry = defer;
+    const auto lit = [&] { return r.perf.stepTrig(0, 0, 0, 4) == 1; };
+    const auto hold = [&](double ms, int touch = -1) {
+        r.press(Control::Step5);
+        if (touch >= 0)
+            r.ev(Kind::Touch, Control::Screen, touch, hal::kSourceVirtual);
+        r.now += ms;
+        r.release(Control::Step5);
+        r.now += 1000;
+    };
+    hold(kHold * 10); // an empty step: a long press enters it as a tap does
+    REQUIRE(lit());
+
+    SECTION("held")
+    {
+        hold(kHold);
+        CHECK(lit());
+        hold(kHold * 10); // and again
+        CHECK(lit());
+        CHECK(r.bus.project().scenes[0].patterns[0].locks.empty());
+        hold(kHold - 1);
+        CHECK_FALSE(lit());
+    }
+    SECTION("a finger goes down on the screen")
+    {
+        hold(20, kDown);
+        CHECK(lit());
+        hold(20); // the touch counts for its own hold only
+        CHECK_FALSE(lit());
+        hold(20, kDown); // an empty step is entered under it
+        CHECK(lit());
+    }
+    SECTION("a finger was down before the key")
+    {
+        hold(20, GENERATE(0, 2));
+        CHECK_FALSE(lit());
+    }
+    SECTION("a late frame hands over a short tap")
+    {
+        const auto at = [&](Kind kind, double ms, double handledMs) {
+            hal::ControlEvent e {.kind = kind, .control = Control::Step5, .value = 100, .source = hal::kSourcePanel};
+            e.timeNs = static_cast<std::int64_t>(ms * 1e6);
+            r.router.handle(e, handledMs);
+        };
+        at(Kind::Press, r.now, r.now);
+        at(Kind::Release, r.now + 80, r.now + kHold * 3);
+        CHECK_FALSE(lit());
+    }
+}
+
 TEST_CASE("SHIFT + step skips keys past LENGTH and an empty source clears the whole destination", "[step-copy]")
 {
     Rig r;
@@ -2629,39 +2687,106 @@ TEST_CASE("step entry in SCALE mode puts the pitch of the pad hit last on the st
     CHECK(pat == before);
 }
 
-TEST_CASE("step entry forgets the SCALE pad when the mode, the track, the scene or the project changes", "[step-scale]")
+TEST_CASE("each track keeps the SCALE pad hit last on it for its steps", "[step-scale]")
+{
+    using model::LockSlot;
+    Rig r;
+    auto p = model::newProject();
+    for (auto& scene : p->scenes)
+        for (const std::size_t t : {2u, 3u})
+            scene.tracks[t].type = model::TrackType::Plugin;
+    r.bus.replaceProject(std::move(p));
+    const auto select = [&](int track) {
+        r.shell.selected = track;
+        r.router.frame(r.now);
+    };
+    const auto pitch = [&](int step, int track, int scene = 0) { // −1: the track's own
+        const auto& pat = r.bus.project().scenes[static_cast<std::size_t>(scene)].patterns[0];
+        CHECK(pat.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)].trig == model::Trig::Full);
+        const auto* lock = pat.lock(step, track, LockSlot::MidiNote);
+        return lock != nullptr ? lock->value : -1.0;
+    };
+    select(2);
+    r.tap(Control::PadModeScale);
+    REQUIRE(r.perf.padMode() == PadMode::Scale);
+    r.tap(Control::Pad5);
+    SECTION("through the other pad modes, which enter the track's own pitch")
+    {
+        const auto mode = GENERATE(Control::PadModeScale, Control::PadModeMute); // SCALE again = PLAY
+        r.tap(mode);
+        REQUIRE(r.perf.padMode() != PadMode::Scale);
+        r.tap(Control::Step3);
+        CHECK(pitch(2, 2) == -1.0);
+        r.tap(Control::PadModeScale); // MUTE off would be PLAY
+        REQUIRE(r.perf.padMode() == PadMode::Scale);
+        r.tap(Control::Step4);
+        CHECK(pitch(3, 2) == 64.0);
+    }
+    SECTION("through other tracks, each with its own")
+    {
+        select(3);
+        r.tap(Control::Step3); // no pad yet
+        CHECK(pitch(2, 3) == -1.0);
+        r.tap(Control::Pad8);
+        r.tap(Control::Step4);
+        CHECK(pitch(3, 3) == 67.0);
+        select(2);
+        r.tap(Control::Step4);
+        CHECK(pitch(3, 2) == 64.0);
+        select(3);
+        r.tap(Control::Step5);
+        CHECK(pitch(4, 3) == 67.0);
+    }
+    SECTION("through other scenes, each with its own")
+    {
+        r.perf.observe(false, 1, 0, 1);
+        r.tap(Control::Step3);
+        CHECK(pitch(2, 2, 1) == -1.0);
+        r.tap(Control::Pad8);
+        r.tap(Control::Step4);
+        CHECK(pitch(3, 2, 1) == 67.0);
+        r.perf.observe(false, 0, 0, 2);
+        r.tap(Control::Step4);
+        CHECK(pitch(3, 2) == 64.0);
+    }
+    SECTION("a pad let go on another track is not held here any more")
+    {
+        r.press(Control::Pad5);
+        select(3);
+        r.release(Control::Pad5);
+        select(2);
+        r.tap(Control::Pad8);
+        r.tap(Control::Step3);
+        CHECK(pitch(2, 2) == 67.0);
+        CHECK(locksOf(r.bus.project().scenes[0].patterns[0], 2).size() == 1); // no chord with pad 5
+    }
+}
+
+TEST_CASE("step entry forgets the SCALE pads when the project changes or a screen takes a pad", "[step-scale]")
 {
     Rig r;
     scaleTrack(r, 2, model::TrackType::Plugin);
     r.tap(Control::PadModeScale);
     r.tap(Control::Pad5);
-    int scene = 0;
-    SECTION("the pad mode")
-    {
-        r.tap(Control::PadModeScale); // PLAY
-        r.tap(Control::PadModeScale);
-        REQUIRE(r.perf.padMode() == PadMode::Scale);
-    }
-    SECTION("the track")
-    {
-        r.shell.selected = 3;
-        r.router.frame(r.now);
-        r.shell.selected = 2;
-    }
-    SECTION("the scene, left and entered again")
-    {
-        r.perf.observe(false, 1, 0, 1);
-        r.perf.observe(false, 0, 0, 2);
-    }
-    SECTION("the scene")
-    {
-        scene = 1;
-        r.perf.observe(false, scene, 0, 1);
-    }
     SECTION("the project")
     {
         auto p = std::make_unique<model::Project>(r.bus.project());
         r.bus.replaceProject(std::move(p));
+    }
+    SECTION("the project, with a pad hit on another track of the new one")
+    {
+        auto p = std::make_unique<model::Project>(r.bus.project());
+        r.bus.replaceProject(std::move(p));
+        r.shell.selected = 3;
+        r.router.frame(r.now);
+        r.tap(Control::Pad8);
+        r.shell.selected = 2;
+    }
+    SECTION("a screen's pad")
+    {
+        r.shell.capture = surface::kCapturePads;
+        r.tap(Control::Pad8);
+        r.shell.capture = 0;
     }
     SECTION("PARAM entry places no note")
     {
@@ -2669,7 +2794,7 @@ TEST_CASE("step entry forgets the SCALE pad when the mode, the track, the scene 
     }
     r.router.frame(r.now);
     r.tap(Control::Step3);
-    const auto& pat = r.bus.project().scenes[static_cast<std::size_t>(scene)].patterns[0];
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
     CHECK(pat.cells[2][2].trig == (r.shell.entry == 2 ? model::Trig::Param : model::Trig::Full));
     CHECK(pat.locks.empty());
 }

@@ -156,6 +156,7 @@ private:
     void resolveStrip();
     void updateFrameModels(double nowMs);
     bool dspShown() const; // ui.showDsp is ON
+    static bool midiLit(double atMs, double nowMs) noexcept; // IN or OUT, whose last message passed at `atMs`
     void updateStripModel(double nowMs);
     std::string_view muteModeSummary();
     void turnEncoder(int n0, int detents, double nowMs);
@@ -252,6 +253,7 @@ private:
     TouchStripView drawnStrip_{};
     TouchStripView touchStrip() const;
     UiState::PadMuteView drawnPadMuteView_ = UiState::PadMuteView::None;
+    bool drawnMidiIn_ = false, drawnMidiOut_ = false; // its IN and OUT, lit
     FixedText<12> drawnWallClock_ {};
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
     FixedText<8> drawnRam_ {};      // and its RAM USAGE (UiState::ram)
