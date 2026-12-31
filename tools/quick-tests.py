@@ -218,7 +218,8 @@ def changed_files(base: str | None) -> tuple[str, list[str]]:
                         capture_output=True).returncode != 0:
         usage_error(f'--base {base}: git knows no such commit')
     # Committed since base, staged and unstaged, and new files.
-    names = set(git("diff", "--name-only", base).splitlines())
+    # Not into boot/: in a container the submodule of a worktree has no path back to its checkout.
+    names = set(git("diff", "--name-only", "--ignore-submodules=dirty", base).splitlines())
     names |= set(git("ls-files", "--others", "--exclude-standard").splitlines())
     return base, sorted(n for n in names if (ROOT / n).exists() or n.startswith(("src/", "tests/")))
 
