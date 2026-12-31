@@ -19,10 +19,12 @@
 // B.commit (a small plain file, synced) names the step in flight. recover() reads the journal: when both names of the
 // in-flight rename exist, they may share clusters, so neither is ever deleted — the stale name is renamed aside to
 // B.orphan-<n> (renaming never frees clusters), the newest complete bundle is installed as B, and the report asks for a
-// disk check. The journal says "torn" until all of that is done. Orphans are never deleted by the app. A single file has
+// disk check. The journal says "torn" until all of that is done. Orphans are never deleted by the app. The journal fills
+// one sector and the next step is written over it, so a cut leaves the one step or the other. A single file has
 // no journal: a leftover that looks the same as the finished file becomes an orphan. Nor does a renamed entry there say
 // where its data is before the renamed file or folder is synced itself (base::os::syncRenamed): that comes before each
-// sync of the folder it is in.
+// sync of the folder it is in. The staged files are written together at seal where the kernel tells of every error then
+// (syncTogether): a sync of each of a project's 18 parts would write the sector that names them up to 8 times.
 //
 // FAT has no hard links either, and copying every sample of a project at each SAVE would take minutes on a stick. There a
 // save of a bundle over itself does not copy the files in its folders that stay as they are: the new bundle lists them
@@ -66,6 +68,15 @@ bool sameContent(const std::filesystem::path& a, const std::filesystem::path& b)
 // Across volumes and on FAT use buffered I/O, as for an independent bundle copy.
 base::Result<void> linkOrCopyFile(const std::filesystem::path& source, const std::filesystem::path& dest);
 
+// Of the entries of a new folder on FAT, in their order there: files (by index) of which one is in every sector that has
+// entries, unless a folder's entry is.
+struct FolderEntry
+{
+    std::string name;
+    bool folder = false;
+};
+std::vector<std::size_t> oneInEachSector(const std::vector<FolderEntry>& entries);
+
 class AtomicWriter
 {
 public:
@@ -83,7 +94,8 @@ public:
     Mode mode() const noexcept { return mode_; }
 
     Path stagingFile(const Path& relativePath); // write here yourself (parent folders are created)
-    // Writes one staged file in one call (the usual way: synced at once, not again at seal).
+    // Writes one staged file in one call (the usual way: synced at once, not again at seal; or with all the others at
+    // seal, see syncTogether).
     base::Result<void> writeFile(const Path& relativePath, std::span<const std::byte> bytes);
     base::Result<void> writeFile(const Path& relativePath, std::string_view text);
     // Hard-links (copies where links are refused) every file of `from` into the staging folder unless
@@ -174,11 +186,14 @@ private:
     base::Result<void> addLater();
     std::set<std::string> moves() const; // kMoving's entries
     base::Result<void> syncTree(const Path& folder);
+    base::Result<void> syncTogether(const Path& folder, const std::vector<Path>& files, const std::vector<Path>& needed,
+                                    const std::vector<Path>& folders);
     base::Result<void> writeJournal(Step);
     Fault fault(Step step) const { return faultHook_ ? faultHook_(step) : Fault::None; }
 
     Path bundle_, staging_;
     Mode mode_;
+    bool together_ = false; // a FAT disk that takes the staged files in one go: syncTogether()
     bool done_ = false, crashed_ = false;
     std::optional<base::Error> initError_; // no staging folder: every call fails with it
     std::set<Path> synced_; // staged files that are on the medium already
