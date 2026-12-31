@@ -272,6 +272,12 @@ void PortManager::readerLoop(Slot& s) noexcept
     bool mapped = false;
     const auto sink = [&](const Message& m) noexcept
     {
+        if (m.kind == Message::Kind::Short ? lightsPort(m.bytes[0]) : m.last)
+        {
+            trafficIn_.fetch_add(1, std::memory_order_relaxed);
+            if ((hardwareThru_.load(std::memory_order_relaxed) >> s.index & 1u) != 0)
+                trafficOut_.fetch_add(1, std::memory_order_relaxed); // the socket sends it on by itself
+        }
         if (m.kind == Message::Kind::Short)
         {
             MidiInEvent e;
@@ -358,7 +364,7 @@ void PortManager::writerLoop(Slot& s) noexcept
         // The engine's messages, on the published time anchor.
         const auto anchor = hub_.anchor();
         const auto droppedBefore = s.writer.dropped();
-        std::uint32_t externalPrograms = 0;
+        std::uint32_t externalPrograms = 0, sent = 0;
         MidiOutEvent e;
         while (hub_.popOut(s.index, e))
         {
@@ -366,6 +372,8 @@ void PortManager::writerLoop(Slot& s) noexcept
                                          : s.writer.pushAt(base::os::monotonicNs(), {e.bytes.data(), e.size});
             if (! ok)
                 s.writerDropped.fetch_add(1, std::memory_order_relaxed);
+            else if (lightsPort(e.bytes[0]))
+                ++sent;
         }
         // Merged input, due on arrival; one input's SysEx at a time. A SysEx that ends in this pass frees the
         // inputs held behind it: their chunks were popped already, nothing would wake the loop for them, so the pass
@@ -386,14 +394,19 @@ void PortManager::writerLoop(Slot& s) noexcept
                     const MergeMsg& mm = held[i];
                     if (! mm.sysex)
                     {
-                        if (s.writer.pushMerged(mm.timeNs, {mm.bytes.data(), mm.size}) && (mm.bytes[0] & 0xf0) == 0xc0)
+                        const bool ok = s.writer.pushMerged(mm.timeNs, {mm.bytes.data(), mm.size});
+                        if (ok && (mm.bytes[0] & 0xf0) == 0xc0)
                             externalPrograms |= 1u << (mm.bytes[0] & (base::kMidiChannels - 1));
+                        if (ok && lightsPort(mm.bytes[0]))
+                            ++sent;
                     }
                     else
                     {
                         if (sysexOwner >= 0 && sysexOwner != static_cast<int>(i))
                             break; // another input's SysEx is open: this one waits (held)
                         s.writer.pushSysex({mm.bytes.data(), mm.size}, mm.last, mm.aborted);
+                        if (mm.last)
+                            ++sent;
                         sysexOwner = mm.last ? -1 : static_cast<int>(i);
                     }
                     hasHeld[i] = false;
@@ -404,6 +417,8 @@ void PortManager::writerLoop(Slot& s) noexcept
                     again = again || h;
         }
 
+        if (sent != 0)
+            trafficOut_.fetch_add(sent, std::memory_order_relaxed);
         const std::int64_t now = base::os::monotonicNs();
         const std::int64_t next = s.writer.service(now, *s.port);
         if (s.writer.dropped() != droppedBefore)

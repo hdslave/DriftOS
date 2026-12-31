@@ -111,6 +111,7 @@ private:
     std::unique_ptr<gui::Shell> shell_;
     std::unique_ptr<SurfaceHost> surface_;
     std::unique_ptr<MidiMap> midiMap_;
+    std::uint32_t midiInSeen_ = 0, midiOutSeen_ = 0; // the ports' traffic the IN and OUT lights have shown
     gui::GlyphAtlas atlas_;
     std::unique_ptr<gui::Renderer> renderer_;
     class Presenter;

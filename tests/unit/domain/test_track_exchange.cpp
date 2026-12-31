@@ -353,7 +353,7 @@ TEST_CASE("EventExchange: each exchange an event predates, in order, in its scen
     e.step = 2;
     x.translate(e, 0);
     CHECK(e.track == 7);
-    e = event(Kind::MidiActivity, 4, 1, 2); // a port, not a track
+    e = event(Kind::SyncTempo, 4, 1, 2); // no track
     x.translate(e, 0);
     CHECK(e.track == 1);
     e = event(Kind::MuteLatch, 4, 0, 2);
