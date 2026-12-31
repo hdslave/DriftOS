@@ -54,7 +54,7 @@ private:
     };
     std::array<KeyState, base::deq::kBands> states_{};
     using Peaks = float[kWindows][base::deq::kBands];
-    void detectHighKeys(const float* stereo, int windows, Peaks& peaks) noexcept;
+    template <bool Bell> void detectFourKeys(const float* stereo, int windows, Peaks& peaks) noexcept;
     void detectKeys(const float* stereo, int windows, Peaks& peaks) noexcept;
     struct Times { float attack, release, normalized; };
     float coefficient(float v, bool attack) const noexcept;
