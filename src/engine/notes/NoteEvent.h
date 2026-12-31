@@ -101,7 +101,7 @@ struct NoteEvent
     bool notesLater = false; // all of the trigger's notes come later, as chord members: this event starts none
     int memberLength = 0; // MIDI duration at the original attack; on a PLUGIN track the note's own (OwnNotes), or 0
     std::uint8_t memberVelocity = 0; // a strummed chord's first note: what it plays at (the others: velocity), or 0
-    bool loopRestart = false;       // a live loop starting (again) at its pass (LiveSampler): 2000 MODE keeps its level
+    bool loopRestart = false;       // a live loop starting (again) at its pass (LiveSampler): its envelope keeps its level
     std::uint8_t ratchetSpeed = 0;  // native speed index + 1, 0 uses the track
     std::uint8_t rollShape = 0;     // generated or printed strokes, 0 leaves ordinary retriggers untouched
     bool toStep = false;            // a pad press that a held step took, or a repeat of it: not recorded

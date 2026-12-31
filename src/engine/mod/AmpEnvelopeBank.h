@@ -16,8 +16,12 @@
 //                   Thru tracks:  bank.setThru(t, true): no envelope; process() is then a no-op
 //
 // Events are sample-accurate: trigger()/release()/kill() of a block are queued per track (≤ kMaxEvents) and applied
-// at their frame inside the next process(); before that frame the previous state continues. A restart (FULL, or HALF
-// and retrigger repeats with Retrigger on, ENV-007) starts the attack from the current level, so it never clicks.
+// at their frame inside the next process(); before that frame the previous state continues. As on stock 1.60 (measured
+// with a steady tone), every hit fades in from silence: a FULL and each of its repeats, whatever Retrigger says, and a
+// HALF with Retrigger on (ENV-007). None of them clicks: the voice fades the old note out on its own tail, and a HALF,
+// which goes on with the sounding sample, closes it over 1 ms first. A HALF without an ATTACK and a HALF's repeats
+// (stock has none) go from the current level to the peak, a note under BYPASS stays at full level, and a live loop's
+// pass keeps its level (it fades in too in the SP16 profile). A hit that a choke cancels restarts nothing (dropHits).
 // HOLD counts from the trigger and includes the attack, but the attack always reaches the peak: the release starts at
 // the later of the two ends, so HOLD 0 releases from the peak as soon as the attack is done (ENV-002; stock 1.60
 // measured with generated tones: ATTACK 250 ms with HOLD 125 ms releases at 250 ms from the peak; HOLD 0 notes in a row
@@ -34,7 +38,7 @@
 // applies from the next segment or trigger), except BYPASS, which a sounding note follows at once (setParams: on → the
 // 2 ms ramp to unity; off → the segment the note is in now, the peak for what is left of its HOLD, else its release
 // from the current level; a released GATE note, a kill and a bypass fade-out finish as they are); release lengths
-// have a 32-frame floor (RELEASE 0 included); an attack restarting from a non-zero level has the same floor; a release
+// have a 32-frame floor (RELEASE 0 included); an attack that starts from a level has the same floor; a release
 // from level 0 ends at once; HALF on an idle track does nothing; LockOnly / non-restarting HALF update only the RELEASE
 // lock of a running envelope.
 //
@@ -74,7 +78,7 @@ namespace engine::mod
 enum class AmpEnvStage : std::uint8_t
 {
     Idle,      // silent, finished
-    Attack,    // current level → peak
+    Attack,    // to the peak: from 0, a HALF's fall to 0 first, or from the level it goes on from
     Hold,      // at the peak until HOLD after the trigger, if the attack ended first (INFINITY: until gate release /
                // the sample ends)
     Release,   // → 0 (RELEASE = INFINITY: stays at the level reached, never finishes)
@@ -101,7 +105,7 @@ public:
     void setModulation(int lane, AmpEnvField field, const ModValue* v) noexcept;
     // The index `field` plays at for a stored or locked `index` (the modulation applied; tests).
     int modulated(int lane, AmpEnvField field, int index) const noexcept;
-    // A full sequencer step locked to zero on a stock-format envelope starts from silence.
+    // A full sequencer step locked to zero on a stock-format envelope is silent (SampleInstrument fades into it).
     bool stockZeroLock(int lane) const noexcept;
     bool stockTiming(int lane) const noexcept { return params(lane).stockTiming || stockProfile(); }
     void setStockPlayback(bool on) noexcept { stockPlayback_ = on; }
@@ -132,6 +136,9 @@ public:
     bool mode2000() const noexcept { return mode2000_; }
     void release(int lane, int frame) noexcept;
     void kill(int lane, int frame) noexcept;
+    // A choke or stop at `frame` cancelled the queued hits up to it: they must not restart the envelope of the note
+    // that is fading out. (2000 MODE's stay: they go on from its level.)
+    void dropHits(int lane, int frame) noexcept;
     void reset(int lane) noexcept; // immediately idle, pending events dropped (no ramp: the voice is already gone)
 
     float currentGain(int lane) const noexcept
@@ -186,7 +193,7 @@ private:
         std::int16_t lockVelocity = -1, lockAttack = -1, lockHold = -1, lockRelease = -1; // −1 = not locked
         std::int16_t lockDecay = -1, lockSustain = -1;
         bool m2k = false; // a SAMPLE note with its Mode2000Note
-        bool fromLevel = false; // 2000 MODE: start its envelope from the lane's level (a ratchet, a live loop's pass)
+        bool fromLevel = false; // start from the lane's level (a live loop's pass; 2000 MODE: also a ratchet)
         Mode2000Note note {};
         TriggerPitch pitch {};
     };
@@ -220,6 +227,7 @@ private:
     {
         std::uint8_t stage = 0, shape = 0;
         bool snap = false, gated = false;
+        bool closing = false; // a HALF restart's 1 ms to silence; nextAttack follows (any other segment clears it)
         std::uint8_t events = 0, modMask = 0; // bit f = field f is modulated
         bool gateNote = false;
         // 2000 MODE: the note plays the 2000 envelope (Lane::m2k, which keeps time while BYPASS is on), and the frames
@@ -238,6 +246,7 @@ private:
         std::int16_t lockedRelease = 0, lockedDecay = 0, lockedSustain = 0;
         double term = 0.0;
         std::array<double, 7> rhoPow {}; // ρ^(2^b), b = 0…6 (runs are ≤ 64 = 2^6 frames)
+        AmpEnvTables::Segment nextAttack {};
         // Parameters and the queued events of this block.
         AmpEnvParams base {};
         std::array<ModValue, kModFields> mod {}; // Velocity, Attack, Hold, Release, Decay, Sustain

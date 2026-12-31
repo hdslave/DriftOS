@@ -15,7 +15,7 @@ class AmpEnvelope
 public:
     void prepare(double sampleRate) noexcept { lane_.prepare(sampleRate); }
     void setParams(const AmpEnvParams& p, double bpm) noexcept { lane_.setParams(0, p, bpm); } // tables, not per sample
-    // Full: restart (from the current level, no click). Half: restart only when `retrigger` (ENV-007).
+    // Full: restart, fading in from silence. Half: restart only when `retrigger` (ENV-007, AmpEnvelopeBank.h).
     // The event's track is ignored (this envelope is one track); its frame is honoured.
     void trigger(const notes::NoteEvent& e, bool gate, const Mode2000Note* m2k = nullptr) noexcept
     {
@@ -24,6 +24,7 @@ public:
         lane_.trigger(own, gate, m2k);
     }
     void setMode2000(bool on) noexcept { lane_.setMode2000(on); } // 2000 MODE for notes with a Mode2000Note
+    void setStockPlayback(bool on) noexcept { lane_.setStockPlayback(on); } // the SP16 profile
     void release(int frame) noexcept { lane_.release(0, frame); } // GATE pad release (ENV-008)
     void kill(int frame) noexcept { lane_.kill(0, frame); }       // 64-frame de-click to 0
     float currentGain() const noexcept { return lane_.currentGain(0); }

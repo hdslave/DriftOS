@@ -300,7 +300,7 @@ Open TRACK MENU > SEQUENCE. The step keys enter triggers on HOME and target edit
 
 ![Each cell belongs to the selected bar. The labels below the grid identify the six knobs.](images/sequence.png)
 
-**Choose an event.** FULL starts a hit. On a sounding sample, HALF retriggers the envelope from its current level while the audio keeps moving. PARAM carries settings without starting another note. Try a filter change halfway through a sustained tone.
+**Choose an event.** FULL starts a hit. With RETRIGGER on in AMP ENVELOPE, HALF restarts the volume envelope while the audio keeps moving. PARAM carries settings without starting another note. Try a filter change halfway through a sustained tone.
 
 **Choose targets.** Tap grid cells to select or deselect them. Hold a step key, or touch a cell for half a second, to edit a held step. Mixed values show a dash. With no targets, the timing knobs change the track defaults.
 
@@ -726,7 +726,7 @@ The amp envelope sets how the volume changes during a note. Use it to soften a s
 
 @env
 
-1. Open **AMP ENVELOPE**. Listen to a sustained sound. Drag **A** right to lengthen ATTACK. Drag it vertically to change VELOCITY. A slow attack lets the start fade in.
+1. Open **AMP ENVELOPE**. Listen to a sustained sound. Drag **A** right to lengthen ATTACK. Drag it vertically to change VELOCITY. A slow attack lets every hit fade in, also over the hit before it.
 2. Adjust **HOLD** with H. **RELEASE** controls the fade out. Drag to the right limit where infinity is available. The source must still contain audio or loop for a long envelope to be audible.
 3. Turn on **SYNC** to measure times in note values. Open **SETTING** for attack and release curves and retrigger behaviour. The playhead dot shows the last hit moving through the shape.
 4. Hold SHIFT and use knobs 3 and 4 for **AMP DECAY** and **SUSTAIN**. Decay brings the initial level down to the sustained level. OFF restores the simpler attack, hold and release shape.

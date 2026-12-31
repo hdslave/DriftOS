@@ -213,6 +213,8 @@ void SampleInstrument::stop() noexcept
     voice_.stop(0, muted ? 0.0f : (voice_.stockProfile() && ! base_.printed ? 1.0f : kFadeMs));
     numStarts_ = 0;
     pending_.frame = -1;
+    if (bank_ != nullptr)
+        bank_->dropHits(lane_, kBlockFrames - 1);
 }
 
 void SampleInstrument::setSample(const voice::SampleBuffer* sample, bool keepVoice) noexcept
@@ -775,6 +777,8 @@ void SampleInstrument::choke(int frame) noexcept
         if (starts_[static_cast<std::size_t>(i)].frame > f)
             starts_[static_cast<std::size_t>(kept++)] = starts_[static_cast<std::size_t>(i)];
     numStarts_ = kept;
+    if (bank_ != nullptr)
+        bank_->dropHits(lane_, f);
     if (voice_.active() || kept != 0)
         voice_.stop(f, voice_.stockProfile() && ! base_.printed ? 1.0f : kFadeMs);
 }
@@ -947,7 +951,8 @@ bool SampleInstrument::render(float* l, float* r, voice::LayerRead* layer) noexc
         gatePrint(l, r, muted);
     if (! voice_.active() && ! voice_.deferred())
     {
-        bank_->reset(lane_); // the note is over (sample end, choke, stop, no sample): nothing left to shape
+        if (pending_.frame < 0) // (a hit that waits for the old one's close starts from that note's envelope)
+            bank_->reset(lane_); // the note is over (sample end, choke, stop, no sample): nothing left to shape
         printFading_ = false;
     }
     else if (! playingPrint_ && ! printFading_ && voice_.mainActive() && bank_->finished(lane_))
