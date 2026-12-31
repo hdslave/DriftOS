@@ -73,7 +73,8 @@ a DECK track, so keep a copy of a project that you may open there again. The lis
 - MIDI and EXTERNAL SYNTH are one track type, **EXTERNAL MIDI**. Projects with either open as they were.
 - In the MIXER a tap on a track number mutes it at once and no longer selects the track.
 - GENERATE no longer has SLIDE.
-- **SHIFT + BACK** undoes the last 16 edits, and SHIFT + HOME brings them back. It was 4.
+- **SHIFT + BACK** undoes the last 16 edits, and SHIFT + HOME brings them back. It was 4. SHIFT + the UTILITY key
+  lists them with what each one changed, and goes straight to the one you pick.
 - **POWER** switches the unit off without a question. What you had not saved is in the recovery copy.
 - Web Display connects without a code. Use it only on a network that you trust.
 - The desktop installer is gone, and the one from 0.0.7 can't install 0.0.8.
