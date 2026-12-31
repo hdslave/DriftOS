@@ -532,6 +532,12 @@ BENCH(fx_dynamiceq_busy, 31000)
     eqBusy(state, "dynamiceq", base::deq::kBands); // all four signed ranges active
 }
 
+// Keep all four bells active while one detector retunes every window.
+BENCH(fx_dynamiceq_bell_retune, 31000)
+{
+    eqBusy(state, "dynamiceq", base::deq::kBands, base::deq::index(1, base::deq::Frequency));
+}
+
 // Use the insert shell to measure full parameter replay and the first wet
 // fade on every iteration. A separate pass measures the same preset running.
 void dynamicEqInsert(bench::State& state, bool activate)
