@@ -968,6 +968,30 @@ BENCH(fx_delay_digital_sweep, 6000)
     delaySweep<::fx::InsertDelay>(state, false);
 }
 
+// Repeatedly cross the first recorded tap, keeping the record path active.
+BENCH(fx_tapeecho_first_repeat, 9000)
+{
+    ::fx::TapeEcho tape;
+    tape.prepare(44100, N);
+    tape.setOption(::fx::TapeEcho::kOptSync, 0);
+    tape.setParam(0, 0.0f);
+    tape.setParam(1, 0.9f);
+    const auto ctx = context();
+    const Signal signal;
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        if ((block & 15u) == 0)
+            tape.reset();
+        const auto index = block++ % Signal::kBlocks;
+        alignas(16) float l[N], r[N];
+        std::memcpy(l, signal.l[index], sizeof l);
+        std::memcpy(r, signal.r[index], sizeof r);
+        tape.process(l, r, ctx);
+        bench::doNotOptimize(l[3]);
+    });
+}
+
 BENCH(fx_tapeecho_feedback_sweep, 9000)
 {
     ::fx::TapeEcho tape;
