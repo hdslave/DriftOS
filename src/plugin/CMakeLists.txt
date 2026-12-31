@@ -8,6 +8,7 @@ app_module(plugin
         clap/Instance.cpp
         clap/InstanceProcess.cpp
         clap/LibraryLoader.cpp
+        clap/NamedFiles.cpp
         clap/OwnSequencer.cpp
         clap/ParamsState.cpp
         clap/PluginScreen.cpp

@@ -104,6 +104,11 @@ private:
     void clear() noexcept; // the freshly built state (reference ctor), quirk-dependent
     void armQuirks() noexcept;
     void applyParams() noexcept;
+    struct Glide
+    {
+        float steps, up, down, invLog;
+    };
+    static Glide glideFor(float g) noexcept;
     void setGlide(float g) noexcept;
     void setKind(int k) noexcept;
     void rampSetup() noexcept;
@@ -130,6 +135,7 @@ private:
     float next_ = 0.0f;
     int maxSteps_ = 0;
     bool flag40_ = false, dirty41_ = false, glide42_ = false;
+    const Glide* glides_ = nullptr;
     float g44_ = 64.0f, up48_ = 1.0f, dn4c_ = 1.0f;
     float invLogF_ = 0.0f, invLogQ_ = 0.0f; // updated with the glide multipliers
     float qUp_ = 1.0f, qDn_ = 1.0f; // 50^(1/100) and its inverse (the static initialiser's globals)

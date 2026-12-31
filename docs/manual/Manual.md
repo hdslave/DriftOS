@@ -1553,7 +1553,7 @@ A project is one folder with the music and the samples it uses. Copy the folder 
 3. After changing a stick, tap **REFRESH**. CANCEL stops waiting, but an import that is already writing finishes in the background.
 4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit it. Leave the DriftOS stick in: without it DriftOS closes, and unsaved edits can be lost. SAVE once that stick can be written, or SAVE TO USB on another.
 5. **PROJECT IMPORTED** names settings of another app that DriftOS does not use. They stay in the original file and in packages saved from the project.
-6. SAVE names samples it could not find or fit. **UTILITY > SYSTEM > COPY SAMPLES INTO PROJECT** on OFF leaves samples in place. **MISSING SAMPLES** lists files that Sample tracks still need in any scene. Put one back at its old path or reassign it.
+6. SAVE names samples and plug-ins' files it could not find or fit. **UTILITY > SYSTEM > COPY SAMPLES INTO PROJECT** on OFF leaves samples in place. **MISSING SAMPLES** lists files that Sample tracks still need in any scene. Put one back at its old path or reassign it.
 
 ### Recovery and undo
 
@@ -1594,7 +1594,7 @@ If the power goes during a SAVE, DriftOS may ask you to check the drive. Until y
 Keep a native **.sixteen** project as the working master. Export a package to move music to another machine.
 
 | OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
-| SAVE AS PACKAGE > DRIFTOS | Puts the project, its samples, frozen tracks and plug-ins into one **.driftos** file for another machine with DriftOS. It names what it cannot find before it saves. OPEN makes a project of the file and asks before it installs plug-ins. Yours are never replaced. A plug-in's files from your own folders are not included. |
+| SAVE AS PACKAGE > DRIFTOS | Puts the project, its samples, frozen tracks and plug-ins into one **.driftos** file for another machine with DriftOS. It names what it cannot find before it saves. OPEN makes a project of the file and asks before it installs plug-ins. Yours are never replaced. WAVs, SoundFonts and SFZ instruments that plug-ins play go along. |
 | SAVE AS PACKAGE > STOCK SP-16 | Exports a stock-compatible **.tpkg** without plug-ins. SAVE TO USB writes to PIONEER DJ SAMPLER/Projects/ on the stick, where stock lists its packages. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |

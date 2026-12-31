@@ -9,6 +9,7 @@
 #include "base/os/Time.h"
 #include "base/threads/Spawn.h"
 #include "model/Project.h"
+#include "services/interop/sp16/EarlierRetrigs.h"
 #include "services/library/Locations.h"
 #include "services/store/AtomicWriter.h"
 #include "services/store/Bundle.h"
@@ -68,6 +69,13 @@ fs::path onUsb(const base::os::OpenDirectory& directory, const Document::UsbVolu
     return fs::path(directory.path()) / relative;
 }
 
+// A stock project that an earlier version imported, from the stock file that its bundle has.
+void correctOlderImport(store::OpenedProject& opened, const fs::path& bundle)
+{
+    if (const int speeds = services::interop::sp16::correctRetrigSpeeds(opened, bundle); speeds > 0)
+        APP_LOG_INFO("doc", "%d RETRIGGER speeds of an older import corrected", speeds);
+}
+
 // Whether a save of `dirty` writes chunk `i` of store::OpenedProject::unknownValues (0: project.cbor, 1 + s: scene s).
 bool rewrites(const store::Dirty& dirty, std::size_t i)
 {
@@ -114,6 +122,8 @@ struct Document::SaveJob
     Companions companions;
     std::optional<domain::projectSamples::Sources> samples; // the hook's
     domain::projectSamples::Collected collected;
+    std::optional<domain::pluginFiles::Sources> plugged; // the hook's
+    domain::pluginFiles::Collected pluggedIn;
     store::SaveOptions options;
     edit::DirtyChunks chunks {}; // taken from the bus: marked again when the save fails
     int replaced = 0;            // the open file's values this build does not name, in the chunks the save writes
@@ -136,10 +146,13 @@ struct Document::SaveJob
             options.folders.push_back(companions(*snapshot, openBundle));
         if (result && companions)
             result = checkVolume();
-        if (samples)
+        if (samples || plugged)
             options.samples = [this](const fs::path& staging, const fs::path& kept)
             {
-                collected = domain::projectSamples::collect(*snapshot, *samples, staging, kept, &leaving);
+                if (samples)
+                    collected = domain::projectSamples::collect(*snapshot, *samples, staging, kept, &leaving);
+                if (plugged && ! options.folders.empty())
+                    pluggedIn = domain::pluginFiles::collect(*snapshot, options.folders.back(), *plugged, staging, kept, &leaving);
                 return collected.samples.empty() ? nullptr : &collected.samples;
             };
         if (result)
@@ -423,6 +436,7 @@ std::vector<std::string> Document::start(double nowMs)
         autosave_.refreshBase(d.source); // the resume copy's state while the project's stick is out
     const auto& home = d.identity.empty() ? place_->session() : d.identity;
     samplesOfInsideStart(*opened->project, home, disks());
+    correctOlderImport(opened.value(), d.source);
     bus_.replaceProject(std::move(opened.value().project));
     APP_LOG_INFO("doc", "read in %lld ms, handed to the engine in %lld ms",
                  static_cast<long long>((openedNs - openingNs) / 1'000'000),
@@ -441,6 +455,7 @@ std::vector<std::string> Document::start(double nowMs)
             // A good autosave does not remove the protection on a damaged original.
             restoredCopy = *d.newerAutosave;
             samplesOfInsideStart(*copy->project, home, disks());
+            correctOlderImport(copy.value(), d.source); // the copy has no source files
             protection_.damagedChunks |= copy->damagedChunks;
             protection_.readOnly |= copy->readOnly;
             // To save: the chunks the copy changes. A scene it holds as the bundle does is carried as it is, so one the
@@ -453,6 +468,7 @@ std::vector<std::string> Document::start(double nowMs)
                 if (copy.value().unreadScenes.test(s))
                 {
                     scenes[s] = bus_.project().scenes[s];
+                    copy.value().project->origin.stockRetrigs |= bus_.project().origin.stockRetrigs & (1 << s);
                     log.push_back("the autosave copy's scene " + std::to_string(s + 1) +
                                   " could not be read: the saved one is kept");
                 }
@@ -473,7 +489,7 @@ std::vector<std::string> Document::start(double nowMs)
             restored(*d.newerAutosave);
             log.push_back("restored the unsaved changes of the last session (autosave)");
         }
-    bus_.restoreDirtyChunks({opened->migratedPlugins.project, opened->migratedPlugins.scenes});
+    bus_.restoreDirtyChunks({opened->migrated.project, opened->migrated.scenes});
     if (d.newerAutosave && restoredCopy.empty())
     {
         startNotice_ = "The unsaved changes of the last session could not be read.";
@@ -611,6 +627,7 @@ base::Result<Document::PreparedOpen> Document::readProject(const fs::path& bundl
     if (! opened)
         return opened.error();
     samplesOfInsideStart(*opened->project, bundle, disks);
+    correctOlderImport(opened.value(), path);
     auto manifest = volume ? store::bundleManifestId(path) : std::string {};
     return PreparedOpen {bundle, std::move(opened).value(), std::move(volume), std::move(manifest)};
 }
@@ -634,7 +651,7 @@ base::Result<void> Document::applyOpen(PreparedOpen prepared)
     else
         target(std::move(prepared.bundle), std::move(prepared.volume), std::move(prepared.manifest));
     bus_.replaceProject(std::move(opened.project));
-    bus_.restoreDirtyChunks({opened.migratedPlugins.project, opened.migratedPlugins.scenes});
+    bus_.restoreDirtyChunks({opened.migrated.project, opened.migrated.scenes});
     selection_ = {};
     if (imported_)
         bus_.markModified(edit::DirtyChunks::all());
@@ -650,6 +667,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     leftByLastSave_ = false;
     missingInLastSave_.clear();
     withoutRoomInLastSave_ = 0;
+    olderInLastSave_.clear();
     if (fileEditInProgress_)
         return base::Result<void>::failure("A file operation is still in progress");
     if (readOnly())
@@ -747,6 +765,8 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     job->companions = companions_;
     if (samples_.sources)
         job->samples = samples_.sources(bus_.project(), job->bundle);
+    if (pluginFiles_.sources)
+        job->plugged = pluginFiles_.sources(! job->samples || job->samples->copy);
     // A restored recording may exist only in the autosave. Finish its write before handing the paths to the worker.
     autosave_.waitForWrite();
     job->options.recordingsFrom = {autosave_.file(), restoredFrom_};
@@ -787,8 +807,13 @@ base::Result<void> Document::finishSave(bool notify)
         }
         if (samples_.saved)
             samples_.saved(bus_.project(), job->collected.paths);
+        if (pluginFiles_.saved && job->plugged)
+            pluginFiles_.saved(*job->plugged, job->pluggedIn);
         missingInLastSave_ = std::move(job->collected.missing);
-        withoutRoomInLastSave_ = job->collected.noRoom;
+        for (auto& name : job->pluggedIn.missing)
+            missingInLastSave_.push_back(std::move(name));
+        withoutRoomInLastSave_ = job->collected.noRoom + job->pluggedIn.noRoom;
+        olderInLastSave_ = std::move(job->pluggedIn.older);
         unread_ &= ~job->written; // written from the project now (SAVE AS: every scene)
         if (unread_.none())
             unreadFiles_.reset();
@@ -800,6 +825,8 @@ base::Result<void> Document::finishSave(bool notify)
         for (std::size_t i = 0; i < unknownValues_.size(); ++i) // the written chunks hold the defaults now
             if (rewrites(job->options.dirty, i))
                 unknownValues_[i] = 0;
+        if (! olderInLastSave_.empty())
+            bus_.markModified({}); // what plays is not what the project has
     }
     else
     {

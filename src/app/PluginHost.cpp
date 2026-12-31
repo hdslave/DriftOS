@@ -280,16 +280,37 @@ PluginHost::Companions PluginHost::companionsOnWorker() const
     };
 }
 
+domain::pluginFiles::Sources PluginHost::fileSources(bool all) const
+{
+    domain::pluginFiles::Sources out {.picked = registry_.files().picked(), .all = all};
+    std::string binary;
+    if (scanner_ != nullptr)
+        domain::pluginFiles::eachPlugin(bus_.project(), [&](const auto& plugin) {
+            if (plugin::clap::namesFiles(plugin.id) && ! out.shared.contains(plugin.id) &&
+                scanner_->plugin(plugin.id, &binary) != nullptr)
+                out.shared.emplace(plugin.id, plugin::clap::sharedFolderOf(binary));
+        });
+    return out;
+}
+
 void PluginHost::attach(Document& document)
 {
     document.setBeforeSave([this](const std::filesystem::path& bundle) { return saveFor(bundle); });
     document.setCompanions(companionsOnWorker());
+    document.setPluginFiles({.sources = [this](bool all) { return fileSources(all); },
+                             .saved = [this](const auto& sources, const auto& collected)
+                             {
+                                 registry_.files().setBundle(bundle(), true);
+                                 registry_.files().saved(sources.picked, collected.done);
+                                 saved_ = true;
+                             }});
 }
 
 void PluginHost::detach(Document& document)
 {
     document.setBeforeSave({});
     document.setCompanions({});
+    document.setPluginFiles({});
 }
 
 void PluginHost::startScan(bool background)
@@ -916,6 +937,8 @@ base::Result<int> PluginHost::saveInto(bool settle, plugin::host::StatePlace pla
             m.state = ref->stateFile; // before the project changes: not a reason to mount again
             domain::plugins::recordPluginState(bus_, s, t, ref->stateFile);
         }
+    if (registry_.files().replacedOne())
+        bus_.markModified({}); // the states can be the same as before
     if (failed) // (the ones written are recorded)
         return *failed;
     return (written ? written.value() : 0) + (writtenFx ? writtenFx.value() : 0);
@@ -1222,9 +1245,40 @@ domain::render::Plugins PluginHost::forRender(model::Project& copy)
     return out;
 }
 
+void PluginHost::followBundle(bool same)
+{
+    const bool saved = std::exchange(saved_, false);
+    auto now = bundle();
+    const bool elsewhere = ! same || now.native() != filesIn_.native();
+    if (! elsewhere && ! saved)
+        return;
+    const auto before = std::exchange(filesIn_, std::move(now));
+    if (elsewhere)
+        registry_.files().setBundle(filesIn_, same);
+    std::error_code ec;
+    const bool renamed = elsewhere && ! before.empty() && ! std::filesystem::exists(before, ec);
+    if (! same || (! renamed && ! saved))
+        return;
+    const auto hasOthers = [&](const plugin::clap::Instance& instance)
+    { return (renamed && instance.hasFilesIn(before)) || (saved && instance.missedCopies()); };
+    for (int s = 0; s < base::kScenes; ++s)
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            auto& m = mounted_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
+            const auto* node = m.id.empty() ? nullptr : tracks_.node(s, t);
+            if (node == nullptr || ! hasOthers(node->instance()) || ! saveInto(true, {s, t}))
+                continue;
+            tracks_.unmount(s, t);
+            m = {};
+            reconcileGate_.again();
+        }
+}
+
 void PluginHost::frame(std::uint32_t nowMs, int currentScene, int queuedScene)
 {
-    if (! sameProject())
+    const bool same = sameProject();
+    followBundle(same);
+    if (! same)
     {
         // OPEN / CREATE NEW: every slot comes down without its state (the project before's, edits it had included),
         // even one that names the same plug-in and state; reconcile() mounts the new project's afresh.

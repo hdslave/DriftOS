@@ -707,6 +707,18 @@ TEST_CASE("store: a FAT disk mixes up no two samples by a short name", "[.fat]")
         REQUIRE_FALSE(r.ok());
         CHECK(r.error().message.starts_with("Could not save: this disk cannot tell "));
     }
+    SECTION("SAVE AS: two whose names differ in letters only and that hold the same become one")
+    {
+        const auto from = scratch("short-names") / "Song.sixteen";
+        writeText(from / "samples" / "a.wav", "the same");
+        writeText(from / "samples" / "A.wav", "the same");
+        AtomicWriter w(dir / "Copy.sixteen", Mode::Fat);
+        stage(w, 1);
+        REQUIRE(w.copyOver(from, isChunk).ok());
+        REQUIRE(w.commit().ok());
+        CHECK(readText(w.bundle() / "samples" / "a.wav") == "the same");
+        CHECK(readText(w.bundle() / "samples" / "A.wav") == "the same");
+    }
     fs::remove_all(dir);
 }
 
