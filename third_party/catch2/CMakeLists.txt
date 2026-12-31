@@ -2,8 +2,10 @@
 add_library(catch2_main STATIC catch_amalgamated.cpp)
 target_include_directories(catch2_main SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(catch2_main PRIVATE -w)
+# Optimized in Debug builds too, as zlib and dr_libs are: the tests spend much of their time in these three.
+target_compile_options(catch2_main PRIVATE $<$<CONFIG:Debug>:-O2>)
 if(APP_SANITIZERS)
-    target_compile_options(catch2_main PRIVATE -fsanitize=address,undefined)
+    target_compile_options(catch2_main PRIVATE -fsanitize=address,undefined -U_FORTIFY_SOURCE)
 endif()
 add_library(Catch2::Catch2WithMain ALIAS catch2_main)
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
