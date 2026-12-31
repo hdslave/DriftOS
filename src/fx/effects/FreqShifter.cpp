@@ -8,6 +8,7 @@
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 
+#include <array>
 #include <cmath>
 
 namespace fx
@@ -59,6 +60,15 @@ int FreqShifter::percent(float v) noexcept
 
 void FreqShifter::prepare(double sampleRate, int)
 {
+    // DELAY is quantized before its exponential curve. Share the grid
+    // across sample rates and keep the final sample rounding per instance.
+    static const auto delays = [] {
+        std::array<float, 101> grid{};
+        for (std::size_t i = 0; i < grid.size(); ++i)
+            grid[i] = delayMs(static_cast<float>(i) / 100.0f);
+        return grid;
+    }();
+    delaysMs_ = delays.data();
     fs_ = sampleRate;
     const int len = static_cast<int>(std::ceil(static_cast<double>(kMaxDelayMs) * sampleRate / 1000.0)) + kN + 4;
     loopL_.prepare(len);
@@ -117,7 +127,8 @@ void FreqShifter::targets(bool snap) noexcept
         for (int ch = 0; ch < 2; ++ch)
         {
             const double w = 2.0 * dsp::delay::kPi * perSample[ch];
-            const auto cd = static_cast<float>(std::cos(w)), sd = static_cast<float>(std::sin(w));
+            float cd, sd;
+            dsp::dynamics::rotationStep(w, cd, sd);
             rotC_[2 * ch] = rotC_[2 * ch + 1] = cd;
             rotS_[2 * ch] = -sd;
             rotS_[2 * ch + 1] = sd;
@@ -131,7 +142,9 @@ void FreqShifter::targets(bool snap) noexcept
     if (v_[2] != lastV_[2])
     {
         lastV_[2] = v_[2];
-        delayTgt_ = std::round(delayMs(v_[2]) * static_cast<float>(fs_ / 1000.0));
+        const int step = percent(v_[2]);
+        const float ms = delaysMs_ && step >= 0 && step <= 100 ? delaysMs_[step] : delayMs(v_[2]);
+        delayTgt_ = std::round(ms * static_cast<float>(fs_ / 1000.0));
         const float lo = static_cast<float>(kN + 2);
         delayTgt_ = delayTgt_ < lo ? lo : delayTgt_;
     }
@@ -169,8 +182,8 @@ void FreqShifter::process(float* left, float* right, const ProcessContext&) noex
         for (int i = 0; i < kN; i += 4)
         {
             const F g = dfb == 0.0f ? F::splat(fb_) : F::splat(fbCur_ + static_cast<float>(i) * dfb) + steps;
-            (F::load(left + i) + g * vm::softClip(F::load(fbL_ + i))).store(left + i);
-            (F::load(right + i) + g * vm::softClip(F::load(fbR_ + i))).store(right + i);
+            addProduct(F::load(left + i), g, vm::softClip(F::load(fbL_ + i))).store(left + i);
+            addProduct(F::load(right + i), g, vm::softClip(F::load(fbR_ + i))).store(right + i);
         }
     }
     fbCur_ = fb_;
@@ -227,9 +240,9 @@ void FreqShifter::process(float* left, float* right, const ProcessContext&) noex
     for (int i = 0; i < kN; i += 2)
     {
         (stagesOf(F::load(rows_[i]), ze) * o).store(rows_[i]);
-        o = o * rc + s::swapPairs(o) * rs;
+        o = addProduct(o * rc, s::swapPairs(o), rs);
         (stagesOf(F::load(rows_[i + 1]), zo) * o).store(rows_[i + 1]);
-        o = o * rc + s::swapPairs(o) * rs;
+        o = addProduct(o * rc, s::swapPairs(o), rs);
     }
     for (int st = 0; st <= kStages; ++st)
     {
@@ -252,13 +265,13 @@ void FreqShifter::process(float* left, float* right, const ProcessContext&) noex
         {
             // Interpolate the actual normalized quadrature contribution, not a discontinuously switched sideband.
             const F q = F::splat(q0 + static_cast<float>(i) * dq) + qStep;
-            (p0 + p1 * q).store(left + i);
-            (p2 + p3 * q).store(right + i);
+            addProduct(p0, p1, q).store(left + i);
+            addProduct(p2, p3, q).store(right + i);
         }
         else
         {
-            ((p0 + p1 + ring * (p0 - p1)) * norm).store(left + i);
-            ((p2 + p3 + ring * (p2 - p3)) * norm).store(right + i);
+            (addProduct(p0 + p1, ring, p0 - p1) * norm).store(left + i);
+            (addProduct(p2 + p3, ring, p2 - p3) * norm).store(right + i);
         }
     }
     ringCur_ = ring_;

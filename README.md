@@ -7,7 +7,7 @@
 
 DriftOS, formerly hdslaveOS-SP16, is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16
 and Linux. The application and its artwork are AGPL-3.0-only. On the SP-16 it runs from a USB stick through
-the [bundled launcher](boot/README.md). It continues the v2 code from
+the [bundled launcher](https://github.com/hdslave/sp16-bootloader). It continues the v2 code from
 hdslaveOS-16 and [freesp16](https://github.com/freesp16/freesp16).
 [hdslave](https://github.com/hdslave) built and maintains DriftOS, porting and combining features from freesp16,
 LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
@@ -1097,7 +1097,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   handoff, and return to the boot menu, adapted for DriftOS.
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **EMBER16's boot launcher**: starts DriftOS, EMBER16 and the stock software from one stick, installs the ZIPs that you
-  drop into `updates/`, and gives each program its own start screen. [The launcher](boot/README.md)
+  drop into `updates/`, and gives each program its own start screen. [The launcher](https://github.com/hdslave/sp16-bootloader)
 - **Shutdown through the launcher**: rear POWER saves the open project for the next start and lets the launcher
   unmount the stick before cutting power. It always switches off ([below](#run-on-the-sp-16)).
 - **VHS launch transition**: DriftOS's own start animation. The launcher plays rolling VHS tracking and static, then
@@ -1316,8 +1316,8 @@ USB stick/
 ```
 
 You only ever need `updates/`. A folder that isn't needed yet isn't there. `kernel/` is for programs that bring
-[Linux 6.12](boot/README.md#linux-612), as EMBER16 can. DriftOS runs on the SP-16's own Linux and doesn't need it. Two files
-can be added at the top: `bootmenu.conf` with settings for the [launcher](boot/README.md#what-starts) and `driftos.conf` with
+[Linux 6.12](https://github.com/hdslave/sp16-bootloader#linux-612), as EMBER16 can. DriftOS runs on the SP-16's own Linux and doesn't need it. Two files
+can be added at the top: `bootmenu.conf` with settings for the [launcher](https://github.com/hdslave/sp16-bootloader#what-starts) and `driftos.conf` with
 launch settings for DriftOS.
 
 **`PIONEER DJ SAMPLER` is the stock software's folder.** DriftOS and EMBER16 save there too, so all three find the same
@@ -1361,14 +1361,14 @@ one, delete the line `animation=vhs` in `apps/driftos/app.ini` on the computer. 
 
 A program's folder name is its ID, so programs can sit side by side with their own projects and settings. The launcher reads
 `driftos.conf` as `key=value` lines and passes those settings as `DRIFTOS_<KEY>` environment variables. The
-[launcher's guide](boot/README.md) has its settings, how to add a program, and how the image is built.
+[launcher's guide](https://github.com/hdslave/sp16-bootloader) has its settings, how to add a program, and how the image is built.
 
 Use rear **POWER** to shut down. DriftOS first writes unsaved changes to its recovery copy and notes the open project,
 so with RESUME on (the default) the next start reopens it as you left it. SAVE still updates the project file.
 SAVE AS PACKAGE and EXPORT SCENE write the recovery copy too, before they finish. You can then take the stick to a
 computer, and the project is open again at the next start, even if you have never saved it.
 Leave the stick connected while DriftOS writes and the launcher unmounts it.
-The [launcher](boot/README.md#power-off)
+The [launcher](https://github.com/hdslave/sp16-bootloader#power-off)
 keeps the panel link running and checks POWER again before requesting standby. POWER always switches the unit off, without
 a message: a write that fails is logged, and a stick that cannot be unmounted is written out first. Only switching POWER
 back on keeps the unit on. The boot stick counts as a connected USB device, so **AUTO STANDBY** is inhibited while the
@@ -2078,10 +2078,12 @@ its GitHub remote.
 Build and package for the SP-16 with the cross-toolchain image described in [toolchain/Dockerfile](toolchain/Dockerfile).
 If the image is absent, build it once with `docker build -t sp16-toolchain:v2-gcc13 toolchain`.
 The [packager](tools/README.md) fetches the pinned plug-ins and writes the DriftOS ZIP, the manuals' ZIP and
-checksums to `deliverables/package/`. It takes the launcher from `boot/autoexec.bin`. Until that file is there, add
-`--without-launcher` for a ZIP to test with ([how to make it](boot/README.md#build-autoexecbin)).
+checksums to `deliverables/package/`. It takes the launcher from `boot/autoexec.bin`. `boot/` is the
+[SP-16 bootloader](https://github.com/hdslave/sp16-bootloader), a submodule, so fetch it once first. If that file is older than its source, add
+`--without-launcher` for a ZIP to test with ([how to make it](https://github.com/hdslave/sp16-bootloader#build-autoexecbin)).
 
 ```bash
+git submodule update --init
 scripts/unit-build.sh
 scripts/stick-package.sh
 ```

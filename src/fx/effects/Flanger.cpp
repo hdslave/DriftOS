@@ -287,12 +287,14 @@ template <bool Vec> void Flanger::delay(float* l, float* r, const float* gains) 
                 {
                     const auto dv = F32x4::load(d + i), one = F32x4::splat(1.0f);
                     const auto f = dv - F32x4::splat(static_cast<float>(lag));
-                    const auto y = (one - f) * F32x4::load(ring + tap) + f * F32x4::load(ring + tap - 1);
+                    const auto y = addProduct((one - f) * F32x4::load(ring + tap), f, F32x4::load(ring + tap - 1));
                     const auto gain = gains ? F32x4::load(gains + i) : F32x4::splat(fb_);
-                    const auto prior = F32x4::set(previous, y.lane(0), y.lane(1), y.lane(2));
-                    (F32x4::load(x + i) + prior * gain).store(ring + w);
+                    // Feedback takes the preceding unscaled tap. Shift the
+                    // four lanes together and keep the last for the next run.
+                    const auto prior = earlier<1>(F32x4::splat(previous), y);
+                    addProduct(F32x4::load(x + i), prior, gain).store(ring + w);
                     previous = y.lane(3);
-                    const auto slope = (one + dv * kGSlope) - F32x4::splat(kGSub);
+                    const auto slope = addProduct(one, dv, F32x4::splat(kGSlope)) - F32x4::splat(kGSub);
                     // Every delay in this group is positive. Compare its ordered bits in NEON.
                     const auto above = greaterThan(bitsOf(dv), bitsOf(F32x4::splat(kKnee)));
                     (y * select(above, one, slope)).store(x + i);
