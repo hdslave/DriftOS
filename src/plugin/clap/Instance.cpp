@@ -542,6 +542,8 @@ void Instance::refreshParams(bool keepQueued)
     params_.clear();
     values_.clear();
     paramIndex_.clear();
+    if (! keepQueued)
+        reread_.clear();
     ++paramsSerial_;
     if (paramsExt_ == nullptr)
     {
@@ -571,13 +573,20 @@ void Instance::refreshParams(bool keepQueued)
         if (paramsExt_->get_value != nullptr)
             paramsExt_->get_value(plugin_, p.id, &v);
         // A rescan while a step is playing reports the temporary plug-in value.
-        if (const auto* old = snapshot_ ? snapshot_->find(p.id) : nullptr;
-            old && old->base->playingAt(completed))
+        const auto* old = snapshot_ ? snapshot_->find(p.id) : nullptr;
+        if (old && old->base->playingAt(completed))
             v = old->base->value.load(std::memory_order_acquire);
         else if (const auto* q = p.readOnly() ? nullptr : queuedAfter(p.id, delivered))
         {
             v = std::clamp(q->value, p.minValue, p.maxValue);
             readBackAfter(*q);
+        }
+        if (keepQueued && old && ! p.readOnly())
+        {
+            const double was = old->base->value.load(std::memory_order_acquire);
+            const double near = 1.0e-6 * std::max(p.maxValue - p.minValue, std::fabs(v)); // it may keep it as a float
+            if (std::fabs(v - was) > near && std::ranges::find(reread_, p.id, &Reread::id) == reread_.end())
+                reread_.push_back({p.id, was});
         }
         paramIndex_[p.id] = params_.size();
         params_.push_back(std::move(p));
@@ -722,6 +731,7 @@ void Instance::idle(std::uint32_t nowMs)
     checkMain("idle");
     if (callbackRequested_.exchange(false, std::memory_order_acq_rel) && plugin_->on_main_thread != nullptr)
         plugin_->on_main_thread(plugin_);
+    dropEndedTouches();
     drainFromAudio();
     if (! activated_ && flushRequested_.exchange(false, std::memory_order_acq_rel) &&
         paramsExt_ != nullptr && paramsExt_->flush != nullptr)
@@ -793,9 +803,9 @@ void Instance::settleTouches() noexcept
     touchDrains_ = 0;
 }
 
-void Instance::trackTouches()
+void Instance::dropEndedTouches()
 {
-    // The gestures that had ended by the last drain: their last values have been taken, so automation may go on.
+    // The gestures that had ended by the last UI frame: their last values have been taken, so automation may go on.
     std::erase_if(touches_, [this](const Touch& t) {
         if ((t.gesture & 1u) != 0)
             return false;
@@ -805,6 +815,10 @@ void Instance::trackTouches()
     });
     if (touchDrains_ > 0 && --touchDrains_ == 0)
         settleTouches();
+}
+
+void Instance::trackTouches()
+{
     const auto changes = gestureChanges_.load(std::memory_order_acquire);
     if (std::exchange(gesturesSeen_, changes) == changes || snapshot_ == nullptr)
         return;
@@ -896,7 +910,12 @@ void Instance::drainFromAudio()
                     readBackAfter(*q);
                     continue;
                 }
-                const double before = values_[it->second];
+                double before = values_[it->second];
+                if (const auto told = std::ranges::find(reread_, p.id, &Reread::id); told != reread_.end())
+                {
+                    before = told->from;
+                    reread_.erase(told);
+                }
                 const bool changed = ! params_[it->second].readOnly() && before != p.value;
                 own = own || changed;
                 if (changed && ! p.derived)
@@ -1371,6 +1390,7 @@ base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const s
 
 base::Result<std::vector<std::byte>> Instance::saveClapState(std::uint64_t& delivered)
 {
+    drainFromAudio(); // what it has reported by now is in the state: no reason to save again
     delivered = delivered_.load(std::memory_order_acquire); // edits the plug-in has processed before this call
     std::vector<std::byte> bytes;
     clap_ostream_t os {};
