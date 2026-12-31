@@ -4,9 +4,8 @@
   tools/gen/gen_theme.py <tokens.json> <out.h> [<app-tokens.json> ...]
       (the build runs it: src/gui/CMakeLists.txt → <build>/generated/gui/ThemeTokens.h)
 
-tokens.json is the pinned spec copy. Each app-tokens file adds colour palettes (the DRIFTOS, NOIR and SP-16 Classic
-skins and the contrast-refined LIGHT, resources/design/app-tokens.json); it may not redefine a spec palette,
-so the pinned tokens stay intact. An app palette is complete (every colour key) and sets the flags of APP_PALETTES.
+tokens.json is the pinned spec copy. Each app-tokens file adds colour palettes (resources/design/app-tokens.json).
+It may not redefine a spec palette, so the pinned tokens stay intact. An app palette is complete (every colour key) and sets the flags of APP_PALETTES.
 
 Every component reads colours, type styles, spacing, radii and durations from the generated header only (UID-050).
 The generator is strict: a missing token the UI depends on, or an unknown token in a known group, is an error, so a
@@ -28,12 +27,12 @@ BORDERS = ["hairline", "focus", "track-frame"]
 GROUPS = ["meta", "color", "font", "space", "radius", "border", "elevation", "motion", "size"]
 COLOUR_GROUPS = ["dark", "light", "track", "scene"]
 # The palette flags select the finish on a shared layout. Classic and DRIFTOS share the base panel style,
-# driftos selects its artwork and inks, and outlined selects LIGHT's high-contrast edges.
+# driftos selects its artwork and inks, and outlined selects high-contrast edges and dark ink for light skins.
 # NOIR uses square keys and monochrome track inks. customTrackColours selects a skin's own track colours.
 APP_PALETTES = {"driftos": ["classic", "driftos", "customTrackColours"],
                 "classic": ["classic", "customTrackColours"], "light-contrast": ["outlined"],
-                "noir": ["noir", "customTrackColours"]}
-FLAGS = ["classic", "driftos", "outlined", "customTrackColours", "noir"]
+                "noir": ["noir", "customTrackColours"], "cloud-pop": ["outlined", "cloudPop"]}
+FLAGS = ["classic", "driftos", "outlined", "customTrackColours", "noir", "cloudPop"]
 FONT_GROUPS = ["family", "feature", "style"]
 ELEVATIONS = ["0", "1", "2"]
 SHADOW = re.compile(r"(-?\d+)(?:px)?\s+(-?\d+)(?:px)?\s+(\d+)(?:px)?\s+(?:(\d+)(?:px)?\s+)?(#[0-9A-Fa-f]{6,8})")

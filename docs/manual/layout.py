@@ -271,13 +271,14 @@ def plugin_rows():
              "Necronomicon":"Subharmonic sequencer synth",
              "Nexus":"Macro oscillator synth", "PRO1":"Mono synth with up to four voices",
              "Psychic":"Synth with two eight-step sequencers",
+             "re-encode":"Rhythmic echo and beat cutter",
              "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
              "Smooth Drive":"Tube and Tape saturation",
              "Spirals":"Frequency-shifting echo",
              "Zilla":"Vocal harmony and vocoder"}
     roster = (ROOT/"tools/bundled-plugins.tsv").read_text().splitlines()
     return [["Plug-in", "Version", "Sound"]] + [
-        [name, ver, names[name]] for name, ver, *_ in
+        ["re:encode" if name == "re-encode" else name, ver, names[name]] for name, ver, *_ in
         (line.split("\t") for line in roster if line and not line.startswith("#"))]
 
 

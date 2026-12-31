@@ -110,7 +110,7 @@ Add samples from a computer: put a folder or a ZIP of WAV, AIFF, FLAC or MP3 fil
 - **Apps side by side.** Every program has its own folder in `apps/` and its own projects and settings, so DriftOS and EMBER16 share one stick and one menu. To add EMBER16, drop its ZIP, unopened, into `updates/` on the stick. You keep the menu you have. See [programs, plug-ins and samples](../../README.md#programs-plug-ins-and-samples).
 - **Coming from hdslaveOS-SP16.** Back up the stick before updating. The launcher can reuse your old library and settings. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
 - **Updates.** Back up the whole stick, then drop the new ZIP, unopened, into `updates/` on it. The launcher installs it at the next start and keeps the version before until the new one is complete. Nothing of yours is in the way: settings, projects, samples and your own plug-ins stay. A stick from 0.0.7 or earlier has no `updates` folder: make it, put the ZIP in it, and copy only the `autoexec.bin` from inside the ZIP to the top of the stick. Never unpack a ZIP onto a stick that is in use. Follow the [update steps](../../README.md#update-a-stick).
-- **Plug-ins on the stick.** On main, Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, Smooth Drive and Spirals bring the total to twenty-one plug-ins. The updated 0.0.7 stick includes fourteen. Chapter 05 shows which six also ship with 0.0.6-alpha. They are in `Plugins/` with the ones you add. An update brings its own copies up to date and leaves yours alone. To add one made for the SP-16, drop its ZIP, unopened, into `updates/`: the launcher puts it in `Plugins/` at the next start. If the ZIP has no `package.txt` in it, extract it and copy its `.clap` file or whole `.lv2` bundle into `Plugins/` by hand. If a plug-in's ZIP holds a `Plugins` folder, copy what is *inside* it: a Mac would replace your whole `Plugins/` with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
+- **Plug-ins on the stick.** On main, Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals bring the total to twenty-two plug-ins. The updated 0.0.7 stick includes fourteen. Chapter 05 shows which six also ship with 0.0.6-alpha. They are in `Plugins/` with the ones you add. An update brings its own copies up to date and leaves yours alone. To add one made for the SP-16, drop its ZIP, unopened, into `updates/`: the launcher puts it in `Plugins/` at the next start. If the ZIP has no `package.txt` in it, extract it and copy its `.clap` file or whole `.lv2` bundle into `Plugins/` by hand. If a plug-in's ZIP holds a `Plugins` folder, copy what is *inside* it: a Mac would replace your whole `Plugins/` with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
 - **Stock work comes along.** FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.
 - **No auto standby with the stick in.** The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.
 - **Keep a spare.** Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.
@@ -122,13 +122,13 @@ Add samples from a computer: put a folder or a ZIP of WAV, AIFF, FLAC or MP3 fil
 
 > Pick how your screen looks.
 
-<img src="img/home-themes.gif" alt="DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR." width="100%">
+<img src="img/home-themes.gif" alt="DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP." width="100%">
 
-*Screenshots.* In NOIR, the selected pad turns ivory and a line through a track number marks a mute.
+*Screenshots.* In NOIR, the selected pad turns ivory and a line through a track number marks a mute. In CLOUD POP, the selected pad turns lime green and empty pads show the sky.
 
 | Stock | DriftOS |
 | --- | --- |
-| One look. | Five themes. DriftOS starts in SP-16 CLASSIC unless you've saved another theme. |
+| One look. | Six themes. DriftOS starts in SP-16 CLASSIC unless you've saved another theme. |
 
 **Try it.** <kbd>UTILITY</kbd> › <kbd>DISPLAY</kbd> › <kbd>THEME</kbd>
 
@@ -381,7 +381,7 @@ Tap + ADD and open NEW. Start with the EQs at the top or browse the remaining ef
 
 **Plug-ins on the stick**
 
-On main, put **Cirrus** in a track effect slot to capture a loop, or load it on a **PLUGIN** track to play its waves with the pads. Load **Late Night FM** on a **PLUGIN** track and play 1991 Bass. Turn Bite to change the attack. In **Necronomicon**, load Polyrhythm Bass and press PLAY. Tap the jewels under a wheel to send its rhythm to the upper or lower sequencer. PRO1 starts in mono. Use Voice → Voices to play chords with up to four notes. In **Psychic**, press PLAY and tap DRAW. Drag across lane A to change the melody, then tap FLOW to see what each lane controls. In a track effect slot, open **Smooth Drive**, tap Tube or Tape and drag across the curve to set Drive. For echoes that rise or fall with each repeat, put **Spirals** in a track effect slot. Drag across the large pad to set Delay and up or down to set Shift. The updated **0.0.7 stick** includes the other fourteen plug-ins. Early 0.0.7 downloads have thirteen, without Mist. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. `PLUGINS.txt` has the exact versions. It comes with the manuals in the separate `-docs.zip` on the release page (up to 0.0.7 it is on the stick, in `driftos-data/driftos-docs/`). The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
+On main, put **Cirrus** in a track effect slot to capture a loop, or load it on a **PLUGIN** track to play its waves with the pads. Load **Late Night FM** on a **PLUGIN** track and play 1991 Bass. Turn Bite to change the attack. In **Necronomicon**, load Polyrhythm Bass and press PLAY. Tap the jewels under a wheel to send its rhythm to the upper or lower sequencer. PRO1 starts in mono. Use Voice → Voices to play chords with up to four notes. In **Psychic**, press PLAY and tap DRAW. Drag across lane A to change the melody, then tap FLOW to see what each lane controls. Put **re:encode** in the effect slot of a drum track, turn the selector to go through its programs, then tap DICE for another cut. In a track effect slot, open **Smooth Drive**, tap Tube or Tape and drag across the curve to set Drive. For echoes that rise or fall with each repeat, put **Spirals** in a track effect slot. Drag across the large pad to set Delay and up or down to set Shift. The updated **0.0.7 stick** includes the other fourteen plug-ins. Early 0.0.7 downloads have thirteen, without Mist. **0.0.6-alpha** includes Anvil, Cortex Filter, Kerf, Machine, Reverie and Slink. `PLUGINS.txt` has the exact versions. It comes with the manuals in the separate `-docs.zip` on the release page (up to 0.0.7 it is on the stick, in `driftos-data/driftos-docs/`). The [release table](https://github.com/hdslave/DriftOS#install-clap-plug-ins) links to individual downloads.
 
 | Plug-in | What it is |
 | --- | --- |
@@ -401,6 +401,7 @@ On main, put **Cirrus** in a track effect slot to capture a loop, or load it on 
 | **Nexus** | Macro oscillator synth |
 | **PRO1** | Mono synth with up to four voices (on main) |
 | **Psychic** | Generative synth with two eight-step sequencers (on main) |
+| **re-encode** | Rhythmic echo and beat cutter (on main) |
 | **Reverie** | Pad and chord synth |
 | **Slink** | Acid bass synth and step sequencer |
 | **Smooth Drive** | Stereo Tube and Tape saturation (on main) |
@@ -848,7 +849,7 @@ The ten chapters and selected smaller changes in one table.
 | Steps in a pattern | 64 (four bars) | **128** (eight bars) |
 | Insert effects on a track | 2 (FX1, FX2) | **6** devices in a rack |
 | Effect types | The stock set | The stock set **plus 19 more** |
-| Plug-ins | None | **CLAP and LV2** instruments and effects. On main, Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, Smooth Drive and Spirals bring the total to twenty-one plug-ins. The updated 0.0.7 stick includes thirteen instruments and one effect. |
+| Plug-ins | None | **CLAP and LV2** instruments and effects. On main, Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals bring the total to twenty-two plug-ins. The updated 0.0.7 stick includes thirteen instruments and one effect. |
 | MIDI notes per step | 4 | **8** with adjustable strum, Chord Mode and a piano roll |
 | Track types | SAMPLE, THRU, MIDI, TORAIZ AS-1 | SAMPLE, THRU, MIDI, **EXTERNAL SYNTH** (with an AS-1 preset), **PLUGIN**, **DECK** (a whole song). On main, **EXTERNAL MIDI** replaces MIDI and EXTERNAL SYNTH |
 | TIME STRETCH modes | OFF, RESAMPLE, MASTER TEMPO | Those plus **GRAIN**, **WAVE** and **TWO BAND** |
@@ -863,7 +864,7 @@ The ten chapters and selected smaller changes in one table.
 | Knob moves recorded live | Step by step only | **Included**, as motion lanes |
 | Sync | MIDI clock, PRO DJ LINK | Adds **Ableton Link** and **AUDIO IN** beat tracking |
 | Multitrack audio over Ethernet | Not available | **DriftNet** or **VBAN / Emberline** |
-| Screen themes | 1 | **5** |
+| Screen themes | 1 | **6** |
 | Runs on a computer | No | **Linux** desktop build |
 
 <img src="img/divider.svg" alt="" width="100%">

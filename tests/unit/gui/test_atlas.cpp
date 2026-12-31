@@ -61,7 +61,7 @@ TEST_CASE("render atlas: every shipped scale loads with the charset and sane met
                 CHECK(a.find(st, cp) != a.find(st, 0x1F600)); // every symbol present (U+1F600 is not: falls back)
             CHECK(a.find(st, 0x1F600) == a.find(st, U'?'));
         }
-        for (const auto style : {gui::TextStyleId::Body, gui::TextStyleId::ClassicTitle})
+        for (const auto style : {gui::TextStyleId::Body, gui::TextStyleId::ClassicTitle, gui::TextStyleId::CloudPopTitle})
         {
             const auto kern = a.kerning(style, U'A', U'V');
             CHECK(kern < 0);
@@ -70,11 +70,15 @@ TEST_CASE("render atlas: every shipped scale loads with the charset and sane met
             CHECK(a.measure(style, "AV") == Catch::Approx(plain + kern));
             CHECK(rendertest::atlas(scale, rendertest::v1AtlasDir()).kerning(style, U'A', U'V') == 0);
         }
+        CHECK(a.measure(gui::TextStyleId::CloudPopLabel, "III") < a.measure(gui::TextStyleId::CloudPopLabel, "WWW"));
+        CHECK(a.measure(gui::TextStyleId::CloudPopTitle, "Home") != a.measure(gui::TextStyleId::Title, "Home"));
+        CHECK(a.measure(gui::TextStyleId::CloudPopValue, "100.0") == a.measure(gui::TextStyleId::CloudPopValue, "119.9"));
         CHECK(a.measure(gui::TextStyleId::NoirLabel, "III") == a.measure(gui::TextStyleId::NoirLabel, "WWW"));
         CHECK(a.measure(gui::TextStyleId::NoirTitle, "III") < a.measure(gui::TextStyleId::NoirTitle, "WWW"));
         CHECK(a.measure(gui::TextStyleId::NoirDisplay, "11") == a.measure(gui::TextStyleId::NoirDisplay, "88"));
         const auto legacyDir = rendertest::v1AtlasDir();
         const auto& legacy = rendertest::atlas(scale, legacyDir);
+        CHECK(legacy.find(gui::TextStyleId::CloudPopLabel, U'A') == legacy.find(gui::TextStyleId::Label, U'A'));
         CHECK(legacy.find(gui::TextStyleId::NoirDisplay, U'2') == legacy.find(gui::TextStyleId::Display, U'2'));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") < a.measure(gui::TextStyleId::Value, "100"));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") == a.measure(gui::TextStyleId::ClassicValue, "119"));

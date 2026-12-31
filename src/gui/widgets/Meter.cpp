@@ -3,6 +3,7 @@
 #include "gui/core/Layout.h"
 #include "gui/core/UiState.h"
 #include "gui/theme/ClassicMixer.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 
 #include <algorithm>
@@ -57,7 +58,7 @@ float meterY(float db, float top, float bottom, float topDb) noexcept
 
 std::uint32_t Meter::trackLevelColour(const tk::Palette& p, float db) noexcept
 {
-    if (p.outlined || p.noir) // LIGHT and NOIR have their own meter inks at all three levels.
+    if (p.outlined || p.noir) // Light skins and NOIR have their own meter inks at all three levels.
         return db >= kRedDb ? p.meterHigh : (db >= kOrangeDb ? p.meterMid : p.meterLow);
     if (db >= kRedDb)
         return theme::mix(0xffec6b65u, p.meterHigh, 0.25f);
@@ -101,7 +102,14 @@ void Meter::drawBars(DrawList& dl, const UiContext& ctx, float x, float top, flo
     for (int ch = 0; ch < 2; ++ch)
     {
         const float bx = x + pitch * static_cast<float>(ch);
-        if (p.outlined)
+        if (p.cloudPop)
+        {
+            // Keep the narrow stereo rails legible over both the clouds and grass.
+            constexpr float px = theme::cloud::px;
+            dl.fill({bx, top, 8, bottom - top}, p.surface2, 4);
+            dl.stroke({bx + px / 2, top + px / 2, 8 - px, bottom - top - px}, p.border, px, 4 - px / 2);
+        }
+        else if (p.outlined)
             draw::controlFace(dl, p, {bx, top, 8, bottom - top}, p.surface2, 2);
         else
             dl.fill({bx, top, 8, bottom - top}, p.surface3, 2);
@@ -177,11 +185,12 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
                                  std::uint32_t washedColour)
 {
     static const MeterRamp classicRamp(theme::classicMixer), driftosRamp(tk::driftos), lightRamp(tk::lightContrast),
-        darkRamp(tk::dark), noirRamp(tk::noir);
+        darkRamp(tk::dark), noirRamp(tk::noir), cloudRamp(tk::cloudPop);
     const auto& p = ctx.palette;
     const auto& ramp = p.noir       ? noirRamp
                        : p.driftos  ? driftosRamp
                        : p.classic  ? classicRamp
+                       : p.cloudPop ? cloudRamp
                        : p.outlined ? lightRamp
                                     : darkRamp;
     constexpr float pixel = 1.6f; // one pixel on the 800-wide display
@@ -199,7 +208,13 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     const auto tint = theme::withOpacity(p.playhead, m.dim ? 0.4f : 1.0f);
     const bool mutedPanel = (p.driftos || p.outlined) && m.dim && washedColour == 0;
     const auto mutedFace = (p.bg & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.55f) & 0xffffffu);
-    if (p.outlined)
+    if (p.cloudPop)
+    {
+        // ChannelStrip already laid the track wells beneath the glass.
+        if (! m.trackColours)
+            dl.fill(well, mutedPanel ? p.bg : (m.dim ? p.surface1 : p.surface2), 12);
+    }
+    else if (p.outlined)
         draw::controlFace(dl, p, well, mutedPanel ? p.bg : (m.dim ? p.surface1 : p.surface2), 2);
     else
         dl.fill(well, p.noir ? p.bg : (mutedPanel ? mutedFace : p.surface1), p.driftos ? tk::radiusS : 2);
@@ -215,7 +230,10 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     {
         const float x = bars.x + ch * (barW + gap);
         const RectF lane{x, top, barW, bottom - top};
-        dl.fill(lane, p.outlined && m.dim ? p.bg : (mutedPanel ? p.surface1 : p.surface3));
+        if (p.cloudPop)
+            dl.fill(lane, theme::withOpacity(p.border, m.dim ? 0.15f : 0.33f), barW / 2);
+        else
+            dl.fill(lane, p.outlined && m.dim ? p.bg : (mutedPanel ? p.surface1 : p.surface3));
         if (washedColour)
             dl.fill(lane, theme::withOpacity(washedColour, 0.16f));
         if (m.db[ch] > -55)
@@ -285,7 +303,12 @@ void Meter::drawClassicBusPair(DrawList& dl, const UiContext& ctx, const MeterMo
     for (int i = 0; i < 2; ++i)
     {
         const auto& well = i == 0 ? sendWell : masterWell;
-        dl.text(well.x + well.w / 2, 182, Align::Centre, TextStyleId::Body, ctx.palette.text2, i == 0 ? "SEND" : "MASTER");
+        if (ctx.palette.cloudPop)
+            dl.text(well.x + well.w / 2, CapMid{182}, Align::Centre, TextStyleId::Label, ctx.palette.text2,
+                    i == 0 ? "Send" : "Master");
+        else
+            dl.text(well.x + well.w / 2, 182, Align::Centre, TextStyleId::Body, ctx.palette.text2,
+                    i == 0 ? "SEND" : "MASTER");
         const auto& meter = i == 0 ? send : master;
         if (meter.showHold)
             peakReadout(dl, ctx, well.x + well.w / 2, 203, 60, meter.holdDb, false);
@@ -424,9 +447,14 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
     if (column_.x == 1176) // lint-ok: the right meter column (layout::bodyRects meterR)
     {
         // The master meter uses the full height with a dB scale on the left.
-        constexpr float top = 221, bottom = layout::contentBottom - 2;
-        const float x = column_.x;
-        dl.text(x + 38, 183, Align::Centre, TextStyleId::ValueS, ctx.palette.text2, m.caption);
+        const bool glass = ctx.palette.cloudPop && theme::cloud::padGrid(ctx.focus.screen);
+        constexpr auto panel = theme::cloud::master;
+        const float top = glass ? panel.y + 64 : 221;
+        const float bottom = glass ? panel.bottom() - 22 : layout::contentBottom - 2;
+        const float x = glass ? panel.x + 14 : column_.x;
+        dl.text(glass ? panel.x + panel.w / 2 : x + 38, glass ? panel.y + 31 : 183,
+                Align::Centre, TextStyleId::ValueS, ctx.palette.text2,
+                glass && m.caption == "MASTER" ? "Master" : m.caption);
         for (const int db : {3, 0, -10, -20, -30, -40, -50})
         {
             char label[8];

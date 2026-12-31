@@ -113,7 +113,7 @@ public:
     // A shortcut marker over a focus ring. Classic draws the corner as part of the ring itself.
     static void focusCorner(DrawList& dl, const tokens::Palette& p, RectF r)
     {
-        if (! p.classic || p.driftos)
+        if (! p.cloudPop && (! p.classic || p.driftos))
             cornerTriangle(dl, r, p.accent);
     }
     // The device cursor inside a chain also uses the triangle on its own.

@@ -827,6 +827,39 @@ TEST_CASE("plugin page: a plug-in opens BROWSE for a file, gets the one the play
     draw();
     auto& again = *static_cast<Screen1Introspect*>(
         const_cast<void*>(plugins->tracks().node(0, 0)->instance().extension(SCREEN1_EXT_INTROSPECT)));
+    // An instrument picker opens at its bank, loads a mapping and restores audio browsing.
+    if (GENERATE(false, true))
+    {
+        std::ofstream(lib / "Samples" / "Drums" / "Kit.SF2") << "bank";
+        std::ofstream(lib / "Samples" / "Drums" / "Kit.sfz") << "<region> sample=kick.wav";
+        const auto bank = (drums / "Kit.SF2").string();
+        again.reset(); // clear the refusal used by the earlier audio picker
+        REQUIRE(again.askMenu(3, "Keys", bank.c_str(), "sf2;SFZ"));
+        draw();
+        REQUIRE(at("plugin.browse"));
+        REQUIRE(rowOf("Kit.SF2") >= 0);
+        REQUIRE(rowOf("Kit.sfz") >= 0);
+        CHECK(rowOf("kick.wav") == -1);
+        CHECK(browser()->focusRow == rowOf("Kit.SF2"));
+        CHECK(browser()->instrumentsOnly);
+        const int mapping = rowOf("Kit.sfz");
+        CHECK(browser()->info[static_cast<std::size_t>(mapping)].instrument);
+        CHECK_FALSE(shell.command({"browse.load", 0, mapping, 0}));
+        CHECK_FALSE(shell.command({"browse.chop", mapping, 0, 0}));
+        REQUIRE(shell.command({"browse.loadPick", mapping, 0, 0}));
+        CHECK(std::string(again.menuPath) == (drums / "Kit.sfz").string());
+        CHECK(browser()->rows[static_cast<std::size_t>(mapping)].assigned);
+        shell.backFromButton();
+        draw();
+        REQUIRE(at("track.plugin"));
+        REQUIRE(shell.open("track.browse"));
+        draw();
+        CHECK_FALSE(browser()->instrumentsOnly);
+        CHECK(rowOf("Kit.sfz") == -1);
+        CHECK(rowOf("Kit.SF2") == -1);
+        CHECK(rowOf("kick.wav") >= 0);
+        return;
+    }
     REQUIRE(again.askMenu(1, nullptr, nullptr, nullptr));
     draw();
     REQUIRE(at("plugin.browse"));
