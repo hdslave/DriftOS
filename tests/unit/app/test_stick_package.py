@@ -33,7 +33,7 @@ PROGRAM = f"app/{NAME}"
 LICENSES = "app/LICENSES.txt"
 LIST = "package.txt"
 BOOT_IMAGE = "autoexec.bin"
-LAUNCHER = subprocess.run(["sh", str(ROOT / "boot/build.sh"), "id"], capture_output=True, text=True, check=True).stdout.strip()
+LAUNCHER = subprocess.run(["sh", str(packager.boot_folder() / "build.sh"), "id"], capture_output=True, text=True, check=True).stdout.strip()
 
 
 def app_elf(version=VERSION, app_id=APP_ID, machine=40, flags=0x05000200, elf_type=2, capability=b"FRM1"):
