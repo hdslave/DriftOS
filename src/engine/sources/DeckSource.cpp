@@ -38,6 +38,7 @@ constexpr double kMotor = 25.0 / base::kEngineRate; // let go: back at its speed
 constexpr double kFullSpeed = 0.25, kStill = 0.005;   // … : full level from here, silent below
 constexpr double kBackSeconds = 1.0;       // decoded before a place the hand pulled back to
 constexpr double kBeforeSeconds = 0.5;     // … before one it was set to
+constexpr double kBridgeSeconds = 0.1;     // of a kept cue, to start a synced song on the beat inside it: the stick's turn
 constexpr std::int64_t kNearEdge = 1024;   // song frames: so close to the oldest one kept it falls silent
 // NUDGE
 constexpr double kNudgeFollow = 40.0 / base::kEngineRate; // the finger's speed is followed within about 50 ms
@@ -625,12 +626,11 @@ void DeckSource::fetch(std::int64_t first, int n, float* l, float* r) const noex
         int i = 0;
         for (; i < n && first + i < 0; ++i)
             l[i] = r[i] = 0.0f;
-        if (i < n)
-        {
-            i += cueCache_->readUpTo(first + i, n - i, l + i, r + i);
-            std::fill(l + i, l + n, 0.0f);
-            std::fill(r + i, r + n, 0.0f);
-        }
+        // (Where two cues are close, the rest of a block is in another slot.)
+        for (int got = 1; i < n && got > 0; i += got)
+            got = cueCache_->readUpTo(first + i, n - i, l + i, r + i);
+        std::fill(l + i, l + n, 0.0f);
+        std::fill(r + i, r + n, 0.0f);
         return;
     }
     const auto valid = static_cast<int>(std::clamp<std::int64_t>(window_->end() - first, 0, n));
@@ -960,9 +960,17 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
             const auto from = [&] { return std::max<std::int64_t>(0, static_cast<std::int64_t>(place) - kTapsBefore); };
             if (cueActive_)
             {
-                const int need = kTapsBefore + kTapsAfter + 1 + kBlockFrames + static_cast<int>(ahead);
+                const int need = static_cast<int>(kBridgeSeconds * sampleRate_) + static_cast<int>(ahead);
                 if (place < 0.0 || cueCache_ == nullptr || cueCache_->availableFrom(from()) < need)
+                {
+                    if (std::fabs(lock.off) > kMostAtFirst) // off the beat, steer() would stop it again at once
+                    {
+                        cueActive_ = false;
+                        wait();
+                        return false;
+                    }
                     place = static_cast<double>(pos_) / kFixedOne; // keep inside cached cue head
+                }
             }
             else if (place < 0.0 || ! window_->hold(from()))
                 place += lock.unit * grid_.beat;

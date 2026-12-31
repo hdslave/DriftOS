@@ -33,9 +33,11 @@ constexpr double kPi = 3.14159265358979;
 // The song and its streamer in one: serve() does what services/decks/DeckStreamer does.
 struct Song
 {
-    Song(std::int64_t length, double songRate, std::function<double(std::int64_t)> wave, int bits = 16)
+    Song(std::int64_t length, double songRate, std::function<double(std::int64_t)> wave, int bits = 16,
+         std::shared_ptr<dsp::CueCache> cues = {})
         : frames(length), rate(songRate), value(std::move(wave)), window(std::make_shared<dsp::SongWindow>(bits)),
-          grid(std::make_shared<dsp::SongGrid>()), deck(new DeckSource(window, length, songRate, grid))
+          grid(std::make_shared<dsp::SongGrid>()), cache(std::move(cues)),
+          deck(new DeckSource(window, length, songRate, grid, cache))
     {
     }
     ~Song() { deck->release(); }
@@ -70,11 +72,23 @@ struct Song
             window->finish();
     }
 
+    // A hot cue with its first quarter of a second kept, as the streamer does.
+    void hotCue(int cue, std::int64_t place)
+    {
+        const auto start = std::max<std::int64_t>(0, place - 8);
+        std::vector<std::int16_t> pcm;
+        for (int i = 0; i < dsp::CueCache::kSlotFrames; ++i)
+            pcm.insert(pcm.end(), 2, static_cast<std::int16_t>(std::lround(value(start + i) * 32767.0)));
+        cache->write(cue + 1, start, pcm.data(), dsp::CueCache::kSlotFrames);
+        deck->setHotCue(cue, place);
+    }
+
     std::int64_t frames;
     double rate;
     std::function<double(std::int64_t)> value;
     std::shared_ptr<dsp::SongWindow> window;
     std::shared_ptr<dsp::SongGrid> grid;
+    std::shared_ptr<dsp::CueCache> cache;
     DeckSource* deck;
     std::int64_t at = 0;
     int restarts = 0;
@@ -1943,4 +1957,52 @@ TEST_CASE("deck: jumping to a cached hot cue plays immediately on block 0 and ha
     CHECK(deck->state().position > kCue + dsp::CueCache::kSlotFrames);
     CHECK(worstStep(all) < 0.05f);
     deck->release();
+}
+
+TEST_CASE("deck: a synced hot cue starts once, on the beat, whenever its pad is hit", "[engine][deck][cuecache][sync]")
+{
+    const dsp::BeatGrid grid {22050, 0}; // 120 BPM
+    for (const double beat : {8.0, 8.2, 8.45, 8.55, 8.7, 8.9, 8.95, 8.985})
+    {
+        CAPTURE(beat);
+        Song song(2000000, 44100, [](std::int64_t) { return 0.25; }, 16, std::make_shared<dsp::CueCache>());
+        song.grid->publish(grid);
+        song.hotCue(0, 22050 * 40);
+        Player player(song);
+        player.ctx.bpm = 120;
+        player.ctx.playing = true;
+        player.ctx.ppqStart = beat;
+        song.deck->setSync(true);
+        song.deck->setQuantize(false);
+        (void) player.run(1, false);
+        song.deck->hotCue(0);
+        auto out = player.run(20, false); // the stick takes 29 ms
+        const auto rest = slowly(player, 400, 1024);
+        out.insert(out.end(), rest.begin(), rest.end());
+        const auto first = std::find_if(out.begin(), out.end(), [](float v) { return v != 0.0f; });
+        REQUIRE(out.end() - first > 20000);
+        CHECK(std::all_of(first + DeckSource::kFadeFrames, out.end(), [](float v) { return v > 0.24f; }));
+        CHECK(std::abs(off(player, grid, player.ctx.ppqStart)) < 0.02);
+        if (beat < 8.3) // the beat has begun, and what is kept of the cue holds that place and enough after it
+            CHECK(first - out.begin() < kBlockFrames);
+    }
+}
+
+TEST_CASE("deck: two cached hot cues close together play as one piece", "[engine][deck][cuecache]")
+{
+    constexpr std::int64_t kCue = 50000;
+    for (const int apart : {500, 4000, 10007})
+    {
+        CAPTURE(apart);
+        Song song(400000, 44100, tone(440), 15, std::make_shared<dsp::CueCache>());
+        song.hotCue(0, kCue);
+        song.hotCue(1, kCue + apart);
+        Player player(song);
+        song.deck->setQuantize(false);
+        song.deck->hotCue(1);
+        const auto out = player.run((dsp::CueCache::kSlotFrames - 400) / kBlockFrames, false); // both slots end on the way
+        CHECK_FALSE(song.window->ready());
+        CHECK(peak(out, 200) > 0.49f);
+        CHECK(worstStep(out) < 0.05f);
+    }
 }
