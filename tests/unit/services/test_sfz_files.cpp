@@ -134,9 +134,9 @@ TEST_CASE("sfz: a file that is not where the instrument says is found by the las
     CHECK(one("C:/4/5/6/7/8/9/h.wav") == Names {"h.wav"});
 
     // An included part too, but never one that is still being read.
-    rig.write("Parts/low.sfz", "<region> sample=low.wav #include \"C:/Kit/test.sfz\"\n");
-    CHECK(rig.of("#include \"D:/Kit/Parts/low.sfz\"\n<region> sample=c.wav") ==
-          Names {"Parts/low.sfz", "test.sfz", "low.wav", "c.wav"});
+    rig.write("Parts/low.sfz", "<region> sample=low.wav\n#include \"C:/Parts/low.sfz\"\n#include \"C:/Kit/test.sfz\"\n");
+    CHECK(rig.of("#include \"D:/Parts/low.sfz\"\n<region> sample=c.wav") ==
+          Names {"Parts/low.sfz", "low.sfz", "test.sfz", "low.wav", "c.wav"});
 }
 
 TEST_CASE("sfz: a copy of an instrument has its own files first, then those of the other one", "[sfz]")
