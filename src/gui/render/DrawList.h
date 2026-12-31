@@ -72,22 +72,35 @@ enum class TextStyleId : std::uint8_t
     NoirValue,
     NoirValueL,
     NoirDisplay,
+    CloudPopCaption,
+    CloudPopLabel,
+    CloudPopBody,
+    CloudPopBodyStrong,
+    CloudPopTitle,
+    CloudPopValueS,
+    CloudPopValue,
+    CloudPopValueL,
+    CloudPopDisplay,
     Count
 };
 
 inline constexpr auto kBaseTextStyles = static_cast<std::uint8_t>(TextStyleId::ClassicCaption);
 static_assert(static_cast<std::uint8_t>(TextStyleId::NoirCaption) == 2 * kBaseTextStyles);
-static_assert(static_cast<std::uint8_t>(TextStyleId::Count) == 3 * kBaseTextStyles);
+static_assert(static_cast<std::uint8_t>(TextStyleId::CloudPopCaption) == 3 * kBaseTextStyles);
+static_assert(static_cast<std::uint8_t>(TextStyleId::Count) == 4 * kBaseTextStyles);
 
 enum class TextFace : std::uint8_t
 {
     Base,
     Classic,
     Noir,
+    CloudPop,
 };
 
 constexpr TextFace textFace(const tokens::Palette& p) noexcept
 {
+    if (p.cloudPop)
+        return TextFace::CloudPop;
     return p.noir ? TextFace::Noir : (p.classic && ! p.driftos ? TextFace::Classic : TextFace::Base);
 }
 

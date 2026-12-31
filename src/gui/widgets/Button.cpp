@@ -34,7 +34,8 @@ void Button::draw(DrawList& dl, const UiContext& ctx, RectF r, const ButtonModel
     const auto fill = m.disabled
                           ? p.surface1
                           : (primary ? (p.driftos ? p.surface3 : p.accent) : (m.pressed ? p.surface3 : p.surface2));
-    draw::controlFace(dl, p, r, fill, tk::radiusS, m.focused);
+    const auto face = p.cloudPop && m.disabled ? theme::withOpacity(fill, 0.64f) : fill;
+    draw::controlFace(dl, p, r, face, tk::radiusS, m.focused);
     const auto ink = m.disabled ? p.text3
                                 : (primary ? (p.driftos ? p.text1 : p.onAccent)
                                            : (m.style == ButtonStyle::Destructive ? p.rec : p.text1));

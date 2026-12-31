@@ -21,7 +21,7 @@ LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 The i.MX6 build also has an experimental DJS-1000 profile. The bundled launcher is for the SP-16 only, so the DJS-1000 needs
 the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which selects the profile. It uses stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
 
-![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)
+![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP](.github/screenshots/home-themes.gif)
 
 | SP-16 Classic Mixer (normal playback) | SP-16 Classic Mixer (solo view) |
 | --- | --- |
@@ -71,7 +71,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
-- **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK, LIGHT and NOIR.
+- **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK, LIGHT, NOIR and CLOUD POP.
 - **Nine more insert effects** from tristantinus's EMBER16: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX › NEW
   in any rack device, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
@@ -1045,7 +1045,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **PAD PALETTE** (UTILITY › PADS & STRIP) changes how the pads and step keys light: STOCK, the default, SOFT for the
   paler colors of 0.0.7, or AMBER for every pad in one color, where the selected pad is the bright one. It is kept on
   the machine and changes neither the project's PAD COLORs nor the screen, which shows them in the theme's own colors:
-  the same hue in CLASSIC, DRIFTOS, DARK and LIGHT, and in NOIR only on the selected swatch in TRACK SETTING.
+  the same hue in CLASSIC, DRIFTOS, DARK, LIGHT and CLOUD POP, and in NOIR only on the selected swatch in TRACK SETTING.
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.
@@ -1120,8 +1120,13 @@ and tempo controls stay in the same places. The slideshow above shows Home in ea
   Selection turns the pad ivory, and a line through a track number marks a mute. Mixer levels rise from silver to white, with red for high levels.
   Changing digits glide into place in the header, encoder strip and BPM and swing controls. The position counter
   uses a shorter movement to keep pace with playback.
+- **CLOUD POP** uses rounded Nunito lettering on frosted glass pads over a city in the clouds. The glass bends
+  the sky and bubbles at the edges. Pads over darker sky get more frost to keep names legible. Selection turns a pad lime green
+  with a blue outline. An underline marks a muted track number. The selected track appears above the six encoder labels.
+  A numbered bubble shows the beat above the position digits. Below them, a bead lights up for the playing bar
+  and a blue underline marks the bar in view.
 
-On Home in DRIFTOS, DARK and LIGHT, filled track numbers mark loaded pads and outlines mark empty pads.
+On Home in DRIFTOS, DARK, LIGHT and CLOUD POP, filled track numbers mark loaded pads and outlines mark empty pads.
 
 DriftOS keeps saved theme selections and displays the former HDSLAVE theme as DRIFTOS.
 

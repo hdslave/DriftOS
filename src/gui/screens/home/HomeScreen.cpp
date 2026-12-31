@@ -14,6 +14,7 @@
 #include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/screens/plugin/PluginView.h"
 #include "gui/screens/touchstrip/TouchStripView.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/widgets/Button.h"
 
 #include <algorithm>
@@ -58,7 +59,7 @@ RectF TrackGrid::tileBounds(int track, const UiContext& ctx) const noexcept
 {
     const auto& p = ctx.palette;
     const bool classicHome = variant_ == TrackTileModel::Variant::Home && p.classic && ! p.driftos;
-    return L::trackTile(track, classicHome);
+    return p.cloudPop ? theme::cloud::pad(track) : L::trackTile(track, classicHome);
 }
 
 TrackTileModel TrackGrid::model(int t, const UiContext& ctx) const noexcept
@@ -289,7 +290,8 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
             }
     // HOME's MASTER meter opens MASTER METER, as MIXER's does; its back arrow comes back here.
     if (home && touch::isTouch(e) && e.value == touch::kDown &&
-        contains(L::bodyRects(BodyTemplate::ContentMeter).meter, touch::x(e), touch::y(e)))
+        contains(ctx.palette.cloudPop ? theme::cloud::master : L::bodyRects(BodyTemplate::ContentMeter).meter,
+                 touch::x(e), touch::y(e)))
     {
         host_->open("mixer.meter");
         return true;

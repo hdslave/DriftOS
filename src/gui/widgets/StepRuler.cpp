@@ -20,20 +20,23 @@ constexpr auto kBeatLabels = [] {
 void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
 {
     const auto& p = ctx.palette;
+    if (p.cloudPop)
+        dl.fill({kX0 - 12, kBase - 68, kW + 24, 80}, theme::withOpacity(p.surface1, 0.65f), 16);
     constexpr float sub = kW / 384.0f; // 16 steps × 24
     for (int k = 1; k < 384; ++k)
     {
         if (k % 24 == 0)
             continue;
         const float h = k % 12 == 0 ? 10.0f : 5.0f;
-        dl.fill({kX0 + sub * static_cast<float>(k) - 0.5f, kBase - h, 1, h}, p.border);
+        const auto ink = p.cloudPop && k % 4 != 0 ? theme::withOpacity(p.border, 0.28f) : p.border;
+        dl.fill({kX0 + sub * static_cast<float>(k) - 0.5f, kBase - h, 1, h}, ink);
     }
     for (int k = 0; k <= kStepsPerBar; ++k)
     {
         const bool beat = k % 4 == 0;
         const float h = beat ? 40.0f : 22.0f;
         dl.fill({kX0 + StepGrid::kPitch * static_cast<float>(k) - 0.5f, kBase - h, 1, h},
-                beat ? p.borderStrong : p.text3);
+                beat ? (p.cloudPop ? p.accent : p.borderStrong) : p.cloudPop ? p.border : p.text3);
     }
     dl.fill({kX0, kBase - 0.5f, kW, 1}, p.borderStrong);
 

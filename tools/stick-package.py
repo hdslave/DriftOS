@@ -517,6 +517,7 @@ NOTICES = {
     "VMPC2000XL-LICENSE.txt": "licenses/VMPC2000XL-LICENSE.txt",
     "DEJAVU-LICENSE.txt": "resources/fonts/DEJAVU-LICENSE.txt",
     "INTER-LICENSE.txt": "resources/fonts/INTER-LICENSE.txt",
+    "NUNITO-LICENSE.txt": "resources/fonts/NUNITO-LICENSE.txt",
     "JETBRAINSMONO-LICENSE.txt": "resources/fonts/JETBRAINSMONO-LICENSE.txt",
 }
 LICENSE_NAME = re.compile(r"(^|/)(licen[sc]e|copying|notice|ofl|third_party)", re.I)
