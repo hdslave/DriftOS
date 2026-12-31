@@ -39,6 +39,7 @@
 #include "fx/effects/Chorus.h"
 #include "fx/effects/Distortion.h"
 #include "fx/effects/Effects.h"
+#include "fx/effects/FreqShifter.h"
 #include "fx/effects/Flanger.h"
 #include "fx/effects/MultiModeFilter.h"
 #include "fx/effects/InsertDelay.h"
@@ -762,6 +763,32 @@ BENCH(fx_transient_clip_edits, 8000) { liveKnobEdits<::fx::Transient>(state); }
 BENCH(fx_pingpong_mode_edits, 6000) { liveKnobEdits<::fx::PingPong>(state); }
 BENCH(fx_plate_room_sweep, 19000) { liveKnobEdits<::fx::PlateReverb>(state); }
 BENCH(fx_distortion_drive_sweep, 14000) { liveKnobEdits<::fx::Distortion>(state); }
+// Sweep both rotation steps and the delayed feedback together.
+BENCH(fx_freqshift_stereo_edits, 12000)
+{
+    ::fx::FreqShifter effect;
+    effect.prepare(44100.0, N);
+    effect.reset();
+    Signal input;
+    const auto ctx = context();
+    alignas(16) float l[N], r[N];
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        const auto i = block % Signal::kBlocks;
+        std::memcpy(l, input.l[i], sizeof l);
+        std::memcpy(r, input.r[i], sizeof r);
+        for (int k = 0; k < 5; ++k)
+        {
+            const unsigned step = (block * 23u + static_cast<unsigned>(k) * 7u) % 82u;
+            effect.setParam(k, static_cast<float>(9u + step) / 100.0f);
+        }
+        ++block;
+        effect.process(l, r, ctx);
+        bench::doNotOptimize(l[5]);
+    });
+}
+
 // Retune all eight strings with the input and their previous tails still active.
 BENCH(fx_resonator_retune, 14000)
 {
