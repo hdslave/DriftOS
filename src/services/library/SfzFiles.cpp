@@ -49,7 +49,8 @@ std::string lower(std::string s)
 class Scan
 {
 public:
-    Scan(const fs::path& sfz, const fs::path& other)
+    // `direct`: "x/../a.wav" is a.wav, also when there is no x.
+    Scan(const fs::path& sfz, const fs::path& other, bool direct) : direct_(direct)
     {
         std::error_code ec;
         const auto first = fs::canonical(sfz, ec);
@@ -61,7 +62,17 @@ public:
         if (read(first, 0))
             endOfSection();
     }
+    void add(const std::string& name)
+    {
+        if (! name.empty() && seen_.insert(name).second)
+            files.push_back(name);
+    }
+    bool has(const std::string& name) const
+    {
+        return std::ranges::any_of(places_, [&name](const Place& place) { return ! place.file(name).empty(); });
+    }
     std::vector<std::string> files;
+    bool wentDirect = false; // to one of them at least
 
 private:
     struct Place
@@ -134,18 +145,21 @@ private:
     }
     // Where the instrument says, else by the last parts of the path, as many as possible, in its folder and then in those
     // around it. A bare name only counts in its own.
-    Found findIn(Place& place, const std::vector<std::string>& names) const
+    Found findIn(Place& place, const std::vector<std::string>& names)
     {
         for (const auto& name : names)
             if (auto there = said(place, name); ! there.empty())
-            {
                 if (auto file = place.file(there); ! file.empty())
                     return {std::move(there), std::move(file)};
-                // "x/../a.wav" is a.wav, also when there is no x: a project has only the folders that something is in.
+        // Only now, since a path that works is the right one. With the stroke first: "Drums../" is no folder.
+        for (auto name = names.rbegin(); direct_ && name != names.rend(); ++name)
+            if (const auto there = said(place, *name); ! there.empty())
                 if (auto direct = fs::path(there).lexically_normal().generic_string(); direct != there)
                     if (auto file = place.file(direct); ! file.empty())
+                    {
+                        wentDirect = true;
                         return {std::move(direct), std::move(file)};
-            }
+                    }
         for (const auto& name : names)
         {
             const auto parts = partsOf(name);
@@ -183,11 +197,6 @@ private:
             return {std::move(there)};
         const auto parts = partsOf(names.front());
         return {parts.empty() ? std::string {} : parts.back()};
-    }
-    void add(const std::string& name)
-    {
-        if (! name.empty() && seen_.insert(name).second)
-            files.push_back(name);
     }
 
     // Each $name in `text`, by the longest one that is defined.
@@ -391,9 +400,20 @@ private:
     std::set<std::string> seen_;
     std::string section_, folder_, sample_, global_, master_, group_;
     std::size_t total_ = 0, opcodes_ = 0;
-    bool whole_ = true;
+    bool whole_ = true, direct_;
 };
 } // namespace
 
-std::vector<std::string> sfzFiles(const fs::path& sfz, const fs::path& other) { return Scan(sfz, other).files; }
+std::vector<std::string> sfzFiles(const fs::path& sfz, const fs::path& other)
+{
+    Scan scan(sfz, other, true);
+    if (scan.wentDirect) // Palette 0.1.0 does not, and can find another file by the last parts of the path: that one too
+    {
+        const Scan before(sfz, other, false);
+        for (const auto& name : before.files)
+            if (scan.has(name))
+                scan.add(name);
+    }
+    return std::move(scan.files);
+}
 } // namespace services::library
