@@ -60,6 +60,9 @@ public:
     // The entry undo() / redo() would run next (null: none).
     const Command* nextUndo() const noexcept { return undo_.empty() ? nullptr : undo_.back().cmd.get(); }
     const Command* nextRedo() const noexcept { return redo_.empty() ? nullptr : redo_.back().cmd.get(); }
+    // Any of them, 0 = the next one (UNDO / REDO's list).
+    const Command& undoAt(std::size_t i) const noexcept { return *undo_[undo_.size() - 1 - i].cmd; }
+    const Command& redoAt(std::size_t i) const noexcept { return *redo_[redo_.size() - 1 - i].cmd; }
     std::string_view undoLabel() const noexcept; // "" when empty
     std::string_view redoLabel() const noexcept;
     std::size_t undoDepth() const noexcept { return undo_.size(); }

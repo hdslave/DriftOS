@@ -28,6 +28,7 @@ struct ContextBarModel
     bool sceneSelected = false; // SCENE MANAGER open: accent-weak + top bar
     bool sceneDimmed = false;   // SAMPLING/EDIT: SCENE | PATTERN greyed (UI-206)
     int menuSelected = -1;      // 0 TRACKS … 4 UTILITY, -1 none
+    bool history = false;       // SHIFT is held: the UTILITY key opens UNDO / REDO and shows its sign
     int pressed = -1;           // Item pressed (surface-3 for motion.fast)
     // TrackContext
     int track = 1;

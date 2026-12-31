@@ -3005,6 +3005,57 @@ TEST_CASE("surface in the app: BACK exits XY FX assigning and SceneManager patte
     CHECK(r.screen() == "home");
 }
 
+TEST_CASE("surface in the app: SHIFT + the UTILITY key lists the undo steps and goes to one of them", "[undo][redo][history]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    const auto drew = [&](std::string_view text) {
+        gui::DrawList dl;
+        shell.frame(dl, r.now);
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
+                return true;
+        return false;
+    };
+    const auto cell = [&](int step) { return r.bus.project().scenes[0].patterns[0].cells[0][static_cast<std::size_t>(step)].trig; };
+    const auto utility = [&] {
+        const auto key = gui::layout::menuButton(4);
+        r.ev(Kind::Press, Control::Shift);
+        r.touch(key.x + key.w / 2, key.y + key.h / 2);
+        r.ev(Kind::Release, Control::Shift, 0);
+        r.frame();
+    };
+    r.frame();
+    r.tap(Control::Step1);
+    r.tap(Control::Step5);
+    r.tap(Control::Step9);
+    REQUIRE(r.bus.history().undoDepth() == 3);
+    utility();
+    REQUIRE(r.screen() == "history");
+    CHECK(drew("SCENE 01 \xC2\xB7 PATTERN 01 \xC2\xB7 TRACK 1 \xC2\xB7 STEP 9"));
+    CHECK(drew("OFF \xE2\x86\x92 ON"));
+    CHECK(drew("UNDO 1 STEP"));
+
+    r.ev(Kind::Turn, Control::Selector, 1);
+    CHECK(drew("UNDO 2 STEPS"));
+    r.tap(Control::SelectorPush);
+    CHECK(cell(8) == model::Trig::Off);
+    CHECK(cell(4) == model::Trig::Off);
+    CHECK(cell(0) == model::Trig::Full);
+    CHECK(drew("REDO 1 STEP")); // the picked step is the one that comes back next
+    r.shiftTap(Control::Home); // … and the page follows a redo from the keys
+    CHECK(cell(4) == model::Trig::Full);
+    CHECK(drew("+1"));
+    CHECK_FALSE(drew("+2"));
+
+    // A step key still edits here: its step is new at the top, and the undone one is gone.
+    r.tap(Control::Step13);
+    CHECK(drew("SCENE 01 \xC2\xB7 PATTERN 01 \xC2\xB7 TRACK 1 \xC2\xB7 STEP 13"));
+    CHECK_FALSE(drew("SCENE 01 \xC2\xB7 PATTERN 01 \xC2\xB7 TRACK 1 \xC2\xB7 STEP 9"));
+    utility();
+    CHECK(r.screen() == "home");
+}
+
 TEST_CASE("surface in the app: SHIFT + BACK/HOME undo and redo 16 steps across edits with toast feedback", "[undo][redo]")
 {
     int exits = 0;

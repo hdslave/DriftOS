@@ -25,6 +25,7 @@
 #pragma once
 
 #include "base/FxSlot.h"
+#include "edit/ChangeSet.h"
 #include "model/Enums.h"
 
 #include <cstdint>
@@ -78,6 +79,14 @@ void applyFxDefaults(model::EffectSlot&, model::EffectType, int slot);
 // `next` in place of the slot as one undo step labelled `label` (a literal); false when unchanged. The slot's plug-in
 // reference is kept as it is (SetEffectSlot's rule for edits that are not about it).
 bool commitFxSlot(edit::CommandBus&, int slot, int scene, int track, model::EffectSlot next, std::string_view label);
+
+// The slot a step of the history (one of these edits, not a group of them) puts back; null for any other step.
+struct HeldFxSlot
+{
+    const model::EffectSlot* value = nullptr;
+    edit::StructuralChange where;
+};
+HeldFxSlot heldFxSlot(const edit::Command&);
 
 // The pure rewrite selectFxType applies.
 model::EffectSlot withFxType(const model::EffectSlot&, model::EffectType, int slot, int track);
