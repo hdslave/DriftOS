@@ -969,14 +969,18 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
             else if (tr.midi.notes[at(k)] != 0)
                 lock(*np, c.step, track, kNoteLocks[at(k)], 0); // OFF: no note of the track's own added
         lock(*np, c.step, track, model::LockSlot::MidiVelocity, cell.velocity);
-        const double longest = std::clamp(std::ranges::max(voices, {}, &ChordNote::len).len, kMinLength, kMaxLength);
+        const double late = p.swingInLength(tr.type, false, c.step); // the frozen steps sit on the pattern's grid
+        const auto lengthOf = [late](double sounds) {
+            return std::min(std::max(sounds, kMinLength) + late, kMaxLength);
+        };
+        const double longest = lengthOf(std::ranges::max(voices, {}, &ChordNote::len).len);
         lock(*np, c.step, track, model::LockSlot::MidiLength, longest);
         for (std::size_t k = 0; k < voices.size(); ++k) // the notes that are softer or end sooner hold their own
         {
             if (voices[k].vel < cell.velocity)
                 lock(*np, c.step, track, model::kNoteVelSlots[k],
                      static_cast<double>(std::max(voices[k].vel, 1)) / cell.velocity);
-            if (const double own = std::max(voices[k].len, kMinLength); own < longest - hair)
+            if (const double own = lengthOf(voices[k].len); own < longest - hair)
                 lock(*np, c.step, track, model::kNoteLenSlots[k], own);
             if (voices[k].len < kMinLength - hair)
                 ++f.report.shortNotes;

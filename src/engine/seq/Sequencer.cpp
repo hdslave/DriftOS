@@ -679,7 +679,9 @@ void Sequencer::setSwing(int percent) noexcept
 {
     // 0 = straight; 100 (the unit's most) = the odd step waits a third of a step (a triplet shuffle), 150 half a
     // step (a dotted feel), 225 three quarters of one.
-    swing_ = std::clamp(percent, 0, kMaxSwing) / static_cast<double>(model::musictime::kSwingPerStep) * kStepPpq;
+    static_assert(kMaxSwing <= UINT8_MAX);
+    swingPercent_ = static_cast<std::uint8_t>(std::clamp(percent, 0, kMaxSwing));
+    swing_ = swingPercent_ / static_cast<double>(model::musictime::kSwingPerStep) * kStepPpq;
     ++rowRevision_;
 }
 
@@ -719,9 +721,7 @@ float Sequencer::gateOf(float trackGate, const notes::LockSet* locks) noexcept
 
 double Sequencer::gatePpq(float steps, double swingDelay) noexcept
 {
-    const double length = static_cast<double>(steps) * kStepPpq;
-    // A very short gate can end before its swung note starts. Keep its programmed duration in that case.
-    return length > swingDelay ? length - swingDelay : length;
+    return model::musictime::soundingLength(static_cast<double>(steps) * kStepPpq, swingDelay);
 }
 
 std::int32_t Sequencer::framesForGate(float steps, double swingDelay) const noexcept
@@ -1261,6 +1261,7 @@ void Sequencer::replayBar(const Where& w, double a, double b, notes::NoteRouter&
             e.ratchetSpeed = h.speed;
             e.rollShape = h.shape;
             e.restNotes = h.rests;
+            e.swung = h.swung;
             const auto type = router.settings(w.scene, h.track).type;
             if (h.notes == GenPerformance::kDrums && drumMachines_ != nullptr &&
                 ! drumMachines_->keep(e, w.scene, h.keys))
@@ -1630,10 +1631,14 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (gate > 0.0f)
             {
                 e.noteId = router.newNoteId();
-                const bool written = ! generate || (spec.tonal() && sung.count == 0); // a step's own notes
+                const auto hasLength = [&]
+                { return locks != nullptr && locks->has(static_cast<int>(model::LockSlot::MidiLength)); };
+                // GENERATE's own notes last their whole LENGTH: a rhythm's the track's, a line's the one it brings.
+                const bool written = ! generate || (sung.count == 0 && (spec.tonal() || hasLength()));
                 const auto type = stockMidiGateTiming && written ? trackType : model::TrackType::Sample;
                 const bool stockMidi = type == model::TrackType::Midi || type == model::TrackType::As1;
                 const double gateDelay = stockMidi ? swingDelay : 0.0;
+                e.swung = gateDelay > 0.0 ? swingPercent_ : std::uint8_t {0};
                 const auto last = router.lastNote(w.scene, e);
                 const double later = static_cast<double>(last.steps) * kStepPpq;
                 lastNote = last.frames + static_cast<std::int32_t>(later / ppf_ + 1e-6);
