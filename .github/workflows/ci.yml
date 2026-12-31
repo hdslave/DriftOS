@@ -292,13 +292,13 @@ jobs:
   # Every test program for the unit's processor and C library, under QEMU. In one job, one program after another, it took
   # up to 2 hours. A push to main only builds the programs, for the cache.
   arm:
-    name: ARM suite ${{ matrix.part && format('({0} of 3)', matrix.part) || '(build only)' }}
+    name: ARM suite  # GitHub adds the part. It would show an expression as it stands here where the job is skipped.
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
     needs: lint
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && '[1, 2, 3]' || '[0]') }}
+        part: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && '["1/3", "2/3", "3/3"]' || '["build only"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -331,8 +331,8 @@ jobs:
           path: build/ccache
           key: ccache-arm-${{ hashFiles('toolchain/Dockerfile') }}-${{ github.sha }}
       - name: Run this job's part of them (QEMU)
-        if: matrix.part
-        run: ARM_PART=${{ matrix.part }}/3 scripts/armel-check.sh sp16-toolchain:v2-gcc13
+        if: matrix.part != 'build only'
+        run: ARM_PART=${{ matrix.part }} scripts/armel-check.sh sp16-toolchain:v2-gcc13
 
   release:
     name: draft release
