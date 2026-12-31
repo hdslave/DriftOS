@@ -124,11 +124,14 @@ public:
     std::int64_t size() const noexcept { return size_; }
     std::size_t read(std::int64_t offset, void* dst, std::size_t bytes) const noexcept;
     void dropCache(std::int64_t offset = 0, std::int64_t bytes = 0) const noexcept;
+    // Closing a long file lets go of what the system keeps of it in memory. Not of this one: it is read again soon.
+    void keepCache() noexcept { keep_ = true; }
 
 private:
     void close() noexcept;
     int fd_ = -1;
     std::int64_t size_ = 0;
+    bool keep_ = false;
 };
 
 // A file written piece by piece (created or truncated): each refusal comes with the disk's reason. What is written can be

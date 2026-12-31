@@ -21,6 +21,7 @@
 #include "dsp/SampleBuffer.h"
 #include "services/library/AudioFile.h"
 #include "services/library/LongSamples.h"
+#include "services/library/Overview.h"
 #include "services/library/Workers.h"
 
 #include <array>
@@ -95,25 +96,6 @@ struct LoadInfo
     std::optional<std::int64_t> loopStart, loopEnd; // the file's loop, engine-rate frames
     double sidecarBpm = 0, sidecarBars = 0;         // the stock "<file>.dat" sidecar (0 = none / not set)
     bool cached = false;                            // served from RAM without decoding
-};
-
-// Min/max pyramid for waveform widgets: level 0 = kFinestBin frames per bin, each further level 4× coarser, down to one
-// bin; values are the min/max over all channels of the bin, and its power: the mean square of the bin's samples over
-// all channels (WAVEFORM STYLE TWO TONE's loudness band; ≈ 1/4 byte per frame in all). build(b, c) is channel c's alone.
-// Of a sample that plays from the drive, level 0 is as coarse as it takes to keep to kMostBins: 4 MB however long it is.
-struct Overview
-{
-    static constexpr std::int64_t kFinestBin = 64;
-    static constexpr std::int64_t kMostBins = std::int64_t {1} << 18;
-    struct Level
-    {
-        std::int64_t framesPerBin = 0;
-        std::vector<float> min, max;
-        std::vector<float> power;
-    };
-    std::vector<Level> levels;
-    static Overview build(const dsp::SampleBuffer&, int channel = -1); // −1 = every channel
-    std::size_t bytes() const noexcept;
 };
 
 class SamplePool

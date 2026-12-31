@@ -58,6 +58,7 @@ public:
     std::int64_t size() const noexcept override { return in_.size(); }
     std::size_t read(std::int64_t offset, void* dst, std::size_t n) noexcept override;
     bool broken() const noexcept override { return broken_.load(std::memory_order_relaxed); }
+    void keepCache() noexcept { in_.keepCache(); } // the sample plays from this file: what was read of it is used again
 
 private:
     FileSource() = default;
