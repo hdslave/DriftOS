@@ -82,6 +82,13 @@ inline constexpr int kGenFeelReach = kGenDriftUnits / 3;
 static_assert(style::latest() <= kGenFeelReach);
 inline constexpr int kGenDriftPerOffset = kGenDriftUnits / model::musictime::kOffsetsPerStep; // per OFF SET unit
 static_assert(kGenDriftUnits % model::musictime::kOffsetsPerStep == 0);
+// A drift as the OFF SET that WRITE STEPS keeps, in 1/48 of a sixteenth, on a grid of `stride` ticks a step (GenClock).
+constexpr int offsetFrom(int drift, int stride) noexcept
+{
+    constexpr int kTicksPerSixteenth = 24, kUnits = kGenDriftPerOffset * kTicksPerSixteenth;
+    const int moved = drift * stride;
+    return (moved < 0 ? moved - kUnits / 2 : moved + kUnits / 2) / kUnits;
+}
 
 // What a kit voice plays of one beat. Bit i is step i of the bar, before ROTATE.
 struct KitVoice
@@ -1223,6 +1230,7 @@ struct GenClock
     }
     long long sixteenth() const noexcept { return (tick + (tick < 0 ? -kTicks / 2 : kTicks / 2)) / kTicks; }
 };
+static_assert(offsetFrom(kGenDriftUnits, GenClock::kTicks) == model::musictime::kOffsetsPerStep);
 
 // A phrase follows the transport even when the lane loops before beat four.
 inline constexpr int kBeatTicks = 4 * GenClock::kTicks;

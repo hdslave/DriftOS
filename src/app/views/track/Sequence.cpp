@@ -16,6 +16,7 @@
 #include "domain/PluginState.h"
 #include "domain/RollEdits.h"
 #include "domain/SliceEdits.h"
+#include "domain/StepChord.h"
 #include "domain/StepEdits.h"
 #include "domain/StepLfo.h"
 #include "dsp/SampleBuffer.h"
@@ -727,10 +728,21 @@ struct SequencePart
         v.tones = static_cast<std::uint16_t>(1u << v.root);
         for (std::size_t i = 0; i < 3; ++i) // to the seventh
             v.tones = static_cast<std::uint16_t>(v.tones | 1u << seq::harmony::within(v.root + chord.tones[i]));
-        const auto type = project.scenes[static_cast<std::size_t>(sh.scene())].tracks[ti].type;
-        if (pat.generatorFrozen(ti) || ! model::playsSteps(type))
+        const auto& track = project.scenes[static_cast<std::size_t>(sh.scene())].tracks[ti];
+        const bool frozen = pat.generatorFrozen(ti);
+        v.noted = model::playsSteps(track.type);
+        if (! v.noted)
             return &v;
 
+        const int sounds = seq::sampleShift(spec);
+        const auto show = [&](int step, double at, double length, int key)
+        {
+            const double start = std::clamp(step + at, 0.0, static_cast<double>(base::kStepsPerBar - 1));
+            v.notes[static_cast<std::size_t>(v.count++)] = {
+                static_cast<float>(start), static_cast<float>(std::min(length, base::kStepsPerBar - start)),
+                key + sounds};
+        };
+        const double sixteenths = grid.step / model::musictime::kQuartersPerStep; // in one of the track's steps
         seq::RandomHalf half;
         for (int i = 0; i < base::kStepsPerBar; ++i)
         {
@@ -745,42 +757,43 @@ struct SequencePart
                                        &half, parts);
             const bool param = trig == model::Trig::Param;
             const bool noted = trig != model::Trig::Off && ! param;
-            if (! seq::playsLine(spec, d, noted) || (param && ! d.bare && ! d.hit))
-                continue;
             const int lane = static_cast<int>(ti);
-            const auto* slice = pat.lock(step, lane, model::LockSlot::Slice);
-            auto sung = seq::sungOn(spec, slice != nullptr && slice->value >= 0, phase, loop.length, clock, pos.seed,
-                                    pos.starts);
-            keepLocked(sung, project, pat, lane, step);
-            for (int k = 0; k < sung.count; ++k)
-                v.notes[static_cast<std::size_t>(v.count++)] = {
-                    static_cast<float>(i), std::min(sung.length, static_cast<float>(base::kStepsPerBar - i)),
-                    sung.keys[static_cast<std::size_t>(k)]};
+            if (! frozen && seq::playsLine(spec, d, noted) && (! param || d.bare || d.hit))
+            {
+                const auto* slice = pat.lock(step, lane, model::LockSlot::Slice);
+                const auto sung =
+                    context.line(pos, d, slice != nullptr && slice->value >= 0, clock, length, phase, oddStart);
+                for (int k = 0; k < sung.count; ++k)
+                    show(i, 0, sung.length, sung.keys[static_cast<std::size_t>(k)]);
+            }
+            else if (noted && (frozen || d.play)) // MY PARTS, GATE, ADD: the step's own
+            {
+                const auto own = writtenNotes(track, pat, lane, step);
+                for (int k = 0; k < own.count; ++k)
+                    if (const auto& note = own.notes[static_cast<std::size_t>(k)]; note.length > 0)
+                        show(i, note.at / sixteenths, note.length / sixteenths, note.pitch);
+            }
         }
         return &v;
     }
 
-    // What the player locked on a step wins over the line there: NOTE, a whole sample's PITCH, and LENGTH.
-    void keepLocked(engine::seq::GenNotes& sung, const model::Project& project, const model::Pattern& pat, int track,
-                    int step) const
+    // The notes of a written step. A SAMPLE step without a chord is the sample at its own pitch, moved by PITCH.
+    static domain::StepChord writtenNotes(const model::Track& track, const model::Pattern& pat, int lane, int step)
     {
-        const auto scope = base::Scope::ofTrack(base::SceneIndex{sh.scene()}, base::TrackIndex{track});
         using model::LockSlot;
-        const auto key = [](double note) { return static_cast<std::int8_t>(std::clamp(std::lround(note), 0L, 127L)); };
-        if (const auto* own = pat.lock(step, track, sung.whole ? LockSlot::Pitch : LockSlot::MidiNote))
+        auto chord = domain::chordOf(pat, track, lane, step, track.seq.offset);
+        if (track.type != model::TrackType::Sample)
+            return chord;
+        if (! track.midi.sampleChord && pat.lock(step, lane, LockSlot::Strum) == nullptr)
         {
-            sung.count = 1;
-            sung.keys[0] = key(own->value);
-            if (sung.whole)
-                sung.keys[0] = key(engine::seq::kSampleKey + own->value -
-                                   params::get(project, params::ParamId::PlaybackPitch, scope).value_or(0.0));
-            else
-                for (std::size_t i = 1; i < model::kNoteSlots.size(); ++i)
-                    if (const auto* note = pat.lock(step, track, model::kNoteSlots[i]); note && note->value != 0)
-                        sung.keys[static_cast<std::size_t>(sung.count++)] = key(own->value + note->value);
+            chord.count = std::min(chord.count, 1);
+            chord.notes[0].pitch = engine::seq::kSampleKey;
         }
-        if (const auto* length = pat.lock(step, track, LockSlot::MidiLength))
-            sung.length = static_cast<float>(length->value);
+        if (const auto* pitch = pat.lock(step, lane, LockSlot::Pitch))
+            for (int k = 0; k < chord.count; ++k)
+                chord.notes[static_cast<std::size_t>(k)].pitch +=
+                    static_cast<int>(std::lround(pitch->value - track.playback.pitchCents / 100.0));
+        return chord;
     }
 
     // "Cm7", at the size CHORDS stacks it. The root alone when the player's SCALE bends it out of every name.

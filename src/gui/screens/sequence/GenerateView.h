@@ -162,6 +162,7 @@ struct GenerateNotesView
     std::array<std::array<char, 12>, kPhraseBars> chords{}; // their names
     int bar = 0;                                            // the one over the bar on show
     int playing = -1;                                       // the one that plays now
+    bool noted = true;                                      // false: a track whose steps play no notes (DECK, THRU)
     std::array<Note, std::size_t{base::kStepsPerBar} * base::kMidiNotesPerStep> notes{};
     int count = 0;
     int root = 0;            // the pitch class of the chord on show

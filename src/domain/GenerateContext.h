@@ -3,6 +3,7 @@
 #include "base/StepMask.h"
 #include "domain/StepEdits.h"
 #include "engine/seq/DrumKit.h"
+#include "engine/seq/GenNotes.h"
 #include "engine/seq/Generative.h"
 #include "engine/seq/KitWindow.h"
 
@@ -47,6 +48,11 @@ struct GenerateContext
     engine::seq::GenSpec machine{};                      // DRUM MACHINE: the track's own settings
     // How late SWING plays the point, in 1/300 of the track's step.
     int swing(int length, int phase, bool oddStart) const noexcept;
+    // What the track has on a point of its cycle, or on one after its end (engine::seq::sungAt).
+    engine::seq::GridStep stepAt(engine::seq::GenClock, int length, int point, bool oddStart) const noexcept;
+    // What the line plays on a step that GENERATE decided as `d`, as the engine plays it.
+    engine::seq::GenNotes line(const engine::seq::GenPosition&, const engine::seq::GenDecision& d, bool sliced,
+                               engine::seq::GenClock, int length, int phase, bool oddStart) const noexcept;
     std::array<base::StepMask, base::kTracks> strokes{}; // ... and the written steps of each voice
 
 private:

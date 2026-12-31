@@ -626,7 +626,7 @@ A track can play a bass, a lead, chords or a techno riff in the kit. They follow
 ![CHORDS in E minor. The tiles name the four bars of the phrase and the roll shows one of them.](images/melody.png)
 
 1. Set up a kick, snare and hat with a KIT STYLE. Select a track with a bass sound, open **NOTES**, tap **BASS** and turn GEN on.
-2. Set **KEY** to your song's key. SCALE starts on the style's own.
+2. Set **KEY** to your song's key. SCALE starts on the style's own. A MASTER KEY sets both.
 3. On two more tracks, tap **CHORDS** and **LEAD**. They join in the same key, over the same four chords, and follow MASTER KEY.
 4. To change a chord, tap its bar and a degree from **I** to **VII**. STYLE undoes it.
 5. Try another **LINE**, then raise **MOVEMENT**. **LENGTH** goes from short stabs to held notes.
@@ -636,7 +636,7 @@ A track can play a bass, a lead, chords or a techno riff in the kit. They follow
 | CHORD SIZE | Fifths to ninths. The AS-1, slices and TIME STRETCH get only the root. |
 | SAMPLE NOTE | The note the sample holds, on a Sample track. |
 
-MORPH brings in BEAT B's chords, FILL leads into the next chord and STRIP BACK drops to the drums. With MY PARTS on, a track with steps plays your own notes. **WRITE STEPS** writes the line as steps to edit. A pattern of 64 steps holds all four chords.
+MORPH brings in BEAT B's chords, FILL leads into the next chord and STRIP BACK drops to the drums. PLAY puts the line in place of the notes on your steps. MY PARTS keeps yours. **WRITE STEPS** writes the line as steps to edit. A pattern of 64 steps holds all four chords.
 
 ## Perform and save a variation {jam}
 

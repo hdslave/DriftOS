@@ -279,17 +279,6 @@ void Sequencer::rememberHit(const Where& w, const GenSpec& spec, double at, cons
     performance_.remember(at - w.runStart, e, step, gate, kept, GenPerformance::kDrums);
 }
 
-GenNotes Sequencer::notesFor(const GenSpec& spec, const GenDecision& d, const notes::NoteEvent& e,
-                             model::TrackType type, bool noted, int phase, int span, GenClock clock, double step,
-                             double swing) const noexcept
-{
-    if (! playsLine(spec, d, noted) || e.kind == notes::NoteKind::LockOnly || ! model::playsSteps(type))
-        return {};
-    auto sung = sungOn(spec, sliced(e.locks), phase, span, clock, seed_, starts_);
-    sung.length = heldFor(sung, d, step / kStepPpq, swing / kStepPpq);
-    return sung;
-}
-
 // Where a track keeps the point. A loop that starts again within a step of its last one has two points on the same index,
 // and each has to remember on its own that it sounded.
 Sequencer::GenStep& Sequencer::keptStep(std::size_t track, GenClock clock) noexcept
@@ -1619,7 +1608,14 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             std::int32_t lastNote = 0; // frames after the trigger
             GenNotes sung;
             if (spec.tonal())
-                sung = notesFor(spec, d, e, trackType, pd->hasNote(s, t), s, len, clock, kStepPpq, swingDelay);
+                sung = notesFor(spec, d, e, trackType, len, clock, kStepPpq, true,
+                                [&](int i)
+                                {
+                                    const int next = wrapStep(s + i, len);
+                                    const double swung = (next & 1) != 0 ? swingFraction() : 0.0;
+                                    return gridStep(*pd, next, t, clock.advance(i), next,
+                                                    offsets[static_cast<std::size_t>(t)], swung);
+                                });
             if (sung.count > 0)
             {
                 gate = lentNotes_.lend(e, sung, sung.length, trackType);
@@ -1634,8 +1630,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (gate > 0.0f)
             {
                 e.noteId = router.newNoteId();
-                const auto type = stockMidiGateTiming && ! generate ? trackType
-                                                                   : model::TrackType::Sample;
+                const bool written = ! generate || (spec.tonal() && sung.count == 0); // a step's own notes
+                const auto type = stockMidiGateTiming && written ? trackType : model::TrackType::Sample;
                 const bool stockMidi = type == model::TrackType::Midi || type == model::TrackType::As1;
                 const double gateDelay = stockMidi ? swingDelay : 0.0;
                 const auto last = router.lastNote(w.scene, e);

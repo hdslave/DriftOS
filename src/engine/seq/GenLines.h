@@ -1,6 +1,6 @@
 // What BASS, LEAD, CHORDS and TECHNO play in each style, written like the beats of GenBeats.h: one character for each
-// sixteenth of a bar. A line is a four-bar phrase, `a`, `b`, `a`, `c`, as the drums have it. Without a `b` the first bar
-// comes back. Tables only, read by GenNotes.h.
+// sixteenth of a bar. A line is a four-bar phrase, `a`, `b`, `a`, `c`, as the drums have it. Without a `b` the first
+// bar comes back. Tables only, read by GenNotes.h.
 //
 //   all      . rest, - the note rings on (at the start of a bar, the last note of the bar before)
 //   BASS     notes of the chord: 1 root, 2-7 the notes above it, 8 its octave, b the fifth below, s the seventh below,

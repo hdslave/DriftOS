@@ -1,9 +1,10 @@
-// GENERATE's BASS, LEAD, CHORDS and TECHNO from the project to the wire: the tracks that play notes share one key and its
-// chords however they are set, and WRITE STEPS writes the notes that play.
+// GENERATE's BASS, LEAD, CHORDS and TECHNO from the project to the wire: the tracks that play notes share one key and
+// its chords however they are set, and WRITE STEPS writes the notes that play.
 #include "domain/EngineSync.h"
 #include "domain/FrameOps.h"
 #include "domain/GenerateContext.h"
 #include "domain/MidiFxFreeze.h"
+#include "domain/SceneOps.h"
 #include "domain/StepChord.h"
 #include "domain/StepEdits.h"
 
@@ -208,7 +209,67 @@ TEST_CASE("WRITE STEPS writes every part of notes as it plays", "[domain][genera
     CHECK(count > 200);
 }
 
-TEST_CASE("The page has TECHNO where it plays, beside a kick it only knows by its sample", "[domain][generative][notes]")
+TEST_CASE("WRITE STEPS changes nothing while GENERATE plays on, and writes the line anew",
+          "[domain][generative][notes]")
+{
+    using model::LockSlot;
+    for (const auto type : {model::TrackType::Midi, model::TrackType::Plugin, model::TrackType::Sample})
+        for (const auto role : {kit::Bass, kit::Lead, kit::Chords, kit::Techno})
+        {
+            CAPTURE(static_cast<int>(type), static_cast<int>(role));
+            const auto prepare = [&](model::Project& p) // a bar of steps under a phrase of four
+            {
+                auto& tracks = p.scenes[0].tracks;
+                generate(tracks[kKick], kit::Kick, 10, 2);
+                generate(tracks[kBass], role, 10, 2);
+                tracks[kBass].type = type;
+                tracks[kBass].seq.gen.mine = false;
+            };
+            Rig live(prepare), written(prepare);
+            const engine::seq::GenPosition pos{.seed = live.engine->sequencer().chanceSeed(), .starts = 1};
+            REQUIRE(domain::writeGenerative(written.bus, {0, 0, kBass}, pos) > 0);
+            for (auto* rig : {&live, &written})
+            {
+                rig->play(31.6);
+                rig->bus.execute(
+                    std::make_unique<edit::SetParam>(ParamId::SeqGenKey, on(kBass), 5, edit::Coalesce::No));
+                rig->play(63.6);
+            }
+            const auto want = live.byKey(), got = written.byKey();
+            REQUIRE((want.size() > 12) == (type == model::TrackType::Midi)); // the rest play no MIDI
+            REQUIRE(got.size() == want.size());
+            for (std::size_t i = 0; i < want.size(); ++i)
+            {
+                CAPTURE(i);
+                CHECK(got[i].key == want[i].key);
+                // A written step keeps its own time, to the nearest step of OFFSET, and its own level.
+                const double off = static_cast<double>(got[i].frame - want[i].frame);
+                CHECK(std::abs(off) <= live.perStep() / 48 + 64);
+                CHECK(std::abs(static_cast<double>(got[i].end - want[i].end)) <= live.perStep() / 24 + 128);
+            }
+            // Written once more, the steps hold the new KEY, as if they had never held another.
+            REQUIRE(domain::writeGenerative(written.bus, {0, 0, kBass}, pos) > 0);
+            REQUIRE(domain::writeGenerative(live.bus, {0, 0, kBass}, pos) > 0);
+            const auto& once = live.bus.project().scenes[0].patterns[0];
+            const auto& twice = written.bus.project().scenes[0].patterns[0];
+            int held = 0;
+            for (int step = 0; step < once.length; ++step)
+                for (const auto slot : {LockSlot::MidiNote, LockSlot::Note2, LockSlot::Note3, LockSlot::Note4,
+                                        LockSlot::MidiLength, LockSlot::Pitch})
+                {
+                    CAPTURE(step, static_cast<int>(slot));
+                    const auto *a = once.lock(step, kBass, slot), *b = twice.lock(step, kBass, slot);
+                    REQUIRE((a != nullptr) == (b != nullptr));
+                    if (a != nullptr)
+                        CHECK(a->value == b->value);
+                    held += a != nullptr;
+                }
+            CHECK(held > 0);
+        }
+}
+
+TEST_CASE("The page has TECHNO where it plays, beside a kick it only knows by its sample",
+          "[domain][generative][notes]")
 {
     std::set<std::set<int>> places;
     for (const int hits : {4, 5, 7}) // EUCLID, without a KIT ROLE and without a written step
@@ -310,14 +371,14 @@ TEST_CASE("WRITE STEPS moves a slice or a stretched sample by its PITCH, as it p
             track.type = model::TrackType::Sample;
             track.playback.pitchCents = 200;
             track.seq.transpose = transpose; // playback adds it to a step, generated or written
-            const auto check = [&](int slices, int pitched)
+            const auto check = [&](int slices)
             {
                 const domain::GenerateContext context(s.bus.project(), {0, 0, t}, 120);
                 const auto spec = context.selected();
                 const auto before = pattern;
                 REQUIRE(domain::writeGenerative(s.bus, {0, 0, t}, {.seed = 1, .starts = 1}) > 0);
                 const auto& p = s.bus.project().scenes[0].patterns[0];
-                int whole = 0, kept = 0;
+                int whole = 0;
                 for (int step = 0; step < p.length; ++step)
                 {
                     if (p.cells[lane][static_cast<std::size_t>(step)].empty())
@@ -336,18 +397,14 @@ TEST_CASE("WRITE STEPS moves a slice or a stretched sample by its PITCH, as it p
                     ++whole;
                     CHECK(p.lock(step, t, LockSlot::MidiNote) == nullptr);
                     REQUIRE(pitch != nullptr);
-                    if (before.lock(step, t, LockSlot::Pitch) != nullptr)
-                    {
-                        CHECK(pitch->value == -3);
-                        ++kept;
-                        continue;
-                    }
-                    const auto line = engine::seq::sungOn(spec, slice, step, p.length,
-                                                          engine::seq::GenClock{}.advance(step), 1, 1);
+                    const auto clock = engine::seq::GenClock{}.advance(step);
+                    const auto d = engine::seq::decide(spec, false, step, p.length, clock, 1, 1);
+                    const auto line =
+                        engine::seq::sungOn(spec, d, slice, p.length, 1, 1, true, [&](int i)
+                                            { return engine::seq::GridStep{clock.advance(i), (step + i) % p.length}; });
                     CHECK(pitch->value == 2 + line.keys[0] - engine::seq::kSampleKey);
                 }
                 CHECK(whole > 0);
-                CHECK((kept > 0) == (pitched > 0));
                 CHECK((slices == 0 || whole < p.length));
                 // The steps hold the line now: writing them again moves nothing.
                 const auto once = p;
@@ -363,13 +420,13 @@ TEST_CASE("WRITE STEPS moves a slice or a stretched sample by its PITCH, as it p
                 pattern.cells[lane][step].velocity = 100;
                 pattern.setLock({step, static_cast<std::uint8_t>(t), LockSlot::Slice, static_cast<double>(step / 2)});
             }
-            check(8, 0);
+            check(8);
             for (std::uint8_t step = first; step < 16; step += 2)
                 pattern.setLock({step, static_cast<std::uint8_t>(t), LockSlot::Pitch, -3});
-            check(8, 8);
+            check(8); // PLAY, and so WRITE STEPS, puts the line in their place
             pattern = {};
             track.playback.stretch = model::StretchMode::Grain;
-            check(0, 0);
+            check(0);
         }
 }
 
@@ -458,6 +515,70 @@ TEST_CASE("A DRUM MACHINE that becomes a part of notes stops being one", "[domai
     REQUIRE(s.gen(9).drums);
     s.apply(domain::melodyEdits(s.bus.project(), on(9)));
     CHECK_FALSE(s.gen(9).drums);
+}
+
+TEST_CASE("A pasted part of notes joins the harmony of the scene", "[domain][generative][notes]")
+{
+    Scene s;
+    for (const int t : {kBass, kLead, kChords, kTechno})
+    {
+        auto& g = const_cast<model::Track&>(s.track(t)).seq.gen; // before the first edit
+        g.key = 9;
+        g.scale = 2;
+        g.chords = {1, 4, 5, 6};
+    }
+    auto& alone = const_cast<model::Track&>(s.track(9)); // a DRUM MACHINE's stored role leads nobody
+    alone.type = model::TrackType::Plugin;
+    alone.seq.gen.kitRole = kit::Chords;
+    alone.seq.gen.drums = alone.seq.gen.enabled = true;
+    alone.seq.gen.key = 1;
+    auto from = model::newProject();
+    generate(from->scenes[0].tracks[2], kit::Lead, 3, 1);
+    from->scenes[0].tracks[2].seq.gen.key = 4;
+    domain::scenes::Clipboard clip;
+    REQUIRE(clip.copyTrack(*from, 0, 2, false));
+    REQUIRE(s.bus.execute(clip.pasteTrack(s.bus.project(), 0, kLead, false)));
+    CHECK(s.gen(kLead).style == 3);
+    CHECK(s.gen(kLead).key == 9);
+    CHECK(s.gen(kLead).scale == 2);
+    CHECK(s.gen(kLead).chords == s.gen(kBass).chords);
+    // Into a scene without another part it brings its own.
+    REQUIRE(s.bus.execute(clip.pasteTrack(s.bus.project(), 1, kLead, false)));
+    CHECK(s.bus.project().scenes[1].tracks[kLead].seq.gen.key == 4);
+}
+
+TEST_CASE("A written line ends where it did in a project with stock's timing", "[domain][generative][notes]")
+{
+    for (const auto rate : {model::TrackRate::Sixteenth, model::TrackRate::Eighth})
+    {
+        CAPTURE(static_cast<int>(rate));
+        const auto prepare = [&](model::Project& p)
+        {
+            p.origin.format = "sp16-prj";
+            p.origin.sourceVersion = 3;
+            p.settings.swing = 60;
+            generate(p.scenes[0].tracks[kBass], kit::Bass, 10, 0);
+            p.scenes[0].tracks[kBass].type = model::TrackType::Midi;
+            p.scenes[0].patterns[0].loops.rate[kBass] = rate;
+        };
+        Rig live(prepare), written(prepare);
+        REQUIRE(live.bus.project().origin.usesStockTiming());
+        const engine::seq::GenPosition pos{.seed = live.engine->sequencer().chanceSeed(), .starts = 1};
+        REQUIRE(domain::writeGenerative(written.bus, {0, 0, kBass}, pos) > 0);
+        written.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, on(kBass), 0, edit::Coalesce::No));
+        for (auto* rig : {&live, &written})
+            rig->play(15.6);
+        const auto want = live.byKey(), got = written.byKey();
+        REQUIRE(want.size() >= 4);
+        REQUIRE(got.size() == want.size());
+        for (std::size_t i = 0; i < want.size(); ++i)
+        {
+            CAPTURE(i, want[i].frame, want[i].end, got[i].end);
+            CHECK(got[i].key == want[i].key);
+            if (got[i].end >= 0 && want[i].end >= 0)
+                CHECK(std::abs(static_cast<double>(got[i].end - want[i].end)) <= live.perStep() / 24 + 128);
+        }
+    }
 }
 
 TEST_CASE("MIDI FX freeze keeps the generated bass, lead and chords", "[domain][generative][notes][freeze]")

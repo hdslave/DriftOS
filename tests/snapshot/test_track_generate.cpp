@@ -233,9 +233,10 @@ TEST_CASE("GENERATE keeps the wheel, the steps and WOGGLE's knob while a tab cha
             CHECK(label(6) == "MY PARTS");
             continue;
         }
-        if (t == Notes) // before the track has a part, only the part and the style
+        if (t == Notes) // before the track has a part, only the style
         {
-            CHECK(label(1) == "KIT ROLE");
+            for (std::size_t i = 0; i < 5; ++i)
+                CHECK(cols[i].spec == nullptr);
             CHECK(label(6) == "KIT STYLE");
             continue;
         }
@@ -365,7 +366,8 @@ TEST_CASE("GENERATE renders every tab in every theme", "[snapshot][generative]")
                           {gui::theme::Skin::Dark, "dark"},
                           {gui::theme::Skin::DriftOS, "driftos"},
                           {gui::theme::Skin::Light, "light"},
-                          {gui::theme::Skin::Noir, "noir"}};
+                          {gui::theme::Skin::Noir, "noir"},
+                          {gui::theme::Skin::CloudPop, "cloud-pop"}};
     for (const auto& look : looks)
         for (int t = Rhythm; t <= Jam; ++t)
         {
@@ -475,7 +477,7 @@ TEST_CASE("GENERATE centres the top row's titles in their keys on the panel's pi
                             std::min(free[3], y1 - 1 - y)};
         return free;
     };
-    for (const auto skin : {Skin::Classic, Skin::Dark, Skin::DriftOS, Skin::Light, Skin::Noir})
+    for (const auto skin : {Skin::Classic, Skin::Dark, Skin::DriftOS, Skin::Light, Skin::Noir, Skin::CloudPop})
         for (const auto open : {Rhythm, Jam})
         {
             sh.state().skin = skin;
@@ -489,7 +491,8 @@ TEST_CASE("GENERATE centres the top row's titles in their keys on the panel's pi
                 const int x = 137 + 57 * tab; // the line before the tab
                 const auto free = room(img, x + 2, 92 + 12, x + 56, 129 - 12); // without the mark below a tab in use
                 CHECK(free[0] >= 6);
-                CHECK(std::abs(free[0] - free[1]) <= 1); // a pixel is left over beside an odd width
+                // A pixel is left over beside an odd width. The rounded K has more air beside it than the T.
+                CHECK(std::abs(free[0] - free[1]) <= (skin == Skin::CloudPop && tab == Kit ? 2 : 1));
                 CHECK(free[2] == free[3]);
             }
             const auto write = room(img, 598 + 2, 92 + 2, 710 - 2, 129 - 2);
@@ -516,7 +519,7 @@ TEST_CASE("GENERATE centres the top row's titles in their keys on the panel's pi
         {Jam, 826, 211, 216, 38},                       // STRIP BACK
         {Jam, 1043, 211, 258, 38},                      // TURNAROUND
     };
-    for (const auto skin : {Skin::Classic, Skin::Dark, Skin::DriftOS, Skin::Light, Skin::Noir})
+    for (const auto skin : {Skin::Classic, Skin::Dark, Skin::DriftOS, Skin::Light, Skin::Noir, Skin::CloudPop})
         for (const auto& key : kKeys)
         {
             INFO(static_cast<int>(skin) << " " << kTabs[key.tab] << " " << key.x << " " << key.top);
@@ -1624,7 +1627,8 @@ TEST_CASE("TRACK MENU opens GENERATE in one tap, and BACK returns to its card", 
                                                               {gui::theme::Skin::Dark, "dark"},
                                                               {gui::theme::Skin::DriftOS, "driftos"},
                                                               {gui::theme::Skin::Light, "light"},
-                                                              {gui::theme::Skin::Noir, "noir"}};
+                                                              {gui::theme::Skin::Noir, "noir"},
+                                                              {gui::theme::Skin::CloudPop, "cloud-pop"}};
     for (const auto& [skin, name] : looks)
     {
         sh.state().skin = skin;
@@ -1984,7 +1988,8 @@ TEST_CASE("GENERATE KIT shows a DRUM MACHINE's eight drums in every theme", "[sn
     using gui::theme::Skin;
     for (const auto& [skin, name] :
          {std::pair{Skin::Classic, "classic"}, std::pair{Skin::Dark, "dark"}, std::pair{Skin::DriftOS, "driftos"},
-          std::pair{Skin::Light, "light"}, std::pair{Skin::Noir, "noir"}})
+          std::pair{Skin::Light, "light"}, std::pair{Skin::Noir, "noir"},
+          std::pair{Skin::CloudPop, "cloud-pop"}})
     {
         INFO(name);
         sh.state().skin = skin;
@@ -2258,7 +2263,8 @@ TEST_CASE("GENERATE NOTES picks a part, then shows its key, chords and notes in 
     using gui::theme::Skin;
     for (const auto& [skin, name] :
          {std::pair{Skin::Classic, "classic"}, std::pair{Skin::Dark, "dark"}, std::pair{Skin::DriftOS, "driftos"},
-          std::pair{Skin::Light, "light"}, std::pair{Skin::Noir, "noir"}})
+          std::pair{Skin::Light, "light"}, std::pair{Skin::Noir, "noir"},
+          std::pair{Skin::CloudPop, "cloud-pop"}})
     {
         INFO(name);
         const auto save = [&](snapshot::ShellFixture& fx, const char* what)
@@ -2293,6 +2299,12 @@ TEST_CASE("GENERATE NOTES picks a part, then shows its key, chords and notes in 
         openTab(fx, Notes);
         CHECK(shows(fx.dl, "CHORD SIZE"));
         save(fx, "chords");
+        v.sampled = true; // all six rows
+        openTab(fx, Notes);
+        CHECK(shows(fx.dl, "CHORD SIZE"));
+        CHECK(shows(fx.dl, "SAMPLE NOTE"));
+        save(fx, "chords-sample");
+        v.sampled = false;
         m.become(kTechnoPart);
         openTab(fx, Notes);
         CHECK(shows(fx.dl, "MOVEMENT"));
@@ -2300,9 +2312,11 @@ TEST_CASE("GENERATE NOTES picks a part, then shows its key, chords and notes in 
         save(fx, "techno");
         m.become(kChordsPart);
         m.roll.count = 0;
-        v.keeps = true;
         openTab(fx, Notes);
-        CHECK(shows(fx.dl, "PLAYS MY STEPS"));
+        CHECK(shows(fx.dl, "NO NOTES IN THIS BAR"));
+        m.roll.noted = false;
+        openTab(fx, Notes);
+        CHECK(shows(fx.dl, "THIS TRACK TYPE PLAYS NO NOTES"));
         openTab(fx, Kit); // the part follows the whole kit, never one track of it
         CHECK(shows(fx.dl, "THE WHOLE KIT"));
         save(fx, "kit");
@@ -2439,4 +2453,97 @@ TEST_CASE("GENERATE NOTES: the selector turns every value of the part", "[snapsh
         CHECK(m.get(t.key) == from + t.value);
         leave();
     }
+}
+
+TEST_CASE("GENERATE NOTES has a row for everything CHORDS can set on a SAMPLE track", "[snapshot][generative][notes]")
+{
+    Melody m(kChordsPart);
+    m.v.sampled = true;
+    m.fx.settle();
+    const auto row = [](int i) { return 1.6f * (175.0f + 27.0f * static_cast<float>(i) + 12.5f); };
+    m.press(1253, row(1));
+    CHECK(m.get("seq.gen.motion") == 100);
+    m.press(1253, row(2));
+    CHECK(m.get("seq.gen.noteLength") == 100);
+    for (const auto& [key, i] : {std::pair{"seq.gen.line", 0}, std::pair{"seq.gen.octave", 3},
+                                 std::pair{"seq.gen.tones", 4}, std::pair{"seq.gen.sampleKey", 5}})
+    {
+        INFO(key);
+        const int before = m.get(key);
+        m.press(1230, row(i));
+        CHECK(m.get(key) == before + 1);
+        m.press(990, row(i));
+        CHECK(m.get(key) == before);
+    }
+}
+
+TEST_CASE("The selector stays with its control when NOTES gets other rows", "[snapshot][generative][notes]")
+{
+    Melody m(kChordsPart);
+    m.v.sampled = true;
+    m.fx.settle();
+    const auto nudge = [&](const char* key) // turns what has the focus, and says how far that took `key`
+    {
+        const int before = m.get(key);
+        m.push();
+        m.release();
+        m.turn(1);
+        const int moved = m.get(key) - before;
+        m.turn(-1);
+        m.push();
+        m.release();
+        return moved;
+    };
+    m.press(1230, 1.6f * (175 + 27 * 5 + 12)); // SAMPLE NOTE, the last of six
+    CHECK(nudge("seq.gen.sampleKey") == 1);
+    m.become(kLeadPart); // ... and of five
+    m.fx.settle();
+    CHECK(nudge("seq.gen.sampleKey") == 1);
+    m.become(kChordsPart);
+    m.fx.settle();
+    CHECK(nudge("seq.gen.sampleKey") == 1);
+    m.v.sampled = false; // gone: the tab's first control
+    m.become(kBassPart);
+    m.fx.settle();
+    CHECK(nudge("seq.gen.kit") == 1);
+}
+
+TEST_CASE("GENERATE NOTES marks the chord whose notes it shows", "[snapshot][generative][notes]")
+{
+    Melody m;
+    const auto marked = [&]
+    {
+        m.fx.settle();
+        std::vector<int> bars;
+        for (const auto& c : m.fx.dl.commands())
+            for (int bar = 0; bar < 4; ++bar)
+            {
+                const float x = 394 + 8 + 141.0f * static_cast<float>(bar);
+                if (c.op == gui::DrawCmd::Op::Fill && c.rect.h == 4 && std::abs(c.rect.x - x) < 0.1f && c.rect.w == 117)
+                    bars.push_back(bar);
+            }
+        return bars;
+    };
+    CHECK(marked() == std::vector{1});
+    m.roll.playing = 3; // the page follows a bar behind
+    CHECK(marked() == std::vector{3});
+    m.roll.playing = -1; // stopped
+    CHECK(marked() == std::vector{1});
+    m.roll.bar = 2;
+    CHECK(marked() == std::vector{2});
+}
+
+TEST_CASE("The degrees of GENERATE NOTES go with the chord a knob turns", "[snapshot][generative][notes]")
+{
+    Melody m;
+    m.shift(true);
+    m.event(hal::Control::Knob3, hal::ControlEvent::Kind::Turn, 1);
+    m.shift(false);
+    const int turned = m.get("seq.gen.chord.p3");
+    CHECK(turned > 0);
+    m.press(915, 372); // VII, for the bar that knob 3 has
+    CHECK(m.get("seq.gen.chord.p3") == 7);
+    CHECK(m.get("seq.gen.chord.p1") == 0);
+    m.press(498, 372);
+    CHECK(m.get("seq.gen.chord.p3") == 1);
 }

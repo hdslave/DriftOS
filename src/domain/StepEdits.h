@@ -43,8 +43,10 @@ struct StepAt;
 
 namespace model
 {
+struct GenerativeSettings;
 struct Project;
 struct Pattern;
+struct Scene;
 struct StepLock;
 struct Track;
 }
@@ -200,6 +202,8 @@ KitBeatEdits kitBeatEdits(const model::Project&, base::Scope track, params::Para
 // KEY, SCALE and the four chords belong to every melodic part of the scene.
 bool isKitTune(params::ParamId) noexcept;
 std::vector<GenerateEdit> kitTuneEdits(const model::Project&, base::Scope track, params::ParamId, int value);
+// The part of a scene whose harmony the others play (engine::seq::shareTune), apart from track `except`. null = none.
+const model::GenerativeSettings* harmonyLeader(const model::Scene&, int except) noexcept;
 // What a track takes on as it becomes one of them: the harmony of the others, or else the project's MASTER KEY. A track
 // that was a DRUM MACHINE stops being one.
 std::vector<GenerateEdit> melodyEdits(const model::Project&, base::Scope track);

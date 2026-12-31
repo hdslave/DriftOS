@@ -594,11 +594,37 @@ private:
                               GenClock clock, const notes::LockSet* locks) const noexcept;
     void rememberHit(const Where& w, const GenSpec& spec, double at, const notes::NoteEvent& e, int step, float gate,
                      const GenNotes* sung = nullptr) noexcept; // for CATCH BAR
+    // What a pattern has on a step, for sungAt. `swung`: how late SWING plays it, in steps of the track.
+    static GridStep gridStep(const PatternData& pd, int step, int track, GenClock clock, int phase, int trackOffset,
+                             double swung) noexcept
+    {
+        const auto& cell = pd.cells[static_cast<std::size_t>(step)][static_cast<std::size_t>(track)];
+        const bool stored = (pd.stepTracks[static_cast<std::size_t>(step)] >> track & 1u) != 0;
+        const int own = cell.ownOffset() ? cell.offset48 - trackOffset : 0;
+        return {clock, phase, stored, pd.hasNote(step, track), swung + stepsOf(own, clock.stride)};
+    }
     // NOTES: what a melodic part's stroke at the point plays, and how long in sixteenths. Its grid steps are `step`
-    // quarter notes long, and SWING moves this one by `swing`. No notes: the step plays its own.
-    GenNotes notesFor(const GenSpec& spec, const GenDecision& d, const notes::NoteEvent& e,
-                      model::TrackType type, bool noted, int phase, int span, GenClock clock, double step,
-                      double swing) const noexcept;
+    // quarter notes long, and at(i) is the one `i` points on (sungAt). No notes: the step plays its own.
+    template <class At>
+    GenNotes notesFor(const GenSpec& spec, const GenDecision& d, const notes::NoteEvent& e, model::TrackType type,
+                      int span, GenClock clock, double step, bool forward, const At& at) const noexcept
+    {
+        if (! playsLine(spec, d, at(0).noted) || e.kind == notes::NoteKind::LockOnly || ! model::playsSteps(type))
+            return {};
+        const auto sing = [&](const GenSpec& as)
+        { return sungOn(as, d, sliced(e.locks), span, seed_, starts_, forward, at); };
+        GenNotes sung;
+        if (! performance_.filling && performance_.fill >= 0 && performance_.fill == barOf(clock))
+        {
+            auto fills = spec; // FILL starts with its bar, and this block reaches over the bar line
+            fills.fillBar = true;
+            sung = sing(fills);
+        }
+        else
+            sung = sing(spec);
+        sung.length = static_cast<float>(static_cast<double>(sung.length) * (step / kStepPpq));
+        return sung;
+    }
     LentNotes lentNotes_;
     int lfoTrack(int track) const noexcept { return lfoTrack_ < 0 ? track : lfoTrack_; }
     bool starting_ = false;

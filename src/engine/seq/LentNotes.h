@@ -1,6 +1,7 @@
 // NOTES: how a stroke of a melodic part reaches its track. The event borrows the locks WRITE STEPS would give the
-// step, on top of any the step has, so every kind of track plays it as a step of its own. They last for the block. A
-// NOTE or LENGTH the player locked on the step wins, and the PITCH of a sample that moves as a whole.
+// step, on top of any the step has, so every kind of track plays it as a step of its own. They last for the block. The
+// line replaces the notes the step holds and their LENGTH, and a sample's PITCH: PLAY plays the same before and after
+// WRITE STEPS. Where the step's own notes play instead (MY PARTS, ADD, GATE), nothing is lent (playsLine).
 #pragma once
 
 #include "engine/notes/NoteEvent.h"
@@ -35,15 +36,13 @@ public:
         const auto* own = e.locks;
         const bool sample = type == model::TrackType::Sample;
         const bool whole = sample && line.whole;
-        const bool pitched = own != nullptr && own->has(static_cast<int>(whole ? LockSlot::Pitch : LockSlot::MidiNote));
-        float gate = std::clamp(steps, kShortest, kLongest);
-        if (float locked = 0.0f; own != nullptr && own->get(static_cast<int>(LockSlot::MidiLength), locked))
-            gate = std::clamp(locked, kShortest, kLongest);
+        const float gate = std::clamp(steps, kShortest, kLongest);
         e.gate = sample;
-        if (whole || (sample && pitched))
+        if (whole)
         {
-            e.semitones = pitched ? std::int8_t{0} : static_cast<std::int8_t>(line.keys[0] - kSampleKey);
-            return gate;
+            e.semitones = static_cast<std::int8_t>(line.keys[0] - kSampleKey);
+            if (own == nullptr || ((own->mask & kNotes[0]) | (own->maskHi & kNotes[1])) == 0)
+                return gate;
         }
         if (used_ == pool_.size())
             return 0.0f;
@@ -53,32 +52,29 @@ public:
         if (own != nullptr)
         {
             entry.set.change = own->change;
-            entry.set.mask = own->mask;
-            entry.set.maskHi = own->maskHi;
-            for (auto bits = own->mask; bits != 0; bits &= bits - 1)
+            entry.set.mask = own->mask & ~kNotes[0];
+            entry.set.maskHi = own->maskHi & ~kNotes[1];
+            for (auto bits = entry.set.mask; bits != 0; bits &= bits - 1)
                 copy(entry, *own, std::countr_zero(bits));
-            for (auto bits = own->maskHi; bits != 0; bits &= bits - 1)
+            for (auto bits = entry.set.maskHi; bits != 0; bits &= bits - 1)
                 copy(entry, *own, notes::LockSet::kWordSlots + std::countr_zero(bits));
         }
+        e.locks = &entry.set;
+        if (whole)
+            return gate;
         const auto lock = [&](LockSlot slot, float value)
         {
             entry.values[static_cast<std::size_t>(slot)] = value;
             entry.set.set(static_cast<int>(slot));
         };
-        if (! pitched)
-        {
-            entry.set.mask &= ~kOwnValues[0];
-            entry.set.maskHi &= ~kOwnValues[1];
-            for (std::size_t i = 0; i < line.keys.size(); ++i) // NOTE is a note, NOTE2–8 lie from it, 0 = OFF
-                lock(model::kNoteSlots[i], i >= static_cast<std::size_t>(line.count) ? 0.0f
-                                           : static_cast<float>(line.keys[i] - (i ? line.keys[0] : 0)));
-        }
+        for (std::size_t i = 0; i < line.keys.size(); ++i) // NOTE is a note, NOTE2–8 lie from it, 0 = OFF
+            lock(model::kNoteSlots[i], i >= static_cast<std::size_t>(line.count) ? 0.0f
+                                       : static_cast<float>(line.keys[i] - (i ? line.keys[0] : 0)));
         lock(LockSlot::MidiLength, gate);
         if (sample)
             lock(LockSlot::Strum, 0.0f);
         else if (type != model::TrackType::Plugin && ! entry.set.has(static_cast<int>(LockSlot::MidiVelocity)))
             lock(LockSlot::MidiVelocity, static_cast<float>(e.velocity)); // else VELOCITY would level the line
-        e.locks = &entry.set;
         return gate;
     }
 
@@ -88,14 +84,21 @@ private:
         std::array<float, static_cast<std::size_t>(model::kLockSlotCount)> values;
         notes::LockSet set{};
     };
-    // The levels, lengths and starts of the notes a step had: they are not the line's.
-    static constexpr auto kOwnValues = []
+    // The notes a step had, with their levels, lengths and starts: they are not the line's.
+    static constexpr auto kNotes = []
     {
         std::array<std::uint64_t, 2> bits{};
-        for (const auto* slots : {&model::kNoteVelSlots, &model::kNoteLenSlots, &model::kNoteDelaySlots})
+        const auto add = [&](model::LockSlot slot)
+        {
+            bits[static_cast<std::size_t>(slot) / notes::LockSet::kWordSlots] |=
+                std::uint64_t{1} << (static_cast<unsigned>(slot) % notes::LockSet::kWordSlots);
+        };
+        for (const auto* slots :
+             {&model::kNoteSlots, &model::kNoteVelSlots, &model::kNoteLenSlots, &model::kNoteDelaySlots})
             for (const auto slot : *slots)
-                bits[static_cast<std::size_t>(slot) / notes::LockSet::kWordSlots] |=
-                    std::uint64_t{1} << (static_cast<unsigned>(slot) % notes::LockSet::kWordSlots);
+                add(slot);
+        add(model::LockSlot::MidiLength);
+        add(model::LockSlot::Pitch);
         return bits;
     }();
     static void copy(Entry& to, const notes::LockSet& from, int slot) noexcept

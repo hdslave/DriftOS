@@ -82,6 +82,7 @@ public:
 
 private:
     void setKit(const params::ParamSpec&, base::Scope, double value, std::uint64_t gesture = 0);
+    void setRole(const params::ParamSpec&, base::Scope, double value, std::uint64_t gesture = 0);
     // The catalogue parameter's lock at a 1-based step of the current pattern (null: none, or not a track lock).
     const model::StepLock* lockAt(const params::ParamSpec&, std::uint16_t scope, int step) const;
     edit::CommandBus& bus_;

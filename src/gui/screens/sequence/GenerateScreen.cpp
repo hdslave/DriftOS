@@ -268,14 +268,14 @@ struct NoteRow
 };
 struct NoteRows
 {
-    std::array<NoteRow, 5> all{};
+    std::array<NoteRow, 6> all{};
     int count = 0;
     constexpr void add(NoteRow row) noexcept { all[static_cast<std::size_t>(count++)] = row; }
     constexpr const NoteRow& at(int i) const noexcept { return all[static_cast<std::size_t>(i)]; }
-    constexpr RectF rect(int i) const noexcept // four taller rows end where five do
+    constexpr RectF rect(int i) const noexcept // from the chords down to the end of the notes, however many there are
     {
-        const int height = count == 5 ? 30 : 36, gap = count == 5 ? 3 : 6;
-        return inRow(966, 174 + (height + gap) * i, 288, height);
+        const int height = count == 6 ? 25 : count == 5 ? 30 : 36, gap = count == 6 ? 2 : count == 5 ? 3 : 6;
+        return inRow(966, (count == 6 ? 175 : 174) + (height + gap) * i, 288, height);
     }
 };
 constexpr NoteRows noteRows(const GenerateControls& v) noexcept
@@ -287,7 +287,7 @@ constexpr NoteRows noteRows(const GenerateControls& v) noexcept
     rows.add({"seq.gen.octave", "OCTAVE"});
     if (v.kit == GenerateControls::kChords)
         rows.add({"seq.gen.tones", "CHORD SIZE", false, ! v.oneNote});
-    else if (v.sampled)
+    if (v.sampled)
         rows.add({"seq.gen.sampleKey", "SAMPLE NOTE"});
     return rows;
 }
@@ -384,6 +384,13 @@ struct Stop
     float x = 0, y = 0;     // Press: where a finger would land
     int group = 0;
     bool live = true; // the turn passes over a control that does nothing now
+
+    // The same control on another day: a value keeps its name wherever the page has it, a key keeps its place.
+    bool is(const Stop& o) const noexcept
+    {
+        return act == o.act && key == o.key && index == o.index && (act != Act::Press || isAt(o));
+    }
+    bool isAt(const Stop& o) const noexcept { return r.x == o.r.x && r.y == o.r.y; }
 };
 constexpr int kStopTabs = 1; // GEN, the tabs, WRITE STEPS and STEP come first on every tab
 struct Stops
@@ -660,12 +667,12 @@ constexpr StripSpec tabStrip(Tab tab, bool free, bool fixedRhythm, bool styled, 
     return s;
 }
 
-// NOTES has the part's own six. Before the track has a part, the first knob picks it, and the last one the kit's style.
+// NOTES has the part's own six. Before the track has a part there is only the kit's style: the tiles pick the part.
 constexpr StripSpec notesStrip(bool part, bool chords, bool sampled)
 {
     StripSpec s = tabStrip(Notes, false, false, false);
     s.groupMask = 1u << 5;
-    s.columns = {"seq.gen.kit", "", "", "", "", "seq.gen.style"};
+    s.columns = {"", "", "", "", "", "seq.gen.style"};
     s.shiftColumns = {};
     if (part)
     {
@@ -779,7 +786,7 @@ public:
         {
             const auto v = currentControls();
             if (grabbed(v))
-                turnStop(v, stops(v).at(focus_), e.value);
+                turnStop(v, focused(stops(v)), e.value);
             else if (! pushed_) // a push holds a JAM gesture
                 moveFocus(stops(v), e.value);
             return true;
@@ -885,6 +892,9 @@ public:
             turnNote(v, detents);
             return true;
         }
+        for (const auto key : kChordKeys)
+            if (&spec == host_->values().spec(key))
+                showChord(key);
         if (&spec != host_->values().spec("seq.gen.cell"))
             return false;
         turnCell(v, detents);
@@ -1296,8 +1306,8 @@ private:
         const bool jump = host_->state().shift;
         for (int left = std::abs(detents); left > 0; --left)
         {
-            const int from = s.at(focus_).group;
-            int next = std::min(focus_, s.count - 1);
+            const int from = s.at(focusIn(s)).group;
+            int next = focusIn(s);
             for (int tries = 0; tries < s.count; ++tries)
             {
                 next = (next + way + s.count) % s.count;
@@ -1308,22 +1318,50 @@ private:
                 for (int i = next; i >= 0 && s.at(i).group == s.at(next).group; --i)
                     if (s.at(i).live)
                         next = i;
-            focus_ = next;
+            focusOn(s, next);
         }
+    }
+    void focusOn(const Stops& s, int i)
+    {
+        focus_ = i;
+        focusStop_ = s.at(i);
+        showChord(focusStop_.key); // the row of degrees goes along
+    }
+    // Where the focused control is now. The page can change under it: another part, another track, more rows. One that
+    // is gone leaves the focus to the first control of its tab.
+    int focusIn(const Stops& s) const noexcept
+    {
+        if (focus_ < s.count && s.at(focus_).is(focusStop_))
+            return focus_;
+        for (int i = 0; i < s.count; ++i)
+            if (s.at(i).is(focusStop_))
+                return i;
+        // Its place can do something else now: ROUTE, or the beats of the other deck. The rows of NOTES are of many
+        // kinds.
+        for (int i = 0; i < s.count; ++i)
+            if (s.at(i).isAt(focusStop_) && (tab_ != Notes || s.at(i).group > 1))
+                return i;
+        for (int i = 0; i < s.count; ++i)
+            if (s.at(i).group > 0 && s.at(i).live)
+                return i;
+        return kStopTabs;
+    }
+    const Stop& focused(const Stops& s) const noexcept { return s.at(focusIn(s)); }
+    void showChord(std::string_view key)
+    {
+        if (const auto* bar = std::ranges::find(kChordKeys, key); bar != std::end(kChordKeys))
+            chordBar_ = static_cast<int>(bar - std::begin(kChordKeys));
     }
 
     // A touched control takes the focus, so the selector goes on from there.
     void focusAt(float x, float y)
     {
-        if (contains(kTabBar, x, y))
-        {
-            focus_ = kStopTabs;
-            return;
-        }
         const auto s = stops(currentControls());
+        if (contains(kTabBar, x, y))
+            return focusOn(s, kStopTabs);
         for (int i = 0; i < s.count; ++i)
             if (s.at(i).live && contains(s.at(i).r, x, y))
-                focus_ = i;
+                focusOn(s, i);
     }
 
     void pushStop()
@@ -1331,7 +1369,7 @@ private:
         const auto v = currentControls();
         if (grabbed(v))
             return letGo();
-        const auto stop = stops(v).at(focus_);
+        const auto stop = focused(stops(v));
         if (! stop.live)
             return;
         if (stop.act != Stop::Act::Press)
@@ -1348,7 +1386,7 @@ private:
     // plays the whole kit, so it stays in hand from track to track.
     bool grabbed(const GenerateControls& v) const
     {
-        return grab_ && (sameTarget(v) || (tab_ == Jam && stops(v).at(focus_).act == Stop::Act::Roll));
+        return grab_ && (sameTarget(v) || (tab_ == Jam && focused(stops(v)).act == Stop::Act::Roll));
     }
     void letGo()
     {
@@ -1419,8 +1457,6 @@ private:
         const auto* spec = host_->values().spec(stop.key);
         if (spec == nullptr || ! stop.live)
             return;
-        if (const auto* bar = std::ranges::find(kChordKeys, stop.key); bar != std::end(kChordKeys))
-            chordBar_ = static_cast<int>(bar - std::begin(kChordKeys));
         const bool journey = stop.key == "seq.gen.morph" && v.travel != 0; // on from where AUTO MORPH has taken the kit
         const float value = journey ? static_cast<float>(v.morphNow) : host_->values().get(stop.key, scope);
         float next = spec->step(value, detents, false);
@@ -1452,7 +1488,7 @@ private:
     {
         if (host_ == nullptr)
             return;
-        const auto r = stops(v).at(focus_).r;
+        const auto r = focused(stops(v)).r;
         if (! grabbed(v))
             return draw::focusRing(dl, p, r, tk::radiusS);
         // In hand: a heavy frame, unlike the ring in weight as well as colour.
@@ -1551,7 +1587,7 @@ private:
         case Feel:
             return v.feel != 0 || v.burst != 0 || v.activity != 50 || v.pocket != 0 || (v.pins | v.rests) != 0;
         case Kit:
-            return (v.kit != 0 && ! v.melodic()) || v.listen != 0 || v.drums;
+            return ! v.melodic() && (v.kit != 0 || v.listen != 0 || v.drums);
         case Notes:
             return v.melodic();
         case Jam:
@@ -1807,7 +1843,8 @@ private:
 
     static void plusMinus(DrawList& dl, const tokens::Palette& p, RectF r, bool plus, bool off)
     {
-        draw::controlFace(dl, p, r, off ? p.surface1 : p.surface2, tk::radiusS);
+        const auto idle = p.cloudPop ? theme::withOpacity(p.surface1, 0.22f) : p.surface1;
+        draw::controlFace(dl, p, r, off ? idle : p.surface2, tk::radiusS);
         const auto ink = off ? p.text3 : p.text1;
         const float x = r.x + r.w * 0.5f, y = r.y + r.h * 0.5f;
         dl.fill({x - 11, y - 1.5f, 22, 3}, ink);
@@ -2651,8 +2688,11 @@ private:
                     fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Label, TextStyleId::Caption}, name,
                              r.w - 12),
                     lit ? p.onAccent : p.text1, name);
+            const RectF line{r.x + 8, r.bottom() - 8, r.w - 16, 4};
             if (bar == notes.playing)
-                dl.fill({r.x + 8, r.bottom() - 8, r.w - 16, 4}, lit ? p.onAccent : p.playhead, 2);
+                dl.fill(line, lit ? p.onAccent : p.playhead, 2);
+            else if (notes.playing < 0 && bar == notes.bar) // at rest: the chord of the notes below
+                dl.fill(line, dim, 2);
         }
         if (! labels.empty())
             drawPillBar(dl, ctx, kDegreeSeg, labels, degreeOf(chordBar_), p.accent);
@@ -2709,9 +2749,7 @@ private:
         if (played.empty())
         {
             dl.stroke(r, p.border, 1, tk::radiusS);
-            const std::string_view why = v.keeps    ? "PLAYS MY STEPS"
-                                         : v.frozen ? "THE FROZEN TAKE PLAYS"
-                                                    : "NO NOTES IN THIS BAR";
+            const std::string_view why = notes.noted ? "NO NOTES IN THIS BAR" : "THIS TRACK TYPE PLAYS NO NOTES";
             return dl.text(r.x + r.w * 0.5f, CapMid{r.y + r.h * 0.5f}, Align::Centre, TextStyleId::Label, p.text2, why);
         }
         int low = played.front().key, high = low;
@@ -2737,7 +2775,7 @@ private:
             if ((notes.tones >> pitch & 1u) == 0)
                 continue;
             const bool root = pitch == notes.root;
-            dl.fill({left, top(key), r.right() - 4 - left, rowH}, root ? p.surface3 : p.surface1);
+            dl.fill({left, top(key), r.right() - 4 - left, rowH}, theme::withOpacity(p.text2, root ? 0.36f : 0.17f));
             constexpr float kLine = 16;
             const float mid = top(key) + rowH * 0.5f;
             if (root && key >= 0 && named - mid >= kLine && mid - kLine * 0.5f >= r.y)
@@ -3747,6 +3785,7 @@ private:
     ScreenHost* host_;
     Tab tab_;
     int focus_ = kStopTabs; // the selector's place in stops()
+    Stop focusStop_{.act = Stop::Act::Tabs}; // ... and what was there (focusIn)
     bool grab_ = false;     // its value is in hand
     bool pushed_ = false;   // its key is down
     int pressed_ = PressNone;

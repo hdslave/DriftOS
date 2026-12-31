@@ -20,6 +20,7 @@
 #include <memory>
 #include <set>
 #include <utility>
+#include <vector>
 
 #include <catch_amalgamated.hpp>
 
@@ -2416,7 +2417,7 @@ TEST_CASE_METHOD(GenerateArea, "NOTES shows the kit's chords by name, and the no
     CHECK(roll() == 25);
     gen.roll = 0;
 
-    // What the player locked on a step shows in place of the line, as it plays.
+    // The steps' own notes show where they play: with MY PARTS, in ADD and in GATE. PLAY has the line there.
     gen.kitRole = model::kit::Bass;
     const auto at = [&](int step)
     {
@@ -2425,16 +2426,109 @@ TEST_CASE_METHOD(GenerateArea, "NOTES shows the kit's chords by name, and the no
                                          [&](const auto& n) { return static_cast<int>(n.start) == step; });
         return found == v.notes.begin() + v.count ? gui::screens::GenerateNotesView::Note{-1, 0, 0} : *found;
     };
+    gen.mine = false;
     REQUIRE(at(0).start == 0);
-    CHECK(at(0).key != 71);
+    const int line = at(0).key;
+    CHECK(line != 71);
     pat.cells[0][0].trig = model::Trig::Full;
     pat.cells[0][0].velocity = 100;
     pat.setLock({0, 0, model::LockSlot::MidiNote, 71});
     pat.setLock({0, 0, model::LockSlot::MidiLength, 3});
-    CHECK(at(0).key == 71);
-    CHECK(at(0).length == 3.0f);
+    CHECK(at(0).key == line);
+    for (const int route : {0, 1, 2})
+    {
+        CAPTURE(route);
+        gen.route = static_cast<model::GenRoute>(route);
+        gen.mine = route == 0;
+        CHECK(at(0).key == 71);
+        CHECK(at(0).length == 3.0f);
+    }
+    gen.route = model::GenRoute{};
+    gen.mine = false;
+    CHECK(view().noted);
     scene.tracks[0].type = model::TrackType::Deck; // its steps are hot cues
     CHECK(view().count == 0);
+    CHECK_FALSE(view().noted);
+
+    // A sample shows what it sounds: its own note is SAMPLE NOTE, not the C that plays it.
+    scene.tracks[0].type = model::TrackType::Sample;
+    pat = {};
+    const auto keys = [&]
+    {
+        std::vector<int> found;
+        const auto& v = view();
+        for (int i = 0; i < v.count; ++i)
+            found.push_back(v.notes[static_cast<std::size_t>(i)].key);
+        return found;
+    };
+    for (const auto stretch : {model::StretchMode::Off, model::StretchMode::Grain})
+        for (const int sample : {0, 3, 9})
+        {
+            CAPTURE(static_cast<int>(stretch), sample);
+            scene.tracks[0].playback.stretch = stretch;
+            gen.sampleKey = sample;
+            const auto played = keys();
+            REQUIRE_FALSE(played.empty());
+            for (const int key : played)
+                CHECK((view().tones >> (key % 12) & 1u) != 0);
+            // Written, and played by MY PARTS, they are the same.
+            REQUIRE(router.command({"seq.gen.print", 0, 0, 0}));
+            gen.mine = true;
+            CHECK(keys() == played);
+            gen.mine = false;
+            REQUIRE(bus.undo());
+        }
+}
+
+TEST_CASE_METHOD(GenerateArea, "KIT ROLE turns from the drums to CHORDS in one undo, and leaves DRUM MACHINE",
+                 "[app][generative][notes]")
+{
+    const int index = 0;
+    app::ModelParamSource values(bus, &index);
+    double now = 1000;
+    bus.setClock([&] { return now; });
+    gen.feel = model::kGenFeelStart;
+    gen.style = 3;
+    gen.kitRole = model::kit::Bass;
+    gen.key = 7;
+    auto& other = scene.tracks[4].seq.gen;
+    other.kitRole = model::kit::Tom - 1;
+    other.style = 3;
+    other.feel = model::kGenFeelStart;
+    const auto before = other;
+    for (const std::uint64_t gesture : {std::uint64_t{0}, std::uint64_t{77}}) // a knob, the selector
+    {
+        CAPTURE(gesture);
+        for (int role = model::kit::Tom; role <= model::kit::Chords; ++role)
+        {
+            const gui::ParamSource::ParamEdit edit{"seq.gen.kit", static_cast<float>(role)};
+            if (gesture != 0)
+                values.setParams(4, {&edit, 1}, gesture);
+            else
+                values.set(edit.key, 4, edit.value);
+            now += 50;
+        }
+        CHECK(other.kitRole == model::kit::Chords);
+        CHECK(other.key == 7);
+        REQUIRE(bus.undo());
+        CHECK(other == before);
+        now += 5000;
+    }
+    // A DRUM MACHINE that was the BASS before is the BASS again, in one step too.
+    scene.tracks[0].type = model::TrackType::Midi;
+    gen.drums = true;
+    const auto machine = gen;
+    values.set("seq.gen.kit", 0, static_cast<float>(model::kit::Bass));
+    CHECK_FALSE(gen.drums);
+    CHECK(gen.kitRole == model::kit::Bass);
+    REQUIRE(bus.undo());
+    CHECK(gen == machine);
+    REQUIRE(bus.redo());
+    const auto state = gen;
+    values.set("seq.gen.kit", 0, static_cast<float>(model::kit::Bass)); // nothing left to do
+    CHECK(gen == state);
+    REQUIRE(bus.undo());
+    CHECK(gen == machine);
 }
 
 TEST_CASE_METHOD(GenerateArea, "Choosing BASS, LEAD or CHORDS joins the harmony of the kit in one undo",

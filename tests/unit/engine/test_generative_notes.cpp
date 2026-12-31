@@ -17,6 +17,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <set>
@@ -72,6 +73,14 @@ std::vector<model::GenerativeSettings> band(int style, int beat)
             part(kit::Techno, style, beat)};
 }
 
+// The line on a bare grid, straight and without a note of the player's.
+GenNotes bareLine(const GenSpec& g, int phase, int span, GenClock clock, std::uint64_t seed = 0,
+                  std::uint64_t starts = 0, bool slice = false)
+{
+    return sungOn(g, decide(g, false, phase, span, clock, seed, starts), slice, span, seed, starts, true,
+                  [&](int i) { return GridStep{clock.advance(i), (phase + i) % span}; });
+}
+
 struct Sung
 {
     int step;
@@ -86,7 +95,7 @@ std::vector<Sung> sung(const GenSpec& g, int bars = 4)
         const auto clock = GenClock{}.advance(s);
         const int phase = s % base::kStepsPerBar;
         if (const auto d = decide(g, false, phase, base::kStepsPerBar, clock, 0, 0); d.play)
-            out.push_back({s, sungAt(g, phase, base::kStepsPerBar, clock, 0, 0), d});
+            out.push_back({s, bareLine(g, phase, base::kStepsPerBar, clock), d});
     }
     return out;
 }
@@ -135,12 +144,10 @@ TEST_CASE("Every melodic part plays in every style and beat, and leaves its drum
                     CHECK(n.length > 0.0f);
                     // No line sounds over its own next note, or up to it: the same key would not start again.
                     if (i + 1 < line.size())
-                    {
-                        const int gap = line[i + 1].step - line[i].step;
-                        CHECK(n.length < static_cast<float>(gap));
-                        CHECK(n.room <= gap);
-                        CHECK((n.room == gap || static_cast<float>(n.room) > n.length + 1.0f));
-                    }
+                        CHECK(static_cast<double>(n.length) <
+                              line[i + 1].step - line[i].step +
+                                  static_cast<double>(line[i + 1].decision.drift - line[i].decision.drift) /
+                                      kGenDriftUnits);
                     CHECK(line[i].decision.ratchet < 2);
                     CHECK(line[i].decision.velocity >= 1);
                 }
@@ -563,8 +570,8 @@ Mixed mixedKit(Dice& dice, bool plain)
     arrangeKit(out.tracks, out.steps);
     return out;
 }
-// The steps where TECHNO plays on a kick or a backbeat, over eight bars. Their ghosts and the soft strokes that a phrase
-// adds as it lifts do not count.
+// The steps where TECHNO plays on a kick or a backbeat, over eight bars. Their ghosts and the soft strokes that a
+// phrase adds as it lifts do not count.
 int meetings(const Kit& tracks, const Mixed& kit, int& own)
 {
     int met = 0;
@@ -605,9 +612,10 @@ TEST_CASE("TECHNO never meets the kick or the backbeat, however the kit is turne
         const auto& snare = kit.tracks[SnareLane];
         int own = 0;
         CAPTURE(n, kit.length, int{g.style}, int{g.beat}, int{g.nextBeat}, int{g.feel}, int{g.rotate}, int{g.part},
-                int{g.phrase}, int{g.travel}, g.fixed, int{g.activity}, int{g.morph}, int{kick.morph}, int{snare.morph});
-        CAPTURE(kick.enabled, kick.mine, kick.kitCell, int{kick.hits}, int{kick.length}, int{kick.rotate}, int{kick.part},
-                kick.fixed, kit.written[KickLane]);
+                int{g.phrase}, int{g.travel}, g.fixed, int{g.activity}, int{g.morph}, int{kick.morph},
+                int{snare.morph});
+        CAPTURE(kick.enabled, kick.mine, kick.kitCell, int{kick.hits}, int{kick.length}, int{kick.rotate},
+                int{kick.part}, kick.fixed, kit.written[KickLane]);
         CAPTURE(snare.enabled, snare.mine, snare.kitCell, int{snare.hits}, int{snare.length}, int{snare.rotate},
                 int{snare.part}, snare.fixed, kit.written[SnareLane]);
         CHECK(meetings(kit.tracks, kit, own) == 0);
@@ -680,7 +688,8 @@ TEST_CASE("TECHNO stays off the kick and the backbeat of a DRUM MACHINE", "[gene
         const bool half = drums.part == model::GenPart::Half; // of either beat: any of its strokes may play
         for (int bar = 0; bar < 4; ++bar)
         {
-            CAPTURE(n, style, int{tracks[0].style}, beat, next, morph, bar, int{tracks[0].rotate}, int{tracks[1].rotate});
+            CAPTURE(n, style, int{tracks[0].style}, beat, next, morph, bar, int{tracks[0].rotate},
+                    int{tracks[1].rotate});
             const unsigned here = strokes(tracks[1], bar);
             own |= here;
             unsigned beats = 0;
@@ -903,7 +912,7 @@ TEST_CASE("TECHNO leaves home for a note of the chord, and hits it harder", "[ge
                         CAPTURE(motion, s.step);
                         const auto clock = GenClock{}.advance(s.step);
                         const int home =
-                            sungAt(still, s.step % base::kStepsPerBar, base::kStepsPerBar, clock, 0, 0).keys[0];
+                            bareLine(still, s.step % base::kStepsPerBar, base::kStepsPerBar, clock).keys[0];
                         const auto chord = chordAt(g, clock);
                         const auto inChord = [&](int key)
                         {
@@ -1245,7 +1254,7 @@ TEST_CASE("Every kind of track gets the notes the preview shows, at their time a
                     if (! d.play)
                         continue;
                     CAPTURE(t, s);
-                    const auto want = sungAt(g, s % span, span, clock, r.seq.chanceSeed(), 1);
+                    const auto want = bareLine(g, s % span, span, clock, r.seq.chanceSeed(), 1);
                     REQUIRE(n < got.size());
                     const auto& h = got[n++];
                     CHECK(std::abs(h.frame - frameOf(s * 0.25)) <= 1);
@@ -1327,19 +1336,176 @@ TEST_CASE("A held line ends before its next note when swing and GROOVE move them
     CHECK(notes > 500);
     CHECK(late > notes / 8); // most lines stay near the grid
 
-    // Only the room it needs, on a track of any speed: a short note keeps its length.
-    GenNotes note;
-    note.length = 0.95f;
-    note.room = 1;
-    GenDecision d;
-    CHECK(heldFor(note, d, 1.0, 0.5) == Catch::Approx(0.45));
-    CHECK(heldFor(note, d, 2.0, 0.5) == Catch::Approx(1.4));
-    note.length = 0.3f;
-    CHECK(heldFor(note, d, 1.0, 0.5) == Catch::Approx(0.3));
-    d.drift = kGenDriftUnits / 2;
-    CHECK(heldFor(note, d, 1.0, 0.3) == Catch::Approx(0.15));
-    CHECK(heldFor(note, d, 1.0, 0.4) == Catch::Approx(0.05)); // half of a gap that leaves no room to breathe
-    CHECK(heldFor(note, d, 1.0, 0.75) == Catch::Approx(0.1));
+    // Only the room it needs: a short note keeps its length.
+    CHECK(heldFor(0.95f, 0.5) == Catch::Approx(0.45));
+    CHECK(heldFor(0.95f, 2.0) == Catch::Approx(0.95));
+    CHECK(heldFor(0.3f, 0.5) == Catch::Approx(0.3));
+    CHECK(heldFor(0.3f, 0.2) == Catch::Approx(0.15));
+    CHECK(heldFor(0.3f, 0.1) == Catch::Approx(0.05)); // half of a gap that leaves no room to breathe
+    CHECK(heldFor(0.3f, -0.25) == Catch::Approx(0.1));
+}
+
+namespace
+{
+// Notes that still sound when the next one of their track starts, among those that start at `from` or later.
+struct Rings
+{
+    int notes = 0, over = 0, endless = 0;
+};
+Rings ringing(const Rig& r, std::int64_t from = 0)
+{
+    Rings out;
+    std::array<const Hit*, base::kTracks> last{};
+    for (const auto& h : r.hits)
+    {
+        if (h.e.kind != NoteKind::On || h.e.track < BassLane || h.frame < from)
+            continue;
+        if (const auto* before = std::exchange(last[h.e.track], &h))
+        {
+            const auto off = std::find_if(r.hits.begin(), r.hits.end(), [&](const Hit& o)
+                                          { return o.e.kind == NoteKind::Off && o.e.noteId == before->e.noteId; });
+            ++out.notes;
+            out.endless += off == r.hits.end();
+            out.over += off != r.hits.end() && off->frame >= h.frame;
+        }
+    }
+    return out;
+}
+// The four parts at full LENGTH, so each note reaches for the next one.
+struct LongLines
+{
+    LongLines(int style, const std::function<void(model::GenerativeSettings&)>& turn,
+              const std::function<void(model::Pattern&)>& shape = {})
+    {
+        auto p = pattern(16, 0, {});
+        if (shape)
+            shape(p);
+        r.setPattern(0, 0, p);
+        auto all = band(style, 1);
+        for (auto& s : all)
+        {
+            s.noteLength = 100;
+            turn(s);
+        }
+        const auto tracks = kitOf(all);
+        for (int t = 0; t < Lanes; ++t)
+        {
+            if (t >= BassLane)
+                setType(r, t, model::TrackType::Plugin);
+            r.seq.setGenerative(0, t, tracks[static_cast<std::size_t>(t)]);
+        }
+        r.clock.play();
+    }
+    Rig r;
+};
+void playersNotes(model::Pattern& p)
+{
+    for (const std::uint8_t lane : {BassLane, LeadLane, ChordLane, TechnoLane})
+        for (const std::uint8_t s : {std::uint8_t{1}, std::uint8_t{6}, std::uint8_t{7}, std::uint8_t{11}})
+        {
+            p.cells[lane][s].trig = model::Trig::Full;
+            p.cells[lane][s].velocity = 100;
+            p.setLock({s, lane, model::LockSlot::MidiNote, 72});
+            p.setLock({s, lane, model::LockSlot::MidiLength, 0.25});
+        }
+}
+} // namespace
+
+TEST_CASE("A held line ends before what its track plays next", "[generative][notes][live]")
+{
+    using model::TrackDirection;
+    struct Case
+    {
+        const char* name;
+        std::function<void(model::GenerativeSettings&)> turn;
+        std::function<void(model::Pattern&)> shape;
+    };
+    const auto way = [](TrackDirection direction)
+    {
+        return [direction](model::Pattern& p)
+        {
+            for (int t = BassLane; t < Lanes; ++t)
+                p.loops.direction[static_cast<std::size_t>(t)] = direction;
+        };
+    };
+    const auto plain = [](model::GenerativeSettings&) {};
+    const std::vector<Case> cases{
+        {"ADD", [](auto& s) { s.route = model::GenRoute::Add; }, playersNotes},
+        {"MY PARTS with MY RHYTHM",
+         [](auto& s)
+         {
+             s.mine = s.kitCell = true;
+             s.cell = 0;
+             s.hits = 3;
+         },
+         playersNotes},
+        {"DRIFT", [](auto& s) { s.drift = 100; }, {}},
+        {"POCKET", [](auto& s) { s.pocket = -24; }, {}},
+        {"POCKET beside the player's notes",
+         [](auto& s)
+         {
+             s.pocket = -24;
+             s.route = model::GenRoute::Add;
+         },
+         [](model::Pattern& p)
+         {
+             playersNotes(p);
+             for (int t = BassLane; t < Lanes; ++t)
+                 p.cells[static_cast<std::size_t>(t)][6].offset = -30;
+         }},
+        {"REVERSE", plain, way(TrackDirection::Reverse)},
+        {"PENDULUM", plain, way(TrackDirection::Pendulum)},
+        {"PING-PONG", plain, way(TrackDirection::PingPong)},
+        {"a loop that RESET cuts short", plain,
+         [](model::Pattern& p)
+         {
+             p.length = 15; // seven eighths and a half
+             p.loops.reset = model::PhaseReset::Pattern;
+             for (int t = BassLane; t < Lanes; ++t)
+                 p.loops.rate[static_cast<std::size_t>(t)] = model::TrackRate::Eighth;
+         }},
+    };
+    for (const auto& c : cases)
+    {
+        int notes = 0;
+        for (int style = 0; style < kStyles; ++style)
+        {
+            CAPTURE(c.name, style);
+            LongLines lines(style, c.turn, c.shape);
+            lines.r.runUntilPpq(16.5);
+            const auto rings = ringing(lines.r);
+            CHECK(rings.over == 0);
+            CHECK(rings.endless == 0);
+            notes += rings.notes;
+        }
+        CAPTURE(c.name);
+        CHECK(notes > 200);
+    }
+}
+
+TEST_CASE("CATCH BAR and FILL end a held line in time too", "[generative][notes][perform]")
+{
+    for (const int control : {2, 3})
+        for (int style = 0; style < kStyles; ++style)
+            for (const int loop : {0, 7})
+            {
+                CAPTURE(control, style, loop);
+                LongLines lines(
+                    style, [](auto&) {},
+                    [&](model::Pattern& p)
+                    {
+                        for (int t = BassLane; t < Lanes; ++t)
+                            p.loops.length[static_cast<std::size_t>(t)] = static_cast<std::uint8_t>(loop);
+                    });
+                auto& r = lines.r;
+                r.runUntilPpq(5.0);
+                r.seq.perform(control, 0);
+                r.runUntilPpq(16.5);
+                const auto rings = ringing(r, frameOf(control == 2 ? 0.0 : 5.05)); // the bar takes over in mid-note
+                CHECK(rings.notes > 10);
+                CHECK(rings.over == 0);
+                CHECK(rings.endless == 0);
+            }
 }
 
 TEST_CASE("CATCH BAR holds the notes of the bar while the chords move on", "[generative][notes][perform]")
@@ -1384,26 +1550,36 @@ TEST_CASE("CATCH BAR holds the notes of the bar while the chords move on", "[gen
     }
 }
 
-TEST_CASE("A NOTE or LENGTH locked on a step under PLAY wins over the line", "[generative][notes][live]")
+TEST_CASE("PLAY puts the line in place of the notes a step holds, and MY PARTS plays them", "[generative][notes][live]")
 {
-    Rig r;
-    auto p = pattern(16, 0, {0, 8});
-    p.setLock({0, 0, model::LockSlot::MidiNote, 71.0});
-    p.setLock({8, 0, model::LockSlot::MidiLength, 3.0});
-    p.setLock({8, 0, model::LockSlot::Volume, 5.0});
-    r.setPattern(0, 0, p);
-    setType(r, 0, model::TrackType::Plugin);
-    auto s = part(kit::Bass, style::Electro, 0); // eighths
-    const auto tracks = kitOf({s});
-    r.seq.setGenerative(0, 0, tracks[0]);
-    r.clock.play();
-    std::vector<Heard> notes;
-    listen(r, 3.9, notes);
-    REQUIRE(notes.size() == 8);
-    CHECK(notes[0].root == 71);
-    CHECK(notes[4].length == 3.0f);
-    CHECK(notes[4].root == notesAt(tracks[0], 8, 16, GenClock{}.advance(8)).keys[0]);
-    CHECK(r.seq.routerDropped() == 0);
+    const auto play = [](bool locked, bool mine)
+    {
+        Rig r;
+        auto p = pattern(16, 0, {0, 8});
+        if (locked)
+        {
+            p.setLock({0, 0, model::LockSlot::MidiNote, 71.0});
+            p.setLock({8, 0, model::LockSlot::Pitch, 5.0}); // a PLUGIN track's notes move by it
+            p.setLock({8, 0, model::LockSlot::MidiLength, 3.0});
+        }
+        r.setPattern(0, 0, p);
+        setType(r, 0, model::TrackType::Plugin);
+        auto s = part(kit::Bass, style::Electro, 0); // eighths
+        s.mine = mine;
+        r.seq.setGenerative(0, 0, kitOf({s})[0]);
+        r.clock.play();
+        std::vector<Heard> notes;
+        listen(r, 3.9, notes);
+        CHECK(r.seq.routerDropped() == 0);
+        return notes;
+    };
+    const auto line = play(false, false);
+    REQUIRE(line.size() == 8);
+    CHECK(play(true, false) == line);
+    const auto mine = play(true, true);
+    REQUIRE(mine.size() >= 2);
+    CHECK(mine[0].root == 71);
+    CHECK(std::any_of(mine.begin(), mine.end(), [](const Heard& n) { return n.length == 3.0f; }));
 }
 
 namespace
@@ -1458,7 +1634,7 @@ struct OnSample
     }
     GenNotes line(int step, bool slice = false) const
     {
-        return sungOn(spec, slice, step, 16, GenClock{}.advance(step), r.seq.chanceSeed(), 1);
+        return bareLine(spec, step, 16, GenClock{}.advance(step), r.seq.chanceSeed(), 1, slice);
     }
     Rig r;
     GenSpec spec;
@@ -1520,18 +1696,23 @@ TEST_CASE("A line on a SAMPLE track replaces its notes, and moves a slice or a s
         }
         for (const auto& t : whole.heard) // SLICE OFF is no slice
             CHECK(t[LockSlot::MidiNote] == static_cast<float>(whole.line(t.step).keys[0]));
-        // What the player locked there wins: PITCH on what moves as a whole, NOTE on the rest.
-        const OnSample pitched(role, Sounds::OneSample, everyStep({{LockSlot::Pitch, 7}}));
-        for (const auto& t : pitched.heard)
+        // A NOTE and a PITCH the steps hold are not the line's either. Anything else on them stays.
+        const auto own = {std::pair{LockSlot::MidiNote, 71.0}, std::pair{LockSlot::Pitch, 7.0},
+                          std::pair{LockSlot::MidiLength, 3.0}, std::pair{LockSlot::Volume, 5.0}};
+        const OnSample pitched(role, Sounds::OneSample, everyStep(own)), noted(role, Sounds::Sample, everyStep(own));
+        for (const auto* on : {&pitched, &noted})
         {
-            CHECK(t.event.semitones == 0);
-            CHECK(t[LockSlot::Pitch] == 7.0f);
-        }
-        const OnSample noted(role, Sounds::Sample, everyStep({{LockSlot::MidiNote, 71}, {LockSlot::NoteVel1, 0.5}}));
-        for (const auto& t : noted.heard)
-        {
-            CHECK(t[LockSlot::MidiNote] == 71.0f);
-            CHECK(t[LockSlot::NoteVel1] == 0.5f);
+            REQUIRE(on->heard.size() == plain.heard.size());
+            for (const auto& t : on->heard)
+            {
+                const auto want = on->line(t.step);
+                CAPTURE(t.step);
+                CHECK(t[LockSlot::Pitch] == kNone);
+                CHECK(t[LockSlot::Volume] == 5.0f);
+                CHECK(t.event.semitones == (want.whole ? want.keys[0] - kSampleKey : 0));
+                CHECK(t[LockSlot::MidiNote] == (want.whole ? kNone : static_cast<float>(want.keys[0])));
+                CHECK(t[LockSlot::MidiLength] != 3.0f);
+            }
         }
     }
 }
@@ -1642,18 +1823,19 @@ TEST_CASE("A part with GEN OFF shows its own key and chords until another one pl
 
 TEST_CASE("The LENGTH of a written SAMPLE chord ends it on a grid of its own too", "[generative][notes]")
 {
-    for (const int loop : {0, 12})
+    for (const auto& [loop, strum] : {std::pair{0, 0}, std::pair{12, 0}, std::pair{0, 24}, std::pair{12, 24}})
     {
-        CAPTURE(loop);
+        CAPTURE(loop, strum);
         Rig r;
         auto p = pattern(16, 0, {0, 8});
         p.loops.length[0] = static_cast<std::uint8_t>(loop);
         for (const std::uint8_t s : {std::uint8_t{0}, std::uint8_t{8}})
         {
             p.setLock({s, 0, model::LockSlot::MidiNote, 55});
+            p.setLock({s, 0, model::LockSlot::Note2, 4});
             p.setLock({s, 0, model::LockSlot::MidiLength, 2});
         }
-        p.setLock({0, 0, model::LockSlot::Strum, 0}); // the second has none: a one-shot
+        p.setLock({0, 0, model::LockSlot::Strum, static_cast<double>(strum)}); // the second has none: a one-shot
         r.setPattern(0, 0, p);
         setType(r, 0, model::TrackType::Sample);
         r.clock.play();
@@ -1665,7 +1847,10 @@ TEST_CASE("The LENGTH of a written SAMPLE chord ends it on a grid of its own too
                                       [&](const Hit& h)
                                       { return h.e.kind == NoteKind::Off && h.e.noteId == heard[0].event.noteId; });
         REQUIRE(off != r.hits.end());
-        CHECK(std::abs(off->frame - frameOf(0.5)) <= 1);
+        // STRUM starts the second note later, and it sounds as long as the first.
+        const auto late = r.router.lastNote(0, heard[0].event).frames;
+        CHECK((late > 0) == (strum > 0));
+        CHECK(std::abs(off->frame - frameOf(0.5) - late) <= 1);
     }
 }
 

@@ -341,8 +341,22 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             GenNotes sung;
             const auto type = router.settings(w.scene, t).type;
             if (spec.tonal())
-                sung = notesFor(spec, d, e, type, pd.hasNote(s, t), s - g.start, g.length, clock, g.step,
-                                swung - gridAt);
+                sung = notesFor(spec, d, e, type, g.length, clock, g.step,
+                                g.direction == model::TrackDirection::Forward,
+                                [&](int i)
+                                {
+                                    auto at = k + i;
+                                    auto then = clock.advance(i);
+                                    if (g.points > 0 && at >= g.points) // RESET can cut its last step short
+                                    {
+                                        at -= g.points;
+                                        then = GenClock::at(origin + period - w.runStart, g.step);
+                                        then = then.advance(static_cast<int>(at));
+                                    }
+                                    const int next = g.stepOf(at);
+                                    return gridStep(pd, next, t, then, next - g.start, offsets[ti],
+                                                    g.swings && (at & 1) != 0 ? swingFraction : 0.0);
+                                });
             if (sung.count > 0)
             {
                 gate = lentNotes_.lend(e, sung, sung.length, type);
@@ -357,11 +371,16 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
             if (gate > 0.0f)
             {
                 e.noteId = router.newNoteId();
-                if (notes::hasOwnStarts(e.locks))
+                if (e.gate || notes::hasOwnStarts(e.locks))
                 {
-                    const float later = router.lastNote(w.scene, e).steps; // the notes that start after their step
-                    lastNote = static_cast<std::int32_t>(static_cast<double>(later) * kStepPpq / ppf_ + 1e-6);
-                    gate += later;
+                    const auto last = router.lastNote(w.scene, e); // the notes that start after their step
+                    lastNote = static_cast<std::int32_t>(static_cast<double>(last.steps) * kStepPpq / ppf_ + 1e-6);
+                    gate += last.steps;
+                    if (e.gate) // a SAMPLE chord, whose notes STRUM spreads
+                    {
+                        lastNote += last.frames;
+                        gate += static_cast<float>(last.frames * ppf_ / kStepPpq);
+                    }
                     e.gateFrames = framesForGate(gate);
                 }
             }

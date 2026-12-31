@@ -5,12 +5,14 @@
 #include "domain/FxEdits.h"
 #include "domain/ModelSlots.h"
 #include "domain/NoteSteps.h"
+#include "domain/StepEdits.h"
 #include "model/MusicTime.h"
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "model/BarMode.h"
 #include "model/FollowRule.h"
+#include "model/Generative.h"
 #include "model/StepCondition.h"
 #include "model/TrackLoop.h"
 #include "params/MidiFx.h"
@@ -1426,6 +1428,14 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
             if (*next == old)
                 continue; // the track onto itself: a frozen one's print stays as it is until UNFREEZE
         }
+        // GENERATE: a part of notes joins the harmony of the scene's others. A frozen one is a recording.
+        if (auto& gen = next->seq.gen; track >= 0 && ! next->isFrozen() && model::kit::melodic(gen.kitRole))
+            if (const auto* leader = harmonyLeader(destination, t))
+            {
+                gen.key = leader->key;
+                gen.scale = leader->scale;
+                gen.chords = leader->chords;
+            }
         if (next->isFrozen())
         {
             auto& clip = *next->plugin.frozen;

@@ -4,6 +4,7 @@
 
 #include "base/Limits.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/seq/GenNotes.h"
 #include "engine/seq/Generative.h"
 
 namespace engine::seq
@@ -64,6 +65,7 @@ struct GenPerformance
             if (bar <= 0 || bank(bar - 1).number != bar - 1 || bank(bar - 1).overflow)
                 return;
             held = bar - 1;
+            closeNotes(bank(held));
             gesture = ribbon = 0;
             fill = -1;
         }
@@ -87,6 +89,22 @@ struct GenPerformance
         gesture = ribbon = 0;
         fill = -1;
         dirty = true;
+    }
+
+    // The bar comes round again: a note of a line ends where the next one of its track starts there.
+    static void closeNotes(Bar& b) noexcept
+    {
+        constexpr double kBar = 4.0, kSixteenths = 4.0;
+        std::array<double, base::kTracks> next{};
+        for (auto i = b.used; i-- > 0;) // the first of each track, as the bar after has it
+            next[b.hits[i].track] = b.hits[i].time + kBar;
+        for (auto i = b.used; i-- > 0;)
+        {
+            auto& h = b.hits[i];
+            if (h.notes > 0 && h.gate > 0.0f)
+                h.gate = heldFor(h.gate, (next[h.track] - h.time) * kSixteenths);
+            next[h.track] = h.time;
+        }
     }
 
     void prepareBar(long long number) noexcept

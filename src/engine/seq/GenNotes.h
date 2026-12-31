@@ -6,6 +6,7 @@
 
 #include "base/Limits.h"
 #include "engine/seq/Generative.h"
+#include "model/MusicTime.h"
 
 #include <algorithm>
 #include <array>
@@ -22,7 +23,6 @@ struct GenNotes
     std::array<std::int8_t, base::kMidiNotesPerStep> keys{};
     int count = 0;
     float length = 1.0f; // in steps of the track
-    int room = 1;        // ... until its next stroke, or a place past the end of the note
     bool whole = false;  // a sample that moves as a whole: its PITCH is the note
 };
 inline constexpr int kSampleKey = 60, kSampleReach = 24;
@@ -314,8 +314,16 @@ inline void voiceChord(GenNotes& notes, const GenSpec& g, const harmony::Chord& 
 }
 } // namespace detail
 
-// What a stroke of the line at `phase` of a loop of `span` steps plays. Only for a track with tonal() settings.
-inline GenNotes notesAt(const GenSpec& g, int phase, int span, GenClock clock) noexcept
+// SAMPLE NOTE: how far above the key that plays it a sample sounds, by up to half an octave. Other sounds: 0.
+constexpr int sampleShift(const GenSpec& g) noexcept
+{
+    constexpr int kHalfOctave = 6;
+    return ! detail::sampled(g) ? 0 : g.sampleKey > kHalfOctave ? g.sampleKey - 12 : g.sampleKey;
+}
+
+// What a stroke of the line at `phase` of a loop of `span` steps plays. Only for a track with tonal() settings. `gap`:
+// the steps until the line speaks again, 0 = as its figure has it.
+inline GenNotes notesAt(const GenSpec& g, int phase, int span, GenClock clock, int gap = 0) noexcept
 {
     using namespace model::kit;
     GenNotes notes;
@@ -324,7 +332,8 @@ inline GenNotes notesAt(const GenSpec& g, int phase, int span, GenClock clock) n
     const auto stroke = detail::lineNote(g, at, clock);
     const int slot = tickInBar(clock) / GenClock::kTicks, bar = phraseBar(clock);
     const int low = detail::sampled(g) ? detail::rangeOf(g.role).sample : detail::rangeOf(g.role).keys;
-    const int gap = detail::gapAfter(g, phase, span, clock);
+    if (gap == 0)
+        gap = detail::gapAfter(g, phase, span, clock);
     const bool ends = slot == lines::kSteps - 1 || (g.fillBar && slot >= lines::kSteps - 2);
     int written = stroke.length;
     if (! g.kit.now.hits)
@@ -364,8 +373,8 @@ inline GenNotes notesAt(const GenSpec& g, int phase, int span, GenClock clock) n
     }
     else if (g.role == Techno)
     {
-        // MOVEMENT 0 is one note, a drum with the accents of the riff. It is as written at 50 and the same in every bar,
-        // and above that more of it leaves home, elsewhere in each bar. The strokes added since stay at home.
+        // MOVEMENT 0 is one note, a drum with the accents of the riff. It is as written at 50 and the same in every
+        // bar, and above that more of it leaves home, elsewhere in each bar. The strokes added since stay at home.
         const int steady = stepRank(g, phase, clock, 911u + 13u * g.line);
         if (! stroke.written || steady < still)
             tone = lines::Home;
@@ -397,9 +406,7 @@ inline GenNotes notesAt(const GenSpec& g, int phase, int span, GenClock clock) n
         length += (static_cast<float>(most) - length) * (amount - static_cast<float>(kLegato)) / 50.0f;
     notes.length = std::max(detail::kShortest, std::min(length, static_cast<float>(most) - detail::kApart));
 
-    constexpr int kHalfOctave = 6;
-    const int offset = ! detail::sampled(g) ? 0 : g.sampleKey > kHalfOctave ? g.sampleKey - 12 : g.sampleKey;
-    const int shift = 12 * g.octave - offset;
+    const int shift = 12 * g.octave - sampleShift(g);
     const int lowest = detail::sampled(g) ? kSampleKey - kSampleReach : 0;
     const int highest = detail::sampled(g) ? kSampleKey + kSampleReach : 119; // what NOTE can hold
     for (int i = 0; i < notes.count; ++i)
@@ -413,47 +420,83 @@ inline GenNotes notesAt(const GenSpec& g, int phase, int span, GenClock clock) n
     return notes;
 }
 
-// ... and as it sounds there. Ghosts, ACTIVITY and fills can put a stroke under a note that the line holds longer: the
-// note ends where that one starts.
-inline GenNotes sungAt(const GenSpec& g, int phase, int span, GenClock clock, std::uint64_t seed,
-                       std::uint64_t starts) noexcept
+// A step as the grid of its track brings it: when, its place in the loop, what the player put there, and how far SWING
+// and an OFF SET of its own take it off its point, in steps of the track.
+struct GridStep
 {
-    auto notes = notesAt(g, phase, span, clock);
-    const auto next = [&](int i)
-    { return landAt<true>(g, g.part, detail::wrap(phase + i, span), span, clock.advance(i), seed, starts).hit; };
-    // One step past its end too: a late note reaches further (heldFor).
-    while (static_cast<float>(notes.room) <= notes.length + 1.0f && ! next(notes.room))
-        ++notes.room;
-    notes.length = std::min(notes.length, static_cast<float>(notes.room) - detail::kApart);
+    GenClock clock{};
+    int phase = 0;
+    bool stored = false, noted = false; // any trigger, and one that plays a note
+    double late = 0.0;
+};
+
+// An OFF SET, in 1/48 of a sixteenth, as a part of the track's step.
+inline double stepsOf(int offset, int stride) noexcept
+{
+    return static_cast<double>(offset * GenClock::kTicks) / (model::musictime::kOffsetsPerStep * std::max(1, stride));
+}
+
+// How long a note of `length` steps sounds when the next one starts `space` after it. It gives up its end for that one.
+constexpr float heldFor(float length, double space) noexcept
+{
+    const auto whole = static_cast<double>(length);
+    auto least = std::min(static_cast<double>(detail::kShortest), whole);
+    if (space > 0.0)
+        least = std::min(least, space / 2);
+    return static_cast<float>(std::clamp(space - static_cast<double>(detail::kApart), least, whole));
+}
+
+// ... and as it sounds there. at(i) is the step the track plays `i` points on, 0 = this one, which GENERATE decided as
+// `d`. The note ends where the track's next one starts: the line's own strokes, ghosts, ACTIVITY and fills among them,
+// and the notes the player wrote in ADD and MY PARTS. It counts what GROOVE and DRIFT move as WRITE STEPS keeps it, so
+// the written line ends in the same places. `forward`: the loop runs in the order of its steps.
+template <class At>
+GenNotes sungAt(const GenSpec& g, const GenDecision& d, int span, std::uint64_t seed, std::uint64_t starts,
+                bool forward, const At& at) noexcept
+{
+    const auto strikes = [&](int i)
+    {
+        const GridStep next = at(i);
+        return (next.noted && (g.route == 2 || keepsStep(g, next.phase, next.clock))) ||
+               landAt<true>(g, g.part, next.phase, span, next.clock, seed, starts).hit;
+    };
+    int gap = 0;
+    if (! forward)
+        for (gap = 1; gap < 2 * lines::kSteps && ! strikes(gap);)
+            ++gap;
+    const GridStep here = at(0);
+    const int stride = std::max(1, here.clock.stride);
+    const auto drift = [&](const GenDecision& of) { return stepsOf(offsetFrom(of.drift, stride), stride); };
+    auto notes = notesAt(g, here.phase, span, here.clock, gap);
+    const double late = here.late + drift(d);
+    // As far as the note reaches, and a step more: the next one can lean that far forward.
+    const double reach = static_cast<double>(notes.length) + std::max(0.0, late) + 1.0;
+    int next = 1;
+    while (static_cast<double>(next) <= reach && ! strikes(next))
+        ++next;
+    if (static_cast<double>(next) > reach)
+        return notes;
+    const GridStep then = at(next);
+    const auto after = decide(g, then.stored, then.phase, span, then.clock, seed, starts);
+    const auto apart = static_cast<double>(static_cast<int>(then.clock.tick - here.clock.tick)) / stride;
+    notes.length = heldFor(notes.length, apart + then.late + drift(after) - late);
     return notes;
 }
 
 // ... on a step of its own. A SLICE there has one pitch at a time.
-inline GenNotes sungOn(const GenSpec& g, bool slice, int phase, int span, GenClock clock, std::uint64_t seed,
-                       std::uint64_t starts) noexcept
+template <class At>
+GenNotes sungOn(const GenSpec& g, const GenDecision& d, bool slice, int span, std::uint64_t seed, std::uint64_t starts,
+                bool forward, const At& at) noexcept
 {
     if (! slice || g.sounds != Sounds::Sample)
-        return sungAt(g, phase, span, clock, seed, starts);
+        return sungAt(g, d, span, seed, starts, forward, at);
     auto one = g;
     one.sounds = Sounds::OneSample;
-    return sungAt(one, phase, span, clock, seed, starts);
+    return sungAt(one, d, span, seed, starts, forward, at);
 }
 
-// How long the notes sound, in sixteenths, on a track whose steps are `step` of them. A stroke behind its place
-// (`swing` sixteenths, and what GROOVE and DRIFT add) gives up its end where the next one needs the room.
-inline float heldFor(const GenNotes& notes, const GenDecision& d, double step, double swing) noexcept
-{
-    const double late = std::max(0.0, swing / step + static_cast<double>(d.drift) / kGenDriftUnits);
-    const double next = static_cast<double>(notes.room) - late, room = next - static_cast<double>(detail::kApart);
-    const auto length = static_cast<double>(notes.length);
-    auto least = std::min(static_cast<double>(detail::kShortest), length);
-    if (next > 0.0)
-        least = std::min(least, next / 2);
-    return static_cast<float>(step * std::clamp(room, least, length));
-}
-
-// Whether a step GENERATE plays takes its notes from the line: all of them in PLAY, and in ADD those the player wrote no
-// note on (`noted`; a PARAM step has none). A step MY PARTS keeps has its own.
+// Whether a step GENERATE plays takes its notes from the line: all of them in PLAY, whatever they hold, and in ADD
+// those the player wrote no note on (`noted`; a PARAM step has none). A step MY PARTS keeps has its own.
 constexpr bool playsLine(const GenSpec& g, const GenDecision& d, bool noted) noexcept
 {
     return g.tonal() && g.enabled && d.play && ! d.kept &&
