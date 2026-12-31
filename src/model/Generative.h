@@ -263,14 +263,52 @@ static_assert(
 // DRUM MACHINE plays a drum for each KIT role. A note above the keys is AUTO: the track's own map decides (KitNotes.h).
 inline constexpr int kGenDrums = 8, kGenDrumAuto = 120; // lint-ok: one above a step's highest NOTE
 
-// Saved KIT choices. Auto is resolved from the assigned sample on the message thread.
+// Saved KIT choices. Auto is resolved from the assigned sample on the message thread. The parts from Bass on play notes
+// (NOTES, engine/seq/GenNotes.h). They are chosen by hand, never by AUTO. Append, never reorder.
 namespace kit
 {
-enum Role : std::uint8_t { Off, Auto, Kick, Snare, Clap, Closed, Open, Shaker, Perc, Tom, Count };
+enum Role : std::uint8_t
+{
+    Off,
+    Auto,
+    Kick,
+    Snare,
+    Clap,
+    Closed,
+    Open,
+    Shaker,
+    Perc,
+    Tom,
+    Bass,
+    Lead,
+    Chords,
+    Techno,
+    Count
+};
 inline constexpr std::array<std::string_view, Count> names{
-    "OFF", "AUTO", "KICK", "SNARE", "CLAP", "CLOSED HAT", "OPEN HAT", "SHAKER", "PERC", "TOM"};
+    "OFF",    "AUTO", "KICK", "SNARE", "CLAP", "CLOSED HAT", "OPEN HAT",
+    "SHAKER", "PERC", "TOM",  "BASS",  "LEAD", "CHORDS",     "TECHNO"};
 constexpr Role checked(int value) noexcept { return value > Off && value < Count ? static_cast<Role>(value) : Off; }
+inline constexpr int kMelodies = Count - Bass;
+constexpr bool melodic(int role) noexcept { return role >= Bass && role < Count; }
+// The role as the drums of the kit see it: a part that plays notes is none of them.
+constexpr Role drum(Role role) noexcept { return melodic(role) ? Off : role; }
+static_assert(Bass - Kick == kGenDrums);
 } // namespace kit
+
+// NOTES: what the parts that play notes share. KEY is a note name, SCALE one of model::scales or the style's own, and
+// each bar of a four-bar phrase has a chord on a degree of it, or the style's own. Saved as the index: append, never
+// reorder.
+inline constexpr int kGenChords = 4, kGenDegrees = 7, kGenScaleFirst = 1; // SCALE: the first of model::scales
+inline constexpr std::array<std::string_view, 12> kGenKeys{"C",  "C#", "D",  "D#", "E",  "F",
+                                                           "F#", "G",  "G#", "A",  "A#", "B"};
+inline constexpr std::array<std::string_view, kGenDegrees + 1> kGenChordNames{"STYLE", "I", "II", "III",
+                                                                             "IV",    "V", "VI", "VII"};
+// How far a chord is stacked.
+inline constexpr std::array<std::string_view, 5> kGenTones{"STYLE", "FIFTH", "TRIAD", "SEVENTH", "NINTH"};
+inline constexpr int kGenLines = 24;                             // LINE: the beat's own line, then others
+inline constexpr int kGenOctaves = 2;                            // OCTAVE, up or down
+inline constexpr int kGenLengthStart = 50, kGenMotionStart = 50; // as the line is written
 
 struct GenerativeSettings
 {
@@ -343,6 +381,17 @@ struct GenerativeSettings
     bool drums = false;
     std::array<std::uint8_t, kGenDrums> drumNotes = everyDrum(kGenDrumAuto); // KICK to TOM
     int drumsOff = 0;                                                        // bit d: drum d rests
+    // NOTES, for the BASS, LEAD, CHORDS and TECHNO of a kit. KEY, SCALE and the chords are the whole kit's: the screen
+    // sets them on all of its tracks.
+    int key = 0;   // of kGenKeys
+    int scale = 0; // 0 = the style's own, 1… = model::scales
+    std::array<std::uint8_t, kGenChords> chords{}; // of kGenChordNames, one for each bar of the phrase
+    int octave = 0;                                // −2…2
+    int noteLength = kGenLengthStart;              // 0 short, 50 as written, 100 up to the next note
+    int motion = kGenMotionStart;                  // 0 the root or one voicing, 50 as written, 100 always moving
+    int tones = 0;                                 // of kGenTones
+    int line = 0;                                  // 0 the beat's own, 1… others
+    int sampleKey = 0;                             // SAMPLE tracks: the note the sample has at its own pitch
     static constexpr std::array<std::uint8_t, kGenDrums> everyDrum(int note) noexcept
     {
         std::array<std::uint8_t, kGenDrums> notes{};

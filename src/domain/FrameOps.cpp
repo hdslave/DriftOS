@@ -105,6 +105,31 @@ void followKey(edit::CommandGroup& edits, const model::Track& t, base::Scope whe
     setParam(edits, id, where, scale, pairedScale(scale, params::masterKey::minor(key)));
 }
 
+// GENERATE's melodic parts play in one key, so they follow together, unless one of them says OFF. `changed`: a
+// track about to follow as `mode` says.
+void followTune(edit::CommandGroup& edits, const model::Project& p, base::SceneIndex scene, int key, int changed = -1,
+                int mode = 0)
+{
+    if (key <= 0 || key > params::masterKey::kLast)
+        return;
+    const auto& tracks = p.scenes[at(scene.value())].tracks;
+    const auto plays = [&](base::TrackIndex t) { return model::kit::melodic(tracks[at(t.value())].seq.gen.kitRole); };
+    for (const auto t : base::all<base::TrackIndex>())
+        if (plays(t) && (t.value() == changed ? mode : tracks[at(t.value())].masterKeyFollow) == 2)
+            return;
+    for (const auto t : base::all<base::TrackIndex>())
+    {
+        if (! plays(t))
+            continue;
+        const auto& g = tracks[at(t.value())].seq.gen;
+        const auto where = base::Scope::ofTrack(scene, t);
+        setParam(edits, params::ParamId::SeqGenKey, where, g.key, params::masterKey::pitchClass(key));
+        if (const int own = g.scale - model::kGenScaleFirst; own >= 0)
+            setParam(edits, params::ParamId::SeqGenScale, where, g.scale,
+                     model::kGenScaleFirst + pairedScale(own, params::masterKey::minor(key)));
+    }
+}
+
 } // namespace
 
 std::string_view effectName(model::EffectType t) noexcept
@@ -139,11 +164,14 @@ std::unique_ptr<edit::Command> setMasterKey(const model::Project& p, int index)
     setParam(*edits, params::ParamId::ProjectMasterKey, base::Scope::project(), p.settings.masterKey, index);
     if (index != 0)
         for (const auto scene : base::all<base::SceneIndex>())
+        {
             for (const auto track : base::all<base::TrackIndex>())
             {
                 const auto& t = p.scenes[at(scene.value())].tracks[at(track.value())];
                 followKey(*edits, t, base::Scope::ofTrack(scene, track), index, t.masterKeyFollow);
             }
+            followTune(*edits, p, scene, index);
+        }
     if (edits->empty())
         return nullptr;
     return edits;
@@ -157,6 +185,8 @@ std::unique_ptr<edit::Command> setMasterKeyFollow(const model::Project& p, base:
     auto edits = std::make_unique<edit::CommandGroup>("MASTER KEY FOLLOW", edit::Coalesce::Yes);
     setParam(*edits, params::ParamId::TrackMasterKeyFollow, where, t.masterKeyFollow, mode);
     followKey(*edits, t, where, p.settings.masterKey, mode);
+    if (model::kit::melodic(t.seq.gen.kitRole))
+        followTune(*edits, p, where.scene, p.settings.masterKey, where.track.value(), mode);
     if (edits->empty())
         return nullptr;
     return edits;

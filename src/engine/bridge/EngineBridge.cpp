@@ -962,6 +962,13 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             e.sequencer().setGenerative(m.a, m.b, g);
             break;
         }
+        case ControlId::KitSounds:
+        {
+            auto g = e.sequencer().generative(m.a, m.b);
+            g.sounds = static_cast<seq::Sounds>(std::clamp(v, 0, static_cast<int>(seq::Sounds::OneSample)));
+            e.sequencer().setGenerative(m.a, m.b, g);
+            break;
+        }
         case ControlId::PatternMasks: e.setPatternMask(m.a, m.b, m.flag, static_cast<std::uint16_t>(v)); break;
         case ControlId::StopCutsLoops: e.setStopCutsLoops(m.flag); break;
         case ControlId::StopCutsRepeat: e.setStopCutsRepeat(m.flag); break;

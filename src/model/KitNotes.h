@@ -11,7 +11,7 @@
 
 namespace model::drums
 {
-static_assert(kGenDrums == kit::Count - kit::Kick);
+static_assert(kGenDrums == kit::Bass - kit::Kick);
 
 // A track that sends notes to one instrument. A SAMPLE track has one sound, and the AS-1 plays one note at a time.
 inline bool canPlayKit(const Track& track) noexcept

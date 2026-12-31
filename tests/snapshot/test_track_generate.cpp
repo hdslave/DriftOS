@@ -146,21 +146,21 @@ gui::screens::GenerateView makeDemoView(bool enabled, int route, int part, bool 
     return v;
 }
 
-// The GENERATE top bar's rhythm badge (x 156..212, y 152..208): the die glyph adds a rounded-square face stroke,
+// The GENERATE top bar's rhythm badge (x 155.2..211.2, y 148.8..208): the die glyph adds a rounded-square face stroke,
 // while the loop glyph (Kind::Sync) is drawn from fills only. The badge border is the only other stroke there.
 const gui::DrawCmd* badgeDiceFace(const gui::DrawList& dl)
 {
     for (const auto& c : dl.commands())
-        if (c.op == gui::DrawCmd::Op::Stroke && c.rect.x >= 156 && c.rect.right() <= 212 && c.rect.y >= 152 &&
-            c.rect.bottom() <= 208 && c.rect.w < 40)
+        if (c.op == gui::DrawCmd::Op::Stroke && c.rect.x >= 155 && c.rect.right() <= 212 && c.rect.y >= 148 &&
+            c.rect.bottom() <= 208.1f && c.rect.w < 40)
             return &c;
     return nullptr;
 }
 bool badgeShowsInk(const gui::DrawList& dl, std::uint32_t argb)
 {
     for (const auto& c : dl.commands())
-        if (c.op == gui::DrawCmd::Op::Fill && c.argb == argb && c.rect.x >= 156 && c.rect.right() <= 212 &&
-            c.rect.y >= 152 && c.rect.bottom() <= 208)
+        if (c.op == gui::DrawCmd::Op::Fill && c.argb == argb && c.rect.x >= 155 && c.rect.right() <= 212 &&
+            c.rect.y >= 148 && c.rect.bottom() <= 208.1f)
             return true;
     return false;
 }
@@ -172,7 +172,7 @@ bool shows(const gui::DrawList& dl, std::string_view label)
     return false;
 }
 
-// The top row's seven tabs (x 220..910).
+// The top row's eight tabs (x 219.2..948.8).
 enum Tab
 {
     Rhythm,
@@ -180,13 +180,14 @@ enum Tab
     Beat,
     Feel,
     Kit,
+    Notes,
     Tracks,
     Jam
 };
-constexpr std::string_view kTabs[] = {"rhythm", "motion", "beat", "feel", "kit", "tracks", "jam"};
+constexpr std::string_view kTabs[] = {"rhythm", "motion", "beat", "feel", "kit", "notes", "tracks", "jam"};
 void openTab(snapshot::ShellFixture& fx, Tab tab)
 {
-    tap(*fx.shell, 220.0f + 690.0f / 7.0f * (static_cast<float>(tab) + 0.5f), 180, fx.now + 100);
+    tap(*fx.shell, 219.2f + 91.2f * (static_cast<float>(tab) + 0.5f), 180, fx.now + 100);
     fx.settle();
 }
 void classic(snapshot::ShellFixture& fx)
@@ -211,8 +212,8 @@ TEST_CASE("GENERATE keeps the wheel, the steps and WOGGLE's knob while a tab cha
     auto& sh = *fx.shell;
     REQUIRE(sh.open("track.generate"));
     fx.settle();
-    const std::string_view own[] = {"FOUR FLOOR", "EVOLVE",       "AUTO MORPH", "BUSIER",
-                                    "LISTEN TO",  "SOURCE STEPS", "BALANCE"};
+    const std::string_view own[] = {"FOUR FLOOR", "EVOLVE",    "AUTO MORPH",   "BUSIER",
+                                    "LISTEN TO",  "THIS TRACK PLAYS NOTES", "SOURCE STEPS", "BALANCE"};
     const auto& cols = sh.strip().model().columns;
     const auto label = [&](int knob) { return cols[static_cast<std::size_t>(knob - 1)].spec->label; };
     for (int t = Rhythm; t <= Jam; ++t)
@@ -224,14 +225,22 @@ TEST_CASE("GENERATE keeps the wheel, the steps and WOGGLE's knob while a tab cha
         // TRACKS takes the full width. Every other tab keeps ROUTE and the step strip.
         CHECK(shows(fx.dl, "GATE") == (t != Tracks));
         CHECK(shows(fx.dl, "BAR 1") == (t != Tracks || own[t] == "BALANCE"));
-        REQUIRE(cols[4].spec != nullptr);
         REQUIRE(cols[5].spec != nullptr);
         if (t == Beat)
         {
+            REQUIRE(cols[4].spec != nullptr);
             CHECK(label(5) == "AUTO MORPH");
             CHECK(label(6) == "MY PARTS");
             continue;
         }
+        if (t == Notes) // before the track has a part, only the style
+        {
+            for (std::size_t i = 0; i < 5; ++i)
+                CHECK(cols[i].spec == nullptr);
+            CHECK(label(6) == "KIT STYLE");
+            continue;
+        }
+        REQUIRE(cols[4].spec != nullptr);
         CHECK(label(5) == "WOGGLE");
         CHECK(label(6) == (t == Feel || t == Jam ? "KIT STYLE" : "RATE"));
     }
@@ -357,7 +366,8 @@ TEST_CASE("GENERATE renders every tab in every theme", "[snapshot][generative]")
                           {gui::theme::Skin::Dark, "dark"},
                           {gui::theme::Skin::DriftOS, "driftos"},
                           {gui::theme::Skin::Light, "light"},
-                          {gui::theme::Skin::Noir, "noir"}};
+                          {gui::theme::Skin::Noir, "noir"},
+                          {gui::theme::Skin::CloudPop, "cloud-pop"}};
     for (const auto& look : looks)
         for (int t = Rhythm; t <= Jam; ++t)
         {
@@ -367,20 +377,21 @@ TEST_CASE("GENERATE renders every tab in every theme", "[snapshot][generative]")
                                                                   std::string(look.name) + "-" + std::string(kTabs[t]) +
                                                                   ".ppm");
             // The chosen cell, role and lead track are filled with the accent in every theme.
-            const auto filled = [&](float x, float y)
+            const auto filled = [&](float x, int row)
             {
                 const auto accent = gui::theme::palette(look.skin).accent;
                 for (const auto& c : fx.dl.commands())
-                    if (c.op == gui::DrawCmd::Op::Fill && c.argb == accent && c.rect.x == x && c.rect.y == y)
+                    if (c.op == gui::DrawCmd::Op::Fill && c.argb == accent && c.rect.x == x &&
+                        std::abs(c.rect.y - 1.6f * static_cast<float>(row)) < 0.01f)
                         return true;
                 return false;
             };
             INFO(look.name << " " << kTabs[t]);
             if (t == Rhythm)
-                CHECK(filled(394, 226)); // EUCLID
+                CHECK(filled(394, 139)); // EUCLID
             if (t == Beat)
             {
-                CHECK(filled(394, 352)); // BREAKER
+                CHECK(filled(394, 218)); // BREAKER
                 CHECK(shows(fx.dl, "MY STEPS"));
                 CHECK(shows(fx.dl, "SPLINTER"));
                 CHECK(shows(fx.dl, "FITS 2 TRACKS"));
@@ -389,8 +400,8 @@ TEST_CASE("GENERATE renders every tab in every theme", "[snapshot][generative]")
                 CHECK(shows(fx.dl, "MINE"));
             if (t == Kit)
             {
-                CHECK(filled(567, 250)); // AUTO
-                CHECK(filled(784, 380)); // track 2
+                CHECK(filled(394 + 123.6f, 152)); // AUTO
+                CHECK(filled(784, 237)); // track 2
             }
         }
     // A kick's hits stay single in GROOVE.
@@ -439,6 +450,87 @@ TEST_CASE("GENERATE shows the full Euclidean loop count even when the ring shows
         if (cmd.op == gui::DrawCmd::Op::Text)
             fullCount |= dl.textOf(cmd) == "4/64";
     CHECK(fullCount);
+}
+
+TEST_CASE("GENERATE centres the top row's titles in their keys on the panel's pixels", "[snapshot][generative]")
+{
+    using gui::theme::Skin;
+    snapshot::ShellFixture fx(false);
+    auto& sh = *fx.shell;
+    auto v = makeDemoView(true, 0, 0);
+    fx.views["generate"] = &v;
+    REQUIRE(sh.open("track.generate"));
+    // The free pixels around the ink in a box of the picture: left, right, above, below.
+    const auto room = [](const snapshot::Image& img, int x0, int y0, int x1, int y1)
+    {
+        const auto light = [&](int x, int y)
+        {
+            const auto c = img.px[static_cast<std::size_t>(y * img.w + x)];
+            return static_cast<int>((c >> 16 & 255) + (c >> 8 & 255) + (c & 255));
+        };
+        const int face = light(x0, (y0 + y1) / 2);
+        std::array<int, 4> free{x1 - x0, x1 - x0, y1 - y0, y1 - y0};
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x)
+                if (std::abs(light(x, y) - face) > 200)
+                    free = {std::min(free[0], x - x0), std::min(free[1], x1 - 1 - x), std::min(free[2], y - y0),
+                            std::min(free[3], y1 - 1 - y)};
+        return free;
+    };
+    for (const auto skin : {Skin::Classic, Skin::Dark, Skin::DriftOS, Skin::Light, Skin::Noir, Skin::CloudPop})
+        for (const auto open : {Rhythm, Jam})
+        {
+            sh.state().skin = skin;
+            openTab(fx, open);
+            const auto img = snapshot::render(fx.settle(), 800, 480);
+            for (int tab = Rhythm; tab <= Jam; ++tab)
+            {
+                if (tab == open)
+                    continue;
+                INFO(static_cast<int>(skin) << " " << kTabs[tab]);
+                const int x = 137 + 57 * tab; // the line before the tab
+                const auto free = room(img, x + 2, 92 + 12, x + 56, 129 - 12); // without the mark below a tab in use
+                CHECK(free[0] >= 6);
+                // A pixel is left over beside an odd width. The rounded K has more air beside it than the T.
+                CHECK(std::abs(free[0] - free[1]) <= (skin == Skin::CloudPop && tab == Kit ? 2 : 1));
+                CHECK(free[2] == free[3]);
+            }
+            const auto write = room(img, 598 + 2, 92 + 2, 710 - 2, 129 - 2);
+            CHECK(std::abs(write[0] - write[1]) <= 1);
+            CHECK(std::abs(write[2] - write[3]) <= 1);
+        }
+    // The keys of the panels below: a title's row is a whole number of pixels, with one left over at the most.
+    struct Key
+    {
+        Tab tab;
+        float x, w;
+        int top, height;
+    };
+    constexpr Key kKeys[] = {
+        {Rhythm, 24 + 344.0f / 3, 344.0f / 3, 138, 31}, // GATE
+        {Beat, 394, 560.0f / 6, 152, 29},               // ORIGINAL
+        {Beat, 966 + 144, 144, 152, 31},                // BEAT B
+        {Beat, 966 + 144, 144, 305, 31},                // MY PARTS ON
+        {Feel, 966, 288.0f / 5, 203, 31},               // FUNKY ROLL 0
+        {Kit, 394, 118, 152, 31},                       // OFF
+        {Kit, 394, 118, 186, 31},                       // SHAKER
+        {Kit, 394, 306, 270, 31},                       // LINK ACTIVE GEN
+        {Jam, 826, 211, 139, 38},                       // FILL
+        {Jam, 826, 211, 216, 38},                       // STRIP BACK
+        {Jam, 1043, 211, 258, 38},                      // TURNAROUND
+    };
+    for (const auto skin : {Skin::Classic, Skin::Dark, Skin::DriftOS, Skin::Light, Skin::Noir, Skin::CloudPop})
+        for (const auto& key : kKeys)
+        {
+            INFO(static_cast<int>(skin) << " " << kTabs[key.tab] << " " << key.x << " " << key.top);
+            sh.state().skin = skin;
+            openTab(fx, key.tab);
+            const auto img = snapshot::render(fx.settle(), 800, 480);
+            const auto free = room(img, static_cast<int>(key.x / 1.6f) + 4, key.top + 4,
+                                   static_cast<int>((key.x + key.w) / 1.6f) - 4, key.top + key.height - 4);
+            CHECK(free[2] >= 3);
+            CHECK(std::abs(free[2] - free[3]) <= 1);
+        }
 }
 
 TEST_CASE("GENERATE wheel follows a drag started on its rim and stays on the original track", "[snapshot][generative]")
@@ -556,7 +648,7 @@ TEST_CASE("GENERATE accepts touches at the enlarged edges and leaves gaps inacti
     CHECK(get("seq.gen.part") == 1);
     touch(1100, 351); // between ECHO and GHOST
     CHECK(get("seq.gen.part") == 1);
-    touch(1000, 212); // below WRITE STEPS
+    touch(1040, 212); // below WRITE STEPS
     CHECK(sh.current().id == "track.generate");
     touch(1260, 204);
     CHECK(sh.current().id == "track.sequence");
@@ -625,7 +717,7 @@ TEST_CASE("GENERATE MOTION switches and scales WOGGLE's destinations and picks i
     CHECK(get("seq.gen.toRotate") == 0);
     touch(987, 411);
     CHECK(get("seq.gen.toVel") == 0);
-    touch(987, 333); // between HITS and ROTATE
+    touch(987, 330); // between HITS and ROTATE
     CHECK(get("seq.gen.toHits") == 0);
     CHECK(get("seq.gen.toRotate") == 0);
     touch(987, 411);
@@ -801,7 +893,7 @@ TEST_CASE("GENERATE KIT picks a role, a lead track and a relation", "[snapshot][
     touch(470, 402); // ROLE BEAT without a role
     CHECK(get("seq.gen.kitCell") == 0);
     CHECK(shows(fx.dl, "Pick a role first"));
-    touch(824, 273); // KICK
+    touch(700, 273); // KICK
     CHECK(get("seq.gen.kit") == 2);
     touch(620, 402); // MY RHYTHM
     CHECK(get("seq.gen.kitCell") == 1);
@@ -830,7 +922,7 @@ TEST_CASE("GENERATE KIT picks a role, a lead track and a relation", "[snapshot][
     CHECK(get("seq.gen.relation") == 0);
     touch(1170, 510); // RESPONSE's middle
     CHECK(get("seq.gen.response") == 50);
-    touch(478, 273); // OFF
+    touch(450, 273); // OFF
     CHECK(get("seq.gen.kit") == 0);
 }
 
@@ -850,14 +942,14 @@ TEST_CASE("GENERATE FEEL drags activity and pocket together, sets groove and rol
     openTab(fx, Feel);
     auto get = [&](const char* key) { return fx.values.get(key, scope); };
     const auto move = [&](std::int16_t action, float x, float y) { sh.dispatch(touchEvt(action, x, y), fx.now += 2); };
-    move(gui::touch::kDown, 674, 393);
+    move(gui::touch::kDown, 674, 390.4f);
     CHECK(get("seq.gen.activity") == 50);
     CHECK(get("seq.gen.pocket") == 0);
     move(gui::touch::kDrag, 1200, 240); // past the corner
     CHECK(get("seq.gen.activity") == 100);
     CHECK(get("seq.gen.pocket") == 24);
     move(gui::touch::kUp, 1200, 240);
-    move(gui::touch::kDrag, 674, 393); // the touch is over
+    move(gui::touch::kDrag, 674, 390.4f); // the touch is over
     CHECK(get("seq.gen.activity") == 100);
     CHECK(shows(fx.dl, "TAP A STEP"));
     CHECK(shows(fx.dl, "PICK A STYLE")); // ORIGINAL leaves GROOVE out
@@ -876,7 +968,7 @@ TEST_CASE("GENERATE FEEL drags activity and pocket together, sets groove and rol
     for (int style = static_cast<int>(std::size(kLines)) - 1; style >= 0; --style)
     {
         CAPTURE(style);
-        tap(sh, 394 + 93.3f * (static_cast<float>(style % 6) + 0.5f), style < 6 ? 252 : 340, fx.now += 100);
+        tap(sh, 394 + 93.3f * (static_cast<float>(style % 6) + 0.5f), style < 6 ? 252 : 338, fx.now += 100);
         CHECK(get("seq.gen.style") == static_cast<float>(style));
         fx.settle();
         CHECK(shows(fx.dl, kLines[style]));
@@ -1138,7 +1230,7 @@ TEST_CASE("GENERATE JAM sets a bar's shape in one tap and guards a held bar", "[
     openTab(fx, Tracks); // its mutes stay live
     CHECK(shows(fx.dl, "BAR HELD: MUTES STAY LIVE"));
     commands.clear();
-    touch(1027, 180); // RELEASE BAR
+    touch(1046, 180); // RELEASE BAR
     REQUIRE(count("seq.gen.perform") == 1);
     CHECK(commands[0].a == 3);
     CHECK(count("seq.gen.print") == 0);
@@ -1186,7 +1278,7 @@ TEST_CASE("GENERATE MOTION switches the woggle's CLOCK from SYNC to FREE, FREE R
     CHECK(shows(fx.dl, "FREE 2.00 Hz"));
     for (int t = Rhythm; t <= Jam; ++t) // the same knob on every tab that has RATE
     {
-        if (t == Beat || t == Feel || t == Jam)
+        if (t == Beat || t == Feel || t == Notes || t == Jam)
             continue;
         openTab(fx, static_cast<Tab>(t));
         REQUIRE(cols[5].spec != nullptr);
@@ -1370,7 +1462,8 @@ TEST_CASE("GENERATE's library draws each rhythm's own pulses", "[snapshot][gener
     // The pulse row of the tile at `index`: 9 px for a hit, 2 px for a rest.
     const auto pulses = [&](int index)
     {
-        const float x = 394 + 144.0f * static_cast<float>(index % 4), y = 226 + 64.0f * static_cast<float>(index / 4);
+        const float x = 394 + 144.0f * static_cast<float>(index % 4),
+                    y = 1.6f * static_cast<float>(139 + 41 * (index / 4));
         std::string result;
         for (const auto& cmd : fx.dl.commands())
         {
@@ -1448,7 +1541,8 @@ TEST_CASE("GENERATE's selector stops at every control it can use, once a lap", "
     };
     for (const auto lap :
          {Lap{Rhythm, 3 + 6 + 16 + 1}, Lap{Motion, 3 + 12 + 16 + 2}, Lap{Beat, 3 + 3 + 16 + 2},
-          Lap{Feel, 3 + 5 + 16 + 2}, Lap{Kit, 3 + 4 + 16 + 2}, Lap{Tracks, 3 + 1 + 24}, Lap{Jam, 3 + 13 + 16 + 2}})
+          Lap{Feel, 3 + 5 + 16 + 2}, Lap{Kit, 3 + 4 + 16 + 2}, Lap{Notes, 3 + 4 + 16 + 2}, Lap{Tracks, 3 + 1 + 24},
+          Lap{Jam, 3 + 13 + 16 + 2}})
     {
         CAPTURE(static_cast<int>(lap.tab));
         openTab(fx, lap.tab);
@@ -1460,8 +1554,11 @@ TEST_CASE("GENERATE's selector stops at every control it can use, once a lap", "
             const auto at = ring();
             CHECK(at.x >= 16);
             CHECK(at.right() <= 1264);
-            CHECK(at.y >= 152);
-            CHECK(at.bottom() <= 640);
+            // From 7 pixels below the context bar to 4 above the knob strip's name, on whole pixels.
+            CHECK(at.y > 1.6f * 92 - 0.01f);
+            CHECK(at.bottom() < 1.6f * 396 + 0.01f);
+            CHECK(std::abs(std::remainder(at.y, 1.6f)) < 0.01f);
+            CHECK(std::abs(std::remainder(at.bottom(), 1.6f)) < 0.01f);
             if (std::abs(at.x - start.x) < 0.1f && std::abs(at.y - start.y) < 0.1f)
                 break;
             for (const auto& before : seen)
@@ -1530,7 +1627,8 @@ TEST_CASE("TRACK MENU opens GENERATE in one tap, and BACK returns to its card", 
                                                               {gui::theme::Skin::Dark, "dark"},
                                                               {gui::theme::Skin::DriftOS, "driftos"},
                                                               {gui::theme::Skin::Light, "light"},
-                                                              {gui::theme::Skin::Noir, "noir"}};
+                                                              {gui::theme::Skin::Noir, "noir"},
+                                                              {gui::theme::Skin::CloudPop, "cloud-pop"}};
     for (const auto& [skin, name] : looks)
     {
         sh.state().skin = skin;
@@ -1890,7 +1988,8 @@ TEST_CASE("GENERATE KIT shows a DRUM MACHINE's eight drums in every theme", "[sn
     using gui::theme::Skin;
     for (const auto& [skin, name] :
          {std::pair{Skin::Classic, "classic"}, std::pair{Skin::Dark, "dark"}, std::pair{Skin::DriftOS, "driftos"},
-          std::pair{Skin::Light, "light"}, std::pair{Skin::Noir, "noir"}})
+          std::pair{Skin::Light, "light"}, std::pair{Skin::Noir, "noir"},
+          std::pair{Skin::CloudPop, "cloud-pop"}})
     {
         INFO(name);
         sh.state().skin = skin;
@@ -2066,9 +2165,9 @@ TEST_CASE("The selector reaches every control of a DRUM MACHINE", "[snapshot][ge
     CHECK(stops.size() == 4 + 6 + 16 + 3); // the top row, KIT, the steps, and BAR with their knobs
     CHECK(std::set(stops.begin(), stops.end()).size() == stops.size());
     // The tiles are one stop: taken in hand, a turn goes through the drums.
-    for (int i = 0; i < 60 && ring().second != 248; ++i)
+    for (int i = 0; i < 60 && ring().second != 242; ++i)
         d.turn(1);
-    REQUIRE(ring().second == 248);
+    REQUIRE(ring().second == 242);
     d.push();
     d.release();
     d.turn(2);
@@ -2099,4 +2198,352 @@ TEST_CASE("TRACKS leaves a DRUM MACHINE's steps to its KIT tab", "[snapshot][gen
     d.kit.drums[0] = false;
     d.press(345, 296);
     CHECK(d.sent.size() == 1);
+}
+
+namespace
+{
+// A part of the kit that plays notes, with what the app shows of it: E minor, a bar of a bass line.
+struct Melody : Stage
+{
+    gui::screens::GenerateNotesView roll;
+    explicit Melody(int part = gui::screens::GenerateControls::kBass) : Stage(Notes)
+    {
+        constexpr std::string_view chords[] = {"Em7", "Cmaj7", "Am9", "B7#9"};
+        for (std::size_t i = 0; i < roll.chords.size(); ++i)
+            chords[i].copy(roll.chords[i].data(), chords[i].size());
+        roll.bar = 1;
+        roll.playing = 1;
+        roll.root = 0;
+        roll.tones = 1u << 0 | 1u << 4 | 1u << 7 | 1u << 11;
+        fx.views["generate.notes"] = &roll;
+        v.style = 10;
+        v.roleName = {};
+        become(part);
+        open();
+    }
+    void become(int part)
+    {
+        using Note = gui::screens::GenerateNotesView::Note;
+        v.kit = part;
+        fx.values.set("seq.gen.kit", sh.state().trackScope(), static_cast<float>(part));
+        roll.count = 0;
+        const auto add = [&](Note n) { roll.notes[static_cast<std::size_t>(roll.count++)] = n; };
+        if (part == gui::screens::GenerateControls::kChords)
+            for (const float at : {0.0f, 7.0f, 10.0f})
+                for (const int key : {48, 52, 55, 59})
+                    add({at, 2.5f, key});
+        else if (part == gui::screens::GenerateControls::kTechno)
+            for (const Note n : {Note{2, 0.5f, 52}, Note{3, 0.5f, 52}, Note{6, 0.5f, 52}, Note{7, 0.5f, 52},
+                                 Note{10, 0.5f, 52}, Note{11, 0.5f, 52}, Note{14, 0.5f, 64}, Note{15, 0.5f, 52}})
+                add(n);
+        else
+            for (const Note n : {Note{0, 1.5f, 36}, Note{3, 1, 36}, Note{6, 0.8f, 43}, Note{8, 2, 36}, Note{11, 1, 47},
+                                 Note{14, 1, 48}})
+                add(n);
+    }
+    std::string_view label(int knob) const
+    {
+        const auto* spec = sh.strip().model().columns[static_cast<std::size_t>(knob - 1)].spec;
+        return spec != nullptr ? spec->label : std::string_view{};
+    }
+    void shift(bool held)
+    {
+        event(hal::Control::Shift, held ? hal::ControlEvent::Kind::Press : hal::ControlEvent::Kind::Release, held);
+        fx.settle();
+    }
+};
+constexpr int kBassPart = gui::screens::GenerateControls::kBass, kLeadPart = gui::screens::GenerateControls::kLead,
+              kChordsPart = gui::screens::GenerateControls::kChords,
+              kTechnoPart = gui::screens::GenerateControls::kTechno;
+} // namespace
+
+TEST_CASE("GENERATE NOTES picks a part, then shows its key, chords and notes in every theme",
+          "[snapshot][generative][notes]")
+{
+    using gui::theme::Skin;
+    for (const auto& [skin, name] :
+         {std::pair{Skin::Classic, "classic"}, std::pair{Skin::Dark, "dark"}, std::pair{Skin::DriftOS, "driftos"},
+          std::pair{Skin::Light, "light"}, std::pair{Skin::Noir, "noir"},
+          std::pair{Skin::CloudPop, "cloud-pop"}})
+    {
+        INFO(name);
+        const auto save = [&](snapshot::ShellFixture& fx, const char* what)
+        {
+            snapshot::writePpm(snapshot::render(fx.dl),
+                               std::string(APP_ARTIFACT_DIR "/generate-") + name + "-notes-" + what + ".ppm");
+        };
+        Melody m(0);
+        auto& [fx, v, kit, sent, sh] = static_cast<Stage&>(m);
+        sh.state().skin = skin;
+        openTab(fx, Notes);
+        for (const auto* text : {"THIS TRACK PLAYS NOTES", "BASS", "LEAD", "CHORDS", "TECHNO", "WITH THE KICK",
+                                 "A SINGLE LOW NOTE", "OVER THE CHORDS", "A PERCUSSIVE RIFF"})
+            CHECK(shows(fx.dl, text));
+        CHECK_FALSE(shows(fx.dl, "LINE"));
+        save(fx, "pick");
+        m.become(kBassPart);
+        openTab(fx, Notes);
+        for (const auto* text : {"KEY", "SCALE", "LINE", "MOVEMENT", "LENGTH", "OCTAVE", "Em7", "Cmaj7", "Am9", "B7#9",
+                                 "BAR 2", "VII", "C3", "C4"})
+            CHECK(shows(fx.dl, text));
+        CHECK_FALSE(shows(fx.dl, "CHORD SIZE"));
+        CHECK_FALSE(shows(fx.dl, "SAMPLE NOTE"));
+        save(fx, "bass");
+        v.sampled = true;
+        m.become(kLeadPart);
+        openTab(fx, Notes);
+        CHECK(shows(fx.dl, "SAMPLE NOTE"));
+        save(fx, "sample");
+        v.sampled = false;
+        m.become(kChordsPart);
+        openTab(fx, Notes);
+        CHECK(shows(fx.dl, "CHORD SIZE"));
+        save(fx, "chords");
+        v.sampled = true; // all six rows
+        openTab(fx, Notes);
+        CHECK(shows(fx.dl, "CHORD SIZE"));
+        CHECK(shows(fx.dl, "SAMPLE NOTE"));
+        save(fx, "chords-sample");
+        v.sampled = false;
+        m.become(kTechnoPart);
+        openTab(fx, Notes);
+        CHECK(shows(fx.dl, "MOVEMENT"));
+        CHECK_FALSE(shows(fx.dl, "CHORD SIZE"));
+        save(fx, "techno");
+        m.become(kChordsPart);
+        m.roll.count = 0;
+        openTab(fx, Notes);
+        CHECK(shows(fx.dl, "NO NOTES IN THIS BAR"));
+        m.roll.noted = false;
+        openTab(fx, Notes);
+        CHECK(shows(fx.dl, "THIS TRACK TYPE PLAYS NO NOTES"));
+        openTab(fx, Kit); // the part follows the whole kit, never one track of it
+        CHECK(shows(fx.dl, "THE WHOLE KIT"));
+        save(fx, "kit");
+    }
+}
+
+TEST_CASE("GENERATE NOTES sets the part, the key, the chords and how they are played", "[snapshot][generative][notes]")
+{
+    Melody m(0);
+    m.press(498, 370); // the BASS tile
+    CHECK(m.get("seq.gen.kit") == kBassPart);
+    m.press(715, 370);
+    CHECK(m.get("seq.gen.kit") == kLeadPart);
+    m.press(932, 370);
+    CHECK(m.get("seq.gen.kit") == kChordsPart);
+    m.press(1149, 370);
+    CHECK(m.get("seq.gen.kit") == kTechnoPart);
+
+    m.become(kBassPart);
+    m.fx.settle();
+    m.press(580, 249); // LEAD, in the row of parts
+    CHECK(m.get("seq.gen.kit") == kLeadPart);
+    m.press(729, 249);
+    CHECK(m.get("seq.gen.kit") == kTechnoPart);
+    m.press(800, 249); // KEY goes round
+    CHECK(m.get("seq.gen.key") == 11);
+    m.press(946, 249);
+    CHECK(m.get("seq.gen.key") == 0);
+    m.press(1000, 249); // SCALE stops at STYLE
+    CHECK(m.get("seq.gen.scale") == 0);
+    m.press(1230, 249);
+    CHECK(m.get("seq.gen.scale") == 1);
+
+    m.press(430, 372); // STYLE, then the first of the seven degrees, on bar 1
+    CHECK(m.get("seq.gen.chord.p1") == 0);
+    m.press(498, 372);
+    CHECK(m.get("seq.gen.chord.p1") == 1);
+    m.press(743, 313); // BAR 3
+    m.press(915, 372); // VII
+    CHECK(m.get("seq.gen.chord.p3") == 7);
+    CHECK(m.get("seq.gen.chord.p1") == 1);
+
+    m.press(990, 305); // LINE goes round
+    CHECK(m.get("seq.gen.line") == model::kGenLines - 1);
+    m.press(1230, 305);
+    CHECK(m.get("seq.gen.line") == 0);
+    const int octave = m.get("seq.gen.octave");
+    m.press(1230, 513); // the last of BASS' four rows
+    CHECK(m.get("seq.gen.octave") == octave + 1);
+    m.press(1110, 374); // MOVEMENT under the finger
+    CHECK(m.get("seq.gen.motion") == 50);
+    m.press(966, 444);
+    CHECK(m.get("seq.gen.noteLength") == 0);
+    m.press(1253, 444);
+    CHECK(m.get("seq.gen.noteLength") == 100);
+
+    // CHORDS on an instrument of one voice: their size has nothing to do.
+    m.become(kChordsPart);
+    m.v.oneNote = true;
+    m.fx.settle();
+    m.press(1230, 513);
+    CHECK(m.get("seq.gen.tones") == 0);
+    CHECK(shows(m.fx.dl, "It plays one note at a time"));
+    m.v.oneNote = false;
+    m.fx.settle();
+    m.press(1230, 513);
+    CHECK(m.get("seq.gen.tones") == 1);
+}
+
+TEST_CASE("GENERATE NOTES has the part's own knobs, and the chords on SHIFT", "[snapshot][generative][notes]")
+{
+    Melody m;
+    const auto six = [&](std::array<std::string_view, 6> names)
+    {
+        for (int knob = 1; knob <= 6; ++knob)
+        {
+            CAPTURE(knob);
+            CHECK(m.label(knob) == names[static_cast<std::size_t>(knob - 1)]);
+        }
+    };
+    six({"LINE", "MOVEMENT", "LENGTH", "OCTAVE", "", "KEY"});
+    m.shift(true);
+    six({"CHORD 1", "CHORD 2", "CHORD 3", "CHORD 4", "", "SCALE"});
+    m.shift(false);
+    m.become(kChordsPart);
+    m.v.sampled = true;
+    m.fx.settle();
+    six({"LINE", "MOVEMENT", "LENGTH", "OCTAVE", "CHORD SIZE", "KEY"});
+    m.shift(true);
+    six({"CHORD 1", "CHORD 2", "CHORD 3", "CHORD 4", "SAMPLE NOTE", "SCALE"});
+    m.shift(false);
+}
+
+TEST_CASE("GENERATE NOTES: the selector turns every value of the part", "[snapshot][generative][notes]")
+{
+    Melody m(kChordsPart);
+    const auto step = [&](int by) // to a control, taken in hand
+    {
+        m.turn(by);
+        m.push();
+        m.release();
+        m.fx.settle();
+    };
+    const auto leave = [&]
+    {
+        m.push();
+        m.release();
+        m.fx.settle();
+    };
+    step(3); // from the tabs past WRITE STEPS and STEP
+    m.turn(-1);
+    CHECK(m.get("seq.gen.kit") == kLeadPart);
+    m.turn(-3); // no further than BASS: OFF would take the control out of hand
+    CHECK(m.get("seq.gen.kit") == kBassPart);
+    m.become(kBassPart);
+    m.fx.settle();
+    m.turn(-1);
+    CHECK(m.get("seq.gen.kit") == kBassPart);
+    m.become(kChordsPart);
+    leave();
+    struct Turned
+    {
+        const char* key;
+        int by, value;
+    };
+    for (const auto& t :
+         {Turned{"seq.gen.key", 4, 4}, Turned{"seq.gen.scale", 2, 2}, Turned{"seq.gen.chord.p1", 1, 1},
+          Turned{"seq.gen.chord.p2", 6, 6}, Turned{"seq.gen.chord.p3", 4, 4}, Turned{"seq.gen.chord.p4", 5, 5}})
+    {
+        INFO(t.key);
+        const int from = m.get(t.key);
+        step(1);
+        m.turn(t.by);
+        CHECK(m.get(t.key) == from + t.value);
+        leave();
+    }
+}
+
+TEST_CASE("GENERATE NOTES has a row for everything CHORDS can set on a SAMPLE track", "[snapshot][generative][notes]")
+{
+    Melody m(kChordsPart);
+    m.v.sampled = true;
+    m.fx.settle();
+    const auto row = [](int i) { return 1.6f * (175.0f + 27.0f * static_cast<float>(i) + 12.5f); };
+    m.press(1253, row(1));
+    CHECK(m.get("seq.gen.motion") == 100);
+    m.press(1253, row(2));
+    CHECK(m.get("seq.gen.noteLength") == 100);
+    for (const auto& [key, i] : {std::pair{"seq.gen.line", 0}, std::pair{"seq.gen.octave", 3},
+                                 std::pair{"seq.gen.tones", 4}, std::pair{"seq.gen.sampleKey", 5}})
+    {
+        INFO(key);
+        const int before = m.get(key);
+        m.press(1230, row(i));
+        CHECK(m.get(key) == before + 1);
+        m.press(990, row(i));
+        CHECK(m.get(key) == before);
+    }
+}
+
+TEST_CASE("The selector stays with its control when NOTES gets other rows", "[snapshot][generative][notes]")
+{
+    Melody m(kChordsPart);
+    m.v.sampled = true;
+    m.fx.settle();
+    const auto nudge = [&](const char* key) // turns what has the focus, and says how far that took `key`
+    {
+        const int before = m.get(key);
+        m.push();
+        m.release();
+        m.turn(1);
+        const int moved = m.get(key) - before;
+        m.turn(-1);
+        m.push();
+        m.release();
+        return moved;
+    };
+    m.press(1230, 1.6f * (175 + 27 * 5 + 12)); // SAMPLE NOTE, the last of six
+    CHECK(nudge("seq.gen.sampleKey") == 1);
+    m.become(kLeadPart); // ... and of five
+    m.fx.settle();
+    CHECK(nudge("seq.gen.sampleKey") == 1);
+    m.become(kChordsPart);
+    m.fx.settle();
+    CHECK(nudge("seq.gen.sampleKey") == 1);
+    m.v.sampled = false; // gone: the tab's first control
+    m.become(kBassPart);
+    m.fx.settle();
+    CHECK(nudge("seq.gen.kit") == 1);
+}
+
+TEST_CASE("GENERATE NOTES marks the chord whose notes it shows", "[snapshot][generative][notes]")
+{
+    Melody m;
+    const auto marked = [&]
+    {
+        m.fx.settle();
+        std::vector<int> bars;
+        for (const auto& c : m.fx.dl.commands())
+            for (int bar = 0; bar < 4; ++bar)
+            {
+                const float x = 394 + 8 + 141.0f * static_cast<float>(bar);
+                if (c.op == gui::DrawCmd::Op::Fill && c.rect.h == 4 && std::abs(c.rect.x - x) < 0.1f && c.rect.w == 117)
+                    bars.push_back(bar);
+            }
+        return bars;
+    };
+    CHECK(marked() == std::vector{1});
+    m.roll.playing = 3; // the page follows a bar behind
+    CHECK(marked() == std::vector{3});
+    m.roll.playing = -1; // stopped
+    CHECK(marked() == std::vector{1});
+    m.roll.bar = 2;
+    CHECK(marked() == std::vector{2});
+}
+
+TEST_CASE("The degrees of GENERATE NOTES go with the chord a knob turns", "[snapshot][generative][notes]")
+{
+    Melody m;
+    m.shift(true);
+    m.event(hal::Control::Knob3, hal::ControlEvent::Kind::Turn, 1);
+    m.shift(false);
+    const int turned = m.get("seq.gen.chord.p3");
+    CHECK(turned > 0);
+    m.press(915, 372); // VII, for the bar that knob 3 has
+    CHECK(m.get("seq.gen.chord.p3") == 7);
+    CHECK(m.get("seq.gen.chord.p1") == 0);
+    m.press(498, 372);
+    CHECK(m.get("seq.gen.chord.p3") == 1);
 }

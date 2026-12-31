@@ -87,6 +87,16 @@ constexpr auto kMidiScaleLabels = [] {
     labels.back() = "DRUM MAP";
     return labels;
 }();
+constexpr auto kGenScaleLabels = [] {
+    std::array<std::string_view, std::size(kScaleLabels) + 1> labels {};
+    labels[0] = "STYLE";
+    for (std::size_t i = 0; i < std::size(kScaleLabels); ++i)
+        labels[i + 1] = kScaleLabels[i];
+    return labels;
+}();
+constexpr std::array<std::string_view, model::kGenLines> kGenLineLabels{
+    "1",  "2",  "3",  "4",  "5",  "6",  "7",  "8",  "9",  "10", "11", "12", "13", "14", "15", "16",
+    "17", "18", "19", "20", "21", "22", "23", "24"};
 constexpr std::string_view kLfoShapeLabels[] = {"SINE",   "TRIANGLE", "SAW UP",  "SAW",
                                                 "SQUARE", "RANDOM",   "PULSE25", "PULSE12"};
 constexpr std::string_view kLfoModeLabels[] = {"FREE", "TRIGGER", "ONE SHOT"};

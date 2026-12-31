@@ -245,6 +245,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     im.generative = seq::specFrom(t.seq.gen, bpm);
     im.drumKit = drumKitOf(t);
     im.generative.drums = im.drumKit.on;
+    im.generative.sounds = soundsOf(t);
     if (t.isFrozen())
     {
         const auto& loop = *t.plugin.frozen;
@@ -261,6 +262,13 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
         im.playback.printed = true;
     }
     return im;
+}
+
+seq::Sounds soundsOf(const model::Track& t) noexcept
+{
+    if (t.type == model::TrackType::Sample)
+        return t.playback.stretch == model::StretchMode::Off ? seq::Sounds::Sample : seq::Sounds::OneSample;
+    return t.usesAs1() ? seq::Sounds::OneKey : seq::Sounds::Keys;
 }
 
 bool frozenImageSets(params::ParamId id) noexcept

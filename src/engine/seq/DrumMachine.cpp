@@ -221,7 +221,7 @@ void DrumMachine::setPattern(const Sequencer& main, const drums::Kit& kit, const
         const auto& g = main.generative(scene, i);
         const auto bit = 1u << i;
         const bool written = ! g.enabled || (data->steps.printed & bit) != 0 || (g.plays() && g.mine && g.route != 1);
-        const auto role = model::kit::checked(g.role > model::kit::Auto ? g.role : g.sampleRole);
+        const auto role = model::kit::drum(model::kit::checked(g.role > model::kit::Auto ? g.role : g.sampleRole));
         if (i != track && written && role > model::kit::Auto && (data->steps.loose & bit) == 0)
             from.players[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(role - model::kit::Kick + 1);
     }

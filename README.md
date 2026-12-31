@@ -462,13 +462,13 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   is on and what it plays (a THRU track has none), or GENERATE beside STEP or ROLL on SEQUENCE, or the knob strip tab
   there. SHIFT + strip HOLD opens and closes it from any screen, and STEP or BACK returns. It starts as a Euclidean
   rhythm of four hits in 16 steps. Tap GEN OFF or the ring's centre to hear it, and drag the ring to turn it. PLAY uses
-  the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between them. Seven tabs change
-  the panel beside the wheel and the knobs. Knobs 5 and 6 are WOGGLE and its RATE, with SEED and CLOCK on SHIFT, except
-  on BEAT, FEEL and JAM, which use them for the kit. A **green loop** in the top row means the same steps play even if
-  rolls, accents or timing vary. A **colour-shifting die** means the pattern can change between passes. Tap it to see
-  why. The **selector** reaches every control but the loop or die and the step cells on TRACKS: turn it to move, push to
-  press a key or take hold of a value, turn to set it, and push again or press BACK to let go. SHIFT + turn jumps from
-  group to group, and sets a value in fine steps while you hold it.
+  the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between them. Eight tabs
+  change the panel beside the wheel and the knobs. Knobs 5 and 6 are WOGGLE and its RATE, with SEED and CLOCK on SHIFT,
+  except on BEAT, FEEL and JAM, which use them for the kit, and on NOTES. A **green loop** in the top row means the
+  same steps play even if rolls, accents or timing vary. A **colour-shifting die** means the pattern can change between
+  passes. Tap it to see why. The **selector** reaches every control but the loop or die and the step cells on TRACKS:
+  turn it to move, push to press a key or take hold of a value, turn to set it, and push again or press BACK to let go.
+  SHIFT + turn jumps from group to group, and sets a value in fine steps while you hold it.
   - **RHYTHM** has 84 named rhythms from around the world. Tap **LIBRARY** for its eight pages: BASICS, AFRICA,
     CARIBBEAN, SOUTH AMERICA, MIDDLE EAST, EUROPE, SOUTH ASIA and EAST ASIA. BASICS also has EUCLID, and RANDOM, which
     gives each step a chance of HITS in LENGTH. Rhythms in 5, 7, 9 and other counts are here too. Set the pattern or the
@@ -528,6 +528,20 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
     its own: for Foundry, or a drum machine on a MIDI cable. AUTO finds the notes by the plug-in's pad names or uses
     the General MIDI drum map. Tap a drum to hear it, see its part, change its note or switch it off. It is off by
     default.
+  - **NOTES** gives the kit a **BASS**, a **LEAD** and **CHORDS**, one part to a track. BASS and LEAD play one note at
+    a time. They take their rhythm from the KIT STYLE and its beat like the drums, so the bass sits on the kick, except
+    in DRIVE, CLAVE and TRAIN, where it has a part of its own. All of them share one **KEY**, one **SCALE** and four
+    bars of chords. Every beat brings its own chords. Tap a bar and a degree from I to VII to choose another, and STYLE
+    to bring the beat's back. A new part joins the key and the chords already playing. The key starts on MASTER KEY and
+    follows it. **LINE** has 24 lines for every beat. **MOVEMENT** at 0 keeps a line on one note of each chord, at 50
+    plays it as written, and higher up makes it jump around more. **LENGTH** goes from short stabs to held notes.
+    OCTAVE moves the part, and CHORD SIZE goes from fifths to ninths. A fourth part, **TECHNO**, is a short
+    percussive riff, made for a strange synth sound. It hammers on one note, and a few harder strokes step out to
+    another note of the chord. It plays in the gaps, off the kick and the backbeat and out of the way of the other
+    parts, and it hears the steps you wrote too. MOVEMENT at 0 leaves only the rhythm. MORPH brings in BEAT B's chords,
+    FILL and TURNAROUND lead into the next one, TRADE HITS lets the parts answer the drums and STRIP BACK leaves the
+    drums alone. The parts work on SAMPLE, PLUGIN and EXTERNAL MIDI tracks. On a SAMPLE track, set **SAMPLE NOTE** to the
+    note the sample holds. The AS-1, slices and TIME STRETCH play one note at a time, so CHORDS gives them the root.
   - **TRACKS** shows eight tracks at a time with their mutes, steps and chance.
   - **JAM** shapes a four-bar phrase in one tap per bar and holds or latches live gestures. STRIP BACK leaves the kick,
     the backbeat and an offbeat hat. LAY BACK drops the kit behind the kick. TRADE HITS keeps the closed hat's time

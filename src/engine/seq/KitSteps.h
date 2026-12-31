@@ -1,5 +1,5 @@
 // The strokes a player wrote or recorded in a pattern, folded into one bar for each track. MY PARTS arranges the
-// generated kit around them (Generative.h arrangeKit).
+// generated kit around them, and TECHNO always listens to them (Generative.h arrangeKit).
 #pragma once
 
 #include "base/Limits.h"
@@ -14,6 +14,7 @@ struct KitSteps
 {
     std::array<std::uint16_t, base::kTracks> any{};   // bit i: the track plays step i in some bar
     std::array<std::uint16_t, base::kTracks> every{}; // ... and in all of them
+    std::array<std::uint8_t, base::kTracks> cycle{};  // how many steps the loop has, 0 = not in sixteenths
     std::uint16_t loose = 0;   // tracks whose loop is not in step with the bar: the kit does not lean on them
     std::uint16_t printed = 0; // tracks whose steps are a freeze of their generator
 
@@ -37,6 +38,7 @@ struct KitSteps
                 some |= some << width;
         any[t] = static_cast<std::uint16_t>(some);
         every[t] = static_cast<std::uint16_t>(some & ~missing);
+        cycle[t] = static_cast<std::uint8_t>(straight && length < 256 ? length : 0);
         const auto bit = 1u << t;
         loose = static_cast<std::uint16_t>(straight && inBars(length) ? loose & ~bit : loose | bit);
     }
@@ -46,6 +48,7 @@ struct KitSteps
         const auto bit = 1u << track;
         any[track] = other.any[track];
         every[track] = other.every[track];
+        cycle[track] = other.cycle[track];
         loose = static_cast<std::uint16_t>((loose & ~bit) | (other.loose & bit));
         printed = static_cast<std::uint16_t>((printed & ~bit) | (other.printed & bit));
     }

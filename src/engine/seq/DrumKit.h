@@ -11,7 +11,7 @@
 namespace engine::seq::drums
 {
 // A drum for each KIT role a voice can have, in their order.
-inline constexpr int kDrums = model::kit::Count - model::kit::Kick;
+inline constexpr int kDrums = model::kit::Bass - model::kit::Kick;
 static_assert(2 * kDrums == base::kTracks); // DrumMachine.h plays them on tracks, beside as many it only listens to
 
 constexpr model::kit::Role roleOf(int drum) noexcept
