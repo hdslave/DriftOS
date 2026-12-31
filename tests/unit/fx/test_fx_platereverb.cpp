@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -557,5 +558,39 @@ TEST_CASE("fx.platereverb: scalar blocks at line wraps preserve the next vector 
             REQUIRE(std::memcmp(l.data(), refL.data(), sizeof(float) * N) == 0);
             REQUIRE(std::memcmp(r.data(), refR.data(), sizeof(float) * N) == 0);
         }
+    }
+}
+
+TEST_CASE("fx.platereverb: a NaN from the effect before it is gone after the original loop's rest", "[fx][platereverb][simd]")
+{
+    // The tank holds a NaN until it is cleared, which the measured level must not put off.
+    constexpr int kBad = 60, kBlocks = 1200;
+    for (const int frame : {0, 13, N - 1})
+    {
+        CAPTURE(frame);
+        auto vector = make(0, 0.5f, 0.5f, 0.3f, 0.8f), scalar = make(0, 0.5f, 0.5f, 0.3f, 0.8f);
+        const auto ctx = fxtest::context(44100.0);
+        int slept = -1, reference = -1;
+        for (int b = 0; b < kBlocks; ++b)
+        {
+            float l[N], r[N], sl[N], sr[N];
+            std::fill_n(l, N, b <= kBad ? 0.25f : 0.0f);
+            if (b == kBad)
+                l[frame] = std::numeric_limits<float>::quiet_NaN();
+            for (auto* x : {r, sl, sr})
+                std::copy_n(l, N, x);
+            vector.process(l, r, ctx);
+            scalar.processScalar(sl, sr);
+            if (slept < 0 && b > kBad && vector.asleep())
+                slept = b;
+            if (reference < 0 && b > kBad && scalar.asleep())
+                reference = b;
+        }
+        CHECK(reference > kBad);
+        CHECK(slept == reference);
+        std::vector<float> l, r; // and it is a reverb again
+        impulse(vector, 44100.0, 0.5, l, r);
+        CHECK(std::all_of(l.begin(), l.end(), [](float v) { return std::isfinite(v); }));
+        CHECK(energy(l, r, 20 * N, l.size()) > 1e-4);
     }
 }

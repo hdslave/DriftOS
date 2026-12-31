@@ -691,8 +691,12 @@ void Compressor::detectRms(const float* l, const float* r, float& inL, float& in
             pos = 0;
         rem -= chunk;
     }
-    if (s < 0.0)
+    if (! (s >= 0.0))
+    {
+        if (std::isnan(s)) // from the effect before it: the window fills again
+            cnt_ = 0;
         s = 0.0;
+    }
     if (blockZero)
     {
         rmsZeroRun_ = std::min(win, rmsZeroRun_ + n);
@@ -972,6 +976,8 @@ template <bool Vec> void Compressor::run(float* left, float* right) noexcept
         }
         ramp_ = pos;
     }
+    if (scHpfOn_ && ! scHpfState_.finite()) // a NaN from the effect before it would stay
+        scHpfState_.zero();
     mtr_[0].update(inL);
     mtr_[1].update(inR);
     float constGain = 1.0f;
