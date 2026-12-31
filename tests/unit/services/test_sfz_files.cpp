@@ -116,7 +116,7 @@ TEST_CASE("sfz: a file that is not where the instrument says is found by the las
 {
     const Rig rig;
     for (const auto* name : {"wav/a.wav", "../Drums/Old/b.wav", "c.wav", "../d.wav", "Old/e.wav", "../Drums/Old/e.wav", "f/g.wav",
-                             "../../far.wav", "../../x/far.wav"})
+                             "../../far.wav", "../../x/far.wav", "../lost/c.wav"})
         rig.write(name, name);
     const auto one = [&rig](const std::string& name) { return rig.of("<region> sample=" + name); };
     CHECK(one("C:\\Kits\\wav\\a.wav") == Names {"wav/a.wav"});
@@ -125,7 +125,11 @@ TEST_CASE("sfz: a file that is not where the instrument says is found by the las
     CHECK(one("gone/d.wav") == Names {"gone/d.wav"});             // a name alone only counts in the instrument's folder
     CHECK(one("D:/Drums/Old/e.wav") == Names {"../Drums/Old/e.wav"}); // the longest end of the path first
     CHECK(one("D:/New/Old/e.wav") == Names {"Old/e.wav"});        // then the nearest folder
-    CHECK(one("gone/../wav/a.wav") == Names {"wav/a.wav"});       // the system finds nothing through a folder that is not there
+    // Through a folder that is not there, too. The last parts of the path would lead to another file, or to none.
+    CHECK(one("gone/../wav/a.wav") == Names {"wav/a.wav"});
+    CHECK(one("lost/.././c.wav") == Names {"c.wav"});
+    CHECK(rig.of("<control> default_path=gone\\ <region> sample=..\\..\\d.wav") == Names {"../d.wav"});
+    CHECK(one("wav/../c.wav") == Names {"wav/../c.wav"});         // as the instrument says, where that is enough
     CHECK(one("C:/x/far.wav") == Names {"far.wav"});              // it may not have that one
     CHECK(rig.of("<control> default_path=wav <region> sample=a.wav") == Names {"wav/a.wav"}); // without its last stroke
     CHECK(rig.of("<control> default_path=C:\\f <region> sample=g.wav") == Names {"f/g.wav"});

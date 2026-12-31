@@ -138,8 +138,14 @@ private:
     {
         for (const auto& name : names)
             if (auto there = said(place, name); ! there.empty())
+            {
                 if (auto file = place.file(there); ! file.empty())
                     return {std::move(there), std::move(file)};
+                // "x/../a.wav" is a.wav, also when there is no x: a project has only the folders that something is in.
+                if (auto direct = fs::path(there).lexically_normal().generic_string(); direct != there)
+                    if (auto file = place.file(direct); ! file.empty())
+                        return {std::move(direct), std::move(file)};
+            }
         for (const auto& name : names)
         {
             const auto parts = partsOf(name);
