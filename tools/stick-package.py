@@ -599,11 +599,11 @@ Never drag the unpacked ZIP onto a stick in use: a Mac would replace the whole P
 
 INSTALL ON A NEW STICK
 
-1. The stick must be FAT32 and empty. FORMATTING ERASES THE WHOLE STICK, so copy your files off it first. A stick of
-   32 GB or less is easiest.
+1. The stick must be empty and FAT32, with one partition. FORMATTING ERASES THE WHOLE STICK, so copy your files off it
+   first. A stick of 32 GB or less is easiest.
    Windows: right-click the stick in This PC, choose Format and set File system to FAT32.
-   Mac: in Disk Utility choose View > Show All Devices, select the stick, click Erase, set Scheme to Master Boot Record
-        and Format to MS-DOS (FAT).
+   Mac: in Disk Utility choose View > Show All Devices, select the stick's top line, click Erase, set Scheme to
+        Master Boot Record (not GUID) and Format to MS-DOS (FAT).
    Linux: format it as FAT in Disks or the file manager.
 2. Unpack {file} on your computer.
 3. Drag everything inside the unpacked folder onto the stick, not into a folder on it.
@@ -653,6 +653,8 @@ show_official=0   leaves the SP-16's own software out of the menu
 IF IT DOES NOT START
 
 The SP-16's own software stays on the screen: check that the stick is FAT32 and that {BOOT_IMAGE} is not in a folder.
+It stays only at some starts: the stick may have a second, hidden partition, as a Mac makes it with GUID Partition Map.
+{REPOSITORY}#check-that-the-stick-has-one-partition says how to look and what to do.
 The ZIP is still in updates: the menu says why. Download it again, or free some space.
 Something is wrong with an update: data/bootmenu/replaced has the version before.
 Still stuck? Report it at {REPOSITORY}/issues with the file data/bootmenu/log.txt from your stick.
