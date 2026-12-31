@@ -28,6 +28,8 @@ TEST_CASE("plug-in motion: a lane sends one value a block at most and gives the 
     PadRig h;
     REQUIRE(h.inst->setValue(kX, 0.3));
     h.run();
+    h.inst->idle(0);
+    h.inst->clearDirty();
     h.pad.forget();
     const auto edits = h.inst->stateEdits();
 
@@ -49,6 +51,8 @@ TEST_CASE("plug-in motion: a lane sends one value a block at most and gives the 
     CHECK(h.own(X) == 0.3);
     CHECK(h.inst->effectiveValue(kX) == 0.9);
     CHECK(h.inst->stateEdits() == edits);
+    h.inst->idle(1);
+    CHECK_FALSE(h.inst->stateDirty());
     auto saved = h.inst->saveSettledState(0);
     REQUIRE(saved);
     PadRig copy;

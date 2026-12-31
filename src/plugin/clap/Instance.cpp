@@ -918,12 +918,16 @@ void Instance::drainFromAudio()
     readBack(delivered);
     if (any)
         ++paramsSerial_;
-    // CLAP: a parameter the plug-in changed changes its state, with clap.state or without (counted; the flag below
-    // stays as it was for a plug-in that saves its own state). Values it derived alone are not edits (stateEdits).
+    // CLAP: a parameter the plug-in changed changes its state, with clap.state or without. An edit (made on its own
+    // screen, say) is to be saved, whether or not the plug-in calls mark_dirty for it too. Values it derived alone are
+    // no edits (stateEdits), only counted: its own sequence may choose some at every bar, and playing it leaves nothing
+    // to save.
     if (own)
         edits_.fetch_add(1, std::memory_order_acq_rel);
     if (own && ! ownEdit)
         derived_.fetch_add(1, std::memory_order_acq_rel);
+    if (ownEdit)
+        dirty_.store(true, std::memory_order_release);
     // A plug-in without clap.state that changed its own values (not the engine's automation): the host's params-v1
     // state is out of date.
     if (edited && stateExt_ == nullptr)
