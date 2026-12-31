@@ -274,8 +274,9 @@ struct NoteRows
     constexpr const NoteRow& at(int i) const noexcept { return all[static_cast<std::size_t>(i)]; }
     constexpr RectF rect(int i) const noexcept // from the chords down to the end of the notes, however many there are
     {
-        const int height = count == 6 ? 25 : count == 5 ? 30 : 36, gap = count == 6 ? 2 : count == 5 ? 3 : 6;
-        return inRow(966, (count == 6 ? 175 : 174) + (height + gap) * i, 288, height);
+        const bool full = count == static_cast<int>(all.size());
+        const int height = full ? 25 : count == 5 ? 30 : 36, gap = full ? 2 : count == 5 ? 3 : 6;
+        return inRow(966, (full ? 175 : 174) + (height + gap) * i, 288, height);
     }
 };
 constexpr NoteRows noteRows(const GenerateControls& v) noexcept

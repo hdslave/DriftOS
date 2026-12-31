@@ -735,11 +735,11 @@ struct SequencePart
             return &v;
 
         const int sounds = seq::sampleShift(spec);
-        const auto show = [&](int step, double at, double length, int key)
+        const auto show = [&](int step, double at, double held, int key)
         {
             const double start = std::clamp(step + at, 0.0, static_cast<double>(base::kStepsPerBar - 1));
             v.notes[static_cast<std::size_t>(v.count++)] = {
-                static_cast<float>(start), static_cast<float>(std::min(length, base::kStepsPerBar - start)),
+                static_cast<float>(start), static_cast<float>(std::min(held, base::kStepsPerBar - start)),
                 key + sounds};
         };
         const double sixteenths = grid.step / model::musictime::kQuartersPerStep; // in one of the track's steps
@@ -764,7 +764,7 @@ struct SequencePart
                 const auto sung =
                     context.line(pos, d, slice != nullptr && slice->value >= 0, clock, length, phase, oddStart);
                 for (int k = 0; k < sung.count; ++k)
-                    show(i, 0, sung.length, sung.keys[static_cast<std::size_t>(k)]);
+                    show(i, 0, static_cast<double>(sung.length), sung.keys[static_cast<std::size_t>(k)]);
             }
             else if (noted && (frozen || d.play)) // MY PARTS, GATE, ADD: the step's own
             {

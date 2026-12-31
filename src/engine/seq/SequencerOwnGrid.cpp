@@ -345,17 +345,17 @@ double Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const m
                                 g.direction == model::TrackDirection::Forward,
                                 [&](int i)
                                 {
-                                    auto at = k + i;
+                                    auto ahead = k + i;
                                     auto then = clock.advance(i);
-                                    if (g.points > 0 && at >= g.points) // RESET can cut its last step short
+                                    if (g.points > 0 && ahead >= g.points) // RESET can cut its last step short
                                     {
-                                        at -= g.points;
+                                        ahead -= g.points;
                                         then = GenClock::at(origin + period - w.runStart, g.step);
-                                        then = then.advance(static_cast<int>(at));
+                                        then = then.advance(static_cast<int>(ahead));
                                     }
-                                    const int next = g.stepOf(at);
+                                    const int next = g.stepOf(ahead);
                                     return gridStep(pd, next, t, then, next - g.start, offsets[ti],
-                                                    g.swings && (at & 1) != 0 ? swingFraction : 0.0);
+                                                    g.swings && (ahead & 1) != 0 ? swingFraction : 0.0);
                                 });
             if (sung.count > 0)
             {
