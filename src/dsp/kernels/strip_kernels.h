@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <type_traits>
 
 namespace dsp::strip
 {
@@ -106,10 +107,10 @@ struct Svf
         r1 = std::fabs(d1) < kTiny ? 0.0f : d1;
         r2 = std::fabs(d2) < kTiny ? 0.0f : d2;
     }
-    // Ramp modes process exactly kSub frames. Keep the stable pole
-    // design fixed over kSub frames and ramp only the feed-forward mix.
+    // Bell and Full ramp only the output mix for kSub frames. Glide interpolates all
+    // coefficients over the supplied frame count for the fixed-frequency DJ bands.
     struct Mix { float m0 = 1, m1 = 0, m2 = 0; };
-    enum class Ramp { None, Bell, Full };
+    enum class Ramp { None, Bell, Full, Glide };
 
     // Both layouts feed the same arithmetic. Interleaved keeps a block in
     // L/R pairs across multiple passes without reassembling each sample.
@@ -131,6 +132,24 @@ struct Svf
         void store(int i, base::simd::F32x2 x) const noexcept { x.store(data + 2 * i); }
     };
 
+    // For moving-gain filters, glide the poles and output mix together. The states carry
+    // through the move, even when a gain changes sign. Store the exact endpoint each time.
+    void glideTo(const Svf& next, float* left, float* right, int n) noexcept
+    {
+        using base::simd::F32x2;
+        auto k = stereoCoefs();
+        const auto d = k.deltaTo(next.stereoCoefs(), n);
+        F32x2 c1 = F32x2::set(l1, r1), c2 = F32x2::set(l2, r2);
+        const Planar block {left, right};
+        for (int i = 0; i < n; ++i)
+        {
+            k.advance(d);
+            block.store(i, step<Ramp::None>(k, c1, c2, block.load(i)));
+        }
+        *this = next;
+        keep(c1, c2);
+    }
+
     // Left and right in one F32x2.
     template <Ramp R = Ramp::None>
     void process(float* left, float* right, int n, Mix start = {1, 0, 0}) noexcept
@@ -141,8 +160,7 @@ struct Svf
     void process(Stereo block, int n, Mix start) noexcept
     {
         using base::simd::F32x2;
-        Coefs<F32x2> k {F32x2::splat(a1), F32x2::splat(a2), F32x2::splat(a3), F32x2::splat(m0),
-                        F32x2::splat(m1), F32x2::splat(m2)};
+        auto k = stereoCoefs();
         Delta<F32x2> delta{};
         if constexpr (R != Ramp::None)
             delta = beginRamp(k, F32x2::splat(start.m0), F32x2::splat(start.m1), F32x2::splat(start.m2));
@@ -163,10 +181,11 @@ struct Svf
     {
         processPair<R>(first, second, Planar{left, right}, n, start1, start2);
     }
+    template <Ramp R> using Edge = std::conditional_t<R == Ramp::Glide, const Svf&, Mix>;
     // Whole: n is a multiple of kSub, and each filter's state is flushed after every kSub frames, as one call for
     // each sub-block does.
     template <Ramp R, bool Whole = false, class Stereo>
-    static void processPair(Svf& first, Svf& second, Stereo block, int n, Mix start1, Mix start2) noexcept
+    static void processPair(Svf& first, Svf& second, Stereo block, int n, Edge<R> edge1, Edge<R> edge2) noexcept
     {
         using base::simd::F32x2;
         using base::simd::F32x4;
@@ -183,9 +202,20 @@ struct Svf
         Coefs<F32x4> k {both(&Svf::a1), both(&Svf::a2), both(&Svf::a3), both(&Svf::m0),
                         both(&Svf::m1), both(&Svf::m2)};
         Delta<F32x4> delta{};
-        if constexpr (R != Ramp::None)
+        Coefs<F32x4> glide{};
+        if constexpr (R == Ramp::Glide)
         {
-            const auto starts = [&](float Mix::* m) { return join(F32x2::splat(start1.*m), F32x2::splat(start2.*m)); };
+            // The supplied filters are the endpoints. Start the lower lanes one frame ahead.
+            const auto end = [&](float Svf::* m) { return join(F32x2::splat(edge1.*m), F32x2::splat(edge2.*m)); };
+            glide = k.deltaTo({end(&Svf::a1), end(&Svf::a2), end(&Svf::a3),
+                               end(&Svf::m0), end(&Svf::m1), end(&Svf::m2)}, n);
+            const auto lead = [](F32x4 v, F32x4 d) { return join(lowHalf(v + d), highHalf(v)); };
+            k = {lead(k.a1, glide.a1), lead(k.a2, glide.a2), lead(k.a3, glide.a3),
+                 lead(k.m0, glide.m0), lead(k.m1, glide.m1), lead(k.m2, glide.m2)};
+        }
+        else if constexpr (R != Ramp::None)
+        {
+            const auto starts = [&](float Mix::* m) { return join(F32x2::splat(edge1.*m), F32x2::splat(edge2.*m)); };
             delta = beginRamp(k, starts(&Mix::m0), starts(&Mix::m1), starts(&Mix::m2));
             // The pipelined second filter is one sample behind the first.
             k.m1 = join(lowHalf(k.m1 + delta.m1), highHalf(k.m1));
@@ -203,7 +233,9 @@ struct Svf
         F32x2 between = step<R>(k1, p1, p2, block.load(0)); // first's frame 0
         F32x4 c1 = join(p1, q1), c2 = join(p2, q2);
         const auto processFrame = [&](int t) {
-            if constexpr (R != Ramp::None)
+            if constexpr (R == Ramp::Glide)
+                k.advance(glide);
+            else if constexpr (R != Ramp::None)
                 delta.advance<R>(k);
             const F32x4 y = step<R>(k, c1, c2, join(block.load(t), between));
             between = lowHalf(y);
@@ -247,7 +279,13 @@ struct Svf
         p2 = lowHalf(c2);
         q1 = highHalf(c1);
         q2 = highHalf(c2);
-        if constexpr (R != Ramp::None)
+        if constexpr (R == Ramp::Glide)
+        {
+            k.advance(glide);
+            first = edge1;
+            second = edge2;
+        }
+        else if constexpr (R != Ramp::None)
             delta.advance<R>(k);
         const Coefs<F32x2> k2 {highHalf(k.a1), highHalf(k.a2), highHalf(k.a3), highHalf(k.m0),
                                highHalf(k.m1), highHalf(k.m2)};
@@ -299,8 +337,7 @@ struct Svf
         for (; i + 2 <= count; i += 2)
             processPair<Ramp::None, true>(*filters[i], *filters[i + 1], Planar{left, right}, n, {}, {});
         if (i < count)
-            for (int s = 0; s < n; s += kSub)
-                filters[i]->process(left + s, right + s, kSub);
+            filters[i]->processBlock({left, right});
     }
     static void cascadeScalar(Svf* const* filters, int count, float* left, float* right, int n) noexcept
     {
@@ -361,10 +398,52 @@ struct Svf
         m2 = static_cast<float>(mm2);
     }
 private:
+    // An odd cascade ends with one stereo filter. Keep its coefficients and states across
+    // the block, clearing tiny states on the same frames as separate sub-block calls.
+    void processBlock(Planar block) noexcept
+    {
+        using base::simd::F32x2;
+        const auto k = stereoCoefs();
+        F32x2 c1 = F32x2::set(l1, r1), c2 = F32x2::set(l2, r2);
+        const auto tiny = F32x2::splat(kTiny);
+        for (int s = 0; s < base::kBlockFrames; s += kSub)
+        {
+            if (s != 0)
+            {
+                c1 = zeroBelow(c1, tiny);
+                c2 = zeroBelow(c2, tiny);
+            }
+            for (int i = s; i < s + kSub; ++i)
+                block.store(i, step<Ramp::None>(k, c1, c2, block.load(i)));
+        }
+        keep(c1, c2);
+    }
+
     template <typename V> struct Coefs
     {
         V a1, a2, a3, m0, m1, m2;
+        Coefs deltaTo(const Coefs& end, int frames) const noexcept
+        {
+            const auto scale = V::splat(1.0f / static_cast<float>(frames));
+            return {(end.a1 - a1) * scale, (end.a2 - a2) * scale, (end.a3 - a3) * scale,
+                    (end.m0 - m0) * scale, (end.m1 - m1) * scale, (end.m2 - m2) * scale};
+        }
+        void advance(const Coefs& d) noexcept
+        {
+            a1 = a1 + d.a1;
+            a2 = a2 + d.a2;
+            a3 = a3 + d.a3;
+            m0 = m0 + d.m0;
+            m1 = m1 + d.m1;
+            m2 = m2 + d.m2;
+        }
     };
+    Coefs<base::simd::F32x2> stereoCoefs() const noexcept
+    {
+        using base::simd::F32x2;
+        return {F32x2::splat(a1), F32x2::splat(a2), F32x2::splat(a3),
+                F32x2::splat(m0), F32x2::splat(m1), F32x2::splat(m2)};
+    }
     template <typename V> struct Delta
     {
         V m0, m1, m2;
