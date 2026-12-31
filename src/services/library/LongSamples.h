@@ -7,7 +7,8 @@
 //                size, date and rate. Copies of files not used for longest go when the folder is over its budget or the
 //                drive runs low.
 //
-// Either way the voices read the very floats that a loaded sample gives, and the content id is the same. When neither way
+// Either way the voices read the very floats that a loaded sample gives, and the content id is the same. The file is read
+// once for all of it: the check or the conversion, both ids (DecodeOptions::wantFileId) and the waveform. When neither way
 // works (no room for the copy, no such folder, too many long samples open), the sample is loaded as a short one, if it
 // fits.
 #pragma once
@@ -56,16 +57,23 @@ public:
 private:
     using Path = std::filesystem::path;
     base::Result<DecodedAudio> play(const Path& wav, const AudioFileInfo& info, dsp::SampleFormat, double engineRate);
-    base::Result<std::uint64_t> check(const Path& file, const AudioFileInfo& info, double engineRate, bool floats,
-                                      const DecodeOptions&) const;
+    struct Checked
+    {
+        std::uint64_t contentId = 0;
+        std::shared_ptr<const Overview> overview;
+    };
+    base::Result<Checked> check(ByteSource&, const AudioFileInfo& info, double engineRate, dsp::SampleFormat,
+                                const DecodeOptions&) const;
     struct Copy
     {
         Path file;
         std::uint64_t contentId = 0;
+        std::shared_ptr<const Overview> overview; // of one that was made just now
     };
-    base::Result<Copy> copyOf(const Path& file, const AudioFileInfo& info, double engineRate, DecodeReport&,
-                              const DecodeOptions&);
-    base::Result<Copy> convert(const Path& file, const AudioFileInfo& info, double engineRate, dsp::SampleFormat,
+    static std::string copyKey(const Path& file, double engineRate);
+    base::Result<Copy> copyOf(const std::string& key, ByteSource&, const AudioFileInfo& info, double engineRate,
+                              DecodeReport&, const DecodeOptions&);
+    base::Result<Copy> convert(ByteSource&, const AudioFileInfo& info, double engineRate, dsp::SampleFormat,
                                const std::string& key, DecodeReport&, const DecodeOptions&);
     bool makeRoom(std::uint64_t bytes);
     bool stays(const Path& file) const;

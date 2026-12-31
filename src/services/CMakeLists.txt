@@ -25,10 +25,12 @@ app_module(services
         library/AudioFile.cpp
         library/CompressedAudio.cpp
         library/Decoder.cpp
+        library/DigestSource.cpp
         library/FileOps.cpp
         library/Hash.cpp
         library/Locations.cpp
         library/LongSamples.cpp
+        library/Overview.cpp
         library/PcmReader.cpp
         library/PreviewService.cpp
         library/Resampler.cpp

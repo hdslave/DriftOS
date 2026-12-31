@@ -2,6 +2,7 @@
 
 #include "base/Log.h"
 #include "base/os/File.h"
+#include "services/library/DigestSource.h"
 #include "services/library/PcmReader.h"
 #include "services/library/Resampler.h"
 #include "services/store/AtomicWriter.h"
@@ -93,13 +94,15 @@ std::array<unsigned char, kHeaderBytes> wavHeader(dsp::SampleFormat format, int 
 class WavWriter
 {
 public:
-    WavWriter(base::os::OutputFile& file, dsp::SampleFormat format, int channels)
-        : file_(file), format_(format), channels_(channels), value_(dsp::bytesPerSample(format))
+    WavWriter(base::os::OutputFile& file, dsp::SampleFormat format, int channels, std::int64_t frames)
+        : file_(file), format_(format), channels_(channels), value_(dsp::bytesPerSample(format)),
+          overview_(frames, channels, format)
     {
     }
 
     std::int64_t bytes() const noexcept { return at_ - static_cast<std::int64_t>(kHeaderBytes); }
     bool exact() const noexcept { return exact_; }
+    Overview overview() { return overview_.finish(); } // of the frames written, once all are
 
     Result<void> write(const float* const* in, std::int64_t frames)
     {
@@ -138,6 +141,7 @@ private:
         if (auto r = file_.write(at_, out_); ! r)
             return r;
         at_ += static_cast<std::int64_t>(out_.size());
+        overview_.add(out_.data(), static_cast<std::int64_t>(out_.size() / value_) / channels_);
         if (at_ - synced_ < kSyncBytes)
             return {};
         synced_ = at_;
@@ -148,6 +152,7 @@ private:
     dsp::SampleFormat format_;
     int channels_;
     std::size_t value_;
+    OverviewBuilder overview_;
     std::vector<std::byte> out_, one_;
     std::vector<std::int16_t> shorts_;
     std::int64_t at_ = static_cast<std::int64_t>(kHeaderBytes), synced_ = 0;
@@ -201,22 +206,31 @@ std::optional<Result<DecodedAudio>> LongSamples::open(const fs::path& file, doub
     if (options.maxSeconds > 0 || options.keepFloat || ! (engineRate >= Decoder::kMinEngineRate) ||
         engineRate > Decoder::kMaxEngineRate)
         return std::nullopt;
-    AudioFileInfo info;
-    {
-        auto source = FileSource::open(file);
-        if (! source)
-            return std::nullopt; // loading it says what is wrong
-        auto probed = probeAudio(*source.value());
-        if (! probed)
-            return std::nullopt;
-        info = probed.value();
-    }
-    if (info.frames <= 0 || info.seconds() <= config_.loadSeconds)
+    // Before the file is opened: if another takes its place while this one is read, the copy must not get the new date.
+    const auto key = copyKey(file, engineRate);
+    auto opened = FileSource::open(file);
+    if (! opened)
+        return std::nullopt; // loading it says what is wrong
+    FileSource& source = *opened.value();
+    std::optional<DigestSource> digest;
+    if (options.wantFileId)
+        digest.emplace(source);
+    ByteSource& bytes = digest ? static_cast<ByteSource&>(*digest) : source;
+    auto probed = probeAudio(bytes);
+    if (! probed)
         return std::nullopt;
+    const AudioFileInfo info = probed.value();
+    if (info.frames <= 0 || info.seconds() <= config_.loadSeconds)
+    {
+        source.keepCache(); // loading it begins with the same bytes
+        return std::nullopt;
+    }
     Decoder::describe(report, info, info.frames, engineRate);
 
-    const auto finish = [&](Result<DecodedAudio> played, std::uint64_t contentId) {
+    const auto finish = [&](Result<DecodedAudio> played, std::uint64_t contentId,
+                            std::shared_ptr<const Overview> overview) {
         played.value().buffer->contentId = contentId;
+        played.value().overview = std::move(overview);
         Decoder::addNotes(report, info.frames, engineRate, 0);
         progress(options, 1.0);
         return played;
@@ -225,42 +239,69 @@ std::optional<Result<DecodedAudio>> LongSamples::open(const fs::path& file, doub
         report.tooManyOpen = true;
         return std::nullopt;
     };
-    if (const auto format = playable(info, engineRate); format && stays(file))
-    {
-        std::error_code ec;
-        if (const auto size = fs::file_size(file, ec); ! ec && ! streamer_.hasRoom(size))
-            return tooMany();
-        const auto id = check(file, info, engineRate, *format == dsp::SampleFormat::FileFloat32, options);
+    // The file's id, if it was asked for: by now most of the file has been read, or nothing of it (an old copy).
+    const auto takeId = [&] {
+        if (! digest)
+            return true;
+        auto id = digest->contentId(options.cancel);
+        if (id)
+            report.fileId = std::move(id.value());
+        return id.ok();
+    };
+    // Cancelled, or the file cannot be read to its end: then it has no id, and loading it into memory gives none either.
+    const auto stopped = [&]() -> std::optional<Result<DecodedAudio>> {
         if (cancelled(options))
             return Result<DecodedAudio>(cancelledError());
-        if (id)
+        if (digest && source.broken())
+            return Result<DecodedAudio>::failure(kCannotRead, file.string());
+        return std::nullopt;
+    };
+    if (const auto format = playable(info, engineRate); format && stays(file))
+    {
+        if (! streamer_.hasRoom(static_cast<std::uint64_t>(source.size())))
+            return tooMany();
+        auto checked = check(bytes, info, engineRate, *format, options);
+        const bool known = checked && takeId();
+        if (auto why = stopped())
+            return why;
+        if (known)
         {
             auto played = play(file, info, *format, engineRate);
             if (played)
-                return finish(std::move(played), id.value());
+            {
+                source.keepCache(); // it plays from this file
+                return finish(std::move(played), checked.value().contentId, std::move(checked.value().overview));
+            }
             if (SampleStreamer::tooManyOpen(played.error()))
                 return tooMany();
         }
     }
-    if (config_.cache.empty())
+    if (config_.cache.empty() || source.broken())
         return std::nullopt;
-    auto copy = copyOf(file, info, engineRate, report, options);
-    if (cancelled(options))
-        return Result<DecodedAudio>(cancelledError());
+    auto copy = copyOf(key, bytes, info, engineRate, report, options);
+    if (auto why = stopped())
+        return why;
     if (copy)
-        if (auto source = FileSource::open(copy.value().file); source)
-            if (auto probed = probeAudio(*source.value()); probed)
-                if (const auto format = playable(probed.value(), engineRate))
+        if (auto made = FileSource::open(copy.value().file); made)
+        {
+            made.value()->keepCache(); // it plays from this one
+            if (auto its = probeAudio(*made.value()); its)
+                if (const auto format = playable(its.value(), engineRate))
                 {
-                    auto played = play(copy.value().file, probed.value(), *format, engineRate);
+                    auto played = play(copy.value().file, its.value(), *format, engineRate);
                     if (played)
                     {
+                        // Now that the copy counts as playing: reading all of the file for its id takes long, and
+                        // makeRoom() must not remove the copy meanwhile.
+                        if (! takeId())
+                            return stopped();
                         auto audio = Decoder::finish(std::move(played.value().buffer), info, info.frames, engineRate);
-                        return finish(std::move(audio), copy.value().contentId);
+                        return finish(std::move(audio), copy.value().contentId, std::move(copy.value().overview));
                     }
                     if (SampleStreamer::tooManyOpen(played.error()))
                         return tooMany();
                 }
+        }
     if (! copy && SampleStreamer::tooManyOpen(copy.error()))
         return tooMany();
     if (! copy)
@@ -287,48 +328,57 @@ Result<DecodedAudio> LongSamples::play(const fs::path& wav, const AudioFileInfo&
     return Decoder::finish(std::move(buffer), info, info.frames, engineRate);
 }
 
-// The content id of a file that plays as it is; an error when it cannot (a float that loading would change).
-Result<std::uint64_t> LongSamples::check(const fs::path& file, const AudioFileInfo& info, double engineRate, bool floats,
-                                         const DecodeOptions& options) const
+// The content id and the waveform of a file that plays as it is; an error when it cannot (a float that loading would
+// change).
+Result<LongSamples::Checked> LongSamples::check(ByteSource& source, const AudioFileInfo& info, double engineRate,
+                                                dsp::SampleFormat format, const DecodeOptions& options) const
 {
-    auto source = FileSource::open(file);
-    if (! source)
-        return source.error();
-    auto reader = PcmReader::open(*source.value(), info, engineRate, info.frames);
+    auto reader = PcmReader::open(source, info, engineRate, info.frames);
     if (! reader)
         return reader.error();
     auto& pcm = reader.value();
+    OverviewBuilder overview(info.frames, info.channels, format);
     while (const auto frames = pcm.next())
     {
         if (cancelled(options))
             return cancelledError();
-        if (floats)
+        if (format == dsp::SampleFormat::FileFloat32)
             for (std::int64_t i = 0; i < frames * info.channels; ++i)
             {
                 float v;
                 std::memcpy(&v, pcm.data() + i * static_cast<std::int64_t>(sizeof v), sizeof v);
                 if (! (std::fabs(v) <= 16.0f)) // lint-ok: convertPcm's limit; also refuses what is no number
-                    return Result<std::uint64_t>::failure("The sample needs a copy", "a value out of range");
+                    return Result<Checked>::failure("The sample needs a copy", "a value out of range");
             }
+        overview.add(pcm.data(), frames);
         progress(options, static_cast<double>(pcm.done()) / static_cast<double>(info.frames));
     }
-    if (pcm.done() < info.frames)
-        return Result<std::uint64_t>::failure("Could not read a file", file.string());
-    return pcm.contentId();
+    if (pcm.done() < info.frames || source.broken())
+        return Result<Checked>::failure(kCannotRead, "it ended early");
+    return Checked {pcm.contentId(), std::make_shared<const Overview>(overview.finish())};
 }
 
-Result<LongSamples::Copy> LongSamples::copyOf(const fs::path& file, const AudioFileInfo& info, double engineRate,
-                                              DecodeReport& report, const DecodeOptions& options)
+// What a copy of the file as it is now is found by: its name begins with this. Empty when the file cannot be read.
+std::string LongSamples::copyKey(const fs::path& file, double engineRate)
 {
     std::error_code ec;
     const auto size = fs::file_size(file, ec);
+    if (ec)
+        return {};
     const auto modified = static_cast<long long>(fs::last_write_time(file, ec).time_since_epoch().count());
     if (ec)
-        return Result<Copy>::failure("Could not read a file", file.string());
+        return {};
     const auto name = file.lexically_normal().string() + "\n" + std::to_string(size) + "\n" + std::to_string(modified) +
                       "\n" + std::to_string(std::llround(engineRate * 1000)) + "\n" + std::to_string(kVersion);
-    const auto key = hex(Xxh64::of(name.data(), name.size()));
+    return hex(Xxh64::of(name.data(), name.size()));
+}
 
+Result<LongSamples::Copy> LongSamples::copyOf(const std::string& key, ByteSource& source, const AudioFileInfo& info,
+                                              double engineRate, DecodeReport& report, const DecodeOptions& options)
+{
+    if (key.empty())
+        return Result<Copy>::failure("Could not read a file", "its size and date");
+    std::error_code ec;
     const std::lock_guard lock(copyMutex_);
     fs::create_directories(config_.cache, ec);
     if (! std::exchange(swept_, true))
@@ -343,23 +393,20 @@ Result<LongSamples::Copy> LongSamples::copyOf(const fs::path& file, const AudioF
         if (std::from_chars(first, found.data() + found.size(), id, 16).ec != std::errc {}) // lint-ok: hexadecimal
             continue;
         fs::last_write_time(entry.path(), fs::file_time_type::clock::now(), ec); // used now: the last to go
-        return Copy {entry.path(), id};
+        return Copy {entry.path(), id, nullptr};
     }
     const auto kept = fileFormat(Decoder::storageFor(info, engineRate));
-    auto made = convert(file, info, engineRate, kept, key, report, options);
+    auto made = convert(source, info, engineRate, kept, key, report, options);
     if (! made && ! cancelled(options) && kept != dsp::SampleFormat::FileFloat32 && made.error().message == "The values do not fit")
-        made = convert(file, info, engineRate, dsp::SampleFormat::FileFloat32, key, report, options);
+        made = convert(source, info, engineRate, dsp::SampleFormat::FileFloat32, key, report, options);
     return made;
 }
 
-Result<LongSamples::Copy> LongSamples::convert(const fs::path& file, const AudioFileInfo& info, double engineRate,
+Result<LongSamples::Copy> LongSamples::convert(ByteSource& source, const AudioFileInfo& info, double engineRate,
                                                dsp::SampleFormat format, const std::string& key, DecodeReport& report,
                                                const DecodeOptions& options)
 {
-    auto source = FileSource::open(file);
-    if (! source)
-        return source.error();
-    auto reader = PcmReader::open(*source.value(), info, engineRate, info.frames);
+    auto reader = PcmReader::open(source, info, engineRate, info.frames);
     if (! reader)
         return reader.error();
     auto& pcm = reader.value();
@@ -383,7 +430,7 @@ Result<LongSamples::Copy> LongSamples::convert(const fs::path& file, const Audio
     const auto header = wavHeader(format, channels, engineRate, static_cast<std::uint32_t>(bytes));
     if (auto r = out.write(0, std::as_bytes(std::span(header))); ! r)
         return r.error();
-    WavWriter writer(out, format, channels);
+    WavWriter writer(out, format, channels, outFrames);
 
     // The source's floats from frame `held` on: all of a piece, and with a resampler what its next output still needs.
     std::array<std::vector<float>, 2> in, part;
@@ -444,8 +491,8 @@ Result<LongSamples::Copy> LongSamples::convert(const fs::path& file, const Audio
             return r.error();
         progress(options, static_cast<double>(read) / static_cast<double>(info.frames));
     }
-    if (source.value()->broken()) // the copy would be found again when the file can be read
-        return Result<Copy>::failure(kCannotRead, file.string());
+    if (source.broken()) // the copy would be found again when the file can be read
+        return Result<Copy>::failure(kCannotRead, "it ended early");
     if (read < info.frames)
         report.truncated = true;
     if (resampler)
@@ -458,7 +505,8 @@ Result<LongSamples::Copy> LongSamples::convert(const fs::path& file, const Audio
             return r.error();
         written += count;
     }
-    Copy copy {config_.cache / (key + "-" + hex(pcm.contentId()) + kExtension), pcm.contentId()};
+    Copy copy {config_.cache / (key + "-" + hex(pcm.contentId()) + kExtension), pcm.contentId(),
+              std::make_shared<const Overview>(writer.overview())};
     if (auto r = staged.value().commit(copy.file); ! r)
         return r.error();
     return copy;
