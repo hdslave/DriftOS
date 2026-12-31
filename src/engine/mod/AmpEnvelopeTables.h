@@ -5,7 +5,7 @@
 //           so a 32 s curve does not drift): attack residual reaches −60 dB at the attack time (ρ^N = 1e-3), release
 //           reaches −80 dB at the release time (ρ^N = 1e-4), then cut
 // A release is never shorter than kDeclickFrames (RELEASE 0 = 0 s in the time map, but a gate release or a hold end
-// must not click: NFR-031); an attack that restarts from a level above zero has the same floor.
+// must not click: NFR-031); an attack that starts from a level above zero has the same floor.
 #pragma once
 
 #include "model/EnvTime.h"
@@ -22,6 +22,7 @@ public:
     static constexpr int kDeclickFrames = 32; // ≈ 0.73 ms at 44.1 kHz 
     static constexpr int kKillFrames = 64;    // kill(): 64-frame de-click to 0 (choke, panic)
     static constexpr double kBypassRampSeconds = 0.002; // ENV-009: 2 ms ramps at start and stop
+    static constexpr double kHalfCloseSeconds = 0.001;  // a HALF restart's fall to silence before its attack (stock)
     static constexpr double kAttackResidual = 1.0e-3;   // −60 dB (ENV-004)
     static constexpr double kReleaseResidual = 1.0e-4;  // −80 dB (ENV-004)
 
@@ -39,6 +40,7 @@ public:
     double sampleRate() const noexcept { return sampleRate_; }
     double bpm() const noexcept { return bpm_; }
     int bypassRampFrames() const noexcept { return bypassFrames_; }
+    int halfCloseFrames() const noexcept { return halfCloseFrames_; }
     const Segment& declickAttack() const noexcept { return declickAttack_; }
 
     // Lookups (index already clamped by model::ampenv::clampIndex).
@@ -49,7 +51,7 @@ public:
 private:
     static constexpr int kIndices = model::ampenv::kInfinityIndex + 1;
     double sampleRate_ = 0.0, bpm_ = 0.0;
-    int bypassFrames_ = 88;
+    int bypassFrames_ = 88, halfCloseFrames_ = 44;
     Segment declickAttack_ {};
     std::array<Segment, kIndices> attack_ {}, release_ {};
     std::array<std::int32_t, kIndices> hold_ {}, stockHold_ {};

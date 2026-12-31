@@ -50,6 +50,7 @@ void AmpEnvTables::prepare(double sampleRate) noexcept
     sampleRate_ = sampleRate > 0.0 ? sampleRate : base::kEngineRate;
     const auto bf = framesOf(kBypassRampSeconds, sampleRate_);
     bypassFrames_ = bf < 1 ? 1 : bf;
+    halfCloseFrames_ = std::max<std::int32_t>(1, framesOf(kHalfCloseSeconds, sampleRate_));
     declickAttack_ = {kDeclickFrames, rhoFor(kDeclickFrames, kAttackResidual)};
     for (int i = 0; i < kIndices; ++i)
     {
