@@ -1717,7 +1717,7 @@ In the [DriftOS issue tracker](https://github.com/hdslave/DriftOS/issues), inclu
 | Navigation | Home, Esc, Enter. Comma and period turn selector. |
 | Encoders | Left and right or Ctrl + 1-6 chooses. Up and down turns. Alt gives fine adjustments. |
 
-**DJS-1000.** The bundled launcher is for the SP-16 only. With the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) there is an experimental deck profile with stereo MAIN, PHONES and LINE IN and its own DJ controls. [Deck hardware integration](https://github.com/hdslave/DriftOS/blob/v0.0.8/UPSTREAM.md#deck-hardware-integration)
+**DJS-1000.** The bundled launcher starts an experimental deck profile there. It has not been tried on a DJS-1000 yet, but the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) has. The profile has stereo MAIN, PHONES and LINE IN and its own DJ controls. [Deck hardware integration](https://github.com/hdslave/DriftOS/blob/v0.0.8/UPSTREAM.md#deck-hardware-integration)
 
 ## Panel shortcuts {keys}
 

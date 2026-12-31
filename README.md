@@ -18,8 +18,9 @@ LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 [Issues](https://github.com/hdslave/DriftOS/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md) · [DriftOS Quest](docs/quest/README.md) · [User Manual (PDF)](docs/manual/DriftOS%20User%20Manual.pdf)
 
-The i.MX6 build also has an experimental DJS-1000 profile. The bundled launcher is for the SP-16 only, so the DJS-1000 needs
-the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which selects the profile. It uses stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
+The i.MX6 build also has an experimental DJS-1000 profile, and the bundled launcher starts it there. This launcher
+[has not been tried on a DJS-1000 yet](https://github.com/hdslave/sp16-bootloader#the-djs-1000). The
+[freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) has, and starts DriftOS too. The profile uses stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
 
 ![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP](.github/screenshots/home-themes.gif)
 
@@ -67,6 +68,8 @@ a DECK track, so keep a copy of a project that you may open there again. The lis
 - Notes start and end as on the stock software: a hit fades in from silence, and CURVE for ATTACK and RELEASE has the
   stock shape. A CURVE release therefore rings longer than in 0.0.7.
 - RETRIGGER in imported stock projects runs at the stock speed. Older imports are corrected when they open.
+- In imported stock projects with SWING, a MIDI note at MIDI OUT ends where it does on the stock software. A note that you
+  recorded there with an older DriftOS can end a little earlier on a swung step. More LENGTH on that step brings it back.
 - MIDI and EXTERNAL SYNTH are one track type, **EXTERNAL MIDI**. Projects with either open as they were.
 - In the MIXER a tap on a track number mutes it at once and no longer selects the track.
 - GENERATE no longer has SLIDE.
@@ -1415,6 +1418,9 @@ and the internal storage can be written.
 The launcher is EMBER16's, extended with DriftOS's loading screens and safe power-off. Each program chooses its start
 animation. A program that says nothing gets its icon with a loading bar. DriftOS chose the VHS tape. To make it the plain
 one, delete the line `animation=vhs` in `apps/driftos/app.ini` on the computer. The next update brings the VHS tape back.
+
+The menu can have your own pictures, colors and words, from a folder on the stick, `data/bootmenu/theme/`
+([how to make one](https://github.com/hdslave/sp16-bootloader#how-the-menu-looks)). No update touches it.
 
 A program's folder name is its ID, so programs can sit side by side with their own projects and settings. The launcher reads
 `driftos.conf` as `key=value` lines and passes those settings as `DRIFTOS_<KEY>` environment variables. The
