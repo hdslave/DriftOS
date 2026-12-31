@@ -68,7 +68,7 @@ private:
                 e.unmuted = engine::exchangeBits(e.unmuted, x.a, x.b);
                 break;
             }
-            default: break; // no track (MidiActivity's `track` is a port)
+            default: break; // no track
         }
     }
     std::vector<Posted> log_;
