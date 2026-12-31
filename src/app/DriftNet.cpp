@@ -60,12 +60,14 @@ void header(Packet& pkt, unsigned type, std::uint16_t seq, std::uint32_t timesta
     put(ssrc, 4);
 }
 
-// `frames` (a multiple of four) of `channels` rows as interleaved L24.
-template <bool LittleEndian = false>
-void encodeRows(std::byte* out, const std::array<const float*, kChannels>& rows, int channels, int frames) noexcept
+// Encode four channels at a time to keep the transpose in registers on
+// 32-bit NEON. A missing stereo pair contributes two constant zero columns.
+template <bool LittleEndian, int Begin = 0, int End = 4, int Columns = 4, typename Rows>
+APP_NOINLINE void encodeColumns(std::byte* out, Rows rows, int channels, int frames, int offset = 0) noexcept
 {
     using namespace base::simd;
     static_assert(kFrames % 4 == 0 && base::kBlockFrames % 16 == 0 && kChannels % 4 == 0);
+    static_assert(Begin >= 0 && End <= 4 && Begin < End && (Columns == 4 || Columns == 8));
     const auto one = F32x4::splat(1.0f);
     const auto zero = I32x4::splat(0);
     const auto lo = F32x4::splat(-1.0f);
@@ -74,17 +76,17 @@ void encodeRows(std::byte* out, const std::array<const float*, kChannels>& rows,
     // step is one L24 unit. Adding 1 rounds the magnitude to nearest even,
     // then subtracting the bit pattern of 1 gives the integer magnitude.
     // Keep the sign separate so that -1 maps to -8388608 exactly.
-    // Finish four strips before loading the next four. This keeps the
-    // transpose in registers on the unit's 32-bit NEON backend.
-    // The six-channel packet uses two overlapping four-column stores.
-    // The second writes the same middle two channels and ends at byte 876.
-    for (int c : {0, channels - 4})
+    // The two four-column stores overlap on the same middle pair in the
+    // six-channel compatibility layout. Neither extends past the packet.
+    for (int group = 0; group < Columns / 4; ++group)
+    {
+        const int c = group * (channels - 4);
         for (int i = 0; i < frames; i += 4)
         {
-            I32x4 cols[4];
-            for (int k = 0; k < 4; ++k)
+            I32x4 cols[4] {};
+            for (int k = Begin; k < End; ++k)
             {
-                const auto x = F32x4::load(rows[static_cast<std::size_t>(c + k)] + i);
+                const auto x = F32x4::load(rows[c + k] + offset + i);
                 const auto finite = lessThan(bitsOf(abs(x)), I32x4::splat(0x7f800000));
                 const auto safe = select(finite, clamp(x, lo, hi), F32x4::zero());
                 const auto magnitude = bitsOf(abs(safe) + one) - bitsOf(one);
@@ -92,7 +94,15 @@ void encodeRows(std::byte* out, const std::array<const float*, kChannels>& rows,
             }
             storeS24Transposed<LittleEndian>(out + (i * channels + c) * 3, channels * 3, cols);
         }
+    }
 }
+
+template <std::size_t Frames>
+struct FullRows
+{
+    const std::array<float, Frames>* first;
+    const float* operator[](int c) const noexcept { return first[c].data(); }
+};
 } // namespace
 
 void encode(Packet& pkt, const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
@@ -101,32 +111,73 @@ void encode(Packet& pkt, const Audio& audio, unsigned flow, std::uint16_t seq, s
     const bool stereo = layout != Layout::Mono;
     header(pkt, payloadType(layout), seq, timestamp, ssrc, first);
     const int channels = width(flow, stereo);
-    std::array<const float*, kChannels> rows {};
-    for (int c = 0; c < channels; ++c)
-        rows[static_cast<std::size_t>(c)] = audio[static_cast<std::size_t>(firstChannel(flow) + c)].data();
-    encodeRows(pkt.data() + 12, rows, channels, kFrames);
+    const FullRows rows {audio.data() + firstChannel(flow)};
+    encodeColumns<false, 0, 4, kChannels>(pkt.data() + 12, rows, channels, kFrames);
     if (channels < kChannels)
         std::fill(pkt.begin() + packetBytes(flow, stereo), pkt.end(), std::byte{});
+}
+
+template <bool LittleEndian>
+static APP_NOINLINE void encodeSparse(std::byte* out, const Slice& part, int row, unsigned present) noexcept
+{
+    // A bus can lack one channel of a stereo pair. In that case the
+    // tap supplies silence for every absent channel, even inside a pair.
+    if (((present ^ (present >> 1)) & 0x55u) != 0)
+    {
+        const float* channels[kChannels];
+        for (int c = 0; c < kChannels; ++c)
+            channels[c] = part.block->row(row + c) + part.offset;
+        encodeColumns<LittleEndian, 0, 4, kChannels>(out, channels, kChannels, part.frames);
+        return;
+    }
+    // Both bits of each pair now agree. Finish the two groups of
+    // four separately so an absent pair needs no loads or conversion.
+    const auto quad = [&](int c)
+    {
+        auto* dst = out + c * 3;
+        const auto mask = (present >> c) & 0xfu;
+        if (mask == 0)
+        {
+            for (int i = 0; i < part.frames; ++i)
+                std::fill_n(dst + i * kChannels * 3, 12, std::byte{});
+            return;
+        }
+        const FullRows rows {part.block->samples.data() + row + c};
+        if (mask == 0x3)
+            encodeColumns<LittleEndian, 0, 2>(dst, rows, kChannels, part.frames, part.offset);
+        else if (mask == 0xc)
+            encodeColumns<LittleEndian, 2, 4>(dst, rows, kChannels, part.frames, part.offset);
+        else
+            encodeColumns<LittleEndian>(dst, rows, kChannels, part.frames, part.offset);
+    };
+    quad(0);
+    quad(4);
 }
 
 template <bool LittleEndian>
 static void encodeSlices(std::byte* out, const Slices& audio, unsigned flow) noexcept
 {
     const int row = firstChannel(flow);
+    // A note or mute can change between the two parts of one packet.
     for (const auto& part : audio)
     {
         if (part.frames == 0)
             continue;
         constexpr std::uint64_t kAll = (1u << kChannels) - 1;
         const auto bytes = static_cast<std::size_t>(part.frames) * kChannels * 3;
-        if (((part.block->present >> row) & kAll) == 0)
-            std::fill_n(out, bytes, std::byte{}); // four silent tracks
+        const auto present = static_cast<unsigned>((part.block->present >> row) & kAll);
+        if (present == 0)
+            std::fill_n(out, bytes, std::byte{});
+        else if (present == kAll)
+        {
+            // All eight rows are valid in this slice. Avoid testing each
+            // bit of the 64-bit tap mask a second time on the 32-bit sender.
+            const FullRows rows {part.block->samples.data() + row};
+            encodeColumns<LittleEndian, 0, 4, kChannels>(out, rows, kChannels, part.frames, part.offset);
+        }
         else
         {
-            std::array<const float*, kChannels> rows;
-            for (int c = 0; c < kChannels; ++c)
-                rows[static_cast<std::size_t>(c)] = part.block->row(row + c) + part.offset;
-            encodeRows<LittleEndian>(out, rows, kChannels, part.frames);
+            encodeSparse<LittleEndian>(out, part, row, present);
         }
         out += bytes;
     }
@@ -178,11 +229,27 @@ void encodeVban(VbanTick& packets, std::array<base::os::Outgoing, kVbanStreams>&
     auto* master = packets.front().data() + kVbanHeader;
     auto* buses = packets.back().data() + kVbanHeader;
     encodeSlices<true>(master, audio, kBusFlow);
-    for (std::size_t i = 0; i < kFrames; ++i)
+    std::size_t start = 0;
+    for (const auto& part : audio)
     {
-        std::memcpy(buses + 18 * i, master + 24 * i + 6, 18);
-        if (i != 0)
-            std::memcpy(master + 6 * i, master + 24 * i, 6);
+        if (part.frames == 0)
+            continue;
+        const auto frames = static_cast<std::size_t>(part.frames);
+        if ((part.block->present >> engine::TrackTap::kBusBase & 0xffu) == 0)
+        {
+            std::fill_n(master + 6 * start, 6 * frames, std::byte{});
+            std::fill_n(buses + 18 * start, 18 * frames, std::byte{});
+        }
+        else
+        {
+            for (std::size_t i = start; i < start + frames; ++i)
+            {
+                std::memcpy(buses + 18 * i, master + 24 * i + 6, 18);
+                if (i != 0)
+                    std::memcpy(master + 6 * i, master + 24 * i, 6);
+            }
+        }
+        start += frames;
     }
 }
 

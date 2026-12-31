@@ -1,6 +1,7 @@
 // Sender packing only. A tick holds 48 input frames, split across two
 // engine blocks. Compare both transports on the same generated samples.
-// bench_driftnet [iterations] (0 runs a short smoke test).
+// bench_driftnet [iterations] [active stereo track mask, e.g. 0x5555]
+// 0 iterations runs a short smoke test. All eight bus channels stay active.
 #include "app/DriftNet.h"
 
 #include <algorithm>
@@ -13,6 +14,14 @@ int main(int argc, char** argv)
     using namespace app::driftnet;
     const int ticks = argc > 1 ? std::max(16, std::atoi(argv[1])) : 100000;
     engine::TrackTap::Block a {}, b {};
+    if (argc > 2)
+    {
+        const auto tracks = std::strtoul(argv[2], nullptr, 0);
+        for (unsigned t = 0; t < base::kTracks; ++t)
+            if ((tracks & (1u << t)) == 0)
+                a.present &= ~(std::uint64_t {3} << (2 * t));
+        b.present = a.present;
+    }
     for (int c = 0; c < kTotal; ++c)
         for (int i = 0; i < base::kBlockFrames; ++i)
         {
