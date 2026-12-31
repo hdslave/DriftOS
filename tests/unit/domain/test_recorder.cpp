@@ -2060,6 +2060,13 @@ TEST_CASE("Foundry overdubs keep the velocity and length of the hits already on 
     REQUIRE(rec.onEvent(scalePad(2, 4, 50, 46 - 60), 0, 0)); // a short one does not shorten the others
     REQUIRE(rec.onEvent(keyUp(2, 4, 0.25f, 46 - 60, true), 0, 0));
     CHECK(heardOn(bus, 2, 4) == Heard {{36, 100, 1}, {38, 40, 0.5}, {42, 120, 2}, {46, 50, 0.25}});
+    rec.update(true, false);
+    auto& pattern = const_cast<model::Project&>(bus.project()).scenes[0].patterns[0];
+    pattern.setLock({4, 2, model::LockSlot::MidiLength, 8.0}); // longer than any of its hits plays
+    for (const auto slot : model::kNoteLenSlots)
+        pattern.setLock({4, 2, slot, 0.25});
+    REQUIRE(rec.onEvent(scalePad(2, 4, 50, 37 - 60), 0, 0));
+    CHECK(lockValue(bus, 2, 4, model::LockSlot::MidiLength) == 8.0); // until the release
 }
 
 TEST_CASE("A later pass replaces the part of a plug-in it plays and leaves the others on the step",

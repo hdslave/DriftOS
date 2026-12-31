@@ -1517,6 +1517,24 @@ TEST_CASE("PluginHost: on its open page a plug-in can take its named keys off th
         name(16);
         CHECK(scale() == model::MidiScale {}); // when its names went, the player had the pads elsewhere
     }
+    SECTION("nor when the plug-in was loaded anew")
+    {
+        rig.router.command({"plugin.screen", 0, 0, 0});
+        const auto type = [&](model::TrackType t) {
+            rig.bus.execute(std::make_unique<edit::SetParam>(
+                params::ParamId::TrackType, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}),
+                static_cast<double>(t), edit::Coalesce::No));
+            rig.frames();
+            rig.router.view("plugin.page");
+        };
+        type(model::TrackType::Sample);
+        CHECK_FALSE(rig.plugins->tracks().live(0, 0));
+        type(model::TrackType::Plugin);
+        REQUIRE(rig.plugins->tracks().live(0, 0));
+        REQUIRE(rig.router.command({"plugin.screen", 1, 0, 0}));
+        name(16);
+        CHECK(scale() == model::MidiScale {});
+    }
     SECTION("back and forth")
     {
         rig.bus.replaceProject(withPlugin(model::Project {}, 0, 0, "test.instrument"));

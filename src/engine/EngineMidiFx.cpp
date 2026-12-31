@@ -348,6 +348,7 @@ void Engine::midiFxEndDue(int track, int frame) noexcept
         mfxNotes_[static_cast<std::size_t>(i)] = mfxNotes_[static_cast<std::size_t>(--mfxNumNotes_)];
         notes::NoteEvent off {};
         off.kind = notes::NoteKind::Off;
+        off.source = n.source;
         off.track = n.track;
         off.semitones = n.semitones;
         off.noteId = static_cast<std::int32_t>(n.id);
@@ -391,7 +392,7 @@ void Engine::midiFxPluginOut(const notes::mfx::Ev& ev, int transpose) noexcept
     e.gate = ev.len < 0;
     sources_.pushGenerated(e);
     mfxNotes_[static_cast<std::size_t>(mfxNumNotes_++)] = {ev.len > 0 ? t0 + ev.off + ev.len : INT64_MAX, ev.id,
-                                                           e.semitones, ev.track};
+                                                           e.semitones, ev.track, e.source};
 }
 
 void Engine::midiFxForgetChord(int track) noexcept
@@ -413,6 +414,7 @@ void Engine::midiFxEndPluginNotes(int track, int frame, bool heldOnly) noexcept
         mfxNotes_[static_cast<std::size_t>(i)] = mfxNotes_[static_cast<std::size_t>(--mfxNumNotes_)];
         notes::NoteEvent off {};
         off.kind = notes::NoteKind::Off;
+        off.source = n.source;
         off.track = n.track;
         off.semitones = n.semitones;
         off.noteId = static_cast<std::int32_t>(n.id);

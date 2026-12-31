@@ -336,7 +336,7 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
         const auto held = std::span(notes).first(static_cast<std::size_t>(keptNotes(pat, track, t.value(), step, notes)));
         const auto gone = std::ranges::remove_if(held, [&](int k) { return ! stays(k); }, &StepNote::pitch);
         c.count = static_cast<int>(held.size() - gone.size());
-        regrouped = c.count > 0;
+        regrouped = c.count > 0 && ! gone.empty();
         const auto chord = chordOf(pat, track, t.value(), step, track.seq.offset);
         for (std::size_t i = 0; i < static_cast<std::size_t>(c.count); ++i)
         {
@@ -352,6 +352,7 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
                 kept.take = own->take;
             }
             kept.before = true;
+            longest = std::max(longest, kept.length);
         }
     }
     if (regrouped) // the step's LENGTH is its longest note's, and that one may have gone

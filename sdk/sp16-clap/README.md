@@ -99,8 +99,10 @@ What the host does with a plug-in:
   are the steps of the SEQUENCE page and the piano roll, in the pattern on screen, and they play with the plug-in closed,
   in any scene and in every export. `info` says how long the pattern is, which bar the step keys show and which step
   plays; `sixteen_plugin_steps_t::changed` says when to ask again. What a plug-in writes is the player's to undo, and
-  writes of one drag undo together when they share an `edit` number. A step keeps what a plug-in does not write (its
-  parameter locks, a finer start or length); a step written without notes is cleared. Without the extension, or with the
+  writes of one drag undo together when they share an `edit` number. A drag ends when another pattern comes on screen:
+  the rest of it answers false. A step keeps what a plug-in does not write (its
+  parameter locks, a finer start or length); a step written without notes is cleared, and one written back unchanged, a
+  muted one too, stays as it is. Without the extension, or with the
   page closed, the functions answer false: draw a page that does without them.
 - **Notes played by hand.** A CLAP note event from the pads, a keyboard or NOTE REPEAT has `CLAP_EVENT_IS_LIVE`; one that a
   step plays does not.

@@ -51,15 +51,22 @@ int pitchLock(const model::Pattern& p, int track, int step)
     return own != nullptr ? static_cast<int>(std::lround(own->value)) : 0;
 }
 
-// The step's notes as they sound before TRANSPOSE. None when it has no trigger, sets locks only or is silenced.
+// The step's notes as they sound before TRANSPOSE. None when it has no trigger, sets locks only or is silenced. One that
+// PITCH moves off the keys does not sound.
 domain::StepChord soundingChord(const model::Pattern& p, const model::Track& tr, int track, int step)
 {
     if (! domain::strikes(p, track, step))
         return {};
     auto chord = domain::chordOf(p, tr, track, step, tr.seq.offset);
-    const int shift = pitchLock(p, track, step);
-    for (auto& n : std::span(chord.notes).first(static_cast<std::size_t>(chord.count)))
-        n.pitch = std::clamp(n.pitch + shift, 0, 127); // lint-ok: the MIDI key range
+    if (const int shift = pitchLock(p, track, step); shift != 0)
+    {
+        const auto notes = std::span(chord.notes).first(static_cast<std::size_t>(chord.count));
+        for (auto& n : notes)
+            n.pitch += shift;
+        const auto off = std::ranges::remove_if(notes, [](int key) { return key < 0 || key > 127; }, // lint-ok: MIDI keys
+                                                &domain::ChordNote::pitch);
+        chord.count -= static_cast<int>(off.size());
+    }
     return chord;
 }
 
@@ -111,6 +118,33 @@ void storeChance(model::Pattern& p, const model::Track& tr, int track, int step,
         lock(p, step, track, Slot::Probability, percent);
 }
 
+// The step as its plug-in reads it.
+sixteen_step_t shownStep(const model::Pattern& p, const model::Track& tr, int track, int step)
+{
+    const auto chord = soundingChord(p, tr, track, step);
+    sixteen_step_t out {};
+    out.count = static_cast<std::uint32_t>(chord.count);
+    out.repeats = static_cast<std::uint32_t>(repeatsOf(p, tr, track, step));
+    out.chance = static_cast<float>(std::clamp(chanceOf(p, tr, track, step) / kPercent, 0.0, 1.0));
+    for (int i = 0; i < chord.count; ++i)
+    {
+        const auto& n = chord.notes[static_cast<std::size_t>(i)];
+        out.notes[i] = {n.pitch, static_cast<float>(n.velocity / kLoudest), static_cast<float>(n.at / kPerBeat),
+                        static_cast<float>(n.length / kPerBeat)};
+    }
+    return out;
+}
+
+bool same(const sixteen_step_t& a, const sixteen_step_t& b)
+{
+    return a.count == b.count && a.repeats == b.repeats && a.chance == b.chance &&
+           std::ranges::equal(std::span(a.notes).first(a.count), std::span(b.notes).first(b.count),
+                              [](const sixteen_step_note_t& x, const sixteen_step_note_t& y) {
+                                  return x.key == y.key && x.velocity == y.velocity && x.start == y.start &&
+                                         x.length == y.length;
+                              });
+}
+
 // The wanted notes as a chord. One that the step has already keeps its place, and what it does not change stays exact.
 std::optional<domain::StepChord> chordFrom(const sixteen_step_t& wanted, const domain::StepChord& now, bool opensLoop)
 {
@@ -150,6 +184,8 @@ bool store(model::Pattern& p, const model::Track& tr, int track, int step, const
 {
     if (wanted.count > SIXTEEN_STEP_NOTES || ! std::isfinite(wanted.chance))
         return false;
+    if (same(wanted, shownStep(p, tr, track, step)))
+        return true; // it stays exactly as it is, also what a plug-in cannot see of it
     const auto now = soundingChord(p, tr, track, step);
     if (wanted.count == 0)
     {
@@ -166,13 +202,19 @@ bool store(model::Pattern& p, const model::Track& tr, int track, int step, const
     if (cell.empty() || cell.trig == model::Trig::Param)
         cell.trig = model::Trig::Full;
     p.clearLock(step, track, Slot::Pitch); // it is in the notes now
-    if (const auto* own = p.lock(step, track, Slot::Velocity); own != nullptr && own->value == 0)
+    if (const auto* own = p.lock(step, track, Slot::Velocity); own != nullptr && own->value == 0 &&
+                                                             cell.trig != model::Trig::Half)
         p.clearLock(step, track, Slot::Velocity); // it kept the step silent
     storeRepeats(p, tr, track, step, static_cast<int>(std::clamp<std::uint32_t>(wanted.repeats, 1, kMaxRepeats)));
     storeChance(p, tr, track, step, std::clamp(static_cast<double>(wanted.chance), 0.0, 1.0) * kPercent);
     return domain::storeChord(p, tr, track, step, *chord, tr.seq.offset);
 }
 } // namespace
+
+PluginSteps::Place PluginSteps::place() const
+{
+    return {sh_.bus().generation(), sh_.scene(), sh_.pattern(), sh_.track()};
+}
 
 bool PluginSteps::info(sixteen_steps_info_t& out)
 {
@@ -182,15 +224,12 @@ bool PluginSteps::info(sixteen_steps_info_t& out)
     const auto& pat = patternOf(sh_);
     const auto* state = sh_.ctx.state();
     Seen now;
-    now.project = sh_.bus().generation();
-    now.scene = sh_.scene();
-    now.number = sh_.pattern();
-    now.track = sh_.track();
-    now.pattern = sh_.bus().sceneRevisions()[static_cast<std::size_t>(now.scene)].pattern(
-        static_cast<std::size_t>(now.number));
+    now.place = place();
+    now.pattern = sh_.bus().sceneRevisions()[static_cast<std::size_t>(now.place.scene)].pattern(
+        static_cast<std::size_t>(now.place.number));
     now.length = sh_.playedSteps(pat.length);
     now.first = state != nullptr ? state->bars.shown() * base::kStepsPerBar : 0;
-    const auto grid = pat.loops.grid(now.length, static_cast<std::size_t>(now.track));
+    const auto grid = pat.loops.grid(now.length, static_cast<std::size_t>(now.place.track));
     now.loopFirst = grid.start;
     now.loopLength = grid.length;
     now.beats = grid.step;
@@ -222,18 +261,7 @@ bool PluginSteps::read(std::uint32_t step, sixteen_step_t& out)
     const auto& pat = patternOf(sh_);
     if (step >= static_cast<std::uint32_t>(sh_.playedSteps(pat.length)))
         return false;
-    const int s = static_cast<int>(step), t = sh_.track();
-    const auto chord = soundingChord(pat, tr, t, s);
-    out = {};
-    out.count = static_cast<std::uint32_t>(chord.count);
-    out.repeats = static_cast<std::uint32_t>(repeatsOf(pat, tr, t, s));
-    out.chance = static_cast<float>(std::clamp(chanceOf(pat, tr, t, s) / kPercent, 0.0, 1.0));
-    for (int i = 0; i < chord.count; ++i)
-    {
-        const auto& n = chord.notes[static_cast<std::size_t>(i)];
-        out.notes[i] = {n.pitch, static_cast<float>(n.velocity / kLoudest), static_cast<float>(n.at / kPerBeat),
-                        static_cast<float>(n.length / kPerBeat)};
-    }
+    out = shownStep(pat, tr, sh_.track(), static_cast<int>(step));
     return true;
 }
 
@@ -246,15 +274,23 @@ bool PluginSteps::write(std::uint32_t first, std::span<const sixteen_step_t> val
     const auto length = static_cast<std::size_t>(sh_.playedSteps(pat.length));
     if (first >= length || values.size() > length - first)
         return false;
+    // The pattern can change under the finger. A drag ends there and does not go on in the next one.
+    const auto at = place();
+    if (edit != 0 && edit == edit_ && at != editAt_)
+        return false;
     auto next = pat;
     for (std::size_t i = 0; i < values.size(); ++i)
         if (! store(next, tr, sh_.track(), static_cast<int>(first + i), values[i]))
             return false;
+    edit_ = edit;
+    editAt_ = at;
     if (next == pat)
         return true;
-    // Each track's plug-in counts its own edits. The SEQUENCE page's keys are small numbers.
-    const std::uint64_t join = edit != 0 ? static_cast<std::uint64_t>(sh_.track() + 1) << 32 | edit : 0;
-    return sh_.bus().execute(edit::makeSetValue("STEP", domain::patternValue(sh_.scene(), sh_.pattern()), std::move(next),
-                                                join != 0 ? edit::Coalesce::Yes : edit::Coalesce::No, join));
+    const auto slot = domain::patternValue(sh_.scene(), sh_.pattern());
+    if (edit == 0)
+        return sh_.bus().execute(edit::makeSetValue("STEP", slot, std::move(next), edit::Coalesce::No));
+    // The plug-in's number means nothing once its page was opened again.
+    const auto gesture = static_cast<std::uint64_t>(opening_) << 32 | edit;
+    return sh_.bus().execute(edit::makeGestureValue("STEP", slot, std::move(next), gesture));
 }
 } // namespace app::track

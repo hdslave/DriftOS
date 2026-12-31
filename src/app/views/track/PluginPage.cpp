@@ -107,6 +107,13 @@ struct Page
             sh.endPick();
     }
 
+    void offerSteps()
+    {
+        if (shown)
+            steps.opened();
+        node->instance().steps().offer(shown ? &steps : nullptr);
+    }
+
     void drop()
     {
         if (node == nullptr)
@@ -141,7 +148,7 @@ struct Page
         screen = std::make_unique<plugin::clap::PluginScreen>(inst);
         restarts = inst.restarts();
         inst.sampleMenu().offer(shown); // first: opening its page may ask
-        inst.steps().offer(shown ? &steps : nullptr);
+        offerSteps();
         if (shown)
             screen->open();
         ++changes;
@@ -369,7 +376,7 @@ struct Page
             if (node != nullptr)
             {
                 node->instance().sampleMenu().offer(shown);
-                node->instance().steps().offer(shown ? &steps : nullptr);
+                offerSteps();
             }
             if (screen != nullptr && shown && ! screen->isOpen())
                 screen->open();

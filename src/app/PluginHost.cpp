@@ -560,7 +560,6 @@ void PluginHost::readInstruments(int scene)
         if (pads.read == inst && pads.serial == inst->noteNamesSerial())
             continue;
         const bool sameOne = pads.read == inst;
-        pads.leftAlone = pads.leftAlone && sameOne;
         pads.read = inst;
         pads.serial = inst->noteNamesSerial();
         std::vector<model::drums::NamedKey> keys;

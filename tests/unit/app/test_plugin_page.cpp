@@ -1098,6 +1098,80 @@ TEST_CASE("plugin page: a plug-in's own page reads and writes the steps that pla
         CHECK(steps.read(5)->count == 1);
         CHECK(steps.read(7)->count == 0);
     }
+    SECTION("a drag that pauses is still one step to undo, and its number ends with the page")
+    {
+        double ms = 0;
+        rig.bus->setClock([&] { return ms; });
+        const auto before = pattern();
+        const auto put = [&](float velocity) { REQUIRE(steps.write(5, {stepOf({{40, velocity, 0, 0.25f}})}, 1)); };
+        put(0.3f);
+        ms += 60000;
+        put(0.4f);
+        REQUIRE(rig.bus->undo());
+        CHECK(pattern() == before);
+        REQUIRE(rig.bus->redo());
+        put(0.5f); // after an undo it is another one
+        REQUIRE(rig.bus->undo());
+        CHECK_THAT(steps.read(5)->notes[0].velocity, WithinAbs(0.4, 0.005));
+        put(0.6f);
+        shell.home();
+        draw();
+        REQUIRE(shell.open("track.plugin"));
+        draw();
+        put(0.7f); // the plug-in counts from 1 again
+        REQUIRE(rig.bus->undo());
+        CHECK_THAT(steps.read(5)->notes[0].velocity, WithinAbs(0.6, 0.005));
+        rig.bus->setClock({});
+    }
+    SECTION("a drag ends where the pattern under it changes")
+    {
+        const auto step = stepOf({{40, 1, 0, 0.25f}});
+        REQUIRE(steps.write(5, {step}, 1));
+        shell.state().pattern = 2; // counted from 1. A drawing would take the project's again.
+        CHECK(steps.read(5)->count == 0);
+        CHECK_FALSE(steps.write(5, {step}, 1));
+        CHECK(rig.bus->project().scenes[0].patterns[1].cells[0][5].empty());
+        REQUIRE(steps.write(5, {step}, 2)); // the next one goes to the pattern on screen
+        CHECK_FALSE(rig.bus->project().scenes[0].patterns[1].cells[0][5].empty());
+        REQUIRE(steps.write(6, {step}));
+        REQUIRE(steps.write(7, {step}, 1));
+        shell.state().pattern = 1;
+        REQUIRE(steps.write(5, {step})); // each its own
+    }
+    SECTION("a step written back as it was read stays exactly as it is")
+    {
+        for (const int step : {1, 2, 3, 4})
+            REQUIRE(domain::addStepNote(*rig.bus, at, step, 60, model::Trig::Full));
+        REQUIRE(domain::addStepNote(*rig.bus, at, 3, 110, model::Trig::Full));
+        lockStep(1, Slot::Pitch, 12);
+        lockStep(2, Slot::Pitch, -24);
+        lockStep(3, Slot::Pitch, 24); // 84, and one off the keys
+        REQUIRE(rig.bus->execute(std::make_unique<edit::SetStepCell>(
+            edit::StepAt {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, 4},
+            model::StepCell {.trig = model::Trig::Half}, edit::Coalesce::No)));
+        lockStep(4, Slot::Velocity, 0);
+        std::vector<sixteen_step_t> bar;
+        for (std::uint32_t s = 0; s < 8; ++s)
+            bar.push_back(*steps.read(s));
+        CHECK(bar[2].notes[0].key == 36);
+        REQUIRE(bar[3].count == 1); // the other one does not sound
+        CHECK(bar[3].notes[0].key == 84);
+        CHECK(bar[4].count == 1); // a HALF step sounds at VELOCITY 0, too
+        const auto before = pattern();
+        const auto undos = rig.bus->history().undoDepth();
+        REQUIRE(steps.write(0, bar));
+        CHECK(pattern() == before);
+        CHECK(rig.bus->history().undoDepth() == undos);
+        bar[6] = stepOf({{40, 1, 0, 0.25f}});
+        REQUIRE(steps.write(0, bar));
+        CHECK(steps.read(6)->count == 1);
+        for (const int step : {1, 2, 3, 4})
+            CHECK(pattern().lock(step, 0, step < 4 ? Slot::Pitch : Slot::Velocity) != nullptr);
+        bar[4].notes[0].key = 62;
+        REQUIRE(steps.write(4, {bar[4]}));
+        CHECK(pattern().cells[0][4].trig == model::Trig::Half);
+        CHECK(steps.read(4)->notes[0].key == 62);
+    }
     SECTION("the bar the step keys show, the track's loop and rate")
     {
         auto longer = pattern();

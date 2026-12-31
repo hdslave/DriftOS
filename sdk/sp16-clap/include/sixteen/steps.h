@@ -28,7 +28,7 @@ typedef struct sixteen_step_note
 
 typedef struct sixteen_step
 {
-    uint32_t count;   /* The notes, 0 to SIXTEEN_STEP_NOTES, each of another key. 0: the step plays none. */
+    uint32_t count;   /* The notes, 0 to SIXTEEN_STEP_NOTES, each of another key. 0: the step is empty or muted. */
     uint32_t repeats; /* How often the step strikes, 1 to 16. */
     float chance;     /* How likely it plays, 0 to 1. */
     sixteen_step_note_t notes[SIXTEEN_STEP_NOTES];
@@ -51,12 +51,15 @@ typedef struct sixteen_host_steps
 {
     uint32_t struct_size;
     uint32_t version;
-    /* All three answer false while the plug-in's page is closed, or when the plug-in has no steps to play. */
+    /* All three answer false while the plug-in's page is closed, when no steps play the plug-in, or for a step that is
+     * not below `length`. */
     bool(CLAP_ABI *info)(const clap_host_t* host, sixteen_steps_info_t* info);
     bool(CLAP_ABI *read)(const clap_host_t* host, uint32_t step, sixteen_step_t* value);
-    /* Writes `count` steps from `first`. A step written without notes is cleared as its step key clears it. What else a
-     * step holds stays. All steps are written, or none: false. The player can undo it. Writes that follow each other
-     * with the same `edit`, any number but 0, are one step to undo, such as those of one drag. 0: each is its own. */
+    /* Writes `count` steps from `first`, all of them or none: false. A step written back as read() gave it stays exactly
+     * as it was, also a muted one. Another step written without notes is cleared as its step key clears it. What else a
+     * step holds stays. The player can undo it. Writes that follow each other with the same `edit` are one step to undo:
+     * use one number for a whole drag, and another for the next. 0: the write is its own. False also when the steps have
+     * become another pattern's since an earlier write of that drag. */
     bool(CLAP_ABI *write)(const clap_host_t* host, uint32_t first, uint32_t count, const sixteen_step_t* values,
                           uint32_t edit);
 } sixteen_host_steps_t;

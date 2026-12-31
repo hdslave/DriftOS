@@ -346,6 +346,7 @@ void SourceBank::endOwnNotes() noexcept
         off.kind = notes::NoteKind::Off;
         off.frame = static_cast<std::uint8_t>(std::max<std::int64_t>(n.endsAt - start, 0));
         off.track = n.track;
+        off.source = n.source;
         off.channel = n.channel;
         off.noteId = n.id;
         off.semitones = n.semitones;
@@ -506,7 +507,7 @@ void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, c
                 on.noteId = static_cast<std::int32_t>(0x60000000u | (pluginNoteSeq_++ & 0x1FFFFFFFu));
             first = false;
             auto& note = pluginNotes_[static_cast<std::size_t>(numPluginNotes_++)];
-            note = {kWithTrigger, e.noteId, on.noteId, order, on.semitones, e.track, e.channel};
+            note = {kWithTrigger, e.noteId, on.noteId, order, on.semitones, e.track, e.channel, e.source};
             if (const auto length = play.own.lengths[k]; length != 0 && (e.gateFrames <= 0 || length < e.gateFrames))
             {
                 note.endsAt = frameOf(e.frame) + length;
@@ -617,6 +618,7 @@ bool SourceBank::endPluginNotes(int track, std::int32_t owner, notes::NoteEvent 
         pluginNotes_[static_cast<std::size_t>(i)] = pluginNotes_[static_cast<std::size_t>(--numPluginNotes_)];
         --pluginNotesOf_[idx(track)];
         end.track = n.track;
+        end.source = n.source;
         end.channel = n.channel;
         end.noteId = n.id;
         end.semitones = n.semitones;
