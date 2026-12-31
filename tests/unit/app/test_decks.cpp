@@ -512,13 +512,17 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     REQUIRE(rig.wait([&] { return ! rig.status(0).waiting; }));
     draw();
     finger(hal::TouchEvent::Kind::Down, 700, 270);
+    rig.run(60);
+    CHECK_FALSE(rig.status(0).held); // it may be a tap
     draw();
-    CHECK(rig.status(0).held);
+    rig.run(60);
+    CHECK(rig.status(0).held); // it stayed
+    draw();
     CHECK(drew("SCRATCH"));
-    finger(hal::TouchEvent::Kind::Move, 700 - 96, 270); // 60 pixels, half a second
+    finger(hal::TouchEvent::Kind::Move, 700 - 12 - 96, 270); // it sets off, then 60 pixels, half a second
     rig.run(200);
     CHECK(rig.status(0).position == Catch::Approx(22080).margin(400));
-    finger(hal::TouchEvent::Kind::Up, 700 - 96, 270);
+    finger(hal::TouchEvent::Kind::Up, 700 - 12 - 96, 270);
     rig.run(60);
     draw();
     CHECK_FALSE(rig.status(0).held);
@@ -548,7 +552,7 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     REQUIRE(rig.track(0, 0).deck.hotCues.size() == 1);
     CHECK(rig.track(0, 0).deck.hotCues[0].pad == 0);
     const bool quantized = rig.track(0, 0).deck.quantize;
-    const auto key = [](int i) { return 16 + 60 + 128.5f * static_cast<float>(i); };
+    const auto key = [](int i) { return 16 + 52 + 112.5f * static_cast<float>(i); };
     tap(key(4), 494);
     CHECK(rig.track(0, 0).deck.quantize != quantized);
     tap(key(5), 494); // JOG: NUDGE
@@ -1230,4 +1234,144 @@ TEST_CASE("app: a song that is still being opened follows its track, and a cue b
     REQUIRE(rig.track(0, 6).deck.hotCues.size() == 1);
     CHECK(rig.track(0, 6).deck.hotCues[0].frame == 12345);
     CHECK(rig.track(1, 6).deck.hotCues.empty());
+}
+
+TEST_CASE("app: SET 1 moves the bar of a song on every deck and is kept with it", "[app][deck][loop]")
+{
+    const dsp::BeatGrid detected {22050, 45200}; // 120 BPM, found two beats late
+    const auto marked = detected.anchored(1100 + 4 * 22050 + 950);
+    CHECK(marked.beat == detected.beat);
+    CHECK(marked.downbeat == 1100);
+    CHECK(detected.anchored(-1) == detected);
+    CHECK_FALSE(dsp::BeatGrid {}.anchored(1100).known());
+    gui::screens::DeckView panel;
+    panel.state = gui::screens::DeckView::State::Ready;
+    CHECK(panel.beatOfBar(0) == -1);
+    panel.beat = marked.beat / 44100;
+    panel.downbeat = detected.downbeat / 44100;
+    CHECK(panel.beatOfBar(1100.0 / 44100) == 2);
+    panel.downbeat = marked.downbeat / 44100;
+    CHECK(panel.beatOfBar(0) == 3);
+    for (int n = 0; n < 20; ++n)
+        CHECK(panel.beatOfBar((1100.0 + 22050 * n) / 44100) == n % 4);
+
+    Rig rig("decks-bar");
+    twoDecks(rig);
+    REQUIRE_FALSE(rig.decks->markBeatOne(0, 2, false));
+    rig.decks->load(0, 2, rig.lib / "Samples" / "two.wav", {});
+    REQUIRE(rig.ready(2));
+    REQUIRE(rig.wait([&] { return rig.status(2).analysed; }));
+    rig.run(70);
+    rig.samples.workers().drain();
+    const auto id = rig.track(0, 2).deck.song;
+    auto* store = rig.decks->songs();
+    auto data = store->read(id);
+    REQUIRE(data);
+    REQUIRE(data->analysed);
+    twoDecks(rig);
+    rig.run(10);
+    data->grid = detected;
+    REQUIRE(store->write(id, *data, nullptr, store->turn()));
+    const auto load = [&](int t) {
+        rig.decks->load(0, t, rig.lib / "Samples" / "two.wav", {});
+        REQUIRE(rig.ready(t));
+    };
+    load(2);
+    load(5);
+    REQUIRE(rig.status(2).grid == detected);
+    CHECK_FALSE(rig.status(2).markedBar);
+    rig.decks->seek(0, 2, 89300);
+    REQUIRE(rig.wait([&] { return rig.status(2).position == 89300 && ! rig.status(2).waiting; }));
+    REQUIRE(rig.decks->markBeatOne(0, 2, false));
+    CHECK(rig.status(2).position == 89300);
+    for (const int t : {2, 5})
+    {
+        CHECK(rig.status(t).grid == marked);
+        CHECK(rig.status(t).markedBar);
+    }
+    rig.run(70);
+    rig.samples.workers().drain();
+    twoDecks(rig);
+    rig.run(10);
+    load(5);
+    CHECK(rig.status(5).grid == marked);
+    REQUIRE(rig.decks->markBeatOne(0, 5, true));
+    CHECK(rig.status(5).grid == detected);
+    CHECK_FALSE(rig.status(5).markedBar);
+}
+
+TEST_CASE("app: a deck loops, slips and jumps by beats from the DECK page's commands", "[app][deck][loop]")
+{
+    using namespace gui::screens;
+    using Loop = base::LoopAction;
+    Rig rig("decks-loop");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "two.wav", {});
+    REQUIRE(rig.ready(2));
+    REQUIRE(rig.wait([&] { return rig.status(2).analysed; }));
+    rig.run(70);
+    rig.samples.workers().drain();
+    auto* store = rig.decks->songs();
+    const auto id = rig.track(0, 2).deck.song;
+    auto data = store->read(id);
+    REQUIRE(data);
+    twoDecks(rig);
+    rig.run(10);
+    data->grid = {22050, 0};
+    REQUIRE(store->write(id, *data, nullptr, store->turn()));
+    rig.decks->load(0, 2, rig.lib / "Samples" / "two.wav", {});
+    REQUIRE(rig.ready(2));
+
+    app::AppContext context;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    auto& shell = host->shell();
+    shell.state().selectedTrack = 3;
+    const auto view = [&] { return shell.viewAs<DeckView>(kDeckView); };
+    REQUIRE(view() != nullptr);
+    CHECK_FALSE(view()->loopKeys);
+    REQUIRE(shell.command({kDeckBank, 1}));
+    CHECK(view()->loopKeys);
+
+    REQUIRE(shell.command({kDeckJump, 4}));
+    REQUIRE(rig.wait([&] { return rig.status(2).position == 4 * 22050 && ! rig.status(2).waiting; }));
+    REQUIRE(shell.command({kDeckJump, -16})); // no further back than the start
+    REQUIRE(rig.wait([&] { return rig.status(2).position == 0 && ! rig.status(2).waiting; }));
+
+    const auto loop = [&](Loop action, int eighths = 0) { return shell.command({kDeckLoop, static_cast<int>(action), eighths}); };
+    REQUIRE(loop(Loop::Slip));
+    REQUIRE(shell.command({kDeckPlay}));
+    rig.play(20);
+    REQUIRE(loop(Loop::Auto, 16));
+    rig.play(200);
+    auto s = rig.status(2);
+    REQUIRE(s.loop.active);
+    CHECK(s.loop.in == 0);
+    CHECK(s.loop.out == 44100);
+    CHECK(s.position < 44100);
+    CHECK(s.loop.returning > 44100);
+    CHECK(view()->loop.out == Catch::Approx(1.0));
+    CHECK(view()->loop.slip);
+    REQUIRE(loop(Loop::Reloop)); // EXIT
+    rig.play(10);
+    CHECK_FALSE(rig.status(2).loop.active);
+    CHECK(rig.status(2).position > 200 * 256);
+
+    // A hot cue held on the page: back to where the song would be, also when the page asks for another track by then.
+    REQUIRE(shell.command({kDeckHotCue, 3}));
+    REQUIRE(shell.command({kDeckHotCueUp}));
+    rig.play(4);
+    REQUIRE(rig.track(0, 2).deck.hotCues.size() == 1);
+    const auto place = rig.track(0, 2).deck.hotCues[0].frame;
+    rig.play(100);
+    const auto before = rig.status(2).position;
+    REQUIRE(before > place + 10000); // (the cue is on the nearest beat)
+    REQUIRE(shell.command({kDeckHotCue, 3}));
+    rig.play(20);
+    CHECK(rig.status(2).position < place + 25 * 256);
+    shell.state().selectedTrack = 9;
+    REQUIRE(shell.command({kDeckHotCueUp}));
+    rig.play(4);
+    CHECK(rig.status(2).position > before + 20 * 256);
+    CHECK_FALSE(shell.command({kDeckLoop, static_cast<int>(Loop::In)}));
 }

@@ -145,6 +145,8 @@ DeckSource::State DeckSource::state() const noexcept
     s.held = shownHeld_.load(kNow);
     s.position = taken ? position_.load(kNow) : seekFrame_.load(kNow);
     s.cue = cue_.load(kNow);
+    s.loop = {shownIn_.load(kNow), shownOut_.load(kNow), shownReturn_.load(kNow),
+              shownLoop_.load(kNow), shownSlip_.load(kNow), shownError_.load(kNow)};
     s.speed = static_cast<double>(shownSpeed_.load(kNow));
     s.bend = static_cast<double>(shownBend_.load(kNow));
     s.key = shownKey_.load(kNow);
@@ -211,11 +213,17 @@ void DeckSource::push(const notes::NoteEvent& e) noexcept
         playing_ = cueing_ = false;
         return;
     }
-    if (e.kind != notes::NoteKind::On || hitCount_ >= kHits)
+    const bool cueEnds = e.cueHeld && e.kind == notes::NoteKind::Off;
+    if ((e.kind != notes::NoteKind::On && ! cueEnds) || hitCount_ >= kHits)
         return;
     Command c;
     c.frame = std::min<int>(e.frame, kBlockFrames - 1);
-    if (e.source == notes::NoteSource::Sequencer || e.source == notes::NoteSource::Retrigger)
+    if (cueEnds)
+    {
+        c.what = Do::EndHotCue;
+        c.value = e.hotCuePad();
+    }
+    else if (e.source == notes::NoteSource::Sequencer || e.source == notes::NoteSource::Retrigger)
     {
         // The router resolves separately timed notes before their step's locks expire.
         if (e.notesLater)
@@ -244,7 +252,9 @@ void DeckSource::push(const notes::NoteEvent& e) noexcept
         {
             case notes::DeckPad::Play: c.what = Do::Toggle; break;
             case notes::DeckPad::HotCue:
-                c.what = e.source == notes::NoteSource::Midi ? Do::RecallHotCue : Do::HotCue;
+                c.what = e.cueHeld                              ? Do::HoldHotCue
+                         : e.source == notes::NoteSource::Midi ? Do::RecallHotCue
+                                                                : Do::HotCue;
                 c.value = e.hotCuePad();
                 break;
             case notes::DeckPad::ClearHotCue: c.what = Do::ClearHotCue, c.value = e.pad; break;
@@ -260,6 +270,8 @@ void DeckSource::allNotesOff(int) noexcept
 {
     playing_ = cueing_ = false;
     hand_.held = nudged_.held = false;
+    diversion_ = Slip::Off;
+    loop_.returning = -1;
     hitCount_ = 0;
     pad_->stop();
 }
@@ -282,12 +294,17 @@ void DeckSource::goTo(std::int64_t frame) noexcept
 {
     if (hand_.on)
         letGo();
+    loop_.active = false;
+    diversion_ = Slip::Off;
+    loop_.returning = -1;
     jump_ = frame;
     lean_ = 0.0;
 }
 
 void DeckSource::switchTo(bool on) noexcept
 {
+    if (! on && playing_ && ! loop_.active && ! cueing_)
+        divert(Slip::Pause);
     if (on && ended_ && jump_ == kNoCue) // from the top again; a file that broke off is tried again where it did
         jump_ = frames_ - kernels::indexOf(pos_) < static_cast<std::int64_t>(sampleRate_) ? 0 : kernels::indexOf(pos_);
     if (on && ! playing_)
@@ -301,6 +318,12 @@ void DeckSource::switchTo(bool on) noexcept
         lean_ = 0.0;
     }
     playing_ = on;
+    if (on)
+    {
+        returnFrom(Slip::Pause);
+        if (loop_.active && diversion_ == Slip::Off)
+            divert(Slip::Loop);
+    }
 }
 
 std::int64_t DeckSource::onBeat(std::int64_t frame) const noexcept
@@ -314,6 +337,214 @@ void DeckSource::mark(int hotCue, std::int64_t frame) noexcept
 {
     (hotCue < 0 ? cue_ : hot_[static_cast<std::size_t>(hotCue)]).store(frame, std::memory_order_relaxed);
     marks_.push({hotCue, frame}); // (full: the project keeps the cue it had)
+}
+
+void DeckSource::divert(Slip reason) noexcept
+{
+    if (! loop_.slip || ! playing_)
+        return;
+    if (diversion_ == Slip::Off)
+        loop_.returning = jump_ == kNoCue ? pos_ : jump_ * kernels::kOne;
+    diversion_ = reason;
+}
+
+void DeckSource::returnFrom(Slip reason) noexcept
+{
+    if (diversion_ != reason)
+        return;
+    diversion_ = Slip::Off;
+    const auto target = std::exchange(loop_.returning, Fixed {-1});
+    if (target >= frames_ * kernels::kOne)
+    {
+        if (hand_.on)
+            letGo();
+        jump_ = kNoCue;
+        waiting_ = false;
+        playing_ = cueing_ = false;
+        ended_ = true;
+        pos_ = frames_ * kernels::kOne;
+        gain_ = 0;
+        return;
+    }
+    relocate(target);
+}
+
+// A decoded loop boundary keeps its sub-frame phase and gain. Only a cold
+// reloop or slip return needs the normal asynchronous seek path.
+void DeckSource::relocate(Fixed target) noexcept
+{
+    if (hand_.on)
+        letGo();
+    const auto frame = kernels::indexOf(target);
+    const auto from = std::max<std::int64_t>(0, frame - kTapsBefore);
+    shifting_ = align_ = ended_ = false;
+    leaves_ = 0;
+    joining_ = kJoin;
+    joinL_ = tailL_;
+    joinR_ = tailR_;
+    // A correction can land well inside the loop. Keep the beginning pinned throughout the move.
+    const auto pin = loop_.active ? std::min(from, std::max<std::int64_t>(0, kernels::indexOf(loop_.in) - kTapsBefore))
+                                  : from;
+    if (window_->ready() && frame < window_->end() && window_->hold(pin, static_cast<int>(from - pin)))
+    {
+        pos_ = target;
+        jump_ = kNoCue;
+        waiting_ = cueActive_ = false;
+        return;
+    }
+    gain_ = 0.0f;
+    jump_ = frame;
+    jump();
+    pos_ = target;
+}
+
+// Blend from the outgoing sample without consuming any extra song time.
+void DeckSource::smoothJoin(float* l, float* r, int n) noexcept
+{
+    for (int i = 0; i < n && joining_ > 0; ++i, --joining_)
+    {
+        const float mix = static_cast<float>(joining_) / kJoin;
+        l[i] += mix * (joinL_ - l[i]);
+        r[i] += mix * (joinR_ - r[i]);
+    }
+    tailL_ = l[n - 1];
+    tailR_ = r[n - 1];
+}
+
+void DeckSource::followLoop() noexcept
+{
+    const auto length = loop_.out - loop_.in;
+    const auto past = pos_ - loop_.out;
+    relocate(loop_.in + (past < length ? past : past % length));
+}
+
+void DeckSource::loopCommand(base::LoopAction action, int eighths) noexcept
+{
+    using Action = base::LoopAction;
+    using Error = base::LoopError;
+    const auto reject = [this](Error error) {
+        loop_.error = error;
+        errorFrames_ = 2 * base::kEngineRate;
+    };
+    loop_.error = Error::None;
+    if (action == Action::Slip)
+    {
+        loop_.slip = ! loop_.slip;
+        if (! loop_.slip)
+        {
+            diversion_ = Slip::Off;
+            loop_.returning = -1;
+        }
+        else if (loop_.active)
+            divert(Slip::Loop);
+        return;
+    }
+    if (action == Action::Reloop && loop_.active)
+    {
+        loop_.active = false;
+        returnFrom(Slip::Loop);
+        return;
+    }
+    if (diversion_ == Slip::Pause)
+    {
+        // Setting a loop while parked takes over from the suspended playback.
+        diversion_ = Slip::Off;
+        loop_.returning = -1;
+    }
+    const Fixed end = frames_ * kernels::kOne;
+    const Fixed mark = onBeat(here()) * kernels::kOne;
+    auto first = loop_.in;
+    auto length = loop_.out - first;
+    auto beats = loopBeats_;
+    switch (action)
+    {
+        case Action::In:
+            if (mark >= end)
+                return reject(Error::End);
+            loopBeats_ = 0;
+            loop_.in = mark;
+            loop_.out = -1;
+            loop_.active = false;
+            if (diversion_ == Slip::Loop)
+            {
+                loop_.returning = -1;
+                diversion_ = Slip::Off;
+            }
+            return;
+        case Action::Out:
+            if (! loop_.pending())
+                return;
+            length = mark - first;
+            if (length == 0 && grid_.known() && quantize_.load(std::memory_order_relaxed))
+                length = kernels::toFixed(grid_.beat);
+            break;
+        case Action::Auto:
+            if (! grid_.known())
+                return reject(Error::Grid);
+            if (eighths < 1 || eighths > 512)
+                return;
+            if (! loop_.active)
+            {
+                first = mark;
+                // Right after a seek, the nearest beat can precede the
+                // decoder's new window. Never schedule a cold rewind for
+                // the first wrap. Keep playing up to the next grid point.
+                if (playing_ && jump_ == kNoCue && first < pos_ && quantize_.load(std::memory_order_relaxed))
+                {
+                    const auto pin = std::max<std::int64_t>(0, kernels::indexOf(first) - kTapsBefore);
+                    const auto head = std::max<std::int64_t>(0, kernels::indexOf(pos_) - kTapsBefore);
+                    if (! window_->ready() || ! window_->hold(pin, static_cast<int>(head - pin)))
+                        first = std::llround(grid_.frameOf(std::ceil(grid_.beatsAt(kernels::fromFixed(pos_))))) *
+                                kernels::kOne;
+                }
+            }
+            beats = eighths / 8.0;
+            break;
+        case Action::Half:
+        case Action::Double:
+            if (! loop_.active)
+                return;
+            beats *= action == Action::Half ? 0.5 : 2.0;
+            length = action == Action::Half ? length / 2 : length * 2;
+            break;
+        case Action::Reloop:
+            if (first < 0 || loop_.out <= first)
+                return;
+            break;
+        case Action::Slip: return;
+    }
+    if (beats > 0 && grid_.known())
+        length = kernels::toFixed(grid_.beat * beats);
+    if (! validLoop(first, length))
+        return;
+    loopBeats_ = beats;
+    loop_.in = first;
+    loop_.out = first + length;
+    loop_.active = true;
+    if (action == Action::Reloop)
+        playing_ = true;
+    divert(Slip::Loop);
+    if (action == Action::Reloop || ! playing_ || jump_ != kNoCue)
+        relocate(first);
+    else if (pos_ >= loop_.out)
+        followLoop();
+    if (action == Action::Reloop && beatLoop())
+        align_ = locked();
+}
+
+bool DeckSource::validLoop(Fixed first, Fixed length) noexcept
+{
+    using Error = base::LoopError;
+    if (length < kernels::toFixed(sampleRate_ / 64.0))
+        loop_.error = Error::Short;
+    else if (length > window_->capacity() / 2 * kernels::kOne)
+        loop_.error = Error::Long;
+    else if (length > frames_ * kernels::kOne - first)
+        loop_.error = Error::End;
+    else
+        return true;
+    errorFrames_ = 2 * base::kEngineRate;
+    return false;
 }
 
 void DeckSource::act(const Command& c) noexcept
@@ -349,6 +580,14 @@ void DeckSource::act(const Command& c) noexcept
                 goTo(cue_.load(std::memory_order_relaxed));
             }
             break;
+        case Do::Loop:
+            loopCommand(c.action, c.value);
+            break;
+        case Do::EndHotCue:
+            if (c.value == heldCue_) // (another one pressed meanwhile plays on)
+                returnFrom(Slip::Hot);
+            break;
+        case Do::HoldHotCue:
         case Do::HotCue:
         case Do::RecallHotCue:
             if (! known(c.value))
@@ -356,11 +595,19 @@ void DeckSource::act(const Command& c) noexcept
             if (const auto place = hot_[static_cast<std::size_t>(c.value)].load(std::memory_order_relaxed);
                 place == kNoCue)
             {
-                if (c.what == Do::HotCue)
+                if (c.what != Do::RecallHotCue)
                     mark(c.value, onBeat(here()));
             }
             else
             {
+                if (c.what == Do::HoldHotCue && loop_.slip && playing_ && ! cueing_)
+                {
+                    loop_.active = false;
+                    divert(Slip::Hot);
+                    heldCue_ = c.value;
+                    relocate(place * kernels::kOne);
+                    break;
+                }
                 goTo(place);
                 cueing_ = false;
                 playing_ = align_ = true;
@@ -384,7 +631,10 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
 {
     hand_.held = nudged_.held = false;
     if (! on)
+    {
+        returnFrom(Slip::Scratch);
         return;
+    }
     if (nudge && playing_ && ! hand_.on)
     {
         nudged_ = {true, 0.0, nudged_.speed};
@@ -395,6 +645,13 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
         gain_ = 0.0f;
         jump();
     }
+    if (loop_.active)
+    {
+        loop_.active = false;
+        returnFrom(Slip::Loop);
+    }
+    if (playing_)
+        divert(Slip::Scratch);
     const bool moving = ! hand_.on && gain_ > 0.0f;
     keyLeaves_ = moving && shifted_ > 0.0f;
     if (! hand_.on)
@@ -485,7 +742,28 @@ double DeckSource::bend(double own) noexcept
 void DeckSource::takeCommands(const BlockContext& ctx) noexcept
 {
     if (shared_ != nullptr)
-        shared_->read(grid_, gridSeen_);
+    {
+        const auto mark = beatOne_.load(std::memory_order_relaxed);
+        if (shared_->read(analysis_, gridSeen_) || mark != beatOneSeen_)
+        {
+            const auto previous = grid_;
+            grid_ = analysis_.anchored(mark);
+            beatOneSeen_ = mark;
+            // A provisional grid can change after many repeats. Keep the IN point and the beat count.
+            if (beatLoop() && grid_.known() && grid_.beat != previous.beat)
+            {
+                const auto length = kernels::toFixed(grid_.beat * loopBeats_);
+                if (validLoop(loop_.in, length))
+                {
+                    loop_.out = loop_.in + length;
+                    if (pos_ >= loop_.out && jump_ == kNoCue)
+                        followLoop();
+                }
+                else
+                    loopBeats_ = 0; // retain the last safe manual interval
+            }
+        }
+    }
     if (const auto serial = seekSerial_.load(std::memory_order_acquire); serial != seekSeen_)
     {
         seekSeen_ = serial;
@@ -518,9 +796,31 @@ DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexc
     lock.step = perFrame * grid_.beat * beats_;
     const double at0 = (ctx.playing ? ctx.ppqStart : ctx.beats) + at * perFrame;
     lock.unit = std::min(1.0, beats_);
+    if (beatLoop())
+        lock.unit = std::min(lock.unit, loopBeats_); // HALVE can repeat a subdivision of a beat
     const double off = grid_.beatsAt(kernels::fromFixed(pos_)) - at0 * beats_ - lean_;
     lock.off = off - lock.unit * std::round(off / lock.unit);
     return lock;
+}
+
+// Use the normal loop join for a large phase correction. At either edge choose the equivalent
+// beat inside the loop so SYNC cannot exit it or seek across the song.
+void DeckSource::alignLoop(const Lock& lock) noexcept
+{
+    const auto correction = kernels::toFixed(lock.off * grid_.beat);
+    if (std::abs(correction) < kernels::kOne)
+    {
+        align_ = false; // on the beat already, preserve the shifter and the current join
+        return;
+    }
+    auto offset = pos_ - loop_.in - correction;
+    const auto unit = kernels::toFixed(lock.unit * grid_.beat);
+    const auto length = loop_.out - loop_.in;
+    if (offset < 0)
+        offset += unit;
+    else if (offset >= length)
+        offset -= unit;
+    relocate(loop_.in + std::clamp(offset, Fixed {0}, length - 1));
 }
 
 // Half or twice DriftOS's tempo, whatever is nearest to the song's own. Near the middle between two it keeps the one it
@@ -556,17 +856,24 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
         pickOctave(ctx.bpm, first);
         const auto lock = lockAt(ctx, 0);
         step = lock.step;
-        if (playing_ && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
+        const bool inLoop = beatLoop() && pos_ >= loop_.in && (diversion_ == Slip::Off || diversion_ == Slip::Loop);
+        const bool straight = ! loop_.active && diversion_ == Slip::Off;
+        if (playing_ && (straight || inLoop) && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
         {
             if (nudged && ! align_)
                 lean_ += lock.off; // it stays where the finger leaves it
             else
             {
                 align_ = align_ || (gain_ == 1.0f && std::fabs(lock.off) > (first ? kMostAtFirst : kMostOff));
-                if (align_)
-                    jump_ = kernels::indexOf(pos_); // silent for a moment, then piece() moves it
-                const double pull = lock.off * grid_.beat / (kPullSeconds * sampleRate_);
-                extra -= step * std::clamp(pull, -kMostPull, kMostPull);
+                if (align_ && inLoop)
+                    alignLoop(lock);
+                else
+                {
+                    if (align_)
+                        jump_ = kernels::indexOf(pos_); // silent for a moment, then piece() moves it
+                    const double pull = lock.off * grid_.beat / (kPullSeconds * sampleRate_);
+                    extra -= step * std::clamp(pull, -kMostPull, kMostPull);
+                }
             }
         }
     }
@@ -953,7 +1260,9 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     {
         shifting_ = false;
         shifted_ = key_ != 0 ? 1.0f : 0.0f;
-        if (std::exchange(align_, align_ && ! playing_) && playing_ && locked())
+        // Leave auto-loop alignment for steer() once the buffer is ready and the deck is audible.
+        if (! beatLoop() && std::exchange(align_, align_ && ! playing_) && playing_ && ! loop_.active &&
+            diversion_ == Slip::Off && locked())
         {
             const auto lock = lockAt(ctx, at);
             double place = kernels::fromFixed(pos_) - lock.off * grid_.beat;
@@ -1008,7 +1317,11 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
         n = 1; // look again from here
         return false;
     }
-    const bool dry = ! finished && room <= 2 * kFadeFrames;
+    // The guard above already accounts for interpolation and shifter
+    // lookahead. A complete loop has no dependency on the following audio.
+    const bool wraps = loop_.active && ! cueActive_ && jump_ == kNoCue &&
+                       loop_.out <= stop * kernels::kOne;
+    const bool dry = ! finished && ! wraps && room <= 2 * kFadeFrames;
     const bool on = playing_ && jump_ == kNoCue && ! dry;
     if (gain_ == 0.0f && ! on)
     {
@@ -1025,12 +1338,33 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     if (gain_ != target)
         n = std::min(n, std::max(1, static_cast<int>(std::fabs(target - gain_) * kFadeFrames)));
 
-    if (! cueActive_ && ! window_->hold(srcHoldFrom))
+    // Preserve the start and its sinc taps. Even the longest loop leaves a quarter
+    // of the window ahead for the shifter and normal playback on exit.
+    auto pin = srcHoldFrom;
+    if (loop_.active || loop_.pending())
+    {
+        const auto first = kernels::indexOf(loop_.in);
+        if (loop_.pending() && index - first > window_->capacity() / 2)
+        {
+            loop_.in = -1;
+            loop_.error = base::LoopError::Long;
+            errorFrames_ = 2 * base::kEngineRate;
+        }
+        else
+            pin = std::min(pin, std::max<std::int64_t>(0, first - kTapsBefore));
+    }
+    if (! cueActive_ && ! window_->hold(pin, static_cast<int>(srcHoldFrom - pin)) && ! window_->hold(srcHoldFrom))
     {
         jump_ = index; // (it cannot be: the place is held since it began)
         gain_ = 0.0f;
         n = 1;
         return false;
+    }
+    if (loop_.active && jump_ == kNoCue)
+    {
+        const auto leftInLoop = loop_.out - pos_;
+        if (leftInLoop > 0 && leftInLoop < run_ * n)
+            n = static_cast<int>((leftInLoop + run_ - 1) / run_);
     }
     copyOut(l, r, n);
     if (gain_ != target)
@@ -1045,6 +1379,8 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
 
 bool DeckSource::render(const BlockContext& ctx, float* l, float* r) noexcept
 {
+    if (errorFrames_ > 0 && (errorFrames_ -= ctx.frames) <= 0)
+        loop_.error = base::LoopError::None;
     takeCommands(ctx);
     const auto from = here();
     const int frames = std::min(ctx.frames, kBlockFrames);
@@ -1058,6 +1394,17 @@ bool DeckSource::render(const BlockContext& ctx, float* l, float* r) noexcept
         if (next < hitCount_)
             n = std::min(n, hits_[static_cast<std::size_t>(next)].frame - at);
         const bool wrote = hand_.on ? scratch(l + at, r + at, n) : piece(ctx, at, l + at, r + at, n);
+        if (loop_.returning >= 0 && (playing_ || diversion_ == Slip::Pause))
+            loop_.returning += std::min(run_ * n, frames_ * kernels::kOne - loop_.returning);
+        if (wrote)
+            smoothJoin(l + at, r + at, n);
+        else
+        {
+            tailL_ = tailR_ = 0;
+            joining_ = 0;
+        }
+        if (loop_.active && jump_ == kNoCue && pos_ >= loop_.out)
+            followLoop();
         if (wrote && ! sounds)
         {
             std::fill(l, l + at, 0.0f);
@@ -1127,6 +1474,13 @@ void DeckSource::publish() noexcept
 {
     constexpr auto kNow = std::memory_order_relaxed;
     position_.store(here(), kNow);
+    const auto frame = [](Fixed f) { return f < 0 ? kNoCue : kernels::indexOf(f); };
+    shownIn_.store(frame(loop_.in), kNow);
+    shownOut_.store(frame(loop_.out), kNow);
+    shownReturn_.store(frame(loop_.returning), kNow);
+    shownLoop_.store(loop_.active, kNow);
+    shownSlip_.store(loop_.slip, kNow);
+    shownError_.store(loop_.error, kNow);
     shownPlaying_.store(playing_, kNow);
     shownCueing_.store(cueing_, kNow);
     shownWaiting_.store(hand_.on ? ! window_->ready() : waiting_, kNow);

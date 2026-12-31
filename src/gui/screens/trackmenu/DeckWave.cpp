@@ -39,33 +39,69 @@ DeckWave::DeckWave(ScreenHost* host, float x, float y, int width, int near) noex
 
 void DeckWave::hand(bool on) { host_->command({kDeckGrab, on ? 1 : 0}); }
 
-void DeckWave::press(const DeckView& v, float x, Grip grip)
+// The finger has the song. `settled`: it follows from here on; else once the finger has moved on from `x`.
+void DeckWave::take(float x, bool settled)
+{
+    grip_ = Grip::Hand;
+    fromX_ = x;
+    settled_ = settled;
+    hand(true);
+}
+
+float DeckWave::aimAt(float x) const noexcept { return std::clamp((x - whole_.x) / whole_.w, 0.0f, 1.0f); }
+
+void DeckWave::press(const DeckView& v, float x, float y, Grip grip, double nowMs)
 {
     drop();
     grip_ = v.ready() ? grip : Grip::Rest;
-    fromX_ = x;
-    fromY_ = -1;
-    if (grip_ == Grip::Hand)
-        hand(true);
-    else if (grip_ == Grip::Aim)
-        aim_ = std::clamp((x - whole_.x) / whole_.w, 0.0f, 1.0f);
+    downMs_ = nowMs;
+    fromX_ = x_ = x;
+    fromY_ = y;
+    settled_ = false;
+    if (grip_ == Grip::Aim)
+        aim_ = aimAt(x);
 }
 
-void DeckWave::drag(const DeckView& v, float x, float y)
+void DeckWave::tick(double nowMs)
 {
-    if (fromY_ < 0)
-        fromY_ = y;
-    if (grip_ == Grip::Rest && v.ready() && touch::pastTap(x - fromX_, y - fromY_))
+    if (grip_ == Grip::Touch && nowMs - downMs_ >= kHoldMs)
+        take(x_, false); // what it drifted until now does not move the song
+}
+
+void DeckWave::drag(const DeckView& v, float x, float y, double nowMs)
+{
+    tick(nowMs);
+    x_ = x;
+    const float by = x - fromX_;
+    switch (grip_)
     {
-        grip_ = Grip::Hand;
-        fromX_ = x; // from here on: the song does not jump by what a tap may wander
-        hand(true);
+    case Grip::Rest:
+        if (v.ready() && touch::pastTap(by, y - fromY_))
+            take(x, true); // from here on: the song does not jump by what a tap may wander
+        break;
+    case Grip::Touch:
+        if (std::abs(by) >= kSetOff)
+            take(x, true);
+        break;
+    case Grip::Hand:
+        if (! settled_)
+        {
+            if (std::abs(by) < kSettle)
+                break;
+            settled_ = true;
+            fromX_ += std::copysign(kSettle, by);
+        }
+        if (v.wave.perSecond > 0)
+            host_->command({kDeckDrag, static_cast<int>(std::lround(static_cast<double>((fromX_ - x) / px) /
+                                                                    v.wave.perSecond * kDeckDragSpan))});
+        break;
+    case Grip::Aim:
+        settled_ = settled_ || touch::pastTap(by, 0) || (nowMs - downMs_ >= kHoldMs && std::abs(by) >= kSettle);
+        if (settled_)
+            aim_ = aimAt(x);
+        break;
+    case Grip::None: break;
     }
-    else if (grip_ == Grip::Hand && v.wave.perSecond > 0)
-        host_->command({kDeckDrag, static_cast<int>(std::lround(static_cast<double>((fromX_ - x) / px) /
-                                                                v.wave.perSecond * kDeckDragSpan))});
-    else if (grip_ == Grip::Aim)
-        aim_ = std::clamp((x - whole_.x) / whole_.w, 0.0f, 1.0f);
 }
 
 bool DeckWave::lift()
@@ -75,7 +111,7 @@ bool DeckWave::lift()
     drop();
     if (was == Grip::Aim)
         host_->command({kDeckSeek, static_cast<int>(std::lround(to * static_cast<float>(kDeckSeekSpan)))});
-    return was == Grip::Rest;
+    return was == Grip::Rest || was == Grip::Touch;
 }
 
 void DeckWave::drop()
@@ -94,7 +130,8 @@ double DeckWave::seconds(const DeckView& v) const noexcept
 
 bool DeckWave::dirty(const DeckView& v, double nowMs) const noexcept
 {
-    return v.ready() && (picture_ == nullptr || picture_->dirty(v, nowMs) || marksOf(v) != drawn_);
+    return v.ready() && (picture_ == nullptr || picture_->dirty(v, nowMs) || marksOf(v) != drawn_ ||
+                         grip_ == Grip::Touch); // (tick)
 }
 
 void DeckWave::draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::uint32_t colour)
@@ -116,12 +153,49 @@ void DeckWave::draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::
     const int at = pixel(static_cast<double>(v.fraction()));
     if (at > 0)
         dl.fill({whole_.x, whole_.y, static_cast<float>(at) * px, whole_.h}, theme::withOpacity(ground, 0.6f * fade));
+    loop(dl, ctx, v, ground);
     marks(dl, ctx, v);
     const auto groundInk = theme::withOpacity(ground, fade);
     mark(dl, near_, width_, picture_->playhead(), 2, p.playhead, groundInk);
     mark(dl, whole_, width_, at, 2, p.playhead, groundInk);
     if (aim_ >= 0)
         mark(dl, whole_, width_, pixel(static_cast<double>(aim_)), 2, p.accent, groundInk);
+}
+
+// The loop as a band between its two ends in both parts, grey once it is left (RELOOP starts it again); and where the
+// song would be by now with SLIP.
+void DeckWave::loop(DrawList& dl, const UiContext& ctx, const DeckView& v, std::uint32_t ground) const
+{
+    const auto& p = ctx.palette;
+    const auto& l = v.loop;
+    if (v.length <= 0 || v.wave.perSecond <= 0)
+        return;
+    const auto part = [&](RectF r, auto pixelAt) {
+        const auto line = [&](double seconds, std::uint32_t ink) {
+            if (const int x = pixelAt(seconds); x >= 0 && x < width_)
+                mark(dl, r, width_, x, 2, ink, ground);
+        };
+        if (l.in >= 0)
+        {
+            const auto ink = l.active || l.pending() ? p.warn : p.text3;
+            const int first = std::max(0, pixelAt(l.in)), last = l.active ? std::min(width_, pixelAt(l.out)) : 0;
+            if (last > first)
+            {
+                RectF band {r.x + static_cast<float>(first) * px, r.y, static_cast<float>(last - first) * px, r.h};
+                dl.fill(band, theme::withOpacity(ink, 0.16f));
+                band.h = 3 * px;
+                dl.fill(band, ink);
+            }
+            line(l.in, ink);
+            if (l.out > l.in)
+                line(l.out, ink);
+        }
+        if (l.returning >= 0)
+            line(l.returning, p.accent);
+    };
+    constexpr std::int64_t kFar = 1 << 20;
+    part(near_, [&](double t) { return static_cast<int>(std::clamp(picture_->pixelOf(v, t), -kFar, kFar)); });
+    part(whole_, [&](double t) { return static_cast<int>(std::lround(std::min(t / v.length, 1.0) * (width_ - 1))); });
 }
 
 // The beats at the edges of the near part, a bar's first one longer; CUE and the hot cues as lines with their names, and

@@ -721,7 +721,9 @@ private:
             if (hit == DeckPadCard::Hit::Nothing && ! song)
                 return false;
             if (song && v != nullptr)
-                wave.press(*v, x, v->ready() && contains(wave.wholeHit(), x, y) ? DeckWave::Grip::Aim : DeckWave::Grip::Rest);
+                wave.press(*v, x, y,
+                           v->ready() && contains(wave.wholeHit(), x, y) ? DeckWave::Grip::Aim : DeckWave::Grip::Rest,
+                           nowMs);
             focusedDown_ = focus_ == kDeckItem;
             focus_ = song ? kDeckItem : kDeckPadItem;
             bindFocused();
@@ -739,7 +741,7 @@ private:
         if (wave.grip() == DeckWave::Grip::None)
             return false;
         if (! lifted && v != nullptr)
-            wave.drag(*v, x, y);
+            wave.drag(*v, x, y, nowMs);
         else if (lifted && wave.lift() && (focusedDown_ || v == nullptr || v->state == DeckView::State::Empty))
             activate(kDeckItem); // a tap on the song that was selected already; without one it chooses the first
         return true;
