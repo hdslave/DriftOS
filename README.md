@@ -54,7 +54,7 @@ a DECK track, so keep a copy of a project that you may open there again. The lis
 | What to try | Where to start |
 | --- | --- |
 | Update without a computer program | Drop a ZIP into `updates` on the stick: a new DriftOS, a plug-in, EMBER16 or a folder of sounds. [The launcher](#programs-plug-ins-and-samples) installs it at the next start and finishes the job if the stick is pulled out halfway. |
-| Play whole songs | A **DECK** track plays a song from the stick, two at once, with scratching, hot cues, beat sync and key. Hot cues can be sequenced and recorded. |
+| Play whole songs | A **DECK** track plays a song from the stick, two at once, with scratching, hot cues, loops, slip, beat jumps, beat sync and key. Hot cues can be sequenced and recorded. |
 | Build beats | [GENERATE](docs/quest/README.md#generate-in-depth) is new: kits, beats, MORPH and MY PARTS. NOTES adds a bass, a lead and chords in one key. DRUM MACHINE puts the whole kit on one track. |
 | Cut up a sample | [SLICE](#sample-editing-and-files) is rebuilt for touch, and each slice can have its own REVERSE, PITCH and LEVEL. |
 | Draw and edit movement | CLIPS shows recorded motion and plug-in automation in one place, and [MOTION RECORD](#motion-record-with-plug-ins) records plug-in controls. |
@@ -73,6 +73,7 @@ a DECK track, so keep a copy of a project that you may open there again. The lis
   recorded there with an older DriftOS can end a little earlier on a swung step. More LENGTH on that step brings it back.
 - MIDI and EXTERNAL SYNTH are one track type, **EXTERNAL MIDI**. Projects with either open as they were.
 - In the MIXER a tap on a track number mutes it at once and no longer selects the track.
+- In SCENE MANAGER one tap on a pattern switches to it, as on the stock software.
 - GENERATE no longer has SLIDE.
 - **SHIFT + BACK** undoes the last 16 edits, and SHIFT + HOME brings them back. It was 4. SHIFT + the UTILITY key
   lists them with what each one changed, and goes straight to the one you pick.
