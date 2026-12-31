@@ -368,18 +368,14 @@ APP_NOINLINE float DynamicEq::Band::targetDb() const noexcept
     return std::bit_cast<float>((bits & 0x80000000u) | magnitude);
 }
 
-// Magnitudes are nonnegative, so integer order matches float order. ARMv7
-// can compare the four lanes without a scalar FP status transfer per lane.
 static base::simd::F32x4 flushTiny(base::simd::F32x4 x) noexcept
 {
-    using namespace base::simd;
-    const auto tiny = I32x4::splat(std::bit_cast<int>(dsp::strip::kTiny));
-    return select(lessThan(bitsOf(abs(x)), tiny), F32x4::zero(), x);
+    return zeroBelow(x, base::simd::F32x4::splat(dsp::strip::kTiny));
 }
 
-// With four high-pass keys, all lanes use the same mix. Run both channels
-// independently over all four bands, sharing the poles and one peak vector.
-void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) noexcept
+// With four bells or four high-pass keys, each channel can scan all
+// four bands at once. The two stereo histories stay independent.
+template <bool Bell> void DynamicEq::detectFourKeys(const float* stereo, int windows, Peaks& peaks) noexcept
 {
     using namespace base::simd;
     using Key = Band::KeyCoefficients;
@@ -388,7 +384,7 @@ void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) n
                           bands_[2].key.*member, bands_[3].key.*member);
     };
     const auto a1 = pack(&Key::a1), a2 = pack(&Key::a2), a3 = pack(&Key::a3);
-    const auto m1 = F32x4::splat(bands_[0].key.m1); // fixed high-pass damping
+    const auto m1 = Bell ? pack(&Key::m1) : F32x4::splat(bands_[0].key.m1);
     const auto history = [&](int i) { return join(states_[i].c1, states_[i].c2); };
     auto l1 = history(0), r1 = history(1), l2 = history(2), r2 = history(3);
     transpose4(l1, r1, l2, r2);
@@ -398,7 +394,10 @@ void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) n
         const auto v2 = addProduct(addProduct(c2, a2, c1), a3, v3);
         c1 = v1 + v1 - c1;
         c2 = v2 + v2 - c2;
-        return absDiff(addProduct(x, m1, v1), v2);
+        if constexpr (Bell)
+            return abs(v1);
+        else
+            return absDiff(addProduct(x, m1, v1), v2);
     };
     for (int w = 0; w < windows; ++w)
     {
@@ -410,6 +409,9 @@ void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) n
             const auto right = step(r1, r2, F32x4::splat(in[1]));
             high = max(high, max(left, right));
         }
+        // The bell scale is positive and constant for the whole window.
+        if constexpr (Bell)
+            high = high * m1;
         high.store(peaks[w]);
         l1 = flushTiny(l1);
         r1 = flushTiny(r1);
@@ -431,9 +433,15 @@ void DynamicEq::detectKeys(const float* stereo, int windows, Peaks& peaks) noexc
     using namespace base::simd;
     // Keep detector pairs in band order even when a neighbouring key changes shape.
     static_assert(deq::kBands == 4);
-    const auto highKey = [&](int k) { return bands_[k].currentShape == deq::HighShelf; };
-    if (highKey(0) && highKey(1) && highKey(2) && highKey(3))
-        return detectHighKeys(stereo, windows, peaks);
+    const int shape = bands_[0].currentShape;
+    if (bands_[1].currentShape == shape && bands_[2].currentShape == shape &&
+        bands_[3].currentShape == shape)
+    {
+        if (shape == deq::HighShelf)
+            return detectFourKeys<false>(stereo, windows, peaks);
+        if (shape == deq::Bell)
+            return detectFourKeys<true>(stereo, windows, peaks);
+    }
     for (int i = 0; i < deq::kBands; i += 2)
     {
         const int p = i, q = i + 1;
@@ -624,7 +632,7 @@ void DynamicEq::process(float* left, float* right, const ProcessContext&) noexce
                 if (moving(b.frequency) || moving(b.q))
                     stable = false;
             }
-            stable &= b.shape == b.currentShape;
+            stable = stable && b.shape == b.currentShape;
         }
         return stable;
     };
