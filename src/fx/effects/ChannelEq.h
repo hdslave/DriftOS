@@ -21,6 +21,8 @@ class ChannelEq final : public EffectBase
 {
 public:
     void prepare(double sampleRate, int maxBlock) override;
+    // Mixer strips move only the three gains. Prepare the fixed tuning on the message thread.
+    void prepareFixedBands(double sampleRate, int maxBlock);
     void reset() noexcept override;
     void setParam(int index, float value01) noexcept override;
     void setOption(int which, int value) noexcept override; // kClearState
@@ -50,6 +52,7 @@ private:
     template <bool Vector> void run(float* left, float* right) noexcept;
 
     double fs_ = 44100.0;
+    double warped_[3] {}, fixedMidQ_ = 0; // zero Q selects the fully variable EQ
     static constexpr int kParamCount = 10;
     float v_[kParamCount] = {0.0f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 0.5f, 0.5f, 0.75f};
     static constexpr int kStages = 5; // LO CUT, LOW, MID, HIGH, HI CUT

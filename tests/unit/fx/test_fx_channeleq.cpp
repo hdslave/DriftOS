@@ -330,6 +330,36 @@ TEST_CASE("strip kit: the vector filter, the pair and the cascade give the scala
     }
 }
 
+TEST_CASE("strip kit: an unpaired band clears only sub-threshold state after frame 16", "[fx][channeleq][simd]")
+{
+    using dsp::strip::kSub;
+    using dsp::strip::kTiny;
+    using dsp::strip::Svf;
+    // The identity state transition lets each accumulator be heard directly.
+    for (bool first : {true, false})
+    {
+        Svf filter;
+        filter.m0 = 0;
+        filter.m1 = first ? 1.0f : 0.0f;
+        filter.m2 = first ? 0.0f : 1.0f;
+        const float below = std::nextafter(-kTiny, 0.0f);
+        filter.l1 = filter.l2 = kTiny;
+        filter.r1 = filter.r2 = below;
+        Svf* list[] = {&filter};
+        float left[N] {}, right[N] {};
+        Svf::cascadeBlock(list, 1, left, right);
+        for (int i = 0; i < N; ++i)
+        {
+            CHECK(left[i] == kTiny);
+            CHECK(right[i] == (i < kSub ? below : 0.0f));
+        }
+        CHECK(filter.l1 == kTiny);
+        CHECK(filter.l2 == kTiny);
+        CHECK(filter.r1 == 0.0f);
+        CHECK(filter.r2 == 0.0f);
+    }
+}
+
 TEST_CASE("strip kit: a cascade over a whole block gives its sub-blocks' bits", "[fx][channeleq][simd]")
 {
     using dsp::strip::Svf;
@@ -559,4 +589,58 @@ TEST_CASE("fx.channeleq: octave targets preserve the original knob laws through 
     CHECK(matches(0.1, 100.0));
     CHECK(matches(1000.0, 16.0));
     CHECK(matches(20.0, 1000.0));
+}
+
+TEST_CASE("fx.channeleq: fixed mixer tuning follows three moving gains and releases on retune",
+          "[fx][channeleq][fixed-bands]")
+{
+    for (const double rate : {44100.0, 48000.0})
+    {
+        CAPTURE(rate);
+        ChannelEq strip, reference;
+        strip.prepareFixedBands(rate, N);
+        reference.prepare(rate, N);
+        const auto ctx = fxtest::context(rate);
+        std::mt19937 generator(451);
+        const auto unit = [&] { return static_cast<float>(generator() & 16383u) / 16383.0f; };
+        const auto change = [&](int index, float v) {
+            strip.setParam(index, v);
+            reference.setParam(index, v);
+        };
+        float peakError = 0;
+        for (int b = 0; b < 4096; ++b)
+        {
+            if (b % 7 == 0 || b % 7 == 1)
+                for (const int i : {1, 3, 4})
+                    change(i, b % 49 == 0 ? 0.5f : unit());
+            if (b == 4000)
+            {
+                change(2, 0.25f);
+                change(7, 0.75f);
+                change(8, 0.9f);
+                change(9, 0.35f);
+            }
+            if (b % 113 == 0)
+            {
+                strip.reset();
+                reference.reset();
+            }
+            float l[N], r[N], x[N], y[N];
+            for (int i = 0; i < N; ++i)
+            {
+                l[i] = x[i] = (unit() - 0.5f) * 0.2f;
+                r[i] = y[i] = (unit() - 0.5f) * 0.2f;
+            }
+            strip.process(l, r, ctx);
+            reference.process(x, y, ctx);
+            for (int i = 0; i < N; ++i)
+            {
+                const float error = std::abs(l[i] - x[i]) + std::abs(r[i] - y[i]);
+                if (! std::isfinite(error))
+                    FAIL("nonfinite output");
+                peakError = std::max(peakError, error);
+            }
+        }
+        CHECK(peakError < 0.00001f);
+    }
 }
