@@ -14,6 +14,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -874,25 +875,31 @@ TEST_CASE("Leaving an open project scan drops the late results", "[file-workflow
 
 TEST_CASE("Loading waveform animates by elapsed time and respects reduced motion", "[loading-wave]")
 {
-    gui::LoadingWave wave {108, 52};
-    gui::DrawList draw;
-    const auto sprite = [&](double time, bool reduced) {
-        draw.clear();
-        wave.draw(draw, gui::tokens::classic, time, reduced, {0, 0, 174, 84});
-        REQUIRE(draw.commands().size() == 1);
-        const auto* image = draw.commands().front().image;
-        REQUIRE(image);
-        REQUIRE(image->pixels);
-        return std::vector<std::uint32_t>(image->pixels, image->pixels + image->width * image->height);
+    const auto checkMotion = [](std::uint16_t width, std::uint16_t height) {
+        CAPTURE(width, height);
+        gui::LoadingWave wave {width, height};
+        gui::DrawList draw;
+        const auto sprite = [&](double time, bool reduced) {
+            draw.clear();
+            wave.draw(draw, gui::tokens::classic, time, reduced, {0, 0, 174, 84});
+            REQUIRE(draw.commands().size() == 1);
+            const auto* image = draw.commands().front().image;
+            REQUIRE(image);
+            REQUIRE(image->pixels);
+            return std::vector<std::uint32_t>(image->pixels, image->pixels + image->width * image->height);
+        };
+        const auto first = sprite(0, false);
+        CHECK_FALSE(wave.dirty(12));
+        CHECK(wave.dirty(40));
+        CHECK(sprite(40, false) != first);
+        CHECK(sprite(4000, false) == first);
+        CHECK(sprite(4080, false) == sprite(80, false));
+        CHECK(sprite(120, true) == first);
+        CHECK_FALSE(wave.dirty(260));
     };
-    const auto first = sprite(0, false);
-    CHECK_FALSE(wave.dirty(12));
-    CHECK(wave.dirty(40));
-    CHECK(sprite(40, false) != first);
-    CHECK(sprite(4000, false) == first);
-    CHECK(sprite(4080, false) == sprite(80, false));
-    CHECK(sprite(120, true) == first);
-    CHECK_FALSE(wave.dirty(260));
+    checkMotion(52, 24);
+    checkMotion(108, 52);
+    checkMotion(280, 96);
 
     snapshot::ShellFixture fx;
     bool cancelled = false;
@@ -906,6 +913,54 @@ TEST_CASE("Loading waveform animates by elapsed time and respects reduced motion
     touch(fx, bounds.right() - 90, bounds.bottom() - 48, gui::touch::kDown);
     CHECK(cancelled);
     CHECK_FALSE(fx.shell->topPopup());
+}
+
+TEST_CASE("Loading traces stay low, keep a readable centre and fade at both ends", "[loading-wave]")
+{
+    const auto check = [](std::uint16_t width, std::uint16_t height) {
+        gui::LoadingWave wave {width, height};
+        gui::DrawList draw;
+        for (double ms : {0.0, 375.0, 1500.0, 2750.0, 3984.0})
+        {
+            CAPTURE(width, height, ms);
+            draw.clear();
+            wave.draw(draw, gui::tokens::classic, ms, false, {0, 0, float(width), float(height)});
+            REQUIRE(draw.commands().size() == 1);
+            const auto* image = draw.commands().front().image;
+            REQUIRE(image);
+            REQUIRE(image->width == width);
+            REQUIRE(image->height == height);
+            if (width == 280)
+            {
+                // The scale stays fixed behind the project search trace.
+                const auto tick = [&](int x) { return image->pixels[18 * image->stride + x] >> 24; };
+                CHECK(tick(20) > tick(30));
+                CHECK(tick(30) > 0);
+                CHECK(tick(25) == 0);
+            }
+            const int margin = height / 6;
+            unsigned outerPeak = 0;
+            for (int x = 0; x < width; ++x)
+            {
+                unsigned peak = 0;
+                for (int y = 0; y < height; ++y)
+                {
+                    const auto alpha = image->pixels[y * image->stride + x] >> 24;
+                    peak = std::max(peak, alpha);
+                    if (y < margin || y >= height - margin)
+                        outerPeak = std::max(outerPeak, alpha);
+                }
+                if (x == 0 || x == width - 1)
+                    CHECK(peak == 0);
+                if (x >= width / 4 && x < 3 * width / 4)
+                    CHECK(peak >= 128);
+            }
+            CHECK(outerPeak < 128);
+        }
+    };
+    check(52, 24);
+    check(108, 52);
+    check(280, 96);
 }
 
 TEST_CASE("Loading waveform on project scans lets touch cancel and retry", "[loading-wave]")
