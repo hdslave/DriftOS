@@ -236,6 +236,7 @@ TEST_CASE("history view: steps, locks and groups of them", "[undo][history]")
 TEST_CASE("history view: a value changed twice in one step reads from the first to the last", "[undo][history]")
 {
     Rig r;
+    r.set(ParamId::TrackPan, Rig::track(0, 5), 1);
     r.set(ParamId::TrackVolume, Rig::track(0, 0), 10);
     r.bus.beginGroup("RECORD");
     r.set(ParamId::TrackVolume, Rig::track(0, 0), 20);
@@ -247,9 +248,11 @@ TEST_CASE("history view: a value changed twice in one step reads from the first 
         CHECK(r.view().steps.at(0).change == "30 \xE2\x86\x92 40");
         CHECK(r.row(1) == "RECORD | SCENE 01 \xC2\xB7 TRACK 1 | 3 CHANGES");
         CHECK(r.view().steps.at(2).change == "100 \xE2\x86\x92 10");
+        CHECK(r.fresh(0).ends_with("| 30 \xE2\x86\x92 40"));
+        CHECK(r.fresh(2).ends_with("| 100 \xE2\x86\x92 10"));
     };
     rows();
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         REQUIRE(r.bus.undo());
         rows();
@@ -304,6 +307,12 @@ TEST_CASE("history view: an insert's knob as a parameter of its track, and its l
     CHECK(knob.change.ends_with(" \xE2\x86\x92 2.6 Hz"));
     CHECK(r.view().steps[3].change == knob.change);
     CHECK(r.fresh(3) == "RATE | " + knob.place + " | "); // the whole effect's step cannot be read against one knob's
+    REQUIRE(r.go(-3));
+    CHECK(r.fresh(3) == "RATE | " + knob.place + " | " + knob.change);
+    r.bus.beginGroup("RECORD");
+    r.set(id, Rig::track(0, 2), 0.5);
+    r.bus.endGroup();
+    CHECK(r.fresh(1) == "RATE | " + knob.place + " | "); // nor in a pass
 }
 
 TEST_CASE("history view: the page's command stops where a step may not run", "[undo][history]")
@@ -474,6 +483,14 @@ TEST_CASE("history view: the tempo and MASTER with scenes of their own", "[undo]
     REQUIRE(r.bus.execute(domain::scenes::setCurrent(r.p(), 1, 0)));
     r.bus.endGroup();
     CHECK(r.view().steps[0].change.starts_with("FROM "));
+    r.set(ParamId::ProjectTempo, base::Scope::project(), 100);
+    CHECK(r.view().steps[0].change.starts_with("140"));
+    r.bus.beginGroup("RECORD"); // one that writes nothing
+    REQUIRE(r.bus.execute(domain::scenes::setCurrent(r.p(), 0, 0)));
+    REQUIRE(r.bus.execute(domain::scenes::setCurrent(r.p(), 1, 0)));
+    r.bus.endGroup();
+    r.set(ParamId::ProjectTempo, base::Scope::project(), 110);
+    CHECK(r.view().steps[0].change.starts_with("140"));
 
     r.set(ParamId::SceneMasterVolume, scene, 80);
     CHECK(r.view().steps[0].change == "PROJECT \xE2\x86\x92 80");
