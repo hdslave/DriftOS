@@ -235,6 +235,10 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         if (context_.plugins != nullptr)
             context_.plugins->setMotionRest(scene, track, key, taken ? Instance::MotionTaken : Instance::MotionLive, on);
     };
+    surface_->recorder().keepsNote = [this](int scene, int track, int played, int held) {
+        return context_.plugins != nullptr && context_.plugins->keepsNote(scene, track, played, held);
+    };
+    surface_->performer().keepsNote = surface_->recorder().keepsNote;
     registerAreas(router_, context_);
     midiMap_ = std::make_unique<MidiMap>(context_);
     shell_->midiMap = midiMap_.get();

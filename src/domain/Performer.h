@@ -137,6 +137,7 @@ public:
     void setPadMode(PadMode m) noexcept;
     void setSelected(int track) noexcept;
     void setShift(bool held) noexcept;
+    NoteKeeper keepsNote; // which notes of a held step stay with the pads' (setStepPitches)
     PadMode padMode() const noexcept { return mode_; }
     // The pads' fast path (domain/PadTriggers) played this pad already: padPress / padRelease post nothing.
     void setDirectPads(bool on) noexcept { direct_ = on; }

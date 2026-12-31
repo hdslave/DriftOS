@@ -112,6 +112,7 @@ TEST_CASE("domain: the keys a plug-in names go on the pads of a track without a 
         REQUIRE(bus.redo());
         REQUIRE(domain::plugins::followPadMap(bus, 1, 6, full, few));
         CHECK(t.midiScale == few);
+        CHECK_FALSE(domain::plugins::turnPadMapOn(bus, 1, 6, full)); // they are on names already
         REQUIRE(bus.undo()); // no step of its own: undo is the giving of the map
         CHECK(t.midiScale == model::MidiScale {});
         CHECK(t.plugin.id == "org.example.kit");

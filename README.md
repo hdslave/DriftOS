@@ -594,6 +594,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **TRANSPOSE on PLUGIN tracks.** An instrument that supports the optional `org.sixteen.transpose/1` extension
   adds the track's TRANSPOSE itself: to the steps, to the notes you play live and, while it runs, to a sequence of
   its own. Any other instrument gets the steps' keys transposed.
+- **A plug-in's own page and your steps.** An instrument that supports the optional `org.sixteen.steps/1` extension
+  shows and edits the steps of the pattern on screen on its own page: the same notes as on the step keys and in the
+  piano roll, in the bar the step keys show. Locks stay, and one drag there is one step to undo. If the plug-in names
+  its pads while its page is open, untouched pads change to them, and back when it takes the names away. One that plays
+  drums and a synth on one track can keep them apart: REC, or a pad on a held step, then replaces the notes of the part
+  you play and leaves the others on the step.
 - **Muting PLUGIN tracks.** In STOP SOUND mode a mute silences everything the instrument plays, held notes, drones
   and a sequence of its own included. In STOP STEPS mode the instrument's own sequence stops with the track's steps
   and comes back in time.

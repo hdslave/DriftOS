@@ -187,6 +187,7 @@ private:
         std::uint32_t order = 0; // of its trigger: the oldest goes first
         std::int8_t semitones = 0;
         std::uint8_t track = 0, channel = 0;
+        notes::NoteSource source = notes::NoteSource::Pad; // its Off says the same
     };
     std::array<PluginNote, kPluginNotes> pluginNotes_ {};
     std::array<std::uint8_t, kTracks> pluginNotesOf_ {}; // per track

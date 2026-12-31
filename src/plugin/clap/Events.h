@@ -38,7 +38,7 @@ public:
     std::uint64_t dropped() const noexcept { return dropped_; }
 
     bool note(std::uint16_t type, std::uint32_t time, std::int32_t noteId, std::int16_t port, std::int16_t channel,
-              std::int16_t key, double velocity) noexcept;
+              std::int16_t key, double velocity, std::uint32_t flags = 0) noexcept;
     bool expression(std::int32_t expressionId, std::uint32_t time, std::int32_t noteId, std::int16_t port,
                     std::int16_t channel, std::int16_t key, double value) noexcept;
     bool midi(std::uint32_t time, std::uint16_t port, std::uint8_t status, std::uint8_t d1, std::uint8_t d2) noexcept;

@@ -218,6 +218,7 @@ public:
     using Moved = std::function<void(int track, const domain::PluginTarget& target, double value)>;
     void takeMotion(int scene, const Moved& moved);
     void setMotionRest(int scene, int track, std::string_view key, plugin::clap::Instance::MotionRest why, bool on);
+    bool keepsNote(int scene, int track, int played, int held); // domain::NoteKeeper: what the instrument says
 
     bool audioLoadHigh() const; // UI redraws use the latest audio period's DSP load.
     void scanAtBoot() { startScan(false); } // synchronous, before audio starts

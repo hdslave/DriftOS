@@ -229,6 +229,18 @@ bool followPadMap(edit::CommandBus& bus, int scene, int track, const model::Midi
     return true;
 }
 
+bool turnPadMapOn(edit::CommandBus& bus, int scene, int track, const model::MidiScale& map)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return false;
+    const model::MidiScale untouched;
+    if (map == untouched || bus.project().scenes[scene].tracks[track].midiScale != untouched)
+        return false;
+    bus.execute(std::make_unique<FollowPadMap>(scene, track, map));
+    bus.markModified({});
+    return true;
+}
+
 std::unique_ptr<edit::Command> chooseDrumMap(const model::Project& project, int scene, int track)
 {
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)

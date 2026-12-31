@@ -140,6 +140,7 @@ struct PluginHost::TrackInstrument
     std::string plugin;                           // the plug-in at that place when it was last looked at
     bool announce = false;                        // the player just chose it: say so when it hears LINE IN
     bool wantsPads = false;                       // the player chose it, and no names have reached the pads yet
+    bool leftAlone = false;                       // the pads were on something else when its names went: they stay there
     const plugin::clap::Instance* read = nullptr; // the instance and the reading `map` is from
     std::uint32_t serial = 0;
     model::MidiScale map;
@@ -579,6 +580,7 @@ void PluginHost::readInstruments(int scene)
             notice_(std::string(gui::pluginName(track.plugin.id, track.plugin.name)) + " HEARS LINE IN");
         if (pads.read == inst && pads.serial == inst->noteNamesSerial())
             continue;
+        const bool sameOne = pads.read == inst;
         pads.read = inst;
         pads.serial = inst->noteNamesSerial();
         std::vector<model::drums::NamedKey> keys;
@@ -586,12 +588,16 @@ void PluginHost::readInstruments(int scene)
             keys.push_back({n.key, n.name});
         auto map = model::drums::namedPadMap(track.plugin.name, keys);
         const auto was = std::exchange(pads.map, map);
+        const bool followed = domain::plugins::followPadMap(bus_, scene, t, was, map);
         if (keys.empty())
-            domain::plugins::followPadMap(bus_, scene, t, was, map);
+        {
+            if (was != model::MidiScale {})
+                pads.leftAlone = ! followed;
+        }
         else if (std::exchange(pads.wantsPads, false))
             domain::plugins::givePadMap(bus_, scene, t, map);
-        else
-            domain::plugins::followPadMap(bus_, scene, t, was, map);
+        else if (was == model::MidiScale {} && sameOne && ! pads.leftAlone && inst->steps().source() != nullptr)
+            domain::plugins::turnPadMapOn(bus_, scene, t, map); // switched on by hand: its page is open
     }
 }
 
@@ -640,6 +646,11 @@ void PluginHost::setMotionRest(int scene, int track, std::string_view key, plugi
         inst = &node->instance();
     if (inst != nullptr && inst->info().id == lane->plugin)
         inst->setMotionRest(track::parameterId(*inst, lane->parameter), why, on);
+}
+
+bool PluginHost::keepsNote(int scene, int track, int played, int held)
+{
+    return tracks_.live(scene, track) && tracks_.node(scene, track)->instance().steps().keeps(played, held);
 }
 
 void PluginHost::reconcileFx(const plugin::clap::StateStore& store)

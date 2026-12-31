@@ -637,6 +637,7 @@ private:
         std::uint32_t id = 0;
         std::int8_t semitones = 0;
         std::uint8_t track = 0;
+        notes::NoteSource source = notes::NoteSource::Pad;
     };
     static constexpr int kMidiFxPluginNotes = 256;
     std::array<MidiFxPluginNote, kMidiFxPluginNotes> mfxNotes_ {};

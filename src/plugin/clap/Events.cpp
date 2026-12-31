@@ -53,13 +53,14 @@ InputEvents::Item* InputEvents::slot(std::uint32_t time, bool beforeNotes) noexc
 }
 
 bool InputEvents::note(std::uint16_t type, std::uint32_t time, std::int32_t noteId, std::int16_t port,
-                       std::int16_t channel, std::int16_t key, double velocity) noexcept
+                       std::int16_t channel, std::int16_t key, double velocity, std::uint32_t flags) noexcept
 {
     Item* it = slot(time);
     if (it == nullptr)
         return false;
     clap_event_note_t n {};
     n.header = header(sizeof(clap_event_note_t), type, time);
+    n.header.flags = flags;
     n.note_id = noteId;
     n.port_index = port;
     n.channel = channel;
@@ -228,18 +229,22 @@ bool pushNote(InputEvents& out, NoteDialect dialect, std::int16_t port, const en
     const std::int32_t id = e.noteId > engine::notes::kNoNote ? e.noteId : -1;
     if (dialect == NoteDialect::None)
         return false;
+    // Played by hand, not by the track's steps: a plug-in that rearranges the sequencer's notes leaves these alone.
+    using engine::notes::NoteSource;
+    const std::uint32_t flags =
+        e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger ? 0 : CLAP_EVENT_IS_LIVE;
     switch (e.kind)
     {
         case NoteKind::On:
             if (dialect == NoteDialect::Clap)
                 return out.note(CLAP_EVENT_NOTE_ON, t, id, port, ch, key,
-                                std::clamp(e.velocity / 127.0, 0.0, 1.0));
+                                std::clamp(e.velocity / 127.0, 0.0, 1.0), flags);
             return out.midi(t, upPort, status(0x90), static_cast<std::uint8_t>(key),
                             static_cast<std::uint8_t>(std::clamp<int>(e.velocity, 1, 127)));
         case NoteKind::Off:
             if (dialect == NoteDialect::Clap)
                 return out.note(CLAP_EVENT_NOTE_OFF, t, id, port, ch, key,
-                                std::clamp(e.velocity / 127.0, 0.0, 1.0));
+                                std::clamp(e.velocity / 127.0, 0.0, 1.0), flags);
             return out.midi(t, upPort, status(0x80), static_cast<std::uint8_t>(key),
                             static_cast<std::uint8_t>(std::clamp<int>(e.velocity, 0, 127)));
         case NoteKind::Choke:
