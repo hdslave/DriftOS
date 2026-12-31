@@ -1209,6 +1209,23 @@ TEST_CASE("AUTOMATION: a pending CLEAR ALL never clears another pattern or proje
     REQUIRE(host.router().command({"motion.confirmClearAll", 0, 1}));
     auto* message = dynamic_cast<gui::Message*>(shell.topPopup());
     REQUIRE(message != nullptr);
+    const auto asks = [&shell](std::string_view text) {
+        gui::DrawList draw;
+        shell.frame(draw, 1000);
+        return std::any_of(draw.commands().begin(), draw.commands().end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && draw.textOf(c) == text;
+        });
+    };
+    CHECK(asks("Clear the motion of 1 parameter on track 1, this pattern?"));
+    CHECK_FALSE(asks("This also clears 1 recorded take."));
+    SECTION("the recorded takes of this pattern are named")
+    {
+        message->press(0);
+        scene.tracks[0].motion.push_back(lane("track.sendAmount", 0, {{0, 20, {}}}));
+        REQUIRE(host.router().command({"motion.confirmClearAll", 0, 1}));
+        CHECK(asks("This also clears 1 recorded take."));
+        CHECK(scene.tracks[0].motion.size() == 2);
+    }
     SECTION("same pattern clears only the displayed data")
     {
         message->press(1);
