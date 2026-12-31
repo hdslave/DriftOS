@@ -1346,7 +1346,7 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
                 const int need = static_cast<int>(kBridgeSeconds * sampleRate_) + static_cast<int>(ahead);
                 if (place < 0.0 || cueCache_ == nullptr || cueCache_->availableFrom(from()) < need)
                 {
-                    if (std::fabs(lock.off) > kMostAtFirst) // off the beat, steer() would stop it again at once
+                    if (std::fabs(lock.off) > kMostOff) // steer() would stop it again; less it pulls in
                     {
                         cueActive_ = false;
                         wait();

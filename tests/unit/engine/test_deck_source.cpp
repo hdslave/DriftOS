@@ -2065,7 +2065,7 @@ TEST_CASE("deck: jumping to a cached hot cue plays immediately on block 0 and ha
 TEST_CASE("deck: a synced hot cue starts once, on the beat, whenever its pad is hit", "[engine][deck][cuecache][sync]")
 {
     const dsp::BeatGrid grid {22050, 0}; // 120 BPM
-    for (const double beat : {8.0, 8.2, 8.45, 8.55, 8.7, 8.9, 8.95, 8.985})
+    for (const double beat : {8.0, 8.2, 8.45, 8.55, 8.7, 8.85, 8.92, 8.95, 8.985})
     {
         CAPTURE(beat);
         Song song(2000000, 44100, [](std::int64_t) { return 0.25; }, 16, std::make_shared<dsp::CueCache>());
@@ -2080,14 +2080,20 @@ TEST_CASE("deck: a synced hot cue starts once, on the beat, whenever its pad is 
         (void) player.run(1, false);
         song.deck->hotCue(0);
         auto out = player.run(20, false); // the stick takes 29 ms
+        const auto place = song.deck->state().position;
         const auto rest = slowly(player, 400, 1024);
         out.insert(out.end(), rest.begin(), rest.end());
         const auto first = std::find_if(out.begin(), out.end(), [](float v) { return v != 0.0f; });
         REQUIRE(out.end() - first > 20000);
         CHECK(std::all_of(first + DeckSource::kFadeFrames, out.end(), [](float v) { return v > 0.24f; }));
-        CHECK(std::abs(off(player, grid, player.ctx.ppqStart)) < 0.02);
-        if (beat < 8.3) // the beat has begun, and what is kept of the cue holds that place and enough after it
+        if (beat < 8.3 || beat > 8.9) // what is kept of the cue has that place and enough after it, or it is close
             CHECK(first - out.begin() < kBlockFrames);
+        if (beat > 8.9) // a little early: from the cue itself, and pulled in from there
+        {
+            CHECK(std::abs(place - (22050 * 40 + 20 * kBlockFrames)) < 32);
+            (void) player.run(6000);
+        }
+        CHECK(std::abs(off(player, grid, player.ctx.ppqStart)) < 0.02);
     }
 }
 
