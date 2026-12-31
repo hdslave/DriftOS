@@ -5,8 +5,9 @@
 //     in the track colour, NOTE2–8 at 60 % with their index. Knobs NOTE, VELOCITY, LENGTH, NOTE2, NOTE3, NOTE4 —
 //     NOTE2–8 are semitones from NOTE (`+7`; −127 ~ OFF ~ +127, the manual's MIDI NOTE settings), so a new NOTE
 //     moves the chord. Rotary: the window by octaves; a tap on a key sets NOTE, SHIFT + tap puts the key on the
-//     first free chord note (NOTE2–8). A TORAIZ AS-1 track has no chord (manual p.41): knobs 4–6 blank, no chord
-//     keys, SHIFT + tap does nothing.
+//     first free chord note (NOTE2–8). With step keys held the keyboard shows the last one's notes and a key goes to
+//     the held steps as their own (a lock); the track's notes stay. A TORAIZ AS-1 track has no chord (manual p.41):
+//     knobs 4–6 blank, no chord keys, SHIFT + tap does nothing.
 //   - MIDI CC1 / CC2: six CcCards (CC1: Pitch Bend, After Touch, CC #7, #1, #2, #10 — numbers 3–6 programmable; CC2:
 //     #71…#76) with ACTIVE toggles; knobs = the six values (an inactive card's column `text-3`, still editable).
 //     Rotary: the card focus; push toggles ACTIVE; SHIFT + push (or a second tap) opens the CC NUMBER list (the popup
@@ -33,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace gui::screens
 {
@@ -79,19 +81,14 @@ public:
 
     PianoKeyboardModel model() const
     {
-        PianoKeyboardModel m; // NOTE2–8 are offsets from NOTE (0 = OFF): the keyboard shows their keys
-        m.notes[0] = static_cast<int>(std::lround(value(*host_, kNoteIds[0], 60.0f)));
-        for (int k = 1; k < kChordNotes && ! as1(); ++k) // an AS-1 track plays no chord: NOTE alone
-        {
-            const int offset = static_cast<int>(std::lround(value(*host_, kNoteIds[static_cast<std::size_t>(k)], 0.0f)));
-            const int note = m.notes[0] + offset;
-            m.notes[static_cast<std::size_t>(k)] = offset != 0 && note >= 0 && note <= 127 ? note : -1;
-        }
+        const int step = stepsHaveNotes() ? host_->state().heldPatternStep() : 0;
+        auto m = notesOf(step);
         const int octave = m.notes[0] / 12; // C0 = 0
         const auto scope = host_->state().trackScope();
         const bool changedTrack = scope != noteScope_;
+        const bool letGo = std::exchange(noteStep_, step) != 0 && step == 0; // the window stays where the keys were
         if (window_ < 0 || changedTrack ||
-            (m.notes[0] != lastNote_ && (octave < window_ || octave > window_ + 1)))
+            (m.notes[0] != lastNote_ && ! letGo && (octave < window_ || octave > window_ + 1)))
             window_ = std::clamp(octave - 1, 0, PianoKeyboard::kLastWindow);
         noteScope_ = scope;
         lastNote_ = m.notes[0];
@@ -168,15 +165,7 @@ public:
         const int note = PianoKeyboard::noteAt(m, x, y);
         if (note < 0)
             return false;
-        if (! host_->state().shift)
-            setValue(*host_, kNoteIds[0], static_cast<float>(note));
-        else if (note != m.notes[0] && ! as1()) // SHIFT + tap: the first free chord note (UID-802), its offset
-            for (int k = 1; k < kChordNotes; ++k)
-                if (m.notes[static_cast<std::size_t>(k)] < 0)
-                {
-                    setValue(*host_, kNoteIds[static_cast<std::size_t>(k)], static_cast<float>(note - m.notes[0]));
-                    break;
-                }
+        setKey(note, host_->state().shift);
         const int velocity = static_cast<int>(std::lround(value(*host_, "midi.velocity", 100.0f)));
         keyHeld_ = host_->command({"note.audition", host_->state().trackScope(), note, velocity > 0 ? velocity : 100});
         return true;
@@ -194,8 +183,75 @@ private:
     {
         return usesAs1(*host_);
     }
+    // The page stays open when a track of another type is selected. There a step's note is no pitch: a DECK track's
+    // recalls a hot cue.
+    bool stepsHaveNotes() const
+    {
+        const int mode = trackMode(*host_, host_->state().selectedTrack);
+        return mode == kPlugin || mode == kExternalMidi;
+    }
+    // The notes of a pattern step (from 1; its own before the track's) or, with 0, of the track. NOTE2–8 are offsets
+    // from NOTE (0 = OFF). An AS-1 track plays no chord: NOTE alone.
+    PianoKeyboardModel notesOf(int step) const
+    {
+        PianoKeyboardModel m;
+        const auto scope = host_->state().trackScope();
+        const auto own = [&](std::string_view id, float& v) {
+            return step > 0 && host_->values().lockOf(id, scope, step, v);
+        };
+        float root = value(*host_, kNoteIds[0], 60.0f);
+        m.locked = own(kNoteIds[0], root);
+        m.notes[0] = static_cast<int>(std::lround(root));
+        if (as1())
+            return m;
+        for (std::size_t k = 1; k < kNoteIds.size(); ++k)
+        {
+            float interval = value(*host_, kNoteIds[k], 0.0f);
+            own(kNoteIds[k], interval);
+            const int offset = static_cast<int>(std::lround(interval)), note = m.notes[0] + offset;
+            if (offset != 0 && note >= 0 && note <= 127)
+                m.notes[k] = note;
+        }
+        return m;
+    }
+    // A tapped key becomes NOTE, or with `chord` (SHIFT, UID-802) the first free chord note: the held steps' own, or
+    // the track's while none is held. A held key past the pattern's end has no step to write on.
+    void setKey(int note, bool chord)
+    {
+        const auto edit = [&](int step) -> ParamSource::LockEdit {
+            if (! chord)
+                return {kNoteIds[0], step, static_cast<float>(note)};
+            const auto keys = notesOf(step).notes;
+            const auto free = std::find(keys.begin() + 1, keys.end(), -1);
+            if (note == keys[0] || as1() || free == keys.end())
+                return {};
+            return {kNoteIds[static_cast<std::size_t>(free - keys.begin())], step, static_cast<float>(note - keys[0])};
+        };
+        auto& state = host_->state();
+        const auto steps = stepsHaveNotes() ? state.heldPatternSteps() : base::StepMask {};
+        if (steps.none())
+        {
+            if (const auto e = edit(0); ! e.key.empty())
+                setValue(*host_, e.key, e.value);
+            return;
+        }
+        state.markStepKeysEdited(); // their release leaves the steps as they are
+        if (state.heldStepsMoved()) // the pattern changed under the hold
+        {
+            host_->showToast("Release step to change target");
+            return;
+        }
+        std::array<ParamSource::LockEdit, base::kStepsPerPattern> edits {};
+        std::size_t count = 0;
+        for (int s = 0; s < std::min(state.patternSteps, base::kStepsPerPattern); ++s)
+            if (steps[s])
+                if (const auto e = edit(s + 1); ! e.key.empty())
+                    edits[count++] = e;
+        if (count > 0)
+            host_->values().setLocks(state.trackScope(), {edits.data(), count});
+    }
     ScreenHost* host_;
-    mutable int window_ = -1, lastNote_ = -1;
+    mutable int window_ = -1, lastNote_ = -1, noteStep_ = 0;
     mutable std::uint16_t noteScope_ = 0;
     std::uint16_t overviewScope_ = 0;
     bool keyHeld_ = false, draggingOverview_ = false;

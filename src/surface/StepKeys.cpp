@@ -100,6 +100,13 @@ void StepKeys::knobTurned() noexcept
             press.lockWritten = true;
 }
 
+void StepKeys::screenTouched() noexcept
+{
+    for (auto& press : presses_)
+        if (press.patternStep >= 0)
+            press.keepLit = true;
+}
+
 void StepKeys::scalePad(int pad)
 {
     auto held = shell_.takeHeldSteps();
@@ -150,7 +157,7 @@ void StepKeys::patternPressed(int scene, int pattern, bool shift)
     perf_.setChain(scene, {picked_.data(), static_cast<std::size_t>(pickedCount_)});
 }
 
-bool StepKeys::stepKey(int key, bool pressed, bool shift)
+bool StepKeys::stepKey(int key, bool pressed, double ms, bool shift)
 {
     if (key < 1 || key > kKeys)
         return false;
@@ -172,6 +179,7 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
             {
                 const int track = shell_.selectedTrack();
                 press = {step, scene, pattern, track};
+                press.downMs = ms;
                 const int entry = 1 + std::clamp(shell_.stepEntry(), 0, 2);
                 if (shell_.deferStepEntry())
                     press.deferredEntry = entry;
@@ -195,7 +203,7 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
                                              target.deferredEntry, entrySlice()))
                         return false;
                 }
-                if (target.keepLit)
+                if (target.keepLit || ms - target.downMs >= kLongHoldMs)
                     return false;
                 perf_.setStepTrigger(target.scene, target.pattern, target.track, target.patternStep, false, 1);
             }

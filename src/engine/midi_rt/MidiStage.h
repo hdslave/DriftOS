@@ -102,7 +102,6 @@ class MidiStage final : public notes::PluginPlaySource, public notes::AttackSour
 {
 public:
     static constexpr double kRemoteSelectWaitS = 1.0; // a CC0 waits ≤ 1 s for its CC32 (v2)
-    static constexpr double kActivityS = 0.05;        // MidiActivity events at most every 50 ms per port
     static constexpr double kAudioJump = 1.0 / 16.0;  // the audio grid's phase error that jumps (quarters)
     static constexpr double kLiveCcIntervalS = 0.006; // a value sent while it moves (MIDI mixer, motion lanes): at most this often
 
@@ -425,7 +424,6 @@ private:
     bool programPerPattern_ = false, loadingPrograms_ = false;
     bool padPressurePending_ = false; // includes the final channel reset after the last release
     std::uint32_t programPorts_ = 0;
-    std::array<std::int64_t, kMaxPorts> activityAt_ {};
     // ON CHANGE cache: the last value sent per port / channel / controller (−1 = unknown; invalidated on a scene
     // change, a Start and a reconnect). PB and AT use controllers 128 and 129.
     std::array<std::array<std::array<std::int16_t, 130>, kChannels>, kMaxPorts> ccCache_ {};

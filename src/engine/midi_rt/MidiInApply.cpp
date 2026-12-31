@@ -174,12 +174,6 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
 void MidiStage::handle(const DueEvent& d) noexcept
 {
     const MidiInEvent& e = d.event;
-    const auto port = static_cast<std::size_t>(e.port & (kMaxPorts - 1));
-    if (blockStart_ - activityAt_[port] >= static_cast<std::int64_t>(kActivityS * sampleRate_))
-    {
-        activityAt_[port] = blockStart_;
-        event(static_cast<int>(EngineEvent::Kind::MidiActivity), e.port, 0, 0, 0.0f);
-    }
     if (e.bytes[0] < 0xF0)
         channelMessage(e, d.frame);
     else
