@@ -455,7 +455,7 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     draw();
     CHECK(drew("DECK"));
     CHECK(drew("NO SONG"));
-    CHECK_FALSE(drew("SEQUENCE"));
+    CHECK(drew("SEQUENCE"));
     push(); // an empty deck asks for a song
     CHECK(shell.current().id == "track.browse");
 
@@ -547,17 +547,17 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     }
 
     // A hot cue and QUANTIZE by their keys: the project has them.
-    tap(16 + 52, 553);
+    tap(16 + 52, 532);
     draw();
     REQUIRE(rig.track(0, 0).deck.hotCues.size() == 1);
     CHECK(rig.track(0, 0).deck.hotCues[0].pad == 0);
     const bool quantized = rig.track(0, 0).deck.quantize;
-    const auto key = [](int i) { return 16 + 52 + 112.5f * static_cast<float>(i); };
-    tap(key(4), 494);
+    const auto key = [](int i) { return 62.4f + 118.4f * static_cast<float>(i); };
+    tap(key(4), 458);
     CHECK(rig.track(0, 0).deck.quantize != quantized);
-    tap(key(5), 494); // JOG: NUDGE
+    tap(key(5), 458); // JOG: NUDGE
     CHECK(rig.track(0, 0).deck.nudge);
-    tap(key(6), 494); // STRIP: SEARCH
+    tap(key(6), 458); // STRIP: SEARCH
     draw();
     CHECK(rig.decks->strip(0) == app::DeckHost::Strip::Search);
 

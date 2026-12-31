@@ -1259,7 +1259,7 @@ A DECK plays a song from the stick. The pattern can trigger hot cues. Plain step
 
 The line in the middle shows what you hear now. The next beats are on the right. Dark shades show bass and light shades show highs. You can play while the waveform, BPM and downbeats load over roughly a quarter of the song's length.
 
-**Sequence a hot cue.** Set a cue in **SLICE** mode. Hold **step 1** and hit the lit pad to start there on the first beat of the bar. On the full DECK page you can also hold a step and tap a cue. Tap **SEQUENCE** to see the cue numbers. Each pass jumps back to the cue.
+**Sequence a hot cue.** Set a cue in **SLICE** mode. Hold **step 1** and hit the lit pad to start there on the first beat of the bar. On the full DECK page you can also hold a step and tap a cue. **SEQUENCE** in TRACK MENU shows the cue numbers. Each pass jumps back to the cue.
 
 Arm **REC** and tap lit SLICE pads or on-screen cues. The piano roll records cues **1–16** as MIDI notes **36–51**. The same notes on the deck’s MIDI IN channel play and record those cues.
 
@@ -1269,7 +1269,7 @@ The song goes through the track's effects, sends, mute and fader like any other 
 
 ## Cue, sync, nudge and scratch a deck {deckplay}
 
-The full DECK page adds more keys. The tab at the top right switches to the scene's other deck. For loops, see [[deckloop]].
+The full DECK page adds more keys. The key with the other deck's number and song switches to it. For loops, see [[deckloop]].
 
 | CUE | While the song plays: back to the cue point and pause. Paused somewhere else: the cue point moves here. Paused on it: plays for as long as you hold the key. Tap PLAY meanwhile to keep it playing. |
 | RESTART | Back to the start, playing on or paused as it was. |
@@ -1298,7 +1298,7 @@ On the full DECK page, tap **LOOPS**. The sixteen hot-cue keys turn into loop ke
 | SLIP | The song keeps running silently while you loop, scratch, pause or hold a hot cue. When you stop, it is where it would have been. |
 | -4 BEATS, +4 BEATS | Jump four beats back or ahead. With SHIFT, sixteen. |
 
-1. Play the song and tap **4 BEATS**. The key lights up, the loop shows as a band on both waveforms, and the page's top line says LOOP 4.
+1. Play the song and tap **4 BEATS**. The key lights up, the loop shows as a band on both waveforms, and LOOP 4 stands above the time left.
 2. Tap **HALVE** a few times for a build-up, then **EXIT** on the one.
 3. Turn **SLIP** on and do the same again. A second line on the waveform shows where the song will return. Turn SLIP off before you leave the loop to stay where you are.
 4. With SLIP on, hold a lit hot cue on a pad or on the page. It plays for as long as you hold it. With SLIP off, a tap plays on from the cue.

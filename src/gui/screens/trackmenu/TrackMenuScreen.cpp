@@ -26,7 +26,7 @@
 //     knob 1 steps it, a tap or push opens THRU SOURCE (gui/popups/SourcePopup.cpp: device, then channel).
 //   - DECK: PLAY / PAUSE, CUE (as long as it is held), SYNC and BROWSE; the page is the song's (DeckDisplay.h), running
 //     through a playhead, beside the deck's own XY pad (DeckPadCard.h); the DEVICE CHAIN (three devices), MIXER and LFO
-//     are a slim row under it. A finger that moves the song scratches, one on the whole song jumps; a tap on the song
+//     are a slim row under it, SEQUENCE a key under the pad. A finger that moves the song scratches, one on the whole song jumps; a tap on the song
 //     binds its strip (DeckKnobs.h), a second one or a push opens the deck's page (DeckScreen.cpp). A tap on the pad's
 //     name binds X, Y, DRY / WET and RELEASE, a second one opens DECK XY. A deck without a song opens BROWSE.
 //   - While a step is held, cards whose strip holds a lock on that step get the mod corner badge (UID-658).
@@ -273,7 +273,8 @@ constexpr RectF kDeckLfo {DeckDisplay::kArea.x + DeckDisplay::kArea.w - kDeckLfo
 constexpr RectF kDeckMixer {kDeckLfo.x - kDeckGap - kMixerW, kDeckRowY, kMixerW, kDeckRowH};
 constexpr RectF kDeckChain {32, kDeckRowY, kDeckMixer.x - kDeckGap - 32, kDeckRowH};
 static_assert(kDeckChain.w - kDeckChainText - ModuleCard::kInset >= kChipPitch * kDeckDevices - kChipGap);
-constexpr RectF kDeckPad {908, DeckDisplay::kArea.y, 340, kDeckRowY + kDeckRowH - DeckDisplay::kArea.y};
+constexpr RectF kDeckPad {908, DeckDisplay::kArea.y, 340, DeckDisplay::kArea.h};
+constexpr RectF kDeckSequence {kDeckPad.x, kDeckRowY, kDeckPad.w, kDeckRowH}; // a key: a tap opens it
 
 // The rotary visits the available header controls, actions, cards and sequence controls in screen order.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
@@ -457,6 +458,7 @@ public:
         {
             deckDisplay_.draw(dl, ctx, deck(), colour, focus_ == kDeckItem);
             deckPad_.draw(dl, ctx, deck(), focus_ == kDeckPadItem);
+            Button::draw(dl, ctx, kDeckSequence, {.label = "SEQUENCE", .focused = focus_ == kSeqItem});
             return;
         }
         sequence(dl, ctx, c.sequence);
@@ -644,7 +646,7 @@ public:
             {
                 // GENERATE, the AUTOMATION bar and the name row (its dialog) open on the first tap.
                 const bool card = i >= kCard0 && i != kGenerateItem && i != kMotionItem && i != kNameItem &&
-                                  i != kSynthItem && i != kFreezeItem;
+                                  i != kSynthItem && i != kFreezeItem && ! (i == kSeqItem && mode_ == kDeckMode);
                 if (toggleBypass(i, state().shift))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
@@ -867,7 +869,9 @@ private:
                 add(cardRect(slot));
         if (hasRack())
             add(rackRect());
-        if (mode_ != kDeckMode && c.sequence)
+        if (mode_ == kDeckMode)
+            add(kDeckSequence);
+        else if (c.sequence)
         {
             add(sequenceRect());
             add(generateRect());
@@ -876,7 +880,7 @@ private:
                     add(midiFxTile(slot));
             add(kMotion);
         }
-        else if (mode_ != kDeckMode)
+        else
         {
             add(kSequenceRow);
             add(kMotion);
@@ -926,6 +930,8 @@ private:
             return midiFx() != nullptr;
         if (i < kCard0)
             return c.actions[static_cast<std::size_t>(i)].kind != AK::None;
+        if (i == kSeqItem && mode_ == kDeckMode)
+            return true;
         if (i == kSeqItem || i == kGenerateItem || i == kMotionItem)
             return c.sequence;
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
@@ -1018,7 +1024,7 @@ private:
             return s == &kPluginStrip ? knobs_.strip() : s;
         }
         if (i == kSeqItem)
-            return &kSeqStrip;
+            return mode_ == kDeckMode ? &kDeckStrip : &kSeqStrip;
         if (i == kGenerateItem)
             return &kGenerateStrip;
         if (i == kMotionItem)
@@ -1544,7 +1550,10 @@ private:
         const auto* v = host_->viewAs<MidiFxSlotsView>(kMidiFxView);
         return v != nullptr && v->takes ? v : nullptr;
     }
-    RectF sequenceRect() const { return midiFx() != nullptr ? kSequenceMidiFx : kSequence; }
+    RectF sequenceRect() const
+    {
+        return mode_ == kDeckMode ? kDeckSequence : midiFx() != nullptr ? kSequenceMidiFx : kSequence;
+    }
     RectF generateRect() const { return midiFx() != nullptr ? kGenerateMidiFx : kGenerate; }
 
     // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in

@@ -1,13 +1,13 @@
 // DECK: the full page of a DECK track. The song runs through a playhead that stands still, with its beats, CUE and hot
 // cues in it, over the whole song; below them its time, tempo, key and place in the bar, the deck's keys, its sixteen hot
-// cues or, in their place, its loop keys (LOOPS), and its own XY pad. Hold a step to assign a hot cue. SEQUENCE shows
-// those steps. SET 1 makes the beat that is heard the first of a bar, SHIFT and a tap there forgets it.
+// cues or, in their place, its loop keys (LOOPS), and its own XY pad. Hold a step to assign a hot cue. TRACK MENU's
+// SEQUENCE shows those steps. SET 1 makes the beat that is heard the first of a bar, SHIFT and a tap there forgets it.
 //
 // A finger that moves on the song or stays on it scratches here, or nudges it (JOG); a tap leaves the song alone. One on
 // the whole song jumps. CUE plays as long as it is held. A tap on a hot cue sets it or jumps to it, SHIFT and a tap takes
-// it off, as the pads do in SLICE; with SLIP one plays as long as it is held. STRIP hands the touch strip to this deck: SEARCH moves through the song, SCRATCH or
-// NUDGE does what a finger on the song does. The rotary goes from key to key and presses them; the knobs are the deck's
-// (DeckKnobs.h), the pad's own while its name is selected.
+// it off, as the pads do in SLICE; with SLIP one plays as long as it is held. STRIP hands the touch strip to this deck:
+// SEARCH moves through the song, SCRATCH or NUDGE does what a finger on the song does. The rotary goes from key to key and
+// presses them; the knobs are the deck's (DeckKnobs.h), the pad's own while its name is selected.
 #include "gui/core/Owners.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/ScreenSpec.h"
@@ -41,23 +41,22 @@ namespace
 namespace tk = ::gui::tokens;
 using Kind = hal::ControlEvent::Kind;
 
-constexpr RectF kBody {16, 152, 1248, 480};
-constexpr RectF kHead {16, 152, 1248, 40};
-constexpr RectF kOther {956, 152, 308, 40}; // the scene's other deck
-constexpr RectF sequenceKey(bool other) noexcept
+// In the SP-16's own pixels. The page takes the frame's margins as well: the more room, the bigger its keys.
+constexpr RectF pixels(int x, int y, int w, int h) noexcept
 {
-    constexpr float width = 164;
-    return {(other ? kOther.x - 12 : kHead.right()) - width, kHead.y, width, kHead.h};
+    constexpr float k = DeckWave::kPixel;
+    return {static_cast<float>(x) * k, static_cast<float>(y) * k, static_cast<float>(w) * k, static_cast<float>(h) * k};
 }
-constexpr float kWaveX = 35.2f, kWaveY = 198.4f;
-constexpr int kWaveW = 756, kWaveRows = 96;
-constexpr RectF kPad {924, 412, 340, 220};
-constexpr float kLeft = 16, kRight = 908; // of what is beside the pad
+constexpr RectF kBody = pixels(4, 88, 792, 310);
+constexpr int kWaveW = 784, kWaveRows = 104; // in pixels
+constexpr RectF kWave = pixels(8, 91, kWaveW, kWaveRows);
 
-constexpr RectF kInfo {kLeft, 412, kRight - kLeft, 48};
-constexpr RectF kBeatOne {kInfo.x + 364, kInfo.y, 146, kInfo.h}; // the four beats of the bar, and SET 1
-constexpr float kKeysY = 466, kKeysH = 58, kKeyGap = 8;
-constexpr float kCuesY = 530, kCueH = 47, kCueGap = 8;
+constexpr RectF kInfo = pixels(4, 232, 792, 28);
+constexpr RectF kBeatOne = pixels(238, 232, 96, 28); // the four beats of the bar, and SET 1
+constexpr RectF kOther = pixels(598, 232, 198, 28);  // the scene's other deck
+// Where BPM, TEMPO and KEY end, from kInfo.x: over the whole row, or beside the other deck.
+constexpr std::array<float, 3> kPairsAlone {766, 1012, 1259}, kPairsBeside {672, 820, 932};
+constexpr RectF kPad = pixels(598, 264, 198, 134); // beside the keys
 constexpr int kCuesAcross = base::kPads / 2;
 
 enum Key : int
@@ -73,8 +72,8 @@ enum Key : int
     kKeys
 };
 constexpr std::string_view kLabels[kKeys] = {"CUE", "PLAY", "RESTART", "SYNC", "QUANTIZE", "JOG", "STRIP", "LOOPS"};
-constexpr int kHotCue0 = kKeys, kPadItem = kHotCue0 + base::kPads, kSequenceItem = kPadItem + 1,
-              kOtherItem = kSequenceItem + 1, kBeatOneItem = kOtherItem + 1, kItems = kBeatOneItem + 1;
+constexpr int kHotCue0 = kKeys, kPadItem = kHotCue0 + base::kPads, kOtherItem = kPadItem + 1,
+              kBeatOneItem = kOtherItem + 1, kItems = kBeatOneItem + 1;
 
 // The loop keys, in the hot cues' places.
 using Loop = base::LoopAction;
@@ -120,25 +119,16 @@ bool available(const LoopKey& k, const DeckView& v) noexcept
     return true;
 }
 
-constexpr RectF keyRect(int i) noexcept
-{
-    constexpr int n = kKeys;
-    constexpr float w = (kRight - kLeft - (n - 1) * kKeyGap) / n;
-    return {kLeft + static_cast<float>(i) * (w + kKeyGap), kKeysY, w, kKeysH};
-}
-constexpr RectF hotCueRect(int i) noexcept
-{
-    constexpr float w = (kRight - kLeft - (kCuesAcross - 1) * kCueGap) / kCuesAcross;
-    return {kLeft + static_cast<float>(i % kCuesAcross) * (w + kCueGap),
-            kCuesY + static_cast<float>(i / kCuesAcross) * (kCueH + kCueGap), w, kCueH};
-}
-static_assert(hotCueRect(base::kPads - 1).y + kCueH <= kBody.y + kBody.h);
+// Three rows of eight: the deck's keys, then the hot cues or the loop keys.
+constexpr RectF keyRect(int i) noexcept { return pixels(4 + 74 * i, 264, 70, 44); }
+constexpr RectF hotCueRect(int i) noexcept { return pixels(4 + 74 * (i % kCuesAcross), 312 + 45 * (i / kCuesAcross), 70, 41); }
+static_assert(static_cast<int>(kKeys) == kCuesAcross);
 
 class DeckPanel final : public Widget, public StripOwner, public HoldOwner, public LeaveGuard
 {
 public:
     explicit DeckPanel(const BodyArgs& a) noexcept
-        : host_(a.host), knobs_(a.host), wave_(a.host, kWaveX, kWaveY, kWaveW, kWaveRows), pad_(a.host, kPad)
+        : host_(a.host), knobs_(a.host), wave_(a.host, kWave.x, kWave.y, kWaveW, kWaveRows), pad_(a.host, kPad)
     {
     }
     RectF bounds() const noexcept override { return kBody; }
@@ -232,8 +222,7 @@ public:
         const auto* v = view();
         shown_ = shownOf(v);
         const auto colour = trackColour();
-        head(dl, ctx, v);
-        const RectF song {kBody.x, kWaveY - 4, kBody.w, DeckWave::height(kWaveRows) + 8};
+        const RectF song {kBody.x, kWave.y - 4, kBody.w, DeckWave::height(kWaveRows) + 8};
         if (v == nullptr || v->state == DeckView::State::Empty)
             ModuleCard::emptyPlace(dl, ctx, song, tk::radiusM);
         else
@@ -243,6 +232,7 @@ public:
         else
             DeckDisplay::nothing(dl, ctx, isDeck() ? v : nullptr, song);
         info(dl, ctx, v);
+        other(dl, ctx, v);
         keys(dl, ctx, v);
         if (v != nullptr && v->loopKeys)
             loops(dl, ctx, *v);
@@ -330,8 +320,6 @@ private:
         const auto track = host_->state().trackScope();
         if (i == kPadItem)
             host_->open(kDeckXyScreen);
-        else if (i == kSequenceItem)
-            host_->open("track.sequence");
         else if (i == kOtherItem)
             host_->selectTrack(v->otherTrack);
         else if (i == kBankItem)
@@ -374,6 +362,7 @@ private:
     bool down(const DeckView* v, float x, float y, double nowMs, double ms)
     {
         drop(); // a finger is down once at a time
+        x = std::clamp(x, kBody.x, kBody.right() - 1); // the screen's edges belong to what is beside them
         const auto hit = pad_.press(x, y, nowMs, ms);
         if (hit != DeckPadCard::Hit::Nothing)
         {
@@ -389,7 +378,7 @@ private:
             wave_.press(*v, x, y, DeckWave::Grip::Aim, nowMs);
         else if (v->ready() && contains(wave_.nearArea(), x, y))
             wave_.press(*v, x, y, DeckWave::Grip::Touch, nowMs);
-        else if (y >= kWaveY && y < kInfo.y - 8 && v->state == DeckView::State::Empty)
+        else if (y >= kWave.y && y < kInfo.y - 8 && v->state == DeckView::State::Empty)
             return browse();
         else if (const int i = itemAt(x, y); i >= 0)
         {
@@ -402,19 +391,17 @@ private:
     }
     int itemAt(float x, float y) const
     {
-        const auto grown = [](RectF r, float by) { return RectF {r.x - by, r.y - by, r.w + 2 * by, r.h + 2 * by}; };
+        // Half of the gap around each belongs to it.
+        const auto grown = [](RectF r) { return RectF {r.x - 3.2f, r.y - 3.2f, r.w + 6.4f, r.h + 6.4f}; };
         for (int i = 0; i < kKeys; ++i)
-            if (contains(grown(keyRect(i), 3), x, y))
+            if (contains(grown(keyRect(i)), x, y))
                 return i;
         for (int i = 0; i < base::kPads; ++i)
-            if (contains(grown(hotCueRect(i), kCueGap / 2), x, y))
+            if (contains(grown(hotCueRect(i)), x, y))
                 return kHotCue0 + i;
         if (contains(kBeatOne, x, y) && usable(kBeatOneItem))
             return kBeatOneItem;
-        const bool other = usable(kOtherItem);
-        if (contains(sequenceKey(other), x, y))
-            return kSequenceItem;
-        return other && contains(kOther, x, y) ? kOtherItem : -1;
+        return usable(kOtherItem) && contains(kOther, x, y) ? kOtherItem : -1;
     }
     void endCue()
     {
@@ -439,34 +426,31 @@ private:
         n.format(p.noir ? "%02d" : "%d", track);
         dl.text(r.x + r.w / 2, CapMid {r.y + r.h / 2}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p), n.view());
     }
-    void head(DrawList& dl, const UiContext& ctx, const DeckView* v) const
+    // The scene's other deck: a tap goes to it.
+    void other(DrawList& dl, const UiContext& ctx, const DeckView* v) const
     {
-        const auto& p = ctx.palette;
-        const float mid = kHead.y + kHead.h / 2;
-        chip(dl, p, {kHead.x, mid - 14, 36, 28}, host_->state().selectedTrack);
-        const bool other = v != nullptr && v->otherTrack > 0;
-        const auto seq = sequenceKey(other);
-        Button::draw(dl, ctx, seq, {.label = "SEQUENCE", .focused = focus_ == kSequenceItem});
-        FixedText<24> loop;
-        if (v != nullptr && v->ready())
-            loopText(*v, loop);
-        const float x = kHead.x + 52, state = seq.x - 128, right = state - (loop.view().empty() ? 0 : 148);
-        const bool song = v != nullptr && ! v->name.empty();
-        TrackTile::drawName(dl, ctx, x, mid, right - x, TextStyleId::Title, song ? p.text1 : p.text3,
-                            song ? v->name : std::string_view("NO SONG"));
-        if (v != nullptr && v->ready())
-            dl.text(state + 112, CapMid {mid}, Align::Right, TextStyleId::Label, DeckDisplay::inkOf(*v, p),
-                    ! v->error.empty() ? std::string_view("NO DISK") : DeckDisplay::doing(*v));
-        dl.text(state, CapMid {mid}, Align::Right, TextStyleId::Label, p.warn, loop.view());
-        if (! other)
+        if (v == nullptr || v->otherTrack <= 0)
             return;
+        const auto& p = ctx.palette;
+        const float mid = kOther.y + kOther.h / 2;
         const bool focused = focus_ == kOtherItem;
         draw::controlFace(dl, p, kOther, p.surface2, tk::radiusS, focused);
-        chip(dl, p, {kOther.x + 8, mid - 12, 32, 24}, v->otherTrack);
-        TrackTile::drawName(dl, ctx, kOther.x + 52, mid, kOther.w - 64, TextStyleId::Label, p.text2,
+        chip(dl, p, {kOther.x + 8, mid - 14, 36, 28}, v->otherTrack);
+        TrackTile::drawName(dl, ctx, kOther.x + 56, mid, kOther.w - 68, TextStyleId::Label, p.text2,
                             v->otherName.empty() ? std::string_view("NO SONG") : v->otherName);
         if (focused)
             draw::focusRing(dl, p, kOther, tk::radiusS);
+    }
+    // What the deck does. Its loop stands in for a plain PLAYING or PAUSED, which the PLAY key says too.
+    void doing(DrawList& dl, const tk::Palette& p, const DeckView& v, float x, float y) const
+    {
+        const bool plain = ! v.held && ! v.cueing && ! (v.playing && (v.waiting || v.nudging() != 0));
+        FixedText<24> loop;
+        if (v.error.empty() && (plain || v.loop.error != base::LoopError::None))
+            loopText(v, loop);
+        const bool loops = ! loop.view().empty();
+        dl.text(x, CapMid {y}, Align::Left, TextStyleId::Caption, loops ? p.warn : DeckDisplay::inkOf(v, p),
+                loops ? loop.view() : v.error.empty() ? DeckDisplay::doing(v) : std::string_view("NO DISK"));
     }
     // What its loop is, or why there is none.
     static void loopText(const DeckView& v, FixedText<24>& out)
@@ -502,8 +486,9 @@ private:
         const bool hours = v->length >= 3600; // two more digits each
         dl.text(kInfo.x + 4, CapMid {mid}, Align::Left, hours ? TextStyleId::ValueL : TextStyleId::Display,
                 aims ? p.accent : p.text1, gone.view());
-        dl.text(kInfo.x + (hours ? 196.0f : 224.0f), CapMid {mid}, Align::Left, TextStyleId::Value, p.text2,
-                minus.view());
+        const float rest = kInfo.x + (hours ? 196.0f : 224.0f);
+        dl.text(rest, CapMid {mid + 9}, Align::Left, TextStyleId::Value, p.text2, minus.view());
+        doing(dl, p, *v, rest, mid - 15);
 
         // The beat of the bar, one lamp each, on the key that moves its first one.
         const int beat = beatOfBar(*v);
@@ -515,7 +500,7 @@ private:
             draw::focusRing(dl, p, kBeatOne, tk::radiusS);
         for (int i = 0; i < 4; ++i)
         {
-            const RectF lamp {kInfo.x + 372 + 34.0f * static_cast<float>(i), mid + 5, 28, 12};
+            const RectF lamp {kBeatOne.x + 11.2f + 33.6f * static_cast<float>(i), mid + 5, 30.4f, 12};
             if (i == beat)
                 dl.fill(lamp, i == 0 ? p.accent : p.text1, tk::radiusXs);
             else
@@ -532,9 +517,10 @@ private:
             bpm.format("%s", v->searching ? "..." : "--");
         tempo.format(std::abs(percent) < 0.005 ? "%.2f%%" : "%+.2f%%", std::abs(percent) < 0.005 ? 0.0 : percent);
         key.format(v->key == 0 ? "%d" : "%+d", v->key);
-        pair(kInfo.x + 638, "BPM", bpm.view(), v->beat > 0 ? p.text1 : p.text2);
-        pair(kInfo.x + 780, "TEMPO", tempo.view(), p.text1);
-        pair(kInfo.right() - 8, "KEY", key.view(), v->key != 0 ? p.accent : p.text1);
+        const auto& ends = v->otherTrack > 0 ? kPairsBeside : kPairsAlone;
+        pair(kInfo.x + ends[0], "BPM", bpm.view(), v->beat > 0 ? p.text1 : p.text2);
+        pair(kInfo.x + ends[1], "TEMPO", tempo.view(), p.text1);
+        pair(kInfo.x + ends[2], "KEY", key.view(), v->key != 0 ? p.accent : p.text1);
     }
     void keys(DrawList& dl, const UiContext& ctx, const DeckView* v) const
     {
