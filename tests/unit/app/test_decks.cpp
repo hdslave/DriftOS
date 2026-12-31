@@ -844,6 +844,7 @@ TEST_CASE("app: the touch strip searches and scratches a deck", "[app][deck]")
     twoDecks(rig);
     rig.decks->load(0, 2, rig.lib / "Samples" / "two.wav", {}); // 441,000 frames
     REQUIRE(rig.ready(2));
+    CHECK_FALSE(rig.decks->stripSearchActive());
     CHECK_FALSE(rig.decks->stripMoved(64, true)); // the ribbon's
     CHECK(rig.decks->stripPlace() == -1);
     rig.decks->setStrip(5, Strip::Search); // a deck without a song leaves it there too
@@ -851,6 +852,7 @@ TEST_CASE("app: the touch strip searches and scratches a deck", "[app][deck]")
 
     rig.decks->setStrip(2, Strip::Search);
     CHECK(rig.decks->strip(2) == Strip::Search);
+    CHECK(rig.decks->stripSearchActive());
     CHECK(rig.decks->strip(5) == Strip::Off); // one deck has it
     CHECK(rig.decks->stripMoved(127, true));
     CHECK(rig.decks->stripMoved(64, true));
@@ -861,6 +863,7 @@ TEST_CASE("app: the touch strip searches and scratches a deck", "[app][deck]")
     REQUIRE(rig.wait([&] { return ! rig.status(2).waiting; }));
 
     rig.decks->setStrip(2, Strip::Jog);
+    CHECK_FALSE(rig.decks->stripSearchActive());
     const auto from = rig.status(2).position;
     CHECK(rig.decks->stripMoved(20, true));
     rig.run(4);
