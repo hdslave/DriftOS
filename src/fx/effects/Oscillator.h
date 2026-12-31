@@ -104,6 +104,7 @@ private:
     void holdValues(float& l, float& r) const noexcept;
     template <bool quadrature> void runSine(float* l, float* r, int n) noexcept;
     void countFrames(int n) noexcept;
+    void runDelayGlide(float* l, float* r, int n, DelayGlide& glide) noexcept;
     template <bool scaled> void runTriangle(float* l, float* r, int n) noexcept;
     void runSaw(float* l, float* r, int n) noexcept;
     void runPulse(float* l, float* r, int n) noexcept;

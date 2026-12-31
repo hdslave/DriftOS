@@ -790,6 +790,29 @@ BENCH(fx_resonator_note_sweep, 14000) { liveKnobEdits<::fx::Resonator>(state); }
 BENCH(fx_reverb_tail_edits, 40000) { liveKnobEdits<::fx::Reverb>(state); }
 BENCH(fx_chorus_phase_edits, 10000) { liveKnobEdits<::fx::Chorus>(state); }
 BENCH(fx_flanger_phase_edits, 10000) { liveKnobEdits<::fx::Flanger>(state); }
+// Exercise both tap glides and the feedback ramp together.
+BENCH(fx_flanger_moving_taps, 10000)
+{
+    ::fx::Flanger flanger;
+    flanger.prepare(44100, N);
+    flanger.reset();
+    const auto ctx = context();
+    const Signal signal;
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        const auto index = block % Signal::kBlocks;
+        alignas(16) float l[N], r[N];
+        std::memcpy(l, signal.l[index], sizeof l);
+        std::memcpy(r, signal.r[index], sizeof r);
+        flanger.setParam(1, (block & 4u) ? 0.95f : 0.1f);
+        flanger.setParam(2, (block & 8u) ? 1.0f : 0.0f);
+        flanger.setParam(4, (block++ & 2u) ? 0.95f : 0.4f);
+        flanger.process(l, r, ctx);
+        bench::doNotOptimize(l[3]);
+    });
+}
+
 BENCH(fx_lofi_bits_edits, 12000) { liveKnobEdits<::fx::LoFi>(state); }
 
 static void sweepOrParallelMix(bench::State& state, bool phaser, int sweepKnob = 1)

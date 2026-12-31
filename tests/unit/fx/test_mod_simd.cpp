@@ -183,6 +183,38 @@ TEST_CASE("simd_vs_scalar_flanger: the L/R-lane feedback loop and the vector gai
     compareKernels<Flanger>(sets, 4);
 }
 
+TEST_CASE("flanger: moving feedback crosses short lags and ring wraps bit for bit", "[fx_mod][flanger][simd]")
+{
+    const auto inL = noise(256 * N, 69), inR = noise(256 * N, 70);
+    for (const double fs : {44100.0, 48000.0, 96000.0})
+    {
+        INFO("rate " << fs);
+        Flanger vector, scalar;
+        scalar.useScalarKernels(true);
+        for (auto* e : {&vector, &scalar})
+        {
+            e->prepare(fs, N);
+            e->setParam(1, 0.0f);
+            e->setParam(3, 1.0f);
+            e->setParam(4, 1.0f);
+            e->reset();
+        }
+        auto edits = [](Flanger& e) {
+            return [&e](int block, ProcessContext&) {
+                if (block % 41 == 1)
+                    e.setParam(1, (block / 41) % 2 ? 0.0f : 1.0f);
+                if (block % 33 == 1)
+                    e.setParam(2, (block / 33) % 2 ? 0.0f : 1.0f);
+                if (block % 7 == 0)
+                    e.setParam(4, (block / 7) % 2 ? 0.99f : 0.3f);
+            };
+        };
+        const auto a = runDirect(vector, inL, inR, fs, 120.0, edits(vector));
+        const auto b = runDirect(scalar, inL, inR, fs, 120.0, edits(scalar));
+        CHECK(sameBits(a, b));
+    }
+}
+
 TEST_CASE("simd_vs_scalar_phaser: the L/R-lane all-pass chain equals the scalar reference bit for bit",
           "[fx_mod][phaser][simd]")
 {
