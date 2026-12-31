@@ -436,7 +436,7 @@ TEST_CASE("master key retunes following tracks and undoes the project-wide chang
     CHECK(free.padScale.keyShift == -3);
 }
 
-TEST_CASE("Analog filter CV writer follows FX and panel changes between display frames", "[app][afs-control]")
+TEST_CASE("Analog filter CV writer follows FX and panel changes between display frames", "[app][afs-control][serial]")
 {
     struct Board final : hal::AnalogLoop
     {

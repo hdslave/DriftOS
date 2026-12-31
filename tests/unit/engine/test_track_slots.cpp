@@ -494,7 +494,8 @@ TEST_CASE("forkjoin.wake: coalesced early notifications preserve every job acros
     CHECK(exactlyOnce);
 }
 
-TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track", "[engine][forkjoin]")
+TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track",
+          "[engine][forkjoin][serial]")
 {
     struct State
     {
@@ -833,7 +834,7 @@ TEST_CASE("forkjoin.tracks: a fixed partition still keeps a hosted instrument on
 }
 
 TEST_CASE("forkjoin.share: pinned work renders in one call on one thread, the shared bits go to whichever is free",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // Every bit rendered once per call; the pinned bits never split (so never on both threads in one fork); the
     // caller's own bit never on the helper. The caller's own work waits (up to 2 s, for a busy machine) until the
@@ -990,7 +991,7 @@ TEST_CASE("forkjoin.share: the caller takes the pinned work only while every bit
 
 #if defined(__linux__)
 TEST_CASE("forkjoin.share: the caller waits for the helper's work through signals that end its sleep",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // A signal handler installed without SA_RESTART ends a futex wait with EINTR: join must wait again until the
     // helper is done. The caller's own work waits until the helper has started the pinned work (20 ms), so the caller

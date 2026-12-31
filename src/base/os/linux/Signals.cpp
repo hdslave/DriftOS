@@ -154,8 +154,9 @@ void installCrashReporter(int fd, const char* const* context) noexcept
 
 void startExitWatch() noexcept
 {
-    // Never joined: it ends with the process.
-    [[maybe_unused]] static const Thread* const watch = []
+    // Never joined: it ends with the process. gnu::used: nothing reads the pointer, and without it an optimized build
+    // drops the pointer, so that the leak checker takes the thread's object for lost.
+    [[maybe_unused, gnu::used]] static const Thread* const watch = []
     {
         ThreadSpec spec;
         spec.name = "exit-watch";

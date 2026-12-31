@@ -109,7 +109,7 @@ TEST_CASE("ports: mapped CCs wake the panel once per read and leave the engine's
     CHECK_FALSE(hub.popIn(0, e));
 }
 
-TEST_CASE("ports: the engine's messages go out at their deadlines, in order, and come back stamped")
+TEST_CASE("ports: the engine's messages go out at their deadlines, in order, and come back stamped", "[serial]")
 {
     MidiHub hub;
     const auto map = base::threads::desktopThreadMap();

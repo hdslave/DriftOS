@@ -8,7 +8,10 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
   and pull requests run lint, the CLAP SDK check, focused app, plug-in and sync tests, boot smoke tests, a Linux
   Release build, and the unit build and stick packager. Headless CI also checks project recovery, interchange,
   audio files and queue counters. The stick job checks the executable and runs selected OS, panel and codec tests
-  under QEMU with a Cortex-A9 CPU. Version tags and manual runs add the full host and ARM test suites.
+  under QEMU with a Cortex-A9 CPU. Version tags and manual runs add the full host and ARM test suites,
+  which a push to `main` builds without running them. Tests run side by side: tag a case `[serial]` when it watches
+  the clock or uses a fixed network port, and write files to the temporary folder, which each test program has to
+  itself, or to a folder that no other case uses.
   In the sanitizer builds (`linux-gcc`, `headless`), a sanitizer report fails the test that triggers it. For local
   unit checks, run `scripts/unit-build.sh` followed by `scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke`.
 - **Audio thread:** new audio-path code adds a benchmark under `tests/bench/` and stays within its time budget. No

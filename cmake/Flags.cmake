@@ -32,6 +32,18 @@ if(APP_ARCH STREQUAL "aarch64" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     list(APPEND APP_ARCH_FLAGS -fno-stack-clash-protection)
 endif()
 
+# Debug builds, which are for the tests, link with mold where it is installed. On 2026-12-31 GNU ld took 66 s and 9.5 GB
+# of memory for tests_app with the sanitizers, and mold 4 s. Release builds, the SP-16's among them, keep GNU ld.
+set(APP_LINKS_WITH_MOLD OFF)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT CMAKE_CROSSCOMPILING AND NOT DEFINED CMAKE_LINKER_TYPE
+   AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
+    find_program(APP_MOLD mold DOC "The linker of Debug builds")
+    if(APP_MOLD)
+        set(CMAKE_LINKER_TYPE MOLD)
+        set(APP_LINKS_WITH_MOLD ON)
+    endif()
+endif()
+
 function(app_target_defaults target)
     target_compile_options(${target} PRIVATE ${APP_WARNINGS} ${APP_FP_FLAGS} ${APP_ARCH_FLAGS}
                                              -ffunction-sections -fdata-sections)
@@ -44,9 +56,23 @@ function(app_target_defaults target)
         target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined
                                                  -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        # Ubuntu's GCC turns the C library's own checks on when it optimizes. They stop a program without the address
+        # checker's report.
+        target_compile_options(${target} PRIVATE -U_FORTIFY_SOURCE)
+        # A program at a fixed address needs no relocation when it starts. tests_app has 205 MB of data for the sanitizers,
+        # and relocating it took half of the 0.45 s that each of its test cases, a process of its own, needed to start.
+        get_target_property(type ${target} TYPE)
+        if(type STREQUAL "EXECUTABLE")
+            target_link_options(${target} PRIVATE -no-pie)
+        endif()
+        # The sanitizers' code hides from GCC what range a number has, so that with optimization it warns of texts that
+        # always fit. The Release builds have this warning.
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(${target} PRIVATE -Wno-format-truncation)
+        endif()
         # A call on arm64 reaches 128 MB. GNU ld adds jumps for the farther ones, but its default groups of 127 MB leave
         # some out of reach when a program is about that size ("relocation truncated to fit"), as tests_app is.
-        if(APP_ARCH STREQUAL "aarch64" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        if(NOT APP_LINKS_WITH_MOLD AND APP_ARCH STREQUAL "aarch64" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_link_options(${target} PRIVATE -Wl,--stub-group-size=67108864)
         endif()
     endif()

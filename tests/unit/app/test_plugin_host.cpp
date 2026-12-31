@@ -834,7 +834,7 @@ TEST_CASE("PluginHost: remembered track and FX plug-ins need DSP admission when 
     }
 }
 
-TEST_CASE("PluginHost: SAVE and RENDER capture a Worker response before the next UI frame")
+TEST_CASE("PluginHost: SAVE and RENDER capture a Worker response before the next UI frame", "[serial]")
 {
     FxRig rig;
     constexpr auto kGain = "lv2:urn:hdslave:test:gain";

@@ -4,6 +4,7 @@
 #include "domain/PluginFiles.h"
 #include "model/Project.h"
 #include "plugin/clap/StateFiles.h"
+#include "services/library/SfzFiles.h"
 #include "services/store/Pace.h"
 #include "unit/plugin/FileStates.h"
 #include "unit/services/LibraryTestAudio.h"
@@ -541,18 +542,32 @@ TEST_CASE("plug-in files: a sample that only the project still has stays, also a
 
 TEST_CASE("plug-in files: a folder that an instrument only goes through need not be in the project", "[plugin-files]")
 {
-    // The system finds no "wav/../../Shared/a.wav" when there is no folder wav. Palette then looks for "Shared/a.wav".
+    // The system finds no "wav/../c.wav" when there is no folder wav. The project's copy still plays c.wav, and not the one
+    // in the wav folder beside the instrument's, which is there for another region.
     Rig rig;
     const auto folder = rig.stick / "Samples/Kit";
-    rig.write(folder / "k.sfz", "<control> default_path=wav/ <region> sample=../../Shared/a.wav");
+    const std::string text = "<control> default_path=wav/ <region> sample=../../Shared/a.wav <region> sample=../../b.wav "
+                             "<region> sample=../c.wav <region> sample=../../wav/c.wav";
+    rig.write(folder / "k.sfz", text);
     rig.write(rig.stick / "Samples/Shared/a.wav", "a");
+    rig.write(rig.stick / "Samples/b.wav", "b");
+    rig.write(folder / "c.wav", "c");
+    rig.write(rig.stick / "Samples/wav/c.wav", "another c");
     rig.plugin(0, kPalette, palette("Samples/Kit/k.sfz"));
     fs::create_directories(folder / "wav");
     CHECK(rig.run().missing.empty());
-    CHECK(rig.copies().at("shared/Samples/Shared/a.wav") == "a");
+    const Copies all {{"shared/Samples/Kit/c.wav", "c"},
+                      {"shared/Samples/Kit/k.sfz", text},
+                      {"shared/Samples/Shared/a.wav", "a"},
+                      {"shared/Samples/b.wav", "b"},
+                      {"shared/Samples/wav/c.wav", "another c"}};
+    CHECK(rig.copies() == all);
     fs::remove_all(rig.stick / "Samples");
     CHECK(rig.run().missing.empty());
-    CHECK(rig.played().size() == 2);
+    CHECK(rig.copies() == all);
+    const auto copies = rig.staging / "plugin-files/shared/Samples";
+    CHECK(services::library::sfzFiles(copies / "Kit/k.sfz") == Names {"../Shared/a.wav", "../b.wav", "c.wav", "../wav/c.wav"});
+    CHECK(rig.played().size() == all.size()); // a package takes these
 }
 
 TEST_CASE("plug-in files: an instrument whose samples would be outside the project's folder is named, not copied",
