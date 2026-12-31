@@ -1,0 +1,71 @@
+name: Effect slot sync
+
+on:
+  pull_request:
+    paths:
+      - 'src/fx/**'
+      - 'src/dsp/**'
+      - 'src/base/**'
+      - 'tests/unit/fx/**'
+      - 'tests/bench/bench_fx.cpp'
+      - 'tests/bench/fx_static_fingerprint.cpp'
+      - 'tools/lint/*slot_sync.py'
+      - '.github/workflows/slot-sync.yml'
+  # The two PRs land separately. Catch a missing second merge even if neither repo changes again.
+  schedule:
+    - cron: '37 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Compare DriftOS and DriftMix effect slots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      APP: ${{ github.event.repository.name }}
+      PEER: ${{ github.event.repository.name == 'DriftOS' && 'DriftMix' || 'DriftOS' }}
+      SHARED: |
+        src/fx
+        src/base
+        src/dsp
+        tests/unit/fx
+        tests/bench
+        tools/lint
+        .github/workflows
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: ${{ env.APP }}
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'refs/heads/main' }}
+          sparse-checkout: ${{ env.SHARED }}
+          persist-credentials: false
+      - name: Select the companion branch for paired pull requests
+        id: peer
+        env:
+          TOPIC: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
+        run: |
+          ref=refs/heads/main
+          if [[ -n "$TOPIC" ]]; then
+            match=$(git ls-remote --refs "https://github.com/hdslave/$PEER.git" "refs/heads/$TOPIC")
+            if [[ -n "$match" ]]; then
+              ref="refs/heads/$TOPIC"
+            fi
+          fi
+          echo "Comparing $APP with $PEER $ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: hdslave/${{ env.PEER }}
+          ref: ${{ steps.peer.outputs.ref }}
+          path: ${{ env.PEER }}
+          sparse-checkout: ${{ env.SHARED }}
+          persist-credentials: false
+      - name: Test the checker and compare the two checkouts
+        run: |
+          git -C DriftOS log -1 --format='DriftOS %H'
+          git -C DriftMix log -1 --format='DriftMix %H'
+          python3 -B "$APP/tools/lint/test_slot_sync.py"
+          python3 -B "$APP/tools/lint/check_slot_sync.py" DriftOS DriftMix
