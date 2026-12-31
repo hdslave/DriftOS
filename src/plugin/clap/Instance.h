@@ -312,7 +312,7 @@ public:
         files_.erase(file);
         dirty_.store(true, std::memory_order_release);
     }
-    bool missedCopies() const; // it plays an original in the place of the project's copy (ProjectFiles::missedCopyOf)
+    bool missedCopies() const; // it does not play the project's copies (ProjectFiles::missedCopyOf)
     bool hasFilesIn(const std::filesystem::path& folder) const
     {
         return std::ranges::any_of(files_, [below = folder.string() + "/"](const auto& file)
@@ -572,6 +572,7 @@ private:
     bool startProcessing() noexcept; // claimed (Running): start_processing; false = refused (startFailed_)
     void stopProcessing() noexcept;
     void letGo() noexcept;        // Running → Idle, or Detached when a detach was asked meanwhile
+    ProjectFiles* projectFiles() const; // null: its states name none
     void flushInstead() noexcept; // claimed: the edits and flush requests of a plug-in that cannot process
     void sendTranspose() noexcept; // claimed: set_transpose, before a process() that needs it (setTranspose)
     void dropEvents() noexcept;   // a block that does not reach the plug-in: its notes are not delivered, none held
@@ -589,6 +590,7 @@ private:
     PluginInfo info_;
     HostInfo hostInfo_;
     ProjectFiles::Files files_; // that its state names (main thread)
+    bool missedFiles_ = false;  // it opened them while a save had the project's away
     clap_host_t host_ {};
     const clap_plugin_t* plugin_ = nullptr;
     const clap_plugin_params* paramsExt_ = nullptr;

@@ -107,6 +107,7 @@ struct SaveOptions
     // in `staging` already). Called once, before the chunks are written. It flushes each file that it puts there.
     std::function<const std::vector<model::SampleRef>*(const std::filesystem::path& staging,
                                                        const std::filesystem::path& kept)> samples {};
+    std::function<std::shared_ptr<void>()> away {}; // AtomicWriter::whileAway
     // Bundles that may hold a frozen track's recording the save finds nowhere else (no working copy, not in the bundle
     // or copyAssetsFrom): the autosave copy a restore of unsaved changes came from.
     std::vector<std::filesystem::path> recordingsFrom {};
