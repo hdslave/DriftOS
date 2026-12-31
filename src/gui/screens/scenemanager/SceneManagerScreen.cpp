@@ -146,7 +146,6 @@ constexpr RectF trackCell(int t) noexcept // pad order: 13–16 on top
 }
 constexpr float kGx = 288, kGridW = 960, kRowY0 = 212, kRowH = 18;
 constexpr int kMinGridBars = 4, kBeatsPerBar = 4;
-enum class SeqLength { OneBar, FourBars, WholeGrid };
 constexpr const char* kNumbers[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8",
                                     "9", "10", "11", "12", "13", "14", "15", "16"};
 constexpr std::string_view kBeatLabels[][kBeatsPerBar] = {
@@ -571,8 +570,7 @@ private:
 
     std::pair<int, int> seqSelection(int bars) const // 0-based first bar, number of bars
     {
-        const int length = seqLength_ == SeqLength::OneBar ? 1
-                           : seqLength_ == SeqLength::FourBars ? kMinGridBars : bars;
+        const int length = std::min(seqBars_, bars);
         return {std::clamp(seqStartBar_, 0, bars - length), length};
     }
 
@@ -775,11 +773,10 @@ private:
                     seqMoveTrack_ = false;
                 break;
             case 3: seqTrack_ = std::clamp(seqTrack_ + detents, 0, base::kTracks - 1); break;
-            case 4:
+            case 4: // one bar a click, up to the bars the grid shows
             {
-                const auto last = seqGridBars() > kMinGridBars ? SeqLength::WholeGrid : SeqLength::FourBars;
-                const int index = std::min(static_cast<int>(seqLength_), static_cast<int>(last));
-                seqLength_ = static_cast<SeqLength>(std::clamp(index + detents, 0, static_cast<int>(last)));
+                const int bars = seqGridBars();
+                seqBars_ = std::clamp(seqSelection(bars).second + detents, 1, bars);
                 break;
             }
             default: return false;
@@ -1571,7 +1568,7 @@ private:
     bool trackAll_ = false, trackFocus_ = false;
     int seqScene_ = 0, seqPattern_ = 0, seqTrack_ = 0;
     int seqStartBar_ = 0;
-    SeqLength seqLength_ = SeqLength::OneBar;
+    int seqBars_ = 1; // BAR LENGTH; a shorter grid shows and uses fewer
     bool seqAll_ = false, seqMoveTrack_ = false, seqOpened_ = false;
     bool draggingSelection_ = false;
     mutable PendingSwitch drawnSwitch_;

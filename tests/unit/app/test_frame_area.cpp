@@ -771,9 +771,17 @@ TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
     shell.dispatch({Turn, Selector, 2}, ++now); // track 8
     shell.dispatch({Press, SelectorPush}, ++now);
     shell.dispatch({Turn, Selector, 6}, ++now); // bar 7
-    shell.dispatch({Turn, Knob5, 1}, ++now); // four bars ending at bar 8
-    tap(300, 568); // COPY
     using Clip = gui::screens::SceneClipboard;
+    shell.dispatch({Turn, Knob5, 1}, ++now); // two bars, one a click: bars 7 and 8
+    shell.dispatch({Turn, Knob5, 1}, ++now); // three, ending at bar 8
+    frame();
+    CHECK(cols[4].value == 2);
+    tap(300, 568); // COPY
+    const auto odd = r.view<gui::screens::SceneManagerView>("sceneManager").clipboard;
+    CHECK(odd.firstStep == 80);
+    CHECK(odd.steps == 48);
+    shell.dispatch({Turn, Knob5, 1}, ++now); // four bars ending at bar 8
+    tap(300, 568);
     const auto clip = r.view<gui::screens::SceneManagerView>("sceneManager").clipboard;
     REQUIRE(clip.kind == Clip::Kind::Sequence);
     CHECK(clip.scene == 3);
@@ -812,13 +820,25 @@ TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
     CHECK(shell.state().scene == 3);
     CHECK(shell.state().pattern == 4);
 
-    shell.dispatch({Turn, Knob5, 1}, ++now); // all eight bars on a long pattern
+    for (int bars = 5; bars <= 8; ++bars) // up to all eight on a long pattern
+    {
+        shell.dispatch({Turn, Knob5, 1}, ++now);
+        frame();
+        CHECK(cols[4].value == static_cast<float>(bars - 1));
+    }
+    shell.dispatch({Turn, Knob5, 1}, ++now); // no further
     shell.dispatch({Turn, Knob3, 1}, ++now); // ALL tracks
     tap(300, 568);
     const auto all = r.view<gui::screens::SceneManagerView>("sceneManager").clipboard;
     CHECK(all.track == -1);
     CHECK(all.firstStep == 0);
     CHECK(all.steps == 128);
+    shell.dispatch({Turn, Knob2, 2}, ++now); // pattern 7, one bar long: the grid shows four
+    frame();
+    CHECK(cols[4].value == 3);
+    shell.dispatch({Turn, Knob5, -1}, ++now); // from the four shown
+    frame();
+    CHECK(cols[4].value == 2);
 
     r.bus.replaceProject(model::newProject());
     CHECK(r.view<gui::screens::SceneManagerView>("sceneManager").clipboard.kind == Clip::Kind::None);

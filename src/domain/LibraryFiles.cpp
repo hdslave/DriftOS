@@ -446,6 +446,9 @@ Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path&
         return {WriteLock::Item, "Top of this location"};
     if (! lib::safeRelativePath(relative.generic_string()))
         return {WriteLock::Tree, "Outside the drive"};
+    for (const auto& part : relative)
+        if (services::store::AtomicWriter::isOrphan(part.string()))
+            return {WriteLock::Tree, "May share data with a project. Check the drive on a computer"};
     const auto lower = [](const fs::path& part) {
         auto name = part.string();
         for (auto& c : name)
@@ -704,9 +707,19 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
         if (! saved)
             return Result<void>::failure("Both file copies were kept because a project could not be saved");
     }
+    // The saves gave the projects new folders, with the same files in them.
+    const auto stillThere = [&](const FileSource& expected) {
+        const auto actual = inspectSource(expected.primary.path);
+        const auto file = normalized(expected.primary.path);
+        const bool saved = std::any_of(confirmed.native.begin(), confirmed.native.end(), [&](const fs::path& bundle) {
+            return std::mismatch(bundle.begin(), bundle.end(), file.begin(), file.end()).first == bundle.end();
+        });
+        return actual && actual->primary == expected.primary && actual->companion == expected.companion &&
+               (saved || actual->directory == expected.directory);
+    };
     for (std::size_t i = 0; i < changes.size(); ++i)
     {
-        if (! unchanged(confirmed.sources[i]) || ! unchanged(copied[i]))
+        if (! stillThere(confirmed.sources[i]) || ! stillThere(copied[i]))
             return Result<void>::failure("Files changed during the move. Remaining originals kept.");
         if (auto removed = removePair(changes[i].source, relinked); ! removed)
             return removed.error();
@@ -785,6 +798,7 @@ static Result<void> moveFolder(const fs::path& from, const fs::path& to, const c
     fs::rename(from, to, ec);
     if (ec)
         return Result<void>::failure(failed, ec.message());
+    (void) base::os::syncRenamed(to.string());
     (void) base::os::syncDirectory(to.parent_path().string());
     (void) base::os::syncDirectory(from.parent_path().string());
     return {};
@@ -796,6 +810,8 @@ Result<void> trashProject(const fs::path& root, const fs::path& bundle)
     if (! safeOrigin(root, bundle) || ! projects::extensionIs(bundle, projects::kExtension) ||
         ! fs::is_directory(fs::symlink_status(bundle, ec)))
         return Result<void>::failure("Project not found: " + bundle.stem().string());
+    if (auto whole = services::store::AtomicWriter::finish(bundle); ! whole)
+        return whole;
     const auto data = trashPlace(root, bundle);
     if (! data)
         return data.error();

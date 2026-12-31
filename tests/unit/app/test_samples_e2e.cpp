@@ -20,6 +20,7 @@
 
 #include "base/threads/ThreadMap.h"
 #include "dsp/SampleBuffer.h"
+#include "domain/ProjectSamples.h"
 #include "domain/SampleEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
@@ -36,7 +37,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -414,8 +417,8 @@ TEST_CASE("app: pad playback and the library queue remain usable during a Paul S
 
 TEST_CASE("app: OPEN holds PLAY until workers and the audio queue finish", "[project-ready]")
 {
-    enum class Action { Play, Stop, Cancel, Stalled };
-    const auto action = GENERATE(Action::Play, Action::Stop, Action::Cancel, Action::Stalled);
+    enum class Action { Play, Stop, Cancel, Stalled, Power };
+    const auto action = GENERATE(Action::Play, Action::Stop, Action::Cancel, Action::Stalled, Action::Power);
     CAPTURE(static_cast<int>(action));
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "project-ready";
     fs::remove_all(dir);
@@ -479,9 +482,11 @@ TEST_CASE("app: OPEN holds PLAY until workers and the audio queue finish", "[pro
     REQUIRE(rig.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0}));
     gui.router().frame(120);
     CHECK_FALSE(finished); // decoded, but no block has consumed the new project
-    if (action == Action::Stalled)
+    if (action == Action::Power)
+        doc.finishSoon();
+    if (action == Action::Stalled || action == Action::Power)
     {
-        gui.router().frame(31000);
+        gui.router().frame(action == Action::Power ? 130 : 31000);
         CHECK(finished);
         CHECK_FALSE(warning.empty());
         CHECK_FALSE(doc.fileEditInProgress());
@@ -548,6 +553,166 @@ TEST_CASE("app: a saved copy plays its bundled sample after OPEN or resume", "[a
     rig.run(8);
     rig.engine.bridge().postNote({.pad = 0, .track = 0, .velocity = 127});
     CHECK(rig.run(12) > 0.01f);
+}
+
+namespace
+{
+// The document and the samples as Bootstrap.cpp joins them.
+struct SavingRig
+{
+    explicit SavingRig(const fs::path& folder) : dir(folder)
+    {
+        app::Document::Config cfg;
+        cfg.dataDir = dir;
+        cfg.autosave = false;
+        doc.emplace(cfg);
+        rig.emplace(dir, [this] { return doc->bundle(); });
+        doc->bus().setApplyHook([this](const edit::ChangeSet& change, const model::Project& p) {
+            rig->engine.sync().apply(change, p);
+        });
+        doc->setSamples({.sources = [this](const model::Project& p, const fs::path& bundle)
+                         { return rig->samples.sources(p, bundle, copies); },
+                         .saved = [this](const model::Project& p, const services::library::SavedPaths& paths)
+                         { rig->samples.saved(p, paths); }});
+    }
+    ~SavingRig()
+    {
+        doc->setSamples({});
+        doc->bus().setApplyHook({});
+    }
+    const dsp::SampleBuffer* loaded()
+    {
+        return rig->samples.tracks().current(base::SceneIndex(0), base::TrackIndex(0));
+    }
+    std::string path() { return doc->bus().project().samples.at(0).path; }
+    bool sounds()
+    {
+        rig->run(8);
+        rig->engine.bridge().postNote({.pad = 0, .track = 0, .velocity = 127});
+        return rig->run(12) > 0.01f;
+    }
+    fs::path dir;
+    bool copies = true; // COPY SAMPLES INTO PROJECT
+    std::optional<app::Document> doc;
+    std::optional<Rig> rig;
+};
+
+fs::path savingFolder(const char* name)
+{
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / name;
+    fs::remove_all(dir);
+    fs::create_directories(dir / "Samples");
+    writeTone(dir / "Samples" / "tone.wav", 44100);
+    return dir;
+}
+
+void playTone(SavingRig& r)
+{
+    REQUIRE(domain::assignSample(r.doc->bus(), 0, 0, {{"tone", "$Lib/Samples/tone.wav", "tone", {}}, 44100, {}}));
+    r.doc->bus().flush();
+    REQUIRE(r.rig->waitLoaded());
+}
+} // namespace
+
+TEST_CASE("app: a saved project has its samples in it, and plays them wherever its folder goes", "[app][bundle-samples]")
+{
+    const auto dir = savingFolder("save-with-samples");
+    const auto song = dir / "Song.sixteen";
+    {
+        SavingRig r(dir);
+        playTone(r);
+        const auto* buffer = r.loaded();
+        REQUIRE(r.doc->saveAs(song));
+        CHECK(fs::is_regular_file(song / "samples" / "tone.wav"));
+        CHECK(r.path() == "$Bundle/tone.wav");
+        CHECK_FALSE(r.doc->bus().dirty());
+        CHECK(r.doc->missingInLastSave().empty());
+        CHECK(services::store::openBundle(song)->project->samples.at(0).path == "$Bundle/tone.wav");
+        r.rig->run(4);
+        CHECK(r.loaded() == buffer); // nothing is loaded again
+        CHECK(r.sounds());
+
+        // Every project file of the next save is the same but the ones an edit touched.
+        r.doc->bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 99.0));
+        REQUIRE(r.doc->save());
+        CHECK(fs::is_regular_file(song / "samples" / "tone.wav"));
+        CHECK(r.path() == "$Bundle/tone.wav");
+        CHECK(r.loaded() == buffer);
+
+        // SAVE AS takes it along, and the first project keeps its own.
+        const auto other = dir / "Other.sixteen";
+        REQUIRE(r.doc->saveAs(other));
+        fs::remove_all(song / "samples");
+        CHECK(fs::is_regular_file(other / "samples" / "tone.wav"));
+        CHECK(r.loaded() == buffer);
+        CHECK(r.sounds());
+    }
+    // As on another machine: only the folder.
+    const auto there = savingFolder("save-with-samples-there");
+    fs::remove_all(there / "Samples");
+    fs::rename(dir / "Other.sixteen", there / "Moved.sixteen");
+    fs::remove_all(dir);
+    SavingRig r(there);
+    REQUIRE(r.doc->open(there / "Moved.sixteen"));
+    REQUIRE(r.rig->waitLoaded());
+    CHECK(r.sounds());
+}
+
+TEST_CASE("app: SAVE keeps a sample whose file has gone while it was loaded", "[app][bundle-samples]")
+{
+    const auto dir = savingFolder("save-from-memory");
+    const auto song = dir / "Song.sixteen";
+    SavingRig r(dir);
+    playTone(r);
+    fs::remove(dir / "Samples" / "tone.wav");
+    REQUIRE(r.doc->saveAs(song));
+    CHECK(r.doc->missingInLastSave().empty());
+    CHECK(r.path() == "$Bundle/tone.wav");
+    CHECK(fs::file_size(song / "samples" / "tone.wav") == 44 + 2 * 44100);
+    CHECK(r.sounds());
+}
+
+TEST_CASE("app: a sample that is nowhere does not stop a SAVE, which names it", "[app][bundle-samples]")
+{
+    const auto dir = savingFolder("save-without-sample");
+    SavingRig r(dir);
+    auto project = model::newProject();
+    project->samples.push_back({"gone", "$Lib/Samples/gone.wav", "gone", {}});
+    project->samples.push_back({"tone", "$Lib/Samples/tone.wav", "tone", {}});
+    project->scenes[0].tracks[0].playback.sample = "gone";
+    project->scenes[0].tracks[1].playback.sample = "tone";
+    r.doc->bus().replaceProject(std::move(project));
+    REQUIRE(r.doc->saveAs(dir / "Song.sixteen"));
+    CHECK(r.doc->missingInLastSave() == std::vector<std::string> {"gone"});
+    CHECK(r.path() == "$Lib/Samples/gone.wav");
+    CHECK(r.doc->bus().project().samples.at(1).path == "$Bundle/tone.wav");
+    // Found again: the next SAVE takes it, although nothing was edited.
+    writeTone(dir / "Samples" / "gone.wav", 22050);
+    REQUIRE(r.doc->save());
+    CHECK(r.doc->missingInLastSave().empty());
+    CHECK(r.path() == "$Bundle/gone.wav");
+    CHECK(services::store::openBundle(dir / "Song.sixteen")->project->samples.at(0).path == "$Bundle/gone.wav");
+}
+
+TEST_CASE("app: with COPY SAMPLES INTO PROJECT off a SAVE leaves the samples where they are", "[app][bundle-samples]")
+{
+    const auto dir = savingFolder("save-links");
+    const auto song = dir / "Song.sixteen";
+    SavingRig r(dir);
+    r.copies = false;
+    playTone(r);
+    REQUIRE(r.doc->saveAs(song));
+    CHECK(r.path() == "$Lib/Samples/tone.wav");
+    CHECK_FALSE(fs::exists(song / "samples" / "tone.wav"));
+    r.copies = true; // turned on: the next SAVE copies
+    REQUIRE(r.doc->save());
+    CHECK(r.path() == "$Bundle/tone.wav");
+    r.copies = false; // and off again: what is in the project stays in it
+    REQUIRE(r.doc->save());
+    CHECK(fs::is_regular_file(song / "samples" / "tone.wav"));
+    REQUIRE(r.doc->saveAs(dir / "Copy.sixteen"));
+    CHECK(fs::is_regular_file(dir / "Copy.sixteen" / "samples" / "tone.wav"));
+    CHECK(r.sounds());
 }
 
 TEST_CASE("app: switching bundles reloads identical sample aliases at their new paths", "[app][bundle-samples]")

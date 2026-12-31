@@ -111,6 +111,34 @@ bool isPlainEntryName(std::string_view name) noexcept
     return true;
 }
 
+bool isFolderEntryName(std::string_view name) noexcept
+{
+    constexpr std::size_t kLongest = 1024;
+    if (name.size() > kLongest)
+        return false;
+    for (;;)
+    {
+        const auto slash = name.find('/');
+        const auto part = name.substr(0, slash);
+        if (! isPlainEntryName(part) || part.back() == ' ' || part.back() == '.' ||
+            std::any_of(part.begin(), part.end(), [](char c) {
+                return static_cast<unsigned char>(c) < ' ' || std::string_view("*?\"<>|").find(c) != std::string_view::npos;
+            }))
+            return false;
+        if (slash == std::string_view::npos)
+            return true;
+        name.remove_prefix(slash + 1);
+    }
+}
+
+namespace
+{
+bool allowed(std::string_view name, ZipNames names) noexcept
+{
+    return names == ZipNames::Folders ? isFolderEntryName(name) : isPlainEntryName(name);
+}
+} // namespace
+
 R<std::vector<ZipEntry>> readZip(std::span<const std::byte> b, std::size_t maxEntryBytes)
 {
     return readZipEntries(b, maxEntryBytes, {});
@@ -331,7 +359,7 @@ constexpr std::int64_t kCacheDropBytes = 1024 * 1024;
 constexpr std::uint32_t kMaxZip32 = std::numeric_limits<std::uint32_t>::max();
 } // namespace
 
-ZipFileWriter::ZipFileWriter(base::os::OutputFile& out) : out_(out) {}
+ZipFileWriter::ZipFileWriter(base::os::OutputFile& out, ZipNames names) : out_(out), names_(names) {}
 
 base::Result<void> ZipFileWriter::addBytes(std::string_view name, std::span<const std::byte> data, int level)
 {
@@ -356,7 +384,7 @@ base::Result<void> ZipFileWriter::addStream(
         return Out::failure("The package is already finished");
     if (count_ >= kMaxZipEntries)
         return Out::failure("Too many files for one package");
-    if (! isPlainEntryName(name))
+    if (! allowed(name, names_))
         return Out::failure("A file name cannot go into a package", std::string(name));
     if (pos_ >= kMaxZip32 - (kLocalSize + name.size()))
         return Out::failure("The package is too large (zip64)");
@@ -551,7 +579,8 @@ base::Result<void> ZipFileWriter::finish()
     return {};
 }
 
-base::Result<ZipFileReader> ZipFileReader::open(const std::filesystem::path& path, std::size_t maxEntryBytes)
+base::Result<ZipFileReader> ZipFileReader::open(const std::filesystem::path& path, std::size_t maxEntryBytes,
+                                                ZipNames names)
 {
     using Out = R<ZipFileReader>;
     const auto damaged = [](std::string detail) { return Out::failure("The package is damaged", std::move(detail)); };
@@ -618,7 +647,7 @@ base::Result<ZipFileReader> ZipFileReader::open(const std::filesystem::path& pat
             return Out::failure("The package is encrypted");
         if (method != kStored && method != kDeflated)
             return Out::failure("The package uses an unknown compression", name);
-        if (! isPlainEntryName(name))
+        if (! allowed(name, names))
         {
             if (! name.empty() && name.back() == '/' && usize == 0)
                 continue; // folder entry
@@ -635,7 +664,11 @@ base::Result<ZipFileReader> ZipFileReader::open(const std::filesystem::path& pat
                                          get16(lh, 26) + get16(lh, 28); // lint-ok: name/extra
         if (dataOffset + csize > dirAt)
             return damaged("data of " + name);
-        if (! seen.insert(name).second)
+        auto key = name;
+        if (names == ZipNames::Folders)
+            std::transform(key.begin(), key.end(), key.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (! seen.insert(std::move(key)).second)
             return damaged("two files named " + name);
         entries.push_back({std::move(name), method, crc, csize, usize, local, dataOffset});
     }

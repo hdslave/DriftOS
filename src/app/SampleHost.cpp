@@ -65,22 +65,48 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     auto roots = browser_->roots();
     roots.library = library_;
     tracks_ = std::make_unique<lib::TrackSamples>(*pool_, std::move(roots));
-    // A project that is not on the stick can meet another stick, whose takes have the same names. One that was never
-    // saved is kept where DriftOS was started from.
-    tracks_->verify = [this](const std::string& path)
-    {
-        if (bootUsbRoot_.empty() || ! stick::ofStick(path))
-            return false;
-        const auto& project = tracks_->roots().bundle;
-        if (project.empty())
-            return place_->startedInside();
-        const auto below = project.lexically_relative(place_->stickRoot());
-        return below.empty() || *below.begin() == "..";
-    };
+    tracks_->verify = [this](const model::SampleRef& ref) { return canDiffer(ref); };
     tracks_->onDifferent = [this](const std::string& name) { different_.insert(name); };
     pool_->onReplaced = [t = tracks_.get()](const dsp::SampleBuffer* o, const dsp::SampleBuffer* n)
     { t->replace(o, n); };
     preview_ = std::make_unique<lib::PreviewService>(*pool_, *workers_, base::kEngineRate);
+}
+
+bool SampleHost::canDiffer(const model::SampleRef& ref) const
+{
+    // One that was never saved is kept where DriftOS was started from.
+    const auto& bundle = tracks_->roots().bundle;
+    const auto& project = ! bundle.empty() ? bundle : bootUsbRoot_.empty() ? library_ : bootUsbRoot_;
+    if (! away_ || away_->first != project)
+    {
+        std::error_code ec;
+        away_.emplace(project,
+                      (projectAway && projectAway()) || (! project.empty() && ! std::filesystem::exists(project, ec)));
+    }
+    return away_->second ||
+           (! ref.path.starts_with(lib::kBundlePrefix) && (ref.elsewhere || onOtherDisk(ref.path, project)));
+}
+
+bool SampleHost::onOtherDisk(const std::string& sample, const std::filesystem::path& project) const
+{
+    const auto& roots = tracks_->roots();
+    const auto file = lib::resolveSamplePath(sample, roots);
+    if (project.empty() || ! file)
+        return false;
+    std::vector<std::filesystem::path> disks {place_->stickRoot(), place_->inside().parent_path()};
+    for (const auto& [name, root] : roots.externals)
+        disks.push_back(root);
+    for (const auto& [name, older] : roots.olderExternals) // the drive's own root is one of them
+        disks.insert(disks.end(), older.begin(), older.end());
+    const auto diskOf = [&](const std::filesystem::path& path) {
+        std::filesystem::path found;
+        for (const auto& disk : disks)
+            if (const auto below = path.lexically_relative(disk); ! disk.empty() && ! below.empty() && *below.begin() != "..")
+                if (found.empty() || disk.native().size() < found.native().size())
+                    found = disk;
+        return found;
+    };
+    return diskOf(pathOnStick(*file)) != diskOf(project);
 }
 
 // An alias keeps its folder for good, so the references of every earlier version still resolve: $Lib is the data
@@ -129,6 +155,56 @@ std::string SampleHost::differentSamples()
     const auto names = std::exchange(different_, {});
     return names.size() == 1 ? "Not the recording this project used: " + *names.begin()
                              : std::to_string(names.size()) + " samples are not the recordings this project used";
+}
+
+domain::projectSamples::Sources SampleHost::sources(const model::Project& project, const std::filesystem::path& bundle,
+                                                    bool copy) const
+{
+    domain::projectSamples::Sources out;
+    out.copy = copy;
+    away_.reset();
+    for (const auto& ref : project.samples)
+        if (! ref.elsewhere && ! ref.path.starts_with(lib::kBundlePrefix) &&
+            (bundle.empty() || canDiffer(ref) || onOtherDisk(ref.path, bundle)))
+            out.elsewhere.insert(ref.id);
+    if (! copy)
+        return out;
+    out.roots = tracks_->roots();
+    out.roots.bundle.clear();
+    for (const auto s : base::all<base::SceneIndex>())
+        for (const auto t : base::all<base::TrackIndex>())
+        {
+            const auto& track =
+                project.scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
+            const auto* buffer = tracks_->current(s, t);
+            if (buffer == nullptr || track.type != model::TrackType::Sample || track.isFrozen() ||
+                tracks_->loading(s, t) || tracks_->different(s, t))
+                continue;
+            const auto* ref = project.sample(track.playback.sample);
+            if (ref == nullptr || ref->path != tracks_->path(s, t) || ! tracks_->holds(s, t, ref->id))
+                continue;
+            out.loaded.try_emplace(ref->id, domain::projectSamples::Loaded {
+                                                lib::SampleHandle::retain(buffer), tracks_->tempo(s, t),
+                                                pool_->stamp(tracks_->file(s, t), base::kEngineRate, buffer)});
+        }
+    const auto played = domain::projectSamples::played(project);
+    for (const auto& ref : project.samples)
+        if (played.contains(ref.id) && ! out.loaded.contains(ref.id) && canDiffer(ref))
+            out.verify.insert(ref.id);
+    return out;
+}
+
+void SampleHost::saved(const model::Project& project, const services::library::SavedPaths& paths)
+{
+    auto roots = tracks_->roots();
+    roots.bundle = bundle_ ? bundle_() : std::filesystem::path {};
+    tracks_->saved(std::move(roots), project, paths);
+    if (paths.empty())
+        return;
+    for (const auto s : base::all<base::SceneIndex>())
+        for (const auto t : base::all<base::TrackIndex>())
+            if (tracks_->loading(s, t)) // under the name before
+                tracks_->sync(project, s, t, base::kEngineRate);
 }
 
 std::string SampleHost::cannotSave()
@@ -390,6 +466,7 @@ bool SampleHost::setVolumes(std::vector<lib::Location> volumes, const model::Pro
 {
     if (! browser_->setRemovable(std::move(volumes)))
         return false;
+    away_.reset();
     if (place_->startedInside()) // another stick can name its folders in other letters
         addOwnLocations();
     auto roots = browser_->roots();
@@ -415,6 +492,7 @@ lib::Workers& SampleHost::edits()
 
 void SampleHost::frame()
 {
+    away_.reset();
     if (edits_)
         edits_->pump();
     workers_->pump();

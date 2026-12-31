@@ -19,7 +19,9 @@ Dialog::Dialog(DialogRequest request)
     field_.setText(req_.text, true);
     if (req_.buttons.empty())
         req_.buttons = {{"CANCEL", ButtonStyle::Plain}, {"OK", ButtonStyle::Primary}};
-    if (req_.primary >= 0 && req_.primary < static_cast<int>(req_.buttons.size()))
+    if (! req_.done.empty())
+        keyboard_.doneLabel = req_.done;
+    else if (req_.primary >= 0 && req_.primary < static_cast<int>(req_.buttons.size()))
         keyboard_.doneLabel = req_.buttons[static_cast<std::size_t>(req_.primary)].label;
     revalidate();
 }

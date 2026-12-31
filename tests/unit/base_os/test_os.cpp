@@ -530,6 +530,22 @@ TEST_CASE("Signals: a hang while switching off is ended, a write that goes on is
     CHECK(e.report == "switching off took too long\n");
 }
 
+TEST_CASE("File: folders are made with those above them, or the reason is said")
+{
+    namespace fs = std::filesystem;
+    const auto top = fs::path(tempDirectory()) / ("os-folders-" + std::to_string(processId()));
+    fs::remove_all(top);
+    const auto deep = top / "one" / "two" / "three";
+    CHECK(makeDirectories(deep.string()));
+    CHECK(fs::is_directory(deep));
+    CHECK(makeDirectories(deep.string())); // there already
+    REQUIRE(writeFileSynced((top / "file").string(), {}));
+    const auto refused = makeDirectories((top / "file" / "below").string());
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message.starts_with("Could not make the folder: "));
+    fs::remove_all(top);
+}
+
 TEST_CASE("File: the disk traffic adds up what every disk read and wrote")
 {
     CHECK(parseDiskTraffic("") == DiskTraffic {});
@@ -628,6 +644,25 @@ TEST_CASE("File: synced write, read back, atomic replace, free space, fs type, m
     REQUIRE_FALSE(readFile(scratch("missing").string()).ok());
 }
 
+TEST_CASE("File: a new file takes no other file's place, and a renamed file or folder is there to be synced")
+{
+    const std::string path = scratch("created-new").string(), dir = scratch("").string();
+    ::unlink(path.c_str());
+    {
+        auto file = OutputFile::createNew(path);
+        REQUIRE(file.ok());
+        REQUIRE(file.value().write(0, std::as_bytes(std::span("one", 3))).ok());
+    }
+    const auto again = OutputFile::createNew(path);
+    REQUIRE_FALSE(again.ok());
+    CHECK(again.error().code == EEXIST);
+    CHECK(syncRenamed(path).ok());
+    CHECK(syncRenamed(dir).ok());
+    CHECK_FALSE(syncRenamed(path + "-none").ok());
+    CHECK(OutputFile::create(path).ok());
+    ::unlink(path.c_str());
+}
+
 TEST_CASE("File: readThrough reads a file to its end in pieces, keeping none; the callback paces or stops it")
 {
     const auto path = scratch("through.bin").string();
@@ -646,6 +681,28 @@ TEST_CASE("File: readThrough reads a file to its end in pieces, keeping none; th
     REQUIRE(first.ok());
     CHECK(first.value() == 4096);
     CHECK_FALSE(readThrough(scratch("missing").string(), 4096, {}).ok());
+}
+
+TEST_CASE("File: a file of more than 2 GB is synced, and read to be copied or sent ahead")
+{
+    // What a plain open() refuses on a 32-bit system. Without its data: only its length is there.
+    const auto path = scratch("large.bin").string();
+    {
+        std::ofstream(path) << "x";
+        std::error_code ec;
+        std::filesystem::resize_file(path, (std::uint64_t {1} << 31) + 1, ec);
+        if (ec)
+            SKIP("no such file here: " << ec.message());
+    }
+    CHECK(syncFile(path).ok());
+    CHECK(syncRenamed(path).ok());
+    std::uint64_t length = 0;
+    CHECK(readThrough(path, 4096, [&](std::uint64_t, std::uint64_t total) { length = total; return false; }).ok());
+    CHECK(length == (std::uint64_t {1} << 31) + 1);
+    const auto full = copyFile(path, "/dev/full"); // it could be read: what fails is the writing
+    REQUIRE_FALSE(full.ok());
+    CHECK(full.error().code == ENOSPC);
+    ::unlink(path.c_str());
 }
 
 TEST_CASE("Memory: moduleSegments gives a loaded library's segments in whole pages")

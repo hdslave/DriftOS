@@ -1,0 +1,11 @@
+// The SHA-256 of each plug-in file that came with a DriftOS stick (tools/shipped-plugins.tsv).
+#pragma once
+
+#include <string_view>
+
+namespace app
+{
+inline constexpr std::string_view kPluginReleases[] = {
+@PLUGIN_RELEASES@
+};
+} // namespace app

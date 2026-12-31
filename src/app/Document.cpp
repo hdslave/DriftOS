@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <numeric>
 #include <system_error>
 #include <utility>
 
@@ -111,6 +112,8 @@ struct Document::SaveJob
     std::uint32_t stamp = 0; // Autosave::stampOf the bundle written
     fs::path openBundle;
     Companions companions;
+    std::optional<domain::projectSamples::Sources> samples; // the hook's
+    domain::projectSamples::Collected collected;
     store::SaveOptions options;
     edit::DirtyChunks chunks {}; // taken from the bus: marked again when the save fails
     int replaced = 0;            // the open file's values this build does not name, in the chunks the save writes
@@ -123,7 +126,7 @@ struct Document::SaveJob
     base::Result<void> result;
     // Someone waits for a SAVE: it works in the pieces of an autosave, a fifth of the time instead of a tenth.
     store::Pace pace {{.restNs = 1'200'000}};
-    std::atomic<bool> finished {false};
+    std::atomic<bool> finished {false}, leaving {false};
     base::os::Thread thread;
 
     void run(store::Resume& resume)
@@ -133,6 +136,12 @@ struct Document::SaveJob
             options.folders.push_back(companions(*snapshot, openBundle));
         if (result && companions)
             result = checkVolume();
+        if (samples)
+            options.samples = [this](const fs::path& staging, const fs::path& kept)
+            {
+                collected = domain::projectSamples::collect(*snapshot, *samples, staging, kept, &leaving);
+                return collected.samples.empty() ? nullptr : &collected.samples;
+            };
         if (result)
             result = store::saveBundle(*snapshot, writeBundle, options, &installed);
         if (installed)
@@ -279,6 +288,17 @@ base::Result<base::os::OpenDirectory> Document::openUsbProject() const
         bundle_.string());
 }
 
+base::Result<Document::Held> Document::holdSourceBundle() const
+{
+    if (! usbVolume_)
+        return Held {sourceBundle(), {}};
+    auto directory = openUsbProject();
+    if (! directory)
+        return directory.error();
+    auto stick = std::make_shared<const base::os::OpenDirectory>(std::move(directory).value());
+    return Held {onUsb(*stick, *usbVolume_, bundle_), stick};
+}
+
 bool Document::isCurrentBundle(const fs::path& bundle) const
 {
     if (bundle_.empty())
@@ -309,6 +329,17 @@ std::string Document::recoveryWarning() const
            (readOnly() ? "A newer version is required to save." : "Use SAVE AS with a new name.");
 }
 
+std::vector<std::string> Document::unreadParts() const
+{
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < protection_.damagedChunks.size(); ++i)
+        if (protection_.damagedChunks[i])
+            out.push_back((i == 0 ? std::string("project settings") : "scene " + std::to_string(i)) + " (damaged)");
+    if (const int n = std::accumulate(unknownValues_.begin(), unknownValues_.end(), 0); n > 0)
+        out.push_back(std::to_string(n) + (n == 1 ? " parameter" : " parameters") + " of a newer version");
+    return out;
+}
+
 // A project that was never saved and is not reopened goes where OPEN lists it. Returns what to tell the user.
 // Renamed, not copied: that needs no room and cannot stop halfway. So the folder is the data folder's own: started from
 // the boot menu, projectsDir() is another mount.
@@ -326,6 +357,9 @@ std::string Document::keepSetAside(const fs::path& copy) const
         return kInSystem;
     fs::remove(bundle / store::Autosave::kHeaderFile, ec);
     fs::rename(pluginSessionDir(), bundle / "plugins", ec); // its plug-ins' states, where a SAVE puts them
+    if (! ec)
+        (void) base::os::syncRenamed((bundle / "plugins").string());
+    (void) base::os::syncRenamed(bundle.string());
     (void) base::os::syncDirectory(folder.string());
     return " It was never saved, so it is in the project list as \"" + name + "\".";
 }
@@ -341,9 +375,11 @@ std::vector<std::string> Document::start(double nowMs)
     if (auto place = projectsDir(); ! place.empty() && std::ranges::find(folders, place) == folders.end())
         folders.push_back(std::move(place)); // the stick, for a DriftOS started inside
     for (const auto& folder : folders)
-        store::AtomicWriter::recoverLeftovers(folder); // a save the last session did not finish
+        diskNeedsCheck_ |= store::AtomicWriter::recoverLeftovers(folder).needsDiskCheck; // a save the last session did not finish
     for (const auto& copies : {systemDir() / "autosave", systemDir() / "autosave" / "untitled"})
-        store::AtomicWriter::recoverLeftovers(copies); // cut off while it replaced a copy
+        diskNeedsCheck_ |= store::AtomicWriter::recoverLeftovers(copies).needsDiskCheck; // cut off while it replaced a copy
+    if (diskNeedsCheck_)
+        log.push_back(kCheckDisk);
     const auto d = resume_.atStartup(config_.resume, projectFolders());
     startNotice_ = d.message;
     if (! d.setAside.empty())
@@ -354,7 +390,7 @@ std::vector<std::string> Document::start(double nowMs)
         log.push_back(startNotice_);
     if (d.kind != store::StartupDecision::Kind::Resume)
     {
-        newProject();
+        blank();
         settled_ = true;
         log.push_back("new project");
         return log;
@@ -368,7 +404,7 @@ std::vector<std::string> Document::start(double nowMs)
     if (! opened)
     {
         const auto kept = resume_.setAside();
-        newProject();
+        blank();
         settled_ = true;
         startNotice_ = "The last project did not open: " + opened.error().message + ".";
         if (! kept.empty())
@@ -480,7 +516,7 @@ void Document::frame(double nowMs, bool playing)
     playing_ = playing;
     if (job_)
     {
-        job_->pace.hurry(! playing);
+        job_->pace.hurry(! playing || job_->leaving.load(std::memory_order_relaxed));
         if (job_->finished.load(std::memory_order_acquire))
             (void) finishSave(true);
     }
@@ -503,6 +539,12 @@ void Document::frame(double nowMs, bool playing)
 }
 
 void Document::newProject()
+{
+    blank();
+    resume_.forget();
+}
+
+void Document::blank()
 {
     waitForSave();
     protection_ = {};
@@ -606,6 +648,8 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     waitForSave();
     replacedByLastSave_ = 0;
     leftByLastSave_ = false;
+    missingInLastSave_.clear();
+    withoutRoomInLastSave_ = 0;
     if (fileEditInProgress_)
         return base::Result<void>::failure("A file operation is still in progress");
     if (readOnly())
@@ -701,6 +745,8 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     job->options.written = &job->written;
     // The states the project names, each from where it is now (the session store, else the open bundle).
     job->companions = companions_;
+    if (samples_.sources)
+        job->samples = samples_.sources(bus_.project(), job->bundle);
     // A restored recording may exist only in the autosave. Finish its write before handing the paths to the worker.
     autosave_.waitForWrite();
     job->options.recordingsFrom = {autosave_.file(), restoredFrom_};
@@ -715,6 +761,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
 base::Result<void> Document::finishSave(bool notify)
 {
     auto job = std::move(job_);
+    ++savesEnded_;
     if (job->thread.joinable())
     {
         job->pace.hurry();
@@ -732,6 +779,16 @@ base::Result<void> Document::finishSave(bool notify)
             usbVolume_ = std::move(job->volume);
             usbManifest_ = std::move(job->manifest);
         }
+        if (const auto& copied = job->collected; ! copied.samples.empty())
+        {
+            bus_.adoptSamplePaths(job->snapshot->samples, copied.samples);
+            if (! job->options.dirty.project) // written all the same, to name them
+                job->replaced += std::exchange(unknownValues_[0], 0);
+        }
+        if (samples_.saved)
+            samples_.saved(bus_.project(), job->collected.paths);
+        missingInLastSave_ = std::move(job->collected.missing);
+        withoutRoomInLastSave_ = job->collected.noRoom;
         unread_ &= ~job->written; // written from the project now (SAVE AS: every scene)
         if (unread_.none())
             unreadFiles_.reset();
@@ -752,15 +809,17 @@ base::Result<void> Document::finishSave(bool notify)
         if (job->replacedOpenUsb)
             usbManifest_ = std::move(job->manifest);
         dropFresh(job->fresh && ! job->installed, job->writeBundle);
+        if (job->installed && ! job->as && (! usbVolume_ || openUsbProject()))
+            autosave_.refreshBase(bundle_); // the recovery copy is newer than what is there now
     }
     if (notify && job->done)
         job->done(job->result);
     return job->result;
 }
 
-void Document::waitForSave() { completeSave(true); }
+void Document::waitForSave(bool leaving) { completeSave(true, leaving); }
 
-void Document::completeSave(bool notify)
+void Document::completeSave(bool notify, bool leaving)
 {
     while (saving()) // again for a save that a completion asked for
     {
@@ -770,6 +829,8 @@ void Document::completeSave(bool notify)
                 request_->done = {};
             startSave();
         }
+        if (job_ && leaving)
+            job_->leaving.store(true, std::memory_order_relaxed);
         if (job_)
             (void) finishSave(notify);
     }
@@ -829,47 +890,6 @@ void Document::startSave()
         job_->run(resume_); // no thread: written here, finished by the next frame()
 }
 
-base::Result<void> Document::create(const fs::path& bundle, std::optional<UsbVolume> volume)
-{
-    waitForSave();
-    using R = base::Result<void>;
-    if (fileEditInProgress_)
-        return R::failure("A file operation is still in progress");
-    auto written = bundle;
-    std::optional<base::os::OpenDirectory> held; // the write stays on this stick if another one takes its place
-    if (volume)
-    {
-        auto directory = openUsbVolume(*volume);
-        if (! directory)
-            return directory.error();
-        written = onUsb(directory.value(), *volume, bundle);
-        if (written.empty())
-            return R::failure("The project is outside the selected USB folder");
-        held.emplace(std::move(directory).value());
-    }
-    store::AtomicWriter::recover(written); // a save that was cut off there: its project is not written over
-    std::error_code ec;
-    if (fs::exists(written, ec) || ec)
-        return R::failure("Cannot create the project at this path", bundle.string());
-    auto project = model::newProject();
-    if (auto saved = store::saveBundle(*project, written); ! saved)
-        return saved;
-    auto manifest = volume ? store::bundleManifestId(written) : std::string {};
-    if (volume)
-        if (const auto still = openUsbVolume(*volume); ! still)
-            return still.error();
-    protection_ = {};
-    unread_ = {};
-    unreadFiles_.reset();
-    restored({});
-    unknownValues_ = {};
-    selection_ = {};
-    target(bundle, std::move(volume), std::move(manifest));
-    bus_.replaceProject(std::move(project));
-    (void) resume_.markLoaded(bundle_, selection_, {}, usbManifest_);
-    return {};
-}
-
 void Document::moved(const fs::path& bundle)
 {
     waitForSave();
@@ -889,7 +909,7 @@ void Document::endAutosave()
 
 void Document::shutdown()
 {
-    completeSave(false); // leaving: no screen to tell
+    completeSave(false, true); // no screen to tell
     endAutosave();
     if (bus_.dirty())
     {
@@ -931,7 +951,15 @@ void Document::writeRecovery(std::function<void(const base::Result<void>&)> done
             nothing({});
 }
 
-void Document::setFileEditInProgress(bool active)
+void Document::finishSoon()
+{
+    if (stopEdit_)
+        stopEdit_->store(true, std::memory_order_relaxed);
+    if (job_)
+        job_->leaving.store(true, std::memory_order_relaxed);
+}
+
+void Document::setFileEditInProgress(bool active, std::shared_ptr<std::atomic<bool>> stop)
 {
     if (active)
     {
@@ -941,6 +969,7 @@ void Document::setFileEditInProgress(bool active)
     else if (! usbVolume_ || openUsbProject()) // not another stick's project of the same name
         autosave_.refreshBase(bundle_);
     fileEditInProgress_ = active;
+    stopEdit_ = std::move(stop);
 }
 
 void Document::sampleLinksUpdated(const fs::path& bundle, const std::string& before, const std::string& after)
@@ -963,7 +992,7 @@ base::Result<void> Document::prepareStandby(bool powerOff)
 {
     if (fileEditInProgress_ && ! powerOff)
         return base::Result<void>::failure("A file operation is still in progress");
-    waitForSave(); // a failed save stays unsaved: written below
+    waitForSave(true); // a failed save stays unsaved: written below
     endAutosave();
     if (bus_.dirty())
         if (auto r = autosave_.writeBlocking(); ! r)

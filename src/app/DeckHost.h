@@ -215,6 +215,7 @@ private:
         std::vector<model::DeckPadValue> padValues;
         bool padTouched = false; // by a finger
         bool again = false; // its file is back: it is opened anew once the song stops
+        bool retry = false; // the same while it was being opened: once more, should that fail
         services::decks::SongData data; // as the store has it, or will in …
         int unsaved = 0;                // … so many UI frames (0: it has)
         bool owed = false;              // … or could not: with the next change
@@ -258,6 +259,10 @@ private:
     edit::CommandBus& bus_;
     engine::bridge::EngineBridge& bridge_;
     services::library::Workers& workers_;
+    // Where the kept data says that the song's file is. The data is for every project: a project's own copy ("$Bundle/…") is
+    // of no use to the others, so the place before stays while the file is there, else that copy is named by its full path.
+    std::string placeFor(const std::string& path, const std::string& before) const;
+
     Roots roots_;
     Occupied occupied_;
     services::library::StreamScheduler* sharedScheduler_ = nullptr; // non-owning when shared with SampleHost

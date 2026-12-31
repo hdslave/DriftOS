@@ -75,6 +75,16 @@ struct SidecarTempo
     friend bool operator== (const SidecarTempo&, const SidecarTempo&) = default;
 };
 
+// What tells a file from another one of its name without reading either.
+struct FileStamp
+{
+    std::filesystem::file_time_type modified {};
+    std::int64_t size = 0;
+    static std::optional<FileStamp> of(const std::filesystem::path& file);
+    // FAT keeps the time in steps of two seconds, and a file just written has the exact one until it is read again.
+    bool same(const FileStamp& other) const noexcept;
+};
+
 struct LoadInfo
 {
     std::filesystem::path file;
@@ -133,6 +143,7 @@ public:
         std::filesystem::path file;
         double engineRate = 44100;
         bool needContentId = false; // also hash the file (LoadInfo::contentId) — for a new SampleRef
+        bool fresh = false; // what is resident will not do when the file has changed: another stick can be in its place
     };
 
     SamplePool(Workers&, Config);
@@ -158,6 +169,8 @@ public:
 
     // Move cached aliases for every rate without replacing the decoded audio. Empty target drops the alias.
     void moved(const std::filesystem::path& source, const std::filesystem::path& target);
+    // `target` is a copy of `source`: what is loaded of the one is the other's too.
+    void copied(const std::filesystem::path& source, const std::filesystem::path& target);
     void reloadIfChanged(const std::filesystem::path& file);
     void reloadAllIfChanged();
     // (old, new): a reload changed the audio of a file; every holder of `old` should move to `new`.
@@ -170,6 +183,8 @@ public:
     const Overview* channelOverview(const dsp::SampleBuffer*, int channel);
     const dsp::SampleBuffer* find(const std::filesystem::path& file, double engineRate) const;
     SidecarTempo tempo(const std::filesystem::path& file, double engineRate) const;
+    // The file as it was when `buffer` was loaded from it. Nothing: `buffer` is not what the file last gave.
+    std::optional<FileStamp> stamp(const std::filesystem::path& file, double engineRate, const dsp::SampleBuffer* buffer) const;
     bool uses(const std::filesystem::path& file) const; // referenced at any rate (BROWSE refuses to move it)
 
     // Frees unreferenced buffers above the cache budget (oldest first) and replaced ones; call once per frame (cheap

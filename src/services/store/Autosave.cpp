@@ -5,6 +5,7 @@
 #include "base/os/Thread.h"
 #include "base/threads/Spawn.h"
 #include "model/Project.h"
+#include "services/store/AtomicWriter.h"
 #include "services/store/Bundle.h"
 #include "services/store/Cbor.h"
 #include "services/store/Pace.h"
@@ -341,7 +342,8 @@ void Autosave::onSaved(const edit::DirtyChunks& since, std::uint32_t stamp)
 void Autosave::discardCopy()
 {
     std::error_code ec;
-    fs::remove_all(file(), ec);
+    for (const auto& copy : {AtomicWriter::restOf(file()), file()}) // B.rest alone would be put back at the next start
+        fs::remove_all(copy, ec);
     full_ = true;
 }
 } // namespace services::store

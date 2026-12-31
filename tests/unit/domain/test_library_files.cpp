@@ -175,6 +175,50 @@ TEST_CASE("Files moves linked samples with sidecars and can restore an unused fi
     fs::remove_all(path);
 }
 
+TEST_CASE("Files moves a sample out of a project's own folder, and into it", "[library-files]")
+{
+    const bool out = GENERATE(true, false), isOpen = GENERATE(true, false);
+    CAPTURE(out, isOpen);
+    const auto path = fs::temp_directory_path() / ("hdslave-files-own-" + std::to_string(base::os::processId()));
+    fs::remove_all(path);
+    fs::create_directories(path / "Projects");
+    fs::create_directories(path / "Samples");
+    files::Catalog catalog;
+    catalog.projects = path / "Projects";
+    catalog.roots.library = path;
+    const auto bundle = domain::projects::bundleFor(catalog.projects, "Demo");
+    const std::string inside = "$Bundle/kick.wav", outside = "$Lib/Samples/kick.wav";
+    auto p = model::newProject();
+    p->samples.push_back({"sha256:synthetic", out ? inside : outside, "kick", {}});
+    p->scenes[1].tracks[0].playback.sample = p->samples[0].id;
+    REQUIRE(services::store::saveBundle(*p, bundle));
+    if (isOpen)
+        catalog.roots.bundle = bundle;
+    fs::create_directories(bundle / "samples");
+    files::Change change {bundle / "samples" / "kick.wav", path / "Samples" / "kick.wav"};
+    if (! out)
+        std::swap(change.source, change.target);
+    constexpr std::string_view contents = "generated file";
+    const auto bytes = std::as_bytes(std::span(contents));
+    REQUIRE(base::os::writeFileSynced(change.source.string(), bytes));
+    REQUIRE(base::os::writeFileSynced(change.source.string() + ".dat", bytes));
+
+    const auto refs = files::references(catalog, {&change, 1});
+    REQUIRE(refs);
+    CHECK(refs.value().native == std::vector<fs::path> {bundle});
+    const auto moved = files::relocate(catalog, {&change, 1}, refs.value());
+    INFO((moved ? std::string {} : moved.error().message));
+    CHECK(moved);
+    CHECK_FALSE(fs::exists(change.source));
+    CHECK_FALSE(fs::exists(change.source.string() + ".dat"));
+    CHECK(fs::exists(change.target));
+    CHECK(fs::exists(change.target.string() + ".dat"));
+    const auto updated = services::store::openBundle(bundle);
+    REQUIRE(updated);
+    CHECK(updated.value().project->samples[0].path == (out ? outside : inside));
+    fs::remove_all(path);
+}
+
 TEST_CASE("Files moves a sample a project with frozen tracks uses, without opening their recordings", "[library-files]")
 {
     const auto path = fs::temp_directory_path() / ("hdslave-files-frozen-" + std::to_string(base::os::processId()));
@@ -396,6 +440,14 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
     const auto internal = [&](const fs::path& name) {
         return files::driveProtection(library, files::DriveKind::Library, library / name).lock;
     };
+    for (const auto* name : {"PIONEER DJ SAMPLER/Projects/Song.sixteen.orphan-1", "Music/kick.wav.orphan-12",
+                             "PIONEER DJ SAMPLER/Projects/Song.sixteen.orphan-1/samples/kick.wav"}) // data of a project
+    {
+        CHECK(usb(name) == files::WriteLock::Tree);
+        CHECK(plain(name) == files::WriteLock::Tree);
+    }
+    CHECK(internal("Projects/Song.sixteen.orphan-1") == files::WriteLock::Tree);
+    CHECK(internal("Samples/my.orphan-song.wav") == files::WriteLock::None);
     for (const auto* name : {"apps/sampler/main", "AUTOEXEC.bin", "BootMenu.ini", "sampler.CONF",
                              "other-DATA/prefs", "skin-gui", "driftos-app", "DriftOS-App/plug-ins-to-install/new.wav",
                              "sp16app-system/Plugins", "Data/driftos/System", "updates/driftos.zip", "kernel",

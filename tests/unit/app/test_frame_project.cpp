@@ -82,13 +82,29 @@ TEST_CASE("Frame area: PROJECT source over the document")
 
     bool ok = false;
     std::string error;
-    src.create("Groove", [&](bool k, std::string e) { ok = k, error = std::move(e); });
+    CHECK(src.untitled());
+    const auto first = [&] { // SAVE of a project without a file
+        src.save(gui::screens::SaveTarget::Save, "Groove", {}, [&](bool k, std::string e) { ok = k, error = std::move(e); });
+        doc.waitForSave();
+    };
+    first();
     REQUIRE(ok);
     CHECK(src.currentName() == "Groove");
     CHECK(src.hasFile());
+    CHECK_FALSE(src.untitled());
     CHECK(src.exists("Groove"));
-    src.create("Groove", [&](bool k, std::string) { ok = k; });
+
+    doc.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 88.0));
+    CHECK(src.createNew().empty()); // blank, without a file or a name
+    CHECK(src.currentName() == "Untitled");
+    CHECK(src.untitled());
+    CHECK_FALSE(src.dirty());
+    CHECK(doc.bus().project().settings.tempo == model::newProject()->settings.tempo);
+    CHECK(src.list(gui::screens::ProjectSort::Name).size() == 1);
+    first();
     CHECK_FALSE(ok); // exists
+    CHECK(error == "There is a project with this name already");
+    REQUIRE(doc.open(doc.projectsDir() / "Groove.sixteen"));
 
     doc.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 99.0));
     CHECK(src.dirty());
@@ -330,7 +346,7 @@ TEST_CASE("Frame area: OPEN waits for slow samples and two audio blocks but time
     app::UiRouter router;
     app::registerFrameArea(router, context);
     auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
-    REQUIRE(doc.create(doc.projectsDir() / "Slow.sixteen"));
+    REQUIRE(doc.saveAs(doc.projectsDir() / "Slow.sixteen"));
     const auto rows = src.list(gui::screens::ProjectSort::Name);
     REQUIRE(rows.size() == 1);
     const auto block = [&] { engine.engine().processBlock(); };
@@ -504,7 +520,7 @@ TEST_CASE("Frame area: OPEN preserves new edits and recording guards while the w
     app::UiRouter router;
     app::registerFrameArea(router, context);
     auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
-    REQUIRE(doc.create(doc.projectsDir() / "Next.sixteen"));
+    REQUIRE(doc.saveAs(doc.projectsDir() / "Next.sixteen"));
     const auto rows = src.list(gui::screens::ProjectSort::Name);
     REQUIRE(rows.size() == 1);
     doc.newProject();
@@ -913,7 +929,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserv
     using gui::screens::PackageTarget;
     const auto stick = scratch("usb-stock-package");
     UsbRig rig("save-stock-package", {stick});
-    REQUIRE(rig.doc->create(rig.doc->projectsDir() / "Open.sixteen"));
+    REQUIRE(rig.doc->saveAs(rig.doc->projectsDir() / "Open.sixteen"));
     const auto current = rig.doc->bundle();
     std::string why;
     CHECK(rig.src->usbTargets(why) == std::vector<std::string>{"STICK 1"});
@@ -994,7 +1010,8 @@ TEST_CASE("Frame area: the boot stick's folders are listed once, whatever their 
     }
     CHECK(rig.src->scenePacks().size() == 1);
     std::string error;
-    rig.src->create("New", [&](bool, std::string why) { error = std::move(why); });
+    rig.src->save(gui::screens::SaveTarget::Save, "New", {}, [&](bool, std::string why) { error = std::move(why); });
+    rig.doc->waitForSave();
     CHECK(error.empty());
     CHECK(fs::is_directory(projects / "New.sixteen"));
     CHECK(std::ranges::distance(fs::directory_iterator(stick), fs::directory_iterator()) == 2); // no second folder
@@ -1068,6 +1085,58 @@ TEST_CASE("Frame area: a stale USB row cannot open or change the replacement sti
     CHECK(fs::is_regular_file(bundle.parent_path() / "Renamed.sixteen" / "manifest.cbor"));
 }
 
+TEST_CASE("Frame area: SAVE names the samples it could not take once")
+{
+    UsbRig rig("save-missing-samples", {});
+    const auto library = rig.dir / "Lib";
+    rig.doc->setSamples({.sources = [&](const model::Project&, const fs::path&) {
+                             domain::projectSamples::Sources from;
+                             from.roots.library = library;
+                             return from;
+                         }});
+    const auto use = [&](int count) {
+        auto project = model::newProject();
+        for (int i = 0; i < count; ++i)
+        {
+            const auto name = "s" + std::to_string(i + 1);
+            project->samples.push_back({name, "$Lib/" + name + ".wav", name, {}});
+            project->scenes[0].tracks[static_cast<std::size_t>(i)].playback.sample = name;
+        }
+        rig.doc->bus().replaceProject(std::move(project));
+    };
+    const auto save = [&](gui::screens::SaveTarget target, const std::string& name) {
+        std::string message = "not called";
+        rig.src->save(target, name, {}, [&](bool ok, std::string said) {
+            CHECK(ok);
+            message = std::move(said);
+        });
+        rig.doc->waitForSave();
+        return message;
+    };
+    using gui::screens::SaveTarget;
+    use(1);
+    CHECK(save(SaveTarget::SaveAs, "One") == "Not found, so not in the project: s1. ");
+    CHECK(save(SaveTarget::Save, "").empty()); // the player knows
+    CHECK(save(SaveTarget::SaveAs, "One more").empty());
+    use(5);
+    CHECK(save(SaveTarget::SaveAs, "Five") == "Not found, so not in the project: s1, s2, s3 and 2 more. ");
+    CHECK(save(SaveTarget::Save, "").empty());
+    // One of them is back, and too large for the disk.
+    fs::create_directories(library);
+    std::ofstream(library / "s1.wav") << "RIFF";
+    std::error_code ec;
+    fs::resize_file(library / "s1.wav", std::uintmax_t {4} << 40, ec);
+    if (! ec)
+    {
+        const auto said = save(SaveTarget::Save, "");
+        CHECK(said.starts_with("1 sample does not fit on "));
+        CHECK(said.ends_with(". The project plays it from where it is."));
+        CHECK(save(SaveTarget::Save, "").empty());
+    }
+    fs::remove(library / "s1.wav");
+    rig.doc->setSamples({});
+}
+
 TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists with its badge")
 {
     const auto projects = scratch("save-to-usb-devices");
@@ -1128,7 +1197,7 @@ TEST_CASE("Frame area: SAVE TO USB supports the boot stick and refuses unavailab
         UsbRig rig("save-to-usb-same", {dir}); // the same file system as the data folder
         std::string why;
         CHECK(rig.src->usbTargets(why) == std::vector<std::string>{"STICK 1"});
-        REQUIRE(rig.doc->create(rig.doc->projectsDir() / "Internal.sixteen"));
+        REQUIRE(rig.doc->saveAs(rig.doc->projectsDir() / "Internal.sixteen"));
         REQUIRE(rig.save("Live Set", error));
         CHECK(rig.doc->bundle() == dir / kSamplerProjects / "Live Set.sixteen");
         CHECK(fs::is_regular_file(rig.doc->bundle() / "manifest.cbor"));
@@ -1425,16 +1494,12 @@ TEST_CASE("Frame area: an unsaved import's temporary copy goes when the project 
     rig.open();
     REQUIRE(rig.ok);
     REQUIRE(rig.copies() == 1);
-    SECTION("a new project")
-    {
-        rig.doc->newProject();
-        CHECK(rig.src->currentName() == "Untitled");
-        CHECK(rig.copies() == 0);
-    }
     SECTION("CREATE NEW")
     {
-        rig.unblock();
-        REQUIRE(rig.doc->create(rig.projects / "Next.sixteen"));
+        CHECK_FALSE(rig.src->untitled()); // it has the name it came with
+        REQUIRE(rig.src->createNew().empty());
+        CHECK(rig.src->currentName() == "Untitled");
+        CHECK(rig.src->untitled());
         CHECK(rig.copies() == 0);
     }
     SECTION("another project opened")
@@ -1666,7 +1731,7 @@ TEST_CASE("Frame area: OPEN refuses a package or another app's project it cannot
 {
     UnsavedRig rig("unsaved-import-refused");
     rig.unblock();
-    REQUIRE(rig.doc->create(rig.projects / "Open.sixteen"));
+    REQUIRE(rig.doc->saveAs(rig.projects / "Open.sixteen"));
     rig.packaged("Pack");
     fs::rename(rig.projects / "Pack.tpkg", rig.stock / "Pack.tpkg");
     const auto theirs = rig.dir / "freesp16-data" / "freesp16" / "Projects" / "Theirs.sixteen";
@@ -1783,9 +1848,7 @@ TEST_CASE("Frame area: SAVE AS asks before replacing a same-named internal proje
     if (devices.empty())
         SKIP("needs a file system other than the build folder's");
     UsbRig rig("usb-save-as", {devices.front()});
-    bool created = false;
-    rig.src->create("Live Set", [&](bool ok, std::string) { created = ok; });
-    REQUIRE(created);
+    REQUIRE(rig.doc->saveAs(rig.doc->projectsDir() / "Live Set.sixteen"));
     const auto internal = rig.doc->bundle();
     const auto originalTempo = rig.doc->bus().project().settings.tempo;
     std::string error;
@@ -1876,13 +1939,16 @@ TEST_CASE("Frame area: SAVE says how many parameters a newer version wrote it re
             std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), tempo));
         host.message = {};
         REQUIRE(body->handle({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ui));
-        auto overwrite = std::move(host.message);
-        host.message = {};
-        REQUIRE(overwrite.buttons.size() == 2);
-        CHECK(overwrite.buttons[1].label == "OVERWRITE");
-        overwrite.onResult(1);
+        CHECK(host.message.buttons.empty()); // SAVE asks nothing
         doc.waitForSave(); // the result comes on a later frame
     };
+    gui::screens::PackageResult package; // says so before it is made
+    static_cast<const gui::screens::ProjectView*>(router.view("project"))
+        ->source->saveDriftPackage({gui::screens::SaveTarget::SaveAs, "Newer"},
+                                   [&](gui::screens::PackageResult r) { package = std::move(r); });
+    CHECK_FALSE(package.saved);
+    CHECK(package.missing == std::vector<std::string> {"1 parameter of a newer version"});
+
     save(99.0);
     CHECK(host.message.title == "SAVE");
     REQUIRE(host.message.lines.size() == 2);
@@ -2322,4 +2388,17 @@ TEST_CASE("Frame area: PROJECT reports damaged scenes separately from missing sa
         CHECK(missing == std::vector<std::string> {"Missing.wav"});
     });
     REQUIRE(opened);
+
+    // A package of it says so before it is made, as SAVE does.
+    gui::screens::PackageResult package;
+    const auto make = [&](bool anyway) {
+        src.saveDriftPackage({gui::screens::SaveTarget::SaveAs, "Broken", false, anyway},
+                             [&](gui::screens::PackageResult r) { package = std::move(r); });
+        return fs::exists(doc.projectsDir() / "Broken.driftos");
+    };
+    CHECK_FALSE(make(false));
+    CHECK_FALSE(package.saved);
+    CHECK(package.missing == std::vector<std::string> {"scene 3 (damaged)", "Missing.wav"});
+    CHECK(make(true));
+    CHECK(package.message == "Saved Broken.driftos without what is missing");
 }

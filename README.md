@@ -140,11 +140,24 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Drag to scroll, or hold SHIFT and turn the selector to go eight projects at a time. Tap a project to select it,
   then tap it again to open it or use
   **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
+- **SAVE** keeps a project and its samples together. The first SAVE asks for a name and a place, and later ones update the
+  project without a question. Samples the project uses are copied into its folder, so the folder can move to another
+  stick as it is. A sample that is missing or does not fit is named, and the rest is saved. To leave samples where they
+  are, set **UTILITY › SYSTEM › COPY SAMPLES INTO PROJECT** to **OFF**. The first SAVE of an older project takes longer
+  because of the copying. **CREATE NEW** opens an empty project at once, and its first SAVE names it.
+- If the power goes or the stick is pulled out during a SAVE, the project is there as it was before or as it was saved. On
+  a FAT32 stick DriftOS may then ask you to check the drive for errors on a computer. Until you have, keep what ends in
+  **.orphan-1**: it may share data with a project.
 - **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `PIONEER DJ SAMPLER/Projects/` on
   the chosen stick. When booted from USB, new projects go there by default and new samples go to `PIONEER DJ
   SAMPLER/Samples/`. OPEN still lists projects in `Projects/`, in the old library and in earlier USB export folders.
-  **SAVE AS PACKAGE › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/` on the
-  stick, where the stock software saves and lists its own.
+- **SAVE AS PACKAGE › DRIFTOS** puts the whole project into one `.driftos` file for another machine with DriftOS: every
+  scene, the samples its tracks play, frozen tracks, and the plug-ins it uses with their settings. Anything it cannot
+  find is named before it saves. OPEN lists the file and makes a project of it. If plug-ins in it are not installed,
+  **PLUG-INS** offers to install them. A plug-in you have already is never replaced.
+  Files that a plug-in plays from your own folders are not in the package.
+- **SAVE AS PACKAGE › STOCK SP-16 › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/` on
+  the stick, where the stock software saves and lists its own. It has no plug-ins.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
   **RENDER AUDIO** with DESTINATION **EXTERNAL** writes its WAV files to `PIONEER DJ SAMPLER/RenderedAudio/` on the
   stick.
@@ -1323,8 +1336,10 @@ stock software's own folder there; only FILES works in it, when you do. The row 
 and the internal storage can be written.
 
 - Projects, samples and presets from both places are always listed. A project stays where it is, and SAVE writes it there.
-- A project can use samples from both. Without the stick, those on the stick are missing until you put it in again.
-- With SAVE TO on **USB STICK** and no stick in, SAVE, SAVE AS and CREATE NEW say so and offer INTERNAL for that project.
+- SAVE copies samples from either place into the project. With COPY SAMPLES INTO PROJECT OFF, those on the stick are
+  missing until you put it in again.
+- The first SAVE and SAVE AS have a button for each place, **SAVE TO USB** and **SAVE TO INTERNAL**. SAVE TO chooses the one
+  that pressing the selector uses. With SAVE TO on **USB STICK** and no stick in, they say so and offer INTERNAL.
   Recording, slices, renders and presets ask for the stick. If you pull it while you record, or it cannot be written, the
   take is kept on INTERNAL.
 - If you pull the stick that the open project is on, SAVE AS on INTERNAL keeps a copy. Samples in the project's own folder

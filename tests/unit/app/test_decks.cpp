@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <latch>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -358,6 +359,24 @@ TEST_CASE("app: a deck moves with its track, leaves with its type and with its p
     rig.bus.replaceProject(model::newProject());
     rig.run(8);
     CHECK(rig.engine.engine().instrument(0, 6) == nullptr);
+}
+
+TEST_CASE("app: a song whose file comes back while it is being opened is opened again", "[app][deck]")
+{
+    Rig rig("decks-back");
+    const auto file = rig.lib / "Samples" / "one.wav";
+    fs::rename(file, rig.lib / "away.wav");
+    rig.project({{1, "one"}});
+    const auto feed = rig.engine.feed();
+    rig.decks->follow(feed.scene, feed.pendingScene); // it is opened
+    const auto opened = std::make_shared<std::latch>(rig.samples.workers().threads() + 1);
+    for (int i = 0; i < rig.samples.workers().threads(); ++i)
+        rig.samples.workers().run([opened] { opened->arrive_and_wait(); });
+    opened->arrive_and_wait(); // every worker is past it: it was not there, and nobody has heard yet
+    REQUIRE(rig.status(1).load == Load::Loading);
+    fs::rename(rig.lib / "away.wav", file);
+    rig.decks->retry();
+    CHECK(rig.ready(1));
 }
 
 TEST_CASE("app: a song whose file is missing says so and is opened once it is back", "[app][deck]")
@@ -1043,6 +1062,46 @@ TEST_CASE("app: a song that was missing opens when its file is chosen again, and
     REQUIRE(rig.ready(2));
     CHECK_FALSE(rig.bus.canUndo());
     CHECK(rig.status(2).position == 5000);
+}
+
+TEST_CASE("app: a song that a save copies into the project keeps its place in the song data", "[app][deck]")
+{
+    Rig rig("decks-saved");
+    const auto file = rig.lib / "Samples" / "one.wav", bundle = rig.lib / "Song.sixteen";
+    twoDecks(rig);
+    rig.decks->load(0, 2, file, {});
+    REQUIRE(rig.ready(2));
+    const auto id = rig.track(0, 2).deck.song;
+    const auto kept = [&] { return services::decks::SongStore(rig.lib / "Songs").read(id); };
+    // As a SAVE does.
+    const auto before = rig.bus.project().samples;
+    auto saved = before;
+    for (auto& ref : saved)
+        if (ref.id == id)
+            ref.path = "$Bundle/one.wav";
+    fs::create_directories(bundle / "samples");
+    fs::copy_file(file, bundle / "samples" / "one.wav");
+    auto roots = rig.samples.tracks().roots();
+    roots.bundle = bundle;
+    rig.samples.tracks().setRoots(roots);
+    rig.bus.adoptSamplePaths(before, saved);
+    const auto changes = rig.bus.history().state();
+    rig.decks->load(0, 2, file, {}); // the same song: nothing to change in the project
+    REQUIRE(rig.ready(2));
+    CHECK(rig.bus.history().state() == changes);
+    CHECK(rig.bus.project().sample(id)->path == "$Bundle/one.wav");
+
+    const bool gone = GENERATE(false, true);
+    if (gone)
+        fs::remove(file);
+    auto deck = rig.track(0, 2).deck;
+    deck.cue = 5000;
+    REQUIRE(domain::setDeck(rig.bus, 0, 2, deck, "CUE"));
+    REQUIRE(rig.wait([&] { // about a second later the song's data is written again
+        const auto data = kept();
+        return data && data->cue == 5000;
+    }));
+    CHECK(kept()->path == (gone ? "$Lib/Song.sixteen/samples/one.wav" : "$Lib/Samples/one.wav"));
 }
 
 TEST_CASE("app: another song under a song's name has its own data", "[app][deck]")

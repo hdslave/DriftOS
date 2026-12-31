@@ -22,6 +22,7 @@ class SavePlace
 {
 public:
     static constexpr std::string_view kSetting = "storage.saveTo"; // 0 the stick, 1 the internal storage
+    static constexpr std::string_view kCopySamples = "storage.copySamples"; // COPY SAMPLES INTO PROJECT: 0 off, 1 on
     static constexpr std::string_view kInsideFolder = "sp16boot";  // a start menu's folder on the internal storage
     static constexpr const char* kStickMount = "/media/usb1/sda1"; // where the SP-16 mounts the first stick
     static constexpr const char* kNoStick = "No USB stick: insert it, or set SAVE TO to INTERNAL";

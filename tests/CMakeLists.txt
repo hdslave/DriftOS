@@ -154,6 +154,11 @@ app_target_defaults(tests_snapshot)
 catch_discover_tests(tests_snapshot TEST_PREFIX "snapshot: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
                      PROPERTIES LABELS "snapshot")
 app_unit_tests(app DEPS app::app)
+if(TARGET tests_domain) # plug-ins that domain/DriftPackage installs
+    app_use_lv2_fixture(tests_domain)
+    add_dependencies(tests_domain clap_behaviour_fixture)
+    target_compile_definitions(tests_domain PRIVATE CLAP_FIXTURE_DIR="${APP_CLAP_FIXTURE_DIR}")
+endif()
 if(TARGET tests_app AND TARGET clap_probe_tool)
     app_use_lv2_fixture(tests_app)
     add_dependencies(tests_app lv2_fixture_reindexed)

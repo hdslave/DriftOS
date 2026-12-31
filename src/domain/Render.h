@@ -219,6 +219,8 @@ private:
 std::vector<std::byte> encodeWav(std::span<const float> left, std::span<const float> right, double sampleRate,
                                  int bitDepth, bool normalize, double& peakDb); // right empty: mono
 std::vector<std::byte> encodeWav(const Rendered&, int bitDepth, bool normalize, double& peakDb);
+// What stands before the samples in such a file.
+std::vector<std::byte> wavHeader(std::size_t frames, unsigned channels, double sampleRate, int bitDepth);
 // Each unique print includes a millisecond before its downbeat. The writer consumes these buffers in order.
 inline constexpr std::size_t kPrintSeamFrames = static_cast<std::size_t>(base::kEngineRate / 1000);
 base::Result<std::vector<std::byte>> encodePrintWav(std::vector<Rendered> passes);

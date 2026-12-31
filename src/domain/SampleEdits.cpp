@@ -216,7 +216,9 @@ bool assignSong(edit::CommandBus& bus, int scene, int track, const model::Sample
     if (now.type != model::TrackType::Deck)
         return false;
     const auto* known = p.sample(song.id);
-    const bool isNew = ! song.id.empty() && known == nullptr, moved = known != nullptr && known->path != song.path;
+    const auto* before = known != nullptr ? bus.adoptedFrom(*known) : nullptr; // a save has copied that file into the project
+    const bool isNew = ! song.id.empty() && known == nullptr,
+               moved = known != nullptr && known->path != song.path && (before == nullptr || *before != song.path);
     if (now.deck.song == song.id && ! moved)
         return false;
     constexpr std::string_view label = "LOAD SONG";

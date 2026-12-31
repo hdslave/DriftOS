@@ -318,6 +318,40 @@ TEST_CASE("lib.decoder: AIFF sustain loops, truncated data, partial and cancelle
     }
 }
 
+TEST_CASE("lib.decoder: a file that stops being read is no shorter sample but an error", "[library][decoder][compressed]")
+{
+    const auto kind = GENERATE(AudioContainer::Wav, AudioContainer::Flac, AudioContainer::Mp3);
+    CAPTURE(static_cast<int>(kind));
+    // 8 KB of tags put the compressed audio behind what is read when the file is opened.
+    std::vector<unsigned char> bytes {'I', 'D', '3', 4, 0, 0, 0, 0, 64, 0};
+    bytes.resize(bytes.size() + 8192);
+    if (kind == AudioContainer::Flac)
+        bytes.insert(bytes.end(), std::begin(compressed_test::flac), std::end(compressed_test::flac));
+    else if (kind == AudioContainer::Mp3)
+        bytes.insert(bytes.end(), std::begin(compressed_test::mp3), std::end(compressed_test::mp3));
+    else
+        bytes = libtest::encode(Spec {}, {libtest::sine(200000, 100, 44100)});
+    const libtest::TempDir tmp("cut");
+    const auto file = tmp.dir() / "sample";
+    REQUIRE(libtest::writeFile(file, bytes));
+    auto source = FileSource::open(file);
+    REQUIRE(source);
+    DecodeReport report;
+    REQUIRE(Decoder::decode(*source.value(), 44100, report));
+    source = FileSource::open(file);
+    REQUIRE(source);
+    std::filesystem::resize_file(file, bytes.size() - 1000); // as on a stick that is pulled out: the reads end early
+    const auto cut = Decoder::decode(*source.value(), 44100, report);
+    REQUIRE_FALSE(cut);
+    CHECK(cut.error().message == "Cannot read the file");
+    CHECK_FALSE(probeAudio(*source.value())); // nor is its length counted from what was read
+    if (kind == AudioContainer::Wav) // a file that is shorter than its header says still loads
+    {
+        CHECK(Decoder::decode(file, 44100, report));
+        CHECK(report.truncated);
+    }
+}
+
 TEST_CASE("lib.decoder: damaged and unsupported files are refused with a message", "[library][decoder]")
 {
     Spec s;

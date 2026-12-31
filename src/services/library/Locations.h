@@ -86,6 +86,11 @@ std::string modelPathOf(const std::filesystem::path& file, const SampleRoots& ro
 // A file name that is safe on FAT32 and in every root: no path separators, no characters FAT refuses, no leading or
 // trailing dots/spaces, at most 64 bytes (never splitting a UTF-8 sequence), never empty.
 std::string safeFileName(std::string_view name);
+// A name of the kind that FAT makes up for a long one ("KICKDR~1.WAV").
+bool isShortName(std::string_view name);
+// The file, or a folder it is in, has one. Such a file goes to a FAT disk before those with long names: one of them could
+// get its name.
+bool hasShortName(const std::filesystem::path& relative);
 
 // "sha256:<hex>" of a file's bytes (a new SampleRef's id), streamed; an error names the file. `cancelled` is asked a few
 // times a megabyte: once it says yes, that is the error.

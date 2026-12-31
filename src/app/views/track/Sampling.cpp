@@ -1351,9 +1351,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             sh.toast("Wait for the recording to finish");
             return false;
         }
-        const auto file = lib::resolveSamplePath(ref->path, sh.ctx.samples->tracks().roots());
+        const auto& roots = sh.ctx.samples->tracks().roots();
+        const auto* before = live ? nullptr : sh.bus().adoptedFrom(*ref); // a SAVE has copied the take: its own file is named
+        const auto file = lib::resolveSamplePath(before != nullptr ? *before : ref->path, roots);
         if (! file || (! live && take->file != *file) || ! onDisk(*file))
+        {
+            sh.toast("The recording's file was not found");
             return false;
+        }
         const auto weak = weak_from_this();
         auto current = [weak, scene, track, id = *id, live, generation = sh.bus().generation(), path = ref->path] {
             auto owner = weak.lock();
