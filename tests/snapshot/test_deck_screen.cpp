@@ -145,7 +145,7 @@ struct DeckScreen : snapshot::ShellFixture
 };
 
 // The song on the two pages.
-constexpr float kMenuMiddle = 464, kMenuNear = 350, kMenuWhole = 456, kFullMiddle = 640, kFullNear = 270, kFullWhole = 342;
+constexpr float kMenuMiddle = 464, kMenuNear = 350, kMenuWhole = 456, kFullMiddle = 640, kFullNear = 270, kFullWhole = 335;
 
 DeckView playing(const Song& song)
 {
@@ -437,37 +437,37 @@ TEST_CASE("snapshot.deck: the keys of the header and of DECK", "[snapshot][deck]
     REQUIRE(fx.shell->open(kDeckScreen));
     fx.settle();
     const auto key = [](int i) { return 62.4f + 118.4f * static_cast<float>(i); };
-    fx.tap(key(0), 458);
+    fx.tap(key(0), 445);
     CHECK(fx.sentOf(kDeckCue).size() == 2);
-    fx.tap(1, 458); // the screen's edge belongs to the key beside it
+    fx.tap(1, 445); // the screen's edge belongs to the key beside it
     CHECK(fx.sentOf(kDeckCue).size() == 4);
-    fx.tap(key(1), 458);
+    fx.tap(key(1), 445);
     CHECK(fx.sentOf(kDeckPlay).size() == 1);
-    fx.tap(key(2), 458);
+    fx.tap(key(2), 445);
     CHECK(fx.sentOf(kDeckRestart).size() == 1);
-    fx.tap(key(3), 458);
+    fx.tap(key(3), 445);
     CHECK(fx.sentOf(kDeckSyncKey).size() == 1);
     const auto scope = fx.shell->state().trackScope();
     const auto next = static_cast<std::uint16_t>(scope + 1);
     for (const auto s : {scope, next})
         for (const auto value : {kDeckQuantizeKey, kDeckNudgeKey})
             fx.values.set(value, s, 0);
-    fx.tap(key(4), 458);
+    fx.tap(key(4), 445);
     CHECK(fx.values.get(kDeckQuantizeKey, scope) == 1.0f);
     CHECK(fx.values.get(kDeckQuantizeKey, next) == 0.0f); // this track's alone
-    fx.tap(key(5), 458);
+    fx.tap(key(5), 445);
     CHECK(fx.values.get(kDeckNudgeKey, scope) == 1.0f);
     CHECK(fx.values.get(kDeckNudgeKey, next) == 0.0f);
-    fx.tap(key(6), 458);
+    fx.tap(key(6), 445);
     CHECK(fx.values.get(kDeckStripKey, scope) == 1.0f);
     CHECK(fx.values.own.find(kDeckStripKey)->second.scope == scope);
 
     // The hot cues: 1 and 10 of two rows of eight, SHIFT takes one off.
     const auto cue = [](int i) { return 62.4f + 118.4f * static_cast<float>(i % 8); };
-    fx.tap(cue(0), 532);
-    fx.tap(cue(9), 604);
+    fx.tap(cue(0), 515);
+    fx.tap(cue(9), 595);
     fx.shell->state().shift = true;
-    fx.tap(cue(9), 604);
+    fx.tap(cue(9), 595);
     fx.shell->state().shift = false;
     const auto cues = fx.sentOf(kDeckHotCue);
     REQUIRE(cues.size() == 3);
@@ -475,7 +475,7 @@ TEST_CASE("snapshot.deck: the keys of the header and of DECK", "[snapshot][deck]
     CHECK((cues[1].a == 9 && cues[1].b == 0));
     CHECK((cues[2].a == 9 && cues[2].b == 1));
     fx.shell->state().setStepKeyHeld(1, true);
-    fx.tap(cue(9), 604);
+    fx.tap(cue(9), 595);
     fx.shell->state().setStepKeyHeld(1, false);
     const auto assigned = fx.sentOf("slice.selectPad");
     REQUIRE(assigned.size() == 1);
@@ -483,7 +483,7 @@ TEST_CASE("snapshot.deck: the keys of the header and of DECK", "[snapshot][deck]
     CHECK(fx.sentOf(kDeckHotCue).size() == 3);
 
     // The scene's other deck.
-    fx.tap(1100, 394);
+    fx.tap(1100, 384);
     CHECK(fx.shell->state().selectedTrack == 7);
     CHECK(fx.shell->current().id == kDeckScreen);
 }
@@ -630,7 +630,7 @@ TEST_CASE("snapshot.deck: a tap on an empty deck opens BROWSE", "[snapshot][deck
         REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
     fx.settle();
     SECTION("the song's place") { fx.tap(full ? kFullMiddle : kMenuMiddle, full ? kFullNear : kMenuNear); }
-    SECTION("CUE") { full ? fx.tap(87, 458) : fx.tap(832, 204); }
+    SECTION("CUE") { full ? fx.tap(87, 445) : fx.tap(832, 204); }
     CHECK(fx.shell->current().id == "track.browse");
     CHECK(fx.sentOf(gui::screens::kDeckSeek).empty());
     CHECK(fx.sentOf(gui::screens::kDeckCue).empty());
@@ -661,7 +661,7 @@ TEST_CASE("snapshot.deck: the small pad's marker stays on it, and its walls are 
     if (full)
         REQUIRE(fx.shell->open(gui::screens::kDeckScreen));
     fx.settle();
-    const gui::RectF pad = full ? gui::RectF {598 * 1.6f, 264 * 1.6f + 44, 198 * 1.6f, 134 * 1.6f - 44}
+    const gui::RectF pad = full ? gui::RectF {598 * 1.6f, 258 * 1.6f + 44, 198 * 1.6f, 140 * 1.6f - 44}
                                  : gui::RectF {908, 312, 340, 224};
     const auto& keys = gui::screens::kDeckXyKeys;
     for (const bool high : {false, true})
@@ -890,11 +890,11 @@ TEST_CASE("snapshot.deck: LOOPS puts the loop keys in the hot cues' places", "[s
     fx.view = playing(song);
     REQUIRE(fx.shell->open(kDeckScreen));
     const auto at = [](int i) { return 62.4f + 118.4f * static_cast<float>(i % 8); };
-    const auto press = [&](int i) { i < 6 ? fx.tap(82 + 158 * static_cast<float>(i), 532) : fx.tap(at(i - 6), 604); };
-    constexpr float back = 1158, ahead = 1229; // the jumps, on the song
+    const auto press = [&](int i) { i < 6 ? fx.tap(82 + 158 * static_cast<float>(i), 515) : fx.tap(at(i - 6), 595); };
+    constexpr float back = 1139, ahead = 1222; // the jumps, on the song
     CHECK(fx.drew("LOOPS"));
     CHECK_FALSE(fx.drew("LOOP IN"));
-    fx.tap(at(7), 458);
+    fx.tap(at(7), 445);
     REQUIRE(fx.sentOf(kDeckBank).size() == 1);
     CHECK(fx.sentOf(kDeckBank)[0].a == 1);
     fx.view.loopKeys = true;
@@ -978,7 +978,7 @@ TEST_CASE("snapshot.deck: a finger on a hot cue ends it, and SET 1 moves the bar
     fx.view = playing(song);
     REQUIRE(fx.shell->open(kDeckScreen));
     fx.settle();
-    fx.finger(gui::touch::kDown, 68, 532);
+    fx.finger(gui::touch::kDown, 68, 515);
     CHECK(fx.sentOf(kDeckHotCue).size() == 1);
     fx.finger(gui::touch::kDrag, 300, 300);
     CHECK(fx.sentOf(kDeckHotCueUp).empty());
@@ -986,25 +986,25 @@ TEST_CASE("snapshot.deck: a finger on a hot cue ends it, and SET 1 moves the bar
     CHECK(fx.sentOf(kDeckHotCueUp).size() == 1);
     CHECK(fx.sentOf(kDeckGrab).empty());
     // … and leaving the page with it.
-    fx.finger(gui::touch::kDown, 68, 532);
+    fx.finger(gui::touch::kDown, 68, 515);
     REQUIRE(fx.shell->open("track.sequence"));
     CHECK(fx.sentOf(kDeckHotCueUp).size() == 2);
     REQUIRE(fx.shell->open(kDeckScreen));
     fx.settle();
 
-    fx.tap(457, 394);
+    fx.tap(457, 384);
     REQUIRE(fx.sentOf(kDeckBeatOne).size() == 1);
     CHECK(fx.sentOf(kDeckBeatOne)[0].a == 0);
     fx.shell->state().shift = true;
     CHECK(fx.drew("RESET 1"));
-    fx.tap(457, 394); // it is as it was found
+    fx.tap(457, 384); // it is as it was found
     CHECK(fx.sentOf(kDeckBeatOne).size() == 1);
     fx.view.markedBar = true;
-    fx.tap(457, 394);
+    fx.tap(457, 384);
     REQUIRE(fx.sentOf(kDeckBeatOne).size() == 2);
     CHECK(fx.sentOf(kDeckBeatOne)[1].a == 1);
     fx.shell->state().shift = false;
     fx.view.beat = 0;
-    fx.tap(457, 394);
+    fx.tap(457, 384);
     CHECK(fx.sentOf(kDeckBeatOne).size() == 2);
 }

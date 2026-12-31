@@ -49,19 +49,19 @@ constexpr RectF pixels(int x, int y, int w, int h) noexcept
     return {static_cast<float>(x) * k, static_cast<float>(y) * k, static_cast<float>(w) * k, static_cast<float>(h) * k};
 }
 constexpr RectF kBody = pixels(4, 88, 792, 310);
-constexpr int kWaveW = 784, kWaveRows = 104; // in pixels
+constexpr int kWaveW = 784, kWaveRows = 98; // in pixels
 constexpr RectF kWave = pixels(8, 91, kWaveW, kWaveRows);
 
 // The jumps by beats, see-through keys in the upper right corner of the song: back, ahead.
 constexpr int kJumpBeats = 4, kShiftedJumpBeats = 16;
-constexpr RectF jumpRect(int i) noexcept { return pixels(704 + 44 * i, 95, 40, 40); }
+constexpr RectF jumpRect(int i) noexcept { return pixels(688 + 52 * i, 95, 48, 40); }
 
-constexpr RectF kInfo = pixels(4, 232, 792, 28);
-constexpr RectF kBeatOne = pixels(238, 232, 96, 28); // the four beats of the bar, and SET 1
-constexpr RectF kOther = pixels(598, 232, 198, 28);  // the scene's other deck
+constexpr RectF kInfo = pixels(4, 226, 792, 28);
+constexpr RectF kBeatOne = pixels(238, 226, 96, 28); // the four beats of the bar, and SET 1
+constexpr RectF kOther = pixels(598, 226, 198, 28);  // the scene's other deck
 // Where BPM, TEMPO and KEY end, from kInfo.x: over the whole row, or beside the other deck.
 constexpr std::array<float, 3> kPairsAlone {766, 1012, 1259}, kPairsBeside {672, 820, 932};
-constexpr RectF kPad = pixels(598, 264, 198, 134); // beside the keys
+constexpr RectF kPad = pixels(598, 258, 198, 140); // beside the keys
 constexpr int kCuesAcross = base::kPads / 2;
 
 enum Key : int
@@ -123,14 +123,18 @@ bool available(const LoopKey& k, const DeckView& v) noexcept
 }
 
 // Three rows of eight: the deck's keys, then the hot cues or the loop keys.
-constexpr RectF keyRect(int i) noexcept { return pixels(4 + 74 * i, 264, 70, 44); }
-constexpr RectF hotCueRect(int i) noexcept { return pixels(4 + 74 * (i % kCuesAcross), 312 + 45 * (i / kCuesAcross), 70, 41); }
+constexpr RectF keyRect(int i) noexcept { return pixels(4 + 74 * i, 258, 70, 40); }
+constexpr RectF hotCueRect(int i) noexcept // the lower row, where the loops' lengths are, is the taller one
+{
+    const int x = 4 + 74 * (i % kCuesAcross);
+    return i < kCuesAcross ? pixels(x, 302, 70, 40) : pixels(x, 346, 70, 52);
+}
 constexpr RectF loopRect(int i) noexcept
 {
     if (i >= kLoopsAcross)
         return hotCueRect(kCuesAcross + i - kLoopsAcross);
     const auto left = [](int k) { return 4 + (592 * k + kLoopsAcross / 2) / kLoopsAcross; }; // whole pixels
-    return pixels(left(i), 312, left(i + 1) - left(i) - 4, 41);
+    return pixels(left(i), 302, left(i + 1) - left(i) - 4, 40);
 }
 static_assert(static_cast<int>(kKeys) == kCuesAcross);
 

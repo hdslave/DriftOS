@@ -547,17 +547,17 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     }
 
     // A hot cue and QUANTIZE by their keys: the project has them.
-    tap(16 + 52, 532);
+    tap(16 + 52, 515);
     draw();
     REQUIRE(rig.track(0, 0).deck.hotCues.size() == 1);
     CHECK(rig.track(0, 0).deck.hotCues[0].pad == 0);
     const bool quantized = rig.track(0, 0).deck.quantize;
     const auto key = [](int i) { return 62.4f + 118.4f * static_cast<float>(i); };
-    tap(key(4), 458);
+    tap(key(4), 445);
     CHECK(rig.track(0, 0).deck.quantize != quantized);
-    tap(key(5), 458); // JOG: NUDGE
+    tap(key(5), 445); // JOG: NUDGE
     CHECK(rig.track(0, 0).deck.nudge);
-    tap(key(6), 458); // STRIP: SEARCH
+    tap(key(6), 445); // STRIP: SEARCH
     draw();
     CHECK(rig.decks->strip(0) == app::DeckHost::Strip::Search);
 
