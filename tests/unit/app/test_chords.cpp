@@ -7,6 +7,7 @@
 #include "domain/Chords.h"
 #include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
+#include "engine/seq/GenHarmony.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
@@ -688,4 +689,25 @@ TEST_CASE("ROLL edits the eighth pitch of a step chord independently", "[app][ch
     CHECK(pattern.lock(1, 0, model::kNoteSlots[7])->value == 25); // a semitone per detent
     CHECK(pattern.lock(1, 0, model::kNoteSlots[6])->value == 21);
     CHECK(pattern.lock(1, 0, model::kNoteSlots[0])->value == 48);
+}
+
+TEST_CASE("Every chord GENERATE plays by itself has a name", "[chord-mode][generative]")
+{
+    namespace harmony = engine::seq::harmony;
+    CHECK(ch::symbol({{7, 11, 14, 17, 20}, 7, {}}) == "G7b9");
+    CHECK(ch::symbol({{7, 11, 14, 17, 22}, 7, {}}) == "G7#9");
+    CHECK(ch::symbol({{0, 3, 7, 10}, 0, {}}) == "Cm7");
+    for (const auto& song : harmony::kSongs)
+        for (const auto& beat : song)
+            for (const auto& bar : beat.bars)
+                for (std::size_t tones = 2; tones <= 4; ++tones) // triad, seventh, ninth
+                {
+                    CAPTURE(static_cast<int>(bar.quality), tones);
+                    ch::Shape shape{{bar.root}, bar.root, {}};
+                    for (std::size_t i = 0; i < tones; ++i)
+                        shape.keys.push_back(bar.root + harmony::kQualities[bar.quality][i]);
+                    const auto name = ch::symbol(shape);
+                    CHECK(name != "Custom");
+                    CHECK(name.size() < 12); // as much as NOTES holds
+                }
 }

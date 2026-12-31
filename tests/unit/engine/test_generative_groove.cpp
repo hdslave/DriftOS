@@ -60,7 +60,7 @@ struct KitSetup
 Kit wholeKit(const KitSetup& setup = {})
 {
     Kit tracks{};
-    for (int role = kit::Kick; role < kit::Count; ++role)
+    for (int role = kit::Kick; role < kit::Bass; ++role)
     {
         GenerativeSettings s;
         s.enabled = role >= setup.from && (setup.without >> role & 1u) == 0;

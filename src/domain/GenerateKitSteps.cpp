@@ -68,7 +68,8 @@ void GenerateContext::drums(int maxSteps)
     for (std::size_t i = 0; i < others.size(); ++i)
     {
         const auto& g = others[i];
-        const auto role = model::kit::checked(specs[i].role > model::kit::Auto ? specs[i].role : specs[i].sampleRole);
+        const auto part = specs[i].role > model::kit::Auto ? specs[i].role : specs[i].sampleRole;
+        const auto role = model::kit::drum(model::kit::checked(part));
         const bool plays = ! g.enabled || pat.generatorFrozen(i) || (g.plays() && g.mine && g.route != 1);
         if (i == t || ! plays || role <= model::kit::Auto || (written.loose >> i & 1u) != 0)
             continue;

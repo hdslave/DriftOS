@@ -109,6 +109,7 @@ public:
     // DRUM MACHINE: a track's drums and notes, if it has the mode on or was just switched. The players the image's kits
     // need, and both tracks' when an exchange moves one.
     void sendDrumKit(const model::Project& project, int scene, int track, bool switched = false);
+    void sendSounds(const model::Project& project, int scene, int track); // engine::scene::soundsOf
     void makeDrumMachines(const engine::scene::SceneImage& image, int a = 0, int b = 0);
 
     struct Stats

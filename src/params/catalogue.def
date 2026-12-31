@@ -856,3 +856,40 @@ APP_PARAM(DeckQuantize, APP_ON(Track, DeckTrack, quantize, deck.quantize),
 APP_PARAM(DeckNudge, APP_ON(Track, DeckTrack, nudge, deck.nudge),
     .key = "deck.nudge", .label = "JOG", .shortLabel = "JOG", .group = "DECK", .type = ParamType::Bool,
     .minValue = 0, .maxValue = 1, .enumLabels = kJogs, .scope = ParamScope::Track)
+// ---- NOTES (GENERATE: BASS, LEAD, CHORDS and TECHNO), appended too
+APP_PARAM(SeqGenKey, APP_ON(Track, GenerativeSettings, key, seq.gen.key),
+    .key = "seq.gen.key", .label = "KEY", .shortLabel = "KEY", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = static_cast<double>(model::kGenKeys.size()) - 1, .enumLabels = model::kGenKeys,
+    .scope = ParamScope::Track)
+APP_PARAM(SeqGenScale, APP_ON(Track, GenerativeSettings, scale, seq.gen.scale),
+    .key = "seq.gen.scale", .label = "SCALE", .shortLabel = "SCALE", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = static_cast<double>(kGenScaleLabels.size()) - 1, .enumLabels = kGenScaleLabels,
+    .scope = ParamScope::Track)
+#define APP_GEN_CHORD(Index, Label)                                                                                      \
+    APP_PARAM(SeqGenChord##Label, APP_ON(Track, GenerativeSettings, chords, seq.gen.chords[Index]),                      \
+        .key = "seq.gen.chord.p" #Label, .label = "CHORD " #Label, .shortLabel = "CHORD " #Label, .group = "GENERATE",   \
+        .type = ParamType::Enum, .minValue = 0, .maxValue = model::kGenDegrees, .enumLabels = model::kGenChordNames,     \
+        .scope = ParamScope::Track)
+APP_GEN_CHORD(0, 1) APP_GEN_CHORD(1, 2) APP_GEN_CHORD(2, 3) APP_GEN_CHORD(3, 4)
+#undef APP_GEN_CHORD
+APP_PARAM(SeqGenOctave, APP_ON(Track, GenerativeSettings, octave, seq.gen.octave),
+    .key = "seq.gen.octave", .label = "OCTAVE", .shortLabel = "OCTAVE", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = -model::kGenOctaves, .maxValue = model::kGenOctaves, .flags = kBipolar, .scope = ParamScope::Track)
+APP_PARAM(SeqGenNoteLength, APP_ON(Track, GenerativeSettings, noteLength, seq.gen.noteLength),
+    .key = "seq.gen.noteLength", .label = "LENGTH", .shortLabel = "LENGTH", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = model::kGenLengthStart, .unit = "%",
+    .scope = ParamScope::Track)
+APP_PARAM(SeqGenMotion, APP_ON(Track, GenerativeSettings, motion, seq.gen.motion),
+    .key = "seq.gen.motion", .label = "MOVEMENT", .shortLabel = "MOVE", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .defaultValue = model::kGenMotionStart, .unit = "%", .scope = ParamScope::Track)
+APP_PARAM(SeqGenTones, APP_ON(Track, GenerativeSettings, tones, seq.gen.tones),
+    .key = "seq.gen.tones", .label = "CHORD SIZE", .shortLabel = "SIZE", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = static_cast<double>(model::kGenTones.size()) - 1, .enumLabels = model::kGenTones,
+    .scope = ParamScope::Track)
+APP_PARAM(SeqGenLine, APP_ON(Track, GenerativeSettings, line, seq.gen.line),
+    .key = "seq.gen.line", .label = "LINE", .shortLabel = "LINE", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = model::kGenLines - 1, .enumLabels = kGenLineLabels, .scope = ParamScope::Track)
+APP_PARAM(SeqGenSampleKey, APP_ON(Track, GenerativeSettings, sampleKey, seq.gen.sampleKey),
+    .key = "seq.gen.sampleKey", .label = "SAMPLE NOTE", .shortLabel = "SAMPLE", .group = "GENERATE",
+    .type = ParamType::Enum, .minValue = 0, .maxValue = static_cast<double>(model::kGenKeys.size()) - 1,
+    .enumLabels = model::kGenKeys, .scope = ParamScope::Track)

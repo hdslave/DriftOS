@@ -48,7 +48,7 @@ struct Setup
 Kit kitOf(const Setup& setup, const KitSteps& written = {})
 {
     Kit tracks{};
-    for (int role = kit::Kick; role < kit::Count; ++role)
+    for (int role = kit::Kick; role < kit::Bass; ++role)
     {
         const auto i = static_cast<std::size_t>(role - kit::Kick);
         GenerativeSettings s;
@@ -250,7 +250,7 @@ TEST_CASE("KIT SEED redraws every part of the kit at once", "[generative][groove
         const auto whole =
             std::find(std::begin(electro), std::end(electro), static_cast<style::SeedMix>(n * 0x11111111u));
         REQUIRE(whole != std::end(electro));
-        for (int role = kit::Kick; role < kit::Count; ++role)
+        for (int role = kit::Kick; role < kit::Bass; ++role)
         {
             CAPTURE(n, role);
             const auto& seed = style::figure(style::Electro, kGenBeats + static_cast<int>(whole - std::begin(electro)),
@@ -709,7 +709,7 @@ TEST_CASE("Every kit seed keeps the pocket of its style", "[generative][groove][
             if (part(0) < unsigned{kGenBeats} || mix != part(0) * 0x11111111u)
                 continue;
             ++whole;
-            for (int role = kit::Kick; role < kit::Count; ++role)
+            for (int role = kit::Kick; role < kit::Bass; ++role)
             {
                 CAPTURE(source, role);
                 const auto& played = style::figure(s, beat, static_cast<kit::Role>(role));

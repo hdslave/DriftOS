@@ -4,7 +4,6 @@
 #include "base/Log.h"
 #include "base/os/File.h"
 #include "base/os/Memory.h"
-#include "dsp/SampleStream.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/library/Decoder.h"
 #include "services/library/Locations.h"
@@ -12,7 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <limits>
+#include <utility>
 
 namespace services::library
 {
@@ -70,24 +69,22 @@ struct SamplePool::Job
             unchanged = true;
             return;
         }
-        if (needContentId)
-        {
-            auto id = contentIdOfFile(file);
-            if (! id)
-            {
-                error = id.error();
-                return;
-            }
-            info.contentId = id.value();
-        }
         if (idOnly)
+        {
+            auto id = contentIdOfFile(file, [this] { return cancel.load(std::memory_order_relaxed); });
+            if (id)
+                info.contentId = std::move(id.value());
+            else
+                error = id.error();
             return;
+        }
         readSidecar();
         DecodeReport report;
         DecodeOptions options;
         options.limitBytes = limitBytes;
         options.cancel = &cancel;
         options.progress = &fraction;
+        options.wantFileId = needContentId; // from the same reading: the stick is slow
         std::optional<Result<DecodedAudio>> fromDrive;
         if (longSamples != nullptr)
             fromDrive = longSamples->open(file, engineRate, report, options);
@@ -121,6 +118,7 @@ struct SamplePool::Job
             error = decoded.error();
             return;
         }
+        info.contentId = report.fileId;
         info.source = report.source;
         info.notes = report.notes;
         info.resampled = report.resampled;
@@ -130,7 +128,9 @@ struct SamplePool::Job
         info.loopStart = decoded.value().loopStart;
         info.loopEnd = decoded.value().loopEnd;
         buffer = std::move(decoded.value().buffer);
-        overview = std::make_shared<const Overview>(Overview::build(*buffer));
+        overview = decoded.value().overview;
+        if (! overview)
+            overview = std::make_shared<const Overview>(Overview::build(*buffer));
     }
 
     // The stock "<sample>.dat" (SampleAdjunctData: bars, BPM), when present and readable.
@@ -149,108 +149,6 @@ struct SamplePool::Job
         }
     }
 };
-
-Overview Overview::build(const dsp::SampleBuffer& b, int channel)
-{
-    Overview o;
-    if (b.frames <= 0)
-        return o;
-    Level level;
-    std::int64_t finest = kFinestBin;
-    while (b.streamed() && b.frames / finest >= kMostBins)
-        finest *= 4;
-    level.framesPerBin = finest;
-    const std::int64_t bins = (b.frames + finest - 1) / finest;
-    level.min.assign(static_cast<std::size_t>(bins), 0.0f);
-    level.max.assign(static_cast<std::size_t>(bins), 0.0f);
-    level.power.assign(static_cast<std::size_t>(bins), 0.0f);
-    std::int64_t lastDropFrame = 0;
-    const std::int64_t dropEveryFrames = b.streamed() ? (4ll << 20) / std::max<std::int64_t>(1, static_cast<std::int64_t>(dsp::bytesPerSample(b.format)) * b.channels) : 0;
-    for (std::int64_t bin = 0; bin < bins; ++bin)
-    {
-        float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
-        double sum = 0;
-        const std::int64_t begin = bin * finest, end = std::min(b.frames, begin + finest);
-        dsp::visitChannels(b, [&](const auto* left, const auto* right) {
-            for (int c = 0; c < b.channels; ++c)
-            {
-                if (channel >= 0 && c != channel)
-                    continue;
-                const auto* x = c == 0 ? left : right;
-                for (std::int64_t i = begin; i < end; ++i)
-                {
-                    const float v = dsp::toFloat(x[i]);
-                    lo = std::min(lo, v), hi = std::max(hi, v);
-                    sum += static_cast<double>(v) * static_cast<double>(v);
-                }
-            }
-        });
-        level.min[static_cast<std::size_t>(bin)] = lo;
-        level.max[static_cast<std::size_t>(bin)] = hi;
-        const int counted = channel >= 0 ? 1 : std::max(1, static_cast<int>(b.channels));
-        level.power[static_cast<std::size_t>(bin)] = static_cast<float>(sum / static_cast<double>((end - begin) * counted));
-        if (b.streamed() && dropEveryFrames > 0 && end - lastDropFrame >= dropEveryFrames)
-        {
-            const auto frameBytes = static_cast<std::size_t>(dsp::bytesPerSample(b.format) * b.channels);
-            const auto baseOff = static_cast<std::size_t>(static_cast<const std::byte*>(b.data[0]) - b.stream->data());
-            const auto startOff = baseOff + static_cast<std::size_t>(lastDropFrame) * frameBytes;
-            const auto endOff = baseOff + static_cast<std::size_t>(end) * frameBytes;
-            const auto c0 = startOff / dsp::SampleStream::kChunkBytes;
-            const auto c1 = (endOff - 1) / dsp::SampleStream::kChunkBytes;
-            for (auto c = c0; c <= c1 && c < b.stream->chunks(); ++c)
-                if (! b.stream->held(static_cast<std::uint32_t>(c)))
-                    b.stream->adviseDontNeed(c * dsp::SampleStream::kChunkBytes, dsp::SampleStream::kChunkBytes);
-            lastDropFrame = end;
-        }
-    }
-    if (b.streamed() && b.frames > lastDropFrame)
-    {
-        const auto frameBytes = static_cast<std::size_t>(dsp::bytesPerSample(b.format) * b.channels);
-        const auto baseOff = static_cast<std::size_t>(static_cast<const std::byte*>(b.data[0]) - b.stream->data());
-        const auto startOff = baseOff + static_cast<std::size_t>(lastDropFrame) * frameBytes;
-        const auto endOff = baseOff + static_cast<std::size_t>(b.frames) * frameBytes;
-        const auto c0 = startOff / dsp::SampleStream::kChunkBytes;
-        const auto c1 = (endOff - 1) / dsp::SampleStream::kChunkBytes;
-        for (auto c = c0; c <= c1 && c < b.stream->chunks(); ++c)
-            if (! b.stream->held(static_cast<std::uint32_t>(c)))
-                b.stream->adviseDontNeed(c * dsp::SampleStream::kChunkBytes, dsp::SampleStream::kChunkBytes);
-    }
-    o.levels.push_back(std::move(level));
-    while (o.levels.back().min.size() > 1)
-    {
-        const Level& prev = o.levels.back();
-        Level next;
-        next.framesPerBin = prev.framesPerBin * 4;
-        const std::size_t n = (prev.min.size() + 3) / 4;
-        next.min.resize(n), next.max.resize(n), next.power.resize(n);
-        for (std::size_t i = 0; i < n; ++i)
-        {
-            const auto a = static_cast<std::ptrdiff_t>(i * 4);
-            const auto e = static_cast<std::ptrdiff_t>(std::min(prev.min.size(), i * 4 + 4));
-            next.min[i] = *std::min_element(prev.min.begin() + a, prev.min.begin() + e);
-            next.max[i] = *std::max_element(prev.max.begin() + a, prev.max.begin() + e);
-            double sum = 0, frames = 0; // the children's mean squares weighted by their frames (the last may be short)
-            for (auto k = a; k < e; ++k)
-            {
-                const auto first = static_cast<std::int64_t>(k) * prev.framesPerBin;
-                const auto count = static_cast<double>(std::min(prev.framesPerBin, b.frames - first));
-                sum += static_cast<double>(prev.power[static_cast<std::size_t>(k)]) * count;
-                frames += count;
-            }
-            next.power[i] = frames > 0 ? static_cast<float>(sum / frames) : 0.0f;
-        }
-        o.levels.push_back(std::move(next));
-    }
-    return o;
-}
-
-std::size_t Overview::bytes() const noexcept
-{
-    std::size_t values = 0;
-    for (const auto& l : levels)
-        values += l.min.size() + l.max.size() + l.power.size();
-    return values * sizeof(float);
-}
 
 std::int64_t SamplePool::defaultLimitBytes() noexcept
 {

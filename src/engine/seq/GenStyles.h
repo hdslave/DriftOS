@@ -42,7 +42,7 @@ enum Part : std::uint8_t
     SnarePart, // and claps
     HatPart,   // closed hats and shakers
     OpenPart,
-    DrumPart, // percussion, toms and voices without a role
+    DrumPart, // percussion, toms, LEAD, CHORDS, TECHNO and voices without a role
     Parts
 };
 constexpr Part partOf(model::kit::Role role) noexcept
@@ -51,6 +51,7 @@ constexpr Part partOf(model::kit::Role role) noexcept
     switch (role)
     {
     case Kick:
+    case Bass: // the two sit together
         return KickPart;
     case Snare:
     case Clap:
@@ -95,7 +96,7 @@ constexpr std::uint16_t on(std::initializer_list<int> steps) noexcept
     return static_cast<std::uint16_t>(model::gencell::at(steps));
 }
 inline constexpr std::uint16_t kNoSteps = 0;
-inline constexpr int kFirstRole = model::kit::Kick, kRoles = model::kit::Count - kFirstRole;
+inline constexpr int kFirstRole = model::kit::Kick, kRoles = model::kit::Bass - kFirstRole; // GenLines.h has the rest
 // BEAT 1 of each style.
 inline constexpr Figure kFigures[Count][kRoles] = {
     {}, // ORIGINAL: arrangeKit() has its own figures
@@ -386,7 +387,7 @@ inline constexpr auto kSeedFigures = []() consteval
 constexpr const Figure& figure(int style, int beat, model::kit::Role role) noexcept
 {
     const auto s = static_cast<std::size_t>(style < Count ? style : 0);
-    const auto r = static_cast<std::size_t>(role >= kFirstRole ? role - kFirstRole : kRoles - 1);
+    const auto r = static_cast<std::size_t>(model::kit::drum(role) >= kFirstRole ? role - kFirstRole : kRoles - 1);
     if (beat >= kBeats && beat < kBeats + kSeeds)
         return kSeedFigures[s][static_cast<std::size_t>(beat - kBeats)][r];
     return beat <= 0 || beat >= kBeats ? kFigures[s][r] : kBeatFigures[s][static_cast<std::size_t>(beat) - 1][r];
@@ -415,10 +416,10 @@ enum Hand : std::uint8_t
 constexpr Hand handOf(model::kit::Role role) noexcept
 {
     using namespace model::kit;
-    return role == Kick                     ? Foot
-           : role == Snare || role == Clap  ? Backbeat
-           : role == Closed || role == Open ? Cymbals
-                                            : Extras;
+    return role == Kick || role == Bass                        ? Foot
+           : role == Snare || role == Clap                     ? Backbeat
+           : role == Closed || role == Open || role == Chords ? Cymbals
+                                                               : Extras;
 }
 inline constexpr auto kCrossed = []() consteval
 {

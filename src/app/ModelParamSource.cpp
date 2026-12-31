@@ -90,7 +90,11 @@ std::vector<domain::GenerateEdit> generateEdits(const model::Project& project, c
 {
     if (! s.isTrack() || ! std::string_view(p.key).starts_with("seq.gen."))
         return {};
-    if (auto first = domain::firstGenerateEdits(project, s); ! first.empty())
+    auto first = domain::firstGenerateEdits(project, s);
+    if (p.id == params::ParamId::SeqGenKit && model::kit::melodic(static_cast<int>(v)))
+        for (const auto& e : domain::melodyEdits(project, s))
+            first.push_back(e);
+    if (! first.empty())
         return first;
     auto g = project.scenes[static_cast<std::size_t>(s.scene.value())]
                  .tracks[static_cast<std::size_t>(s.track.value())]
@@ -129,10 +133,10 @@ std::unique_ptr<edit::Command> generateChange(const params::ParamSpec& p,
         change->add(std::move(e));
     return change;
 }
-// KIT STYLE and its beats belong to the whole kit.
+// KIT STYLE and its beats belong to the whole kit, KEY and the chords to all of its notes.
 bool isKitWide(params::ParamId id) noexcept
 {
-    return id == params::ParamId::SeqGenStyle || domain::isKitBeat(id);
+    return id == params::ParamId::SeqGenStyle || domain::isKitBeat(id) || domain::isKitTune(id);
 }
 } // namespace
 
@@ -255,6 +259,8 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
             }
     if (isKitWide(p->id) && s.isTrack())
         return setKit(*p, s, v);
+    if (p->id == params::ParamId::SeqGenKit && s.isTrack())
+        return setRole(*p, s, v);
     if (p->id == params::ParamId::TrackSynthInput && externalMidiTrack(project, s) != nullptr)
     {
         if (auto edit = domain::externalMidi::setAudioIn(project, s.scene.value(), s.track.value(), static_cast<int>(v)))
@@ -345,6 +351,8 @@ void ModelParamSource::setKit(const params::ParamSpec& p, base::Scope s, double 
     const int value = static_cast<int>(v);
     auto edits = p.id == params::ParamId::SeqGenStyle
                      ? domain::KitBeatEdits{{}, domain::kitStyleEdits(project, s, value)}
+                 : domain::isKitTune(p.id)
+                     ? domain::KitBeatEdits{{}, domain::kitTuneEdits(project, s, p.id, value)}
                      : domain::kitBeatEdits(project, s, p.id, value, generatePart && generatePart());
     auto& all = edits.first;
     all.insert(all.end(), edits.kit.begin(), edits.kit.end());
@@ -356,14 +364,35 @@ void ModelParamSource::setKit(const params::ParamSpec& p, base::Scope s, double 
     bus_.execute(generateChange(p, std::move(change), edit::Coalesce::Yes, gesture));
 }
 
+// KIT ROLE. A turn from the drums into the parts that play notes brings the kit's harmony along, all in one undo step.
+void ModelParamSource::setRole(const params::ParamSpec& p, base::Scope s, double v, std::uint64_t gesture)
+{
+    const auto& gen = bus_.project()
+                          .scenes[static_cast<std::size_t>(s.scene.value())]
+                          .tracks[static_cast<std::size_t>(s.track.value())]
+                          .seq.gen;
+    const int role = static_cast<int>(v);
+    // A DRUM MACHINE keeps the role it had before. Choosing that part of notes once more takes the track back to it.
+    if (gen.kitRole == role && ! (gen.drums && model::kit::melodic(role)))
+        return;
+    std::vector<std::unique_ptr<edit::Command>> change;
+    addGenerateEdits(change, generateEdits(bus_.project(), p, s, v), edit::Coalesce::Yes);
+    change.push_back(std::make_unique<edit::SetParam>(p.id, s, v, edit::Coalesce::Yes));
+    bus_.execute(generateChange(p, std::move(change), edit::Coalesce::Yes, gesture));
+}
+
 void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, std::uint64_t gesture)
 {
     if (edits.empty())
         return;
     if (edits.size() == 1)
-        if (const auto* p = params::find(edits.front().key); p != nullptr && isKitWide(p->id))
+        if (const auto* p = params::find(edits.front().key);
+            p != nullptr && (isKitWide(p->id) || p->id == params::ParamId::SeqGenKit))
             if (const auto s = scopeOf(*p, scope); s.isTrack())
-                return setKit(*p, s, p->clamp(static_cast<double>(edits.front().value)), gesture);
+            {
+                const double v = p->clamp(static_cast<double>(edits.front().value));
+                return isKitWide(p->id) ? setKit(*p, s, v, gesture) : setRole(*p, s, v, gesture);
+            }
     bool anyCatalogue = false, anyFallback = false, special = false;
     const auto& project = bus_.project();
     std::array<const params::ParamSpec*, 8> specs {};

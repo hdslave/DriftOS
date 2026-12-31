@@ -89,11 +89,18 @@ struct PatternData
     std::uint16_t clipTracks = 0;
     std::array<std::span<const base::PluginLane>, base::kTracks> clips {};
     std::uint16_t tracksWithSteps = 0;
-    KitSteps steps{}; // the same triggers folded into one bar, for MY PARTS
+    KitSteps steps{}; // the same triggers folded into one bar, for GENERATE
 
     const notes::LockSet* lockOf(const StepCell& c) const noexcept
     {
         return c.lockIndex < locks.size() ? &locks[c.lockIndex] : nullptr;
+    }
+    // A FULL or HALF trigger: a PARAM step has no note.
+    bool hasNote(int step, int track) const noexcept
+    {
+        const auto s = static_cast<std::size_t>(step);
+        return (stepTracks[s] >> track & 1u) != 0 &&
+               cells[s][static_cast<std::size_t>(track)].kind != notes::NoteKind::LockOnly;
     }
 };
 

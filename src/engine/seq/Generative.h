@@ -29,6 +29,10 @@
 //   drums    DRUM MACHINE: the track is a whole kit instead of one voice. Its eight drums play on a sequencer of their
 //   own
 //            (DrumMachine.h), and this track's own generator stays out of it.
+//   notes    BASS, LEAD, CHORDS and TECHNO are parts of the kit that play notes (GenNotes.h). Their lines come from the
+//            style and its beats too (GenLines.h) and share one harmony (GenHarmony.h). They have no place among the
+//            drums to win or to lose, so they never answer, roll or make way for one. TECHNO's line is laid around the
+//            other parts and the player's steps when the kit is arranged (makeRoom).
 //   mine     MY PARTS: the steps written on a generated track are its part, and the generator only adds to them. The
 //            kit is arranged around those and around every track the player wrote (arrangeKit). MORPH leads away from
 //            them.
@@ -46,6 +50,8 @@
 
 #include "base/IntMath.h"
 #include "base/RetriggerRates.h"
+#include "engine/seq/GenHarmony.h"
+#include "engine/seq/GenLines.h"
 #include "engine/seq/GenStyles.h"
 #include "engine/seq/KitSteps.h"
 #include "model/Generative.h"
@@ -76,6 +82,13 @@ inline constexpr int kGenFeelReach = kGenDriftUnits / 3;
 static_assert(style::latest() <= kGenFeelReach);
 inline constexpr int kGenDriftPerOffset = kGenDriftUnits / model::musictime::kOffsetsPerStep; // per OFF SET unit
 static_assert(kGenDriftUnits % model::musictime::kOffsetsPerStep == 0);
+// A drift as the OFF SET that WRITE STEPS keeps, in 1/48 of a sixteenth, on a grid of `stride` ticks a step (GenClock).
+constexpr int offsetFrom(int drift, int stride) noexcept
+{
+    constexpr int kTicksPerSixteenth = 24, kUnits = kGenDriftPerOffset * kTicksPerSixteenth;
+    const int moved = drift * stride;
+    return (moved < 0 ? moved - kUnits / 2 : moved + kUnits / 2) / kUnits;
+}
 
 // What a kit voice plays of one beat. Bit i is step i of the bar, before ROTATE.
 struct KitVoice
@@ -83,8 +96,8 @@ struct KitVoice
     std::uint16_t hits = 0;                                // the bar it repeats. Zero leaves the manual cell active
     std::array<std::uint16_t, style::kPhraseBars> turns{}; // the steps GROOVE's phrase changes in each bar of four
     std::uint16_t soft = 0, busy = 0;                      // GROOVE's ghost strokes
-    std::uint16_t loud = 0;                                // the snares and claps that carry the beat
-    std::uint16_t line = 0;                                // the strokes a hat leans on while GROOVE plays
+    std::uint16_t loud = 0; // the snares and claps that carry the beat. TECHNO: `line` in the last bar of the phrase
+    std::uint16_t line = 0; // the strokes a hat or a line of notes leans on with GROOVE, and TECHNO always
     friend bool operator==(const KitVoice&, const KitVoice&) = default;
 };
 // What arrangeKit() works out for a track from the whole kit. Never set by hand.
@@ -92,11 +105,24 @@ struct KitPart
 {
     KitVoice now{}, next{}; // BEAT, and MORPH TO
     std::uint16_t own = 0;  // MY PARTS: the steps the player wrote, which the generator leaves alone
-    bool keeps = false;     // ... and they play
+    std::uint16_t beats = 0, taken = 0; // TECHNO: the steps of the kick and the backbeat, and of any other part
+    std::uint16_t still = 0;            // ... and those of `beats` that its own PHRASE does not move along with it
+    bool apart = false;                 // ... `beats` goes from beat to beat in its own way, or leaves no step free
+    bool keeps = false;     // MY PARTS: the player's steps play
     bool morphs = false;    // `next` is another part
     bool ghosts = true;     // GROOVE's ghost strokes. They belong to the first voice of a role
     bool covers = true;     // the voice may stand in for a missing one of its kind
+    harmony::Tune tune{};   // NOTES: the chords all of the kit's lines play over
     friend bool operator==(const KitPart&, const KitPart&) = default;
+};
+
+// NOTES: what the track can sound (engine/scene/SceneImage.h soundsOf).
+enum class Sounds : std::uint8_t
+{
+    Keys,      // a plug-in or MIDI: any notes
+    OneKey,    // the AS-1: one note at a time
+    Sample,    // a sample, which plays chords too
+    OneSample, // a sample that only plays one pitch at a time: with TIME STRETCH, or a slice
 };
 
 struct GenSpec
@@ -153,6 +179,13 @@ struct GenSpec
     bool mine = false;                   // MY PARTS
     bool drums = false;                  // DRUM MACHINE: DrumMachine.h plays the track's kit
     bool phraseReact = false;            // the phrase plays in REACT too
+    // NOTES (model::GenerativeSettings)
+    std::uint8_t key = 0, scale = 0;
+    std::array<std::uint8_t, model::kGenChords> chords{};
+    std::int8_t octave = 0;
+    std::uint8_t noteLength = model::kGenLengthStart, motion = model::kGenMotionStart;
+    std::uint8_t tones = 0, line = 0, sampleKey = 0;
+    Sounds sounds = Sounds::Keys;
     std::int16_t pocketUnits = 0; // 1/960 sixteenth at the current tempo
     // After a change of GROOVE or KIT STYLE.
     void refeel() noexcept { feel = style == style::Original ? std::uint8_t{0} : amount; }
@@ -162,10 +195,30 @@ struct GenSpec
     constexpr bool playsWritten() const noexcept { return route == 2 || (mine && route == 0); }
     // The track's own steps are GENERATE's to decide: a voice's, or the written notes beside a kit's drums.
     constexpr bool decides() const noexcept { return enabled && (! drums || playsWritten()); }
+    void fitNotes() noexcept
+    {
+        const auto most = [](std::uint8_t& value, std::size_t last)
+        { value = std::min(value, static_cast<std::uint8_t>(last)); };
+        most(key, model::kGenKeys.size() - 1);
+        most(scale, static_cast<std::size_t>(model::scales::kScales));
+        for (auto& chord : chords)
+            most(chord, model::kGenDegrees);
+        octave = std::clamp<std::int8_t>(octave, -model::kGenOctaves, model::kGenOctaves);
+        most(noteLength, 100);
+        most(motion, 100);
+        most(tones, model::kGenTones.size() - 1);
+        most(line, model::kGenLines - 1);
+        most(sampleKey, model::kGenKeys.size() - 1);
+    }
+    // The kit is worked out around the steps the player wrote: with MY PARTS, and always for TECHNO.
+    constexpr bool readsSteps() const noexcept { return plays() && (mine || role == model::kit::Techno); }
+    // It plays BASS, LEAD, CHORDS or TECHNO.
+    constexpr bool tonal() const noexcept { return model::kit::melodic(role) && ! drums; }
+    constexpr bool rolls() const noexcept { return roll != 0 && ! tonal(); } // FUNKY ROLL is for drums
     bool linked() const noexcept { return role > model::kit::Auto || kit.now.hits != 0; }
     // What the voice is: its KIT role, or the role its sample suggests while it plays on its own.
     model::kit::Role voice() const noexcept { return linked() ? role : sampleRole; }
-    bool reacts() const noexcept { return ! fixed && response && (linked() || (listen && relation)); }
+    bool reacts() const noexcept { return ! fixed && response && ! tonal() && (linked() || (listen && relation)); }
     // FIXED repeats one bar. REACT keeps the hits of its cell, and follows the phrase once the phrase was edited there.
     bool phrases() const noexcept { return phrase && (! groove || (phraseReact && ! fixed)); }
     bool shaped() const noexcept
@@ -203,9 +256,47 @@ inline bool sameBytes(const GenSpec& a, const GenSpec& b) noexcept
     static_assert(std::is_trivially_copyable_v<GenSpec>);
     return std::memcmp(&a, &b, sizeof a) == 0;
 }
+// Whether arrangeKit() works out the same kit with either of them on its track. It reads none of the settings listed
+// here, which only change how a track plays its own part. Any other difference arranges the kit again.
+inline bool arrangesAlike(const GenSpec& a, const GenSpec& b) noexcept
+{
+    auto like = b;
+    like.kit = a.kit;
+    like.woggle = a.woggle;
+    like.rate = a.rate;
+    like.smooth = a.smooth;
+    like.disturb = a.disturb;
+    like.burst = a.burst;
+    like.roll = a.roll;
+    like.seed = a.seed;
+    like.dest = a.dest;
+    like.input = a.input;
+    like.drift = a.drift;
+    like.clock = a.clock;
+    like.freeRate = a.freeRate;
+    like.freeSteps = a.freeSteps;
+    like.activity = a.activity;
+    like.pocket = a.pocket;
+    like.pocketUnits = a.pocketUnits;
+    like.maxCount = a.maxCount;
+    like.response = a.response;
+    like.listen = a.listen;
+    like.relation = a.relation;
+    like.balance = a.balance;
+    like.pins = a.pins;
+    like.rests = a.rests;
+    like.hitDepth = a.hitDepth;
+    like.turnDepth = a.turnDepth;
+    like.velDepth = a.velDepth;
+    like.octave = a.octave;
+    like.noteLength = a.noteLength;
+    like.motion = a.motion;
+    like.tones = a.tones;
+    like.sampleKey = a.sampleKey;
+    like.sounds = a.sounds;
+    return sameBytes(a, like);
+}
 
-// A named rhythm's strokes in the part it plays, turned by ROTATE: bit i = a stroke on step i. 0 for EUCLID, RANDOM and
-// a kit figure.
 constexpr std::uint32_t turned(std::uint32_t strokes, int steps, int by) noexcept
 {
     const auto all = (std::uint32_t{1} << steps) - 1;
@@ -213,14 +304,10 @@ constexpr std::uint32_t turned(std::uint32_t strokes, int steps, int by) noexcep
         by -= steps;
     return ((strokes << by) | (strokes >> (steps - by))) & all;
 }
-inline std::uint32_t strokesOf(const GenSpec& g) noexcept
+// The strokes that PART leaves of a cell.
+constexpr std::uint32_t parted(std::uint32_t strokes, int steps, std::uint8_t part) noexcept
 {
-    const auto* rhythm = g.kit.now.hits ? nullptr : model::genRhythm(g.cell);
-    if (rhythm == nullptr)
-        return 0;
-    const int steps = rhythm->steps;
-    auto strokes = rhythm->hits;
-    switch (static_cast<model::GenPart>(g.part & 3))
+    switch (static_cast<model::GenPart>(part & 3))
     {
     case model::GenPart::Body:
         break;
@@ -239,7 +326,14 @@ inline std::uint32_t strokesOf(const GenSpec& g) noexcept
         }
         break;
     }
-    return turned(strokes, steps, g.rotate);
+    return strokes;
+}
+// A named rhythm's strokes in the part it plays, turned by ROTATE: bit i = a stroke on step i. 0 for EUCLID, RANDOM and
+// a kit figure.
+inline std::uint32_t strokesOf(const GenSpec& g) noexcept
+{
+    const auto* rhythm = g.kit.now.hits ? nullptr : model::genRhythm(g.cell);
+    return rhythm == nullptr ? 0 : turned(parted(rhythm->hits, rhythm->steps, g.part), rhythm->steps, g.rotate);
 }
 // How one step sits in a named rhythm. `steps` is 0 when the track plays another kind of cell.
 struct RhythmStep
@@ -351,7 +445,9 @@ inline bool restyled(const GenSpec& a, const GenSpec& b) noexcept
 {
     return (a.feel != 0) != (b.feel != 0) || (a.feel >= style::kPhrase) != (b.feel >= style::kPhrase) ||
            a.style != b.style || a.beat != b.beat || a.nextBeat != b.nextBeat || a.mine != b.mine || a.cell != b.cell ||
-           a.rotate != b.rotate || a.part != b.part || a.plays() != b.plays();
+           a.rotate != b.rotate || a.part != b.part || a.plays() != b.plays() ||
+           (b.tonal() && (a.line != b.line || a.key != b.key || a.scale != b.scale || a.chords != b.chords ||
+                          a.morph != b.morph || a.travel != b.travel));
 }
 
 // The parts a player wrote for the other tracks, by role, on the steps of the voice that listens.
@@ -385,6 +481,8 @@ inline Players playersAround(const Tracks& tracks, const KitSteps& steps, std::s
         if (at == listener || ! written || machine || (steps.loose & bit) || ! steps.any[at])
             continue;
         const auto role = model::kit::checked(g.role > model::kit::Auto ? g.role : g.sampleRole);
+        if (model::kit::melodic(role)) // no drum has to talk around it
+            continue;
         const auto part = unturned(steps.any[at], tracks[listener].rotate);
         players.any[role == model::kit::Auto ? model::kit::Off : role] |= part;
         players.all |= part;
@@ -445,6 +543,292 @@ inline std::uint16_t fitted(const GenSpec& g, int beat, std::uint16_t hits, cons
     return fits || bar != kStill ? static_cast<std::uint16_t>(fits) : hits;
 }
 
+// NOTES: the style and the beat a line of notes comes from. Without GROOVE it plays ORIGINAL, as the drums do.
+constexpr int lineStyle(const GenSpec& g) noexcept
+{
+    return g.feel ? int{g.style} : int{style::Original};
+}
+constexpr int lineBeat(const GenSpec& g, bool next) noexcept
+{
+    return ! g.feel ? 0 : next ? int{g.nextBeat} : int{g.beat};
+}
+// A kit that does not phrase plays one bar of the line over and over: the first, or the one that turns it around.
+constexpr int lineBar(const GenSpec& g) noexcept { return g.feel < style::kPhrase && g.line % 2 != 0 ? 3 : 0; }
+// BASS plays with the kick: a stroke right beside one moves onto it, and a kick on its own gets a note.
+constexpr std::uint16_t withKick(unsigned line, unsigned kicks) noexcept
+{
+    constexpr int kSteps = base::kStepsPerBar;
+    unsigned bass = line;
+    for (int k = 0; k < kSteps; ++k)
+    {
+        const unsigned here = 1u << k, before = k > 0 ? here >> 1 : 0u, after = k + 1 < kSteps ? here << 1 : 0u;
+        if (! (kicks & here) || (bass & here))
+            continue;
+        const unsigned free = bass & ~kicks;
+        bass = (bass & ~(free & after ? after : free & before)) | here;
+    }
+    return static_cast<std::uint16_t>(bass);
+}
+inline bool genHit(int hits, int steps, int rotate, int part, int index) noexcept;
+// TECHNO plays where the others do not. It stays off the kick and the backbeat, and off the other parts where it can: a
+// stroke in their way moves to the next step, the one before or the one after that, or is left out.
+struct Room
+{
+    std::array<std::uint16_t, style::kPhraseBars> beat{}, notes{}; // in each bar: what it never touches, and the rest
+    std::uint16_t still = 0; // KitPart
+    bool apart = false;
+
+    static constexpr std::uint16_t all(const decltype(beat)& bars) noexcept
+    {
+        return static_cast<std::uint16_t>(bars[0] | bars[1] | bars[2] | bars[3]);
+    }
+};
+struct Strokes
+{
+    std::uint16_t hits = 0, loud = 0;
+};
+constexpr Strokes makeRoom(unsigned line, unsigned loud, unsigned beat, unsigned notes) noexcept
+{
+    constexpr int kSteps = base::kStepsPerBar;
+    unsigned hits = 0, strong = 0;
+    for (int step = 0; step < kSteps; ++step)
+    {
+        if (! (line >> step & 1u))
+            continue;
+        const unsigned ahead = line & ~((2u << step) - 1u); // the strokes after it have their places
+        int to = -1;
+        for (const unsigned busy : {beat | notes, beat})
+            for (const int way : {0, 1, -1, 2})
+                if (const int at = step + way;
+                    to < 0 && at >= 0 && at < kSteps && ! ((busy | hits | ahead) >> at & 1u))
+                    to = at;
+        if (to < 0)
+            continue;
+        hits |= 1u << to;
+        strong |= (loud >> step & 1u) << to;
+    }
+    return {static_cast<std::uint16_t>(hits), static_cast<std::uint16_t>(strong)};
+}
+// The steps of the bar where a rhythm of the player's own plays, a named one or EUCLID, on a track that loops after
+// `loop` steps. 0 when it wanders through a long loop.
+inline std::uint16_t cellBar(const GenSpec& g, int loop) noexcept
+{
+    const auto* rhythm = model::genRhythm(g.cell);
+    const int steps = rhythm != nullptr ? rhythm->steps : g.length ? int{g.length} : loop;
+    const bool even = kKitCycle % steps == 0;
+    if (g.cell == model::kGenCellRandom || (! even && steps != loop && loop > 2 * kKitCycle))
+        return 0;
+    const auto strokes = strokesOf(g);
+    unsigned bar = 0;
+    const int last = even ? kKitCycle : std::max(loop, kKitCycle);
+    for (int step = 0, phase = 0, at = 0; step < last; ++step)
+    {
+        if (rhythm != nullptr ? (strokes >> at & 1u) != 0 : genHit(g.hits, steps, g.rotate, g.part, at))
+            bar |= 1u << step % kKitCycle;
+        at = at + 1 == steps ? 0 : at + 1;
+        if (++phase == loop)
+            phase = at = 0;
+    }
+    return static_cast<std::uint16_t>(bar);
+}
+// Where an ANSWER bar plays the strokes of a bar (landAt): those between the beats change places.
+constexpr unsigned answered(unsigned strokes) noexcept
+{
+    constexpr auto kOn = style::on({0, 4, 8, 12}), kE = style::on({1, 5, 9, 13}), kAnd = style::on({2, 6, 10, 14}),
+                   kA = style::on({3, 7, 11, 15});
+    return (strokes & kOn) | (strokes & (kE | kAnd)) << 1 | (strokes & kA) >> 2;
+}
+// How a voice goes from BEAT to MORPH TO: two that go the same way change on the same steps.
+constexpr int morphWay(const GenSpec& g) noexcept
+{
+    constexpr int kAuto = 101; // above every place of the knob
+    const bool goes = g.kit.morphs || (g.drums && g.feel && g.nextBeat != g.beat);
+    return ! goes ? 0 : g.travel ? kAuto + g.travel : int{g.morph};
+}
+// PART on a figure. On the way to another beat HALF counts the strokes of both together, so any of them may play.
+constexpr unsigned anyParted(const GenSpec& g, unsigned figure) noexcept
+{
+    const bool half = (g.part & 3) == static_cast<std::uint8_t>(model::GenPart::Half);
+    return half && (g.kit.morphs || g.drums) ? figure : parted(figure, kKitCycle, g.part);
+}
+// The kick, the snare and the clap that a DRUM MACHINE plays by itself (DrumKit.h voiceOf), before its ROTATE.
+inline unsigned machineBeat(const GenSpec& g, bool next, int bar) noexcept
+{
+    using namespace model::kit;
+    constexpr unsigned kDrums = (1u << Bass) - (1u << Kick);
+    const auto* rhythm = g.kitCell ? model::genRhythm(g.cell) : nullptr;
+    const auto timeline = rhythm != nullptr && rhythm->steps == kKitCycle
+                              ? turned(parted(rhythm->hits, kKitCycle, g.part), kKitCycle, g.rotate & (kKitCycle - 1))
+                              : 0u;
+    unsigned strokes = 0;
+    auto drum = g;
+    for (const auto role : {Kick, Snare, Clap})
+    {
+        drum.role = role;
+        strokes |= anyParted(g, g.feel ? styledHits(drum, lineBeat(g, next), false, kDrums, timeline, bar)
+                                       : plainHits(role, false, kDrums));
+    }
+    return strokes;
+}
+// What the other tracks play, on the steps of the one that listens. Their voices are worked out already. The hats run
+// through every gap, so nobody makes room for them. Without a kick or a snare the ones of the beat count.
+template <class Tracks>
+inline Room roomAround(const Tracks& tracks, const KitSteps& steps, std::size_t listener, bool next) noexcept
+{
+    using namespace model::kit;
+    const auto& self = tracks[listener];
+    const auto phrases = [](const GenSpec& g) { return g.feel >= style::kPhrase && ! g.fixed; };
+    Room room;
+    bool kick = false, back = false;
+    // Whether the kick or backbeat of `g` keeps the distance that this voice was placed at.
+    const auto compare = [&](const GenSpec& g, unsigned strokes, bool figure)
+    {
+        const int way = morphWay(self), other = morphWay(g);
+        constexpr int kThere = 100;
+        if (figure) // a rhythm of the player's own is the same in both beats
+            room.apart = room.apart || way != other || (way != 0 && way != kThere && g.rotate % kKitCycle != 0);
+        if (g.phrases() == self.phrases() && (! self.phrases() || g.phrase == self.phrase))
+            return;
+        room.still |= unturned(strokes, self.rotate);
+        if (g.phrases())
+            for (auto& bar : room.beat)
+                bar |= unturned(answered(strokes) | style::on({13, 15}), self.rotate); // and LIFT adds pickups
+    };
+    // Strokes that no track of the kit has worked out: `figure` has them for each bar.
+    const auto add = [&](const GenSpec& g, int rotate, auto figure)
+    {
+        unsigned all = 0;
+        for (std::size_t bar = 0; bar < room.beat.size(); ++bar)
+        {
+            const unsigned strokes = turned(figure(phrases(g) ? static_cast<int>(bar) : kStill), kKitCycle, rotate);
+            all |= strokes;
+            room.beat[bar] |= unturned(strokes, self.rotate);
+        }
+        return all;
+    };
+    std::size_t i = 0;
+    for (const auto& g : tracks)
+    {
+        const auto at = i++;
+        const auto bit = 1u << at;
+        const bool printed = (steps.printed & bit) != 0;
+        if (g.enabled && g.drums && ! printed && at != listener && g.route != 1)
+        {
+            compare(g, add(g, g.rotate & (kKitCycle - 1), [&](int bar) { return machineBeat(g, next, bar); }),
+                    true);
+            kick = back = true;
+            continue;
+        }
+        const auto role = checked(g.role > Auto ? g.role : g.sampleRole);
+        if (at == listener || (g.enabled && g.drums) || role == Closed || role == Shaker ||
+            (role == Techno && at > listener)) // the first of two leads
+            continue;
+        const bool generated = g.plays() && g.route != 1 && ! printed;
+        const int loop = steps.cycle[at];
+        // Steps that are out of step with the bar still are in step with a track that loops as they do.
+        const bool heard = ! (steps.loose & bit) || (loop && loop == steps.cycle[listener]);
+        const bool both = g.route == 2 || (g.kit.keeps && g.kitCell); // the steps, and a rhythm beside them
+        const unsigned written = (! generated || both) && heard ? unsigned{steps.any[at]} : 0u;
+        const bool over = next && g.kit.morphs;
+        const auto& voice = over ? g.kit.next : g.kit.now;
+        const unsigned kept = over ? 0u : unsigned{g.kit.own};
+        const unsigned cell = generated && ! voice.hits ? unsigned{cellBar(g, loop ? loop : kKitCycle)} : 0u;
+        if (! written && ! cell && ! (generated && voice.hits))
+            continue;
+        const auto turnedBy = [&](unsigned strokes) { return turned(strokes, kKitCycle, g.rotate & (kKitCycle - 1)); };
+        // Two of them never play on top of each other either.
+        const bool beats = role == Kick || role == Snare || role == Clap || role == Techno;
+        auto& to = beats ? room.beat : room.notes;
+        unsigned moving = cell;
+        for (std::size_t bar = 0; bar < to.size(); ++bar)
+        {
+            unsigned own = 0;
+            if (generated && voice.hits)
+            {
+                const unsigned hits = voice.hits ^ (phrases(g) ? unsigned{voice.turns[bar]} : 0u);
+                own = turnedBy(anyParted(g, hits & ~kept));
+                moving |= own;
+                own |= turnedBy(kept);
+            }
+            to[bar] |= unturned(own | cell | written, self.rotate);
+            if (generated && g.feel >= style::kSoft && g.kit.ghosts) // its ghosts are heard too
+                room.notes[bar] |= unturned(turnedBy(voice.soft), self.rotate);
+        }
+        if (beats)
+        {
+            room.still |= unturned(written | (generated ? turnedBy(kept) : 0u), self.rotate);
+            if (generated)
+                compare(g, moving, voice.hits != 0);
+        }
+        kick = kick || role == Kick;
+        back = back || role == Snare || role == Clap;
+    }
+    if (! kick || ! back)
+        add(self, 0, [&](int bar)
+        {
+            const int style = lineStyle(self), beat = lineBeat(self, next);
+            const unsigned kicks = self.feel ? barOf(style::figure(style, beat, Kick), bar) : plainHits(Kick, false, 0);
+            const unsigned backs = self.feel ? style::backbeat(style, beat, bar) : plainHits(Snare, false, 0);
+            return (kick ? 0u : kicks) | (back ? 0u : backs);
+        });
+    if (! phrases(self)) // one bar plays against all of theirs
+    {
+        room.beat.fill(Room::all(room.beat));
+        room.notes.fill(Room::all(room.notes));
+    }
+    room.apart = room.apart || room.beat[0] == 0xffffu;
+    return room;
+}
+// One line of notes over the phrase, in one of the kit's two beats.
+inline KitVoice notesVoice(const GenSpec& g, const Players& players, bool next, const Room* room = nullptr) noexcept
+{
+    const int style = lineStyle(g), beat = lineBeat(g, next);
+    const auto line = lines::pick(g.role, style, beat, g.line);
+    const auto placed = [&](int bar)
+    {
+        const auto at = static_cast<std::size_t>(bar);
+        return makeRoom(lines::joined(line, bar, &lines::Bar::hits), lines::joined(line, bar, &lines::Bar::loud),
+                        room->beat[at], room->notes[at]);
+    };
+    const auto figure = [&](int bar)
+    {
+        const auto strokes = lines::joined(line, bar, &lines::Bar::hits);
+        if (room != nullptr)
+            return placed(bar).hits;
+        if (g.role != model::kit::Bass || ! lines::followsKick(style))
+            return strokes;
+        const unsigned kicks = players.any[model::kit::Kick]
+                                   ? unsigned{players.any[model::kit::Kick]}
+                               : g.feel ? unsigned{barOf(style::figure(style, beat, model::kit::Kick), bar)}
+                                        : unsigned{plainHits(model::kit::Kick, false, 0)};
+        return withKick(strokes, kicks);
+    };
+    KitVoice voice;
+    voice.hits = figure(lineBar(g));
+    if (room != nullptr && ! voice.hits) // no room for any of it: without a stroke the track's own cell would play
+        voice.hits = std::max(style::gapIn(room->beat[0]), std::uint16_t{1});
+    const bool turns = g.feel >= style::kPhrase && ! g.kitCell;
+    if (turns)
+        voice.turns = {0, static_cast<std::uint16_t>(voice.hits ^ figure(1)), 0,
+                       static_cast<std::uint16_t>(voice.hits ^ figure(3))};
+    for (const int bar : {0, 1, 3})
+    {
+        voice.soft |= lines::joined(line, bar, &lines::Bar::soft);
+        voice.busy |= lines::joined(line, bar, &lines::Bar::busy);
+    }
+    voice.line = lines::joined(line, 0, &lines::Bar::loud);
+    if (room != nullptr)
+    {
+        const auto first = placed(lineBar(g)), second = turns ? placed(1) : first;
+        voice.line = static_cast<std::uint16_t>(first.loud | (second.loud & ~first.hits));
+        voice.loud = turns ? placed(3).loud : first.loud;
+        const unsigned free = ~unsigned{Room::all(room->beat)};
+        voice.soft = static_cast<std::uint16_t>(voice.soft & free);
+        voice.busy = static_cast<std::uint16_t>(voice.busy & free);
+    }
+    return voice;
+}
+
 // One beat of the kit. A second drum with the same role takes an alternate figure instead of doubling the first.
 template <class Tracks>
 inline void arrangeBeat(Tracks& tracks, const KitSteps& steps, bool anyWritten, unsigned present, std::uint32_t rhythm,
@@ -453,15 +837,39 @@ inline void arrangeBeat(Tracks& tracks, const KitSteps& steps, bool anyWritten, 
     using namespace model::kit;
     unsigned occupied = 0;
     std::array<unsigned, Count> played{};
+    const auto sing = [&](GenSpec& g, std::size_t at, const Players& players, const Room* room)
+    {
+        const bool to = next && g.kit.morphs;
+        if (next && ! to)
+            return;
+        auto voice = notesVoice(g, players, to, room);
+        if (g.kit.keeps && ! to && g.route != 2) // the player's steps are the line
+        {
+            g.kit.own = g.kitCell ? std::uint16_t{0} : unturned(steps.any[at], g.rotate);
+            voice = {};
+            voice.hits = g.kit.own;
+        }
+        if (g.kitCell)
+            voice.hits = 0;
+        (to ? g.kit.next : g.kit.now) = voice;
+        g.kit.covers = false;
+    };
     std::size_t i = 0;
     for (auto& g : tracks)
     {
         const auto at = i++;
         const auto role = checked(g.role);
+        if (role == Techno) // once the others have their places
+            continue;
         const bool to = next && g.kit.morphs;
         const int beat = to ? g.nextBeat : g.beat;
         const bool feels = g.feel && role > Auto;
         const auto players = g.mine && anyWritten ? playersAround(tracks, steps, at, next) : Players{};
+        if (g.tonal())
+        {
+            sing(g, at, players, nullptr);
+            continue;
+        }
         const bool second = played[role] != 0 || players.any[role] != 0;
         // CLAVE also hears a rhythm the player wrote for the percussion.
         constexpr int kFewest = 3, kMost = 8;
@@ -545,6 +953,52 @@ inline void arrangeBeat(Tracks& tracks, const KitSteps& steps, bool anyWritten, 
         else if (to)
             g.kit.next = voice;
     }
+    for (std::size_t at = 0; at < tracks.size(); ++at)
+        if (auto& g = tracks[at]; g.role == Techno && ! g.drums)
+        {
+            const auto room = roomAround(tracks, steps, at, next);
+            sing(g, at, {}, &room);
+            g.kit.beats = static_cast<std::uint16_t>(g.kit.beats | Room::all(room.beat));
+            g.kit.taken = static_cast<std::uint16_t>(g.kit.taken | Room::all(room.notes));
+            g.kit.still = static_cast<std::uint16_t>(g.kit.still | room.still);
+            g.kit.apart = g.kit.apart || room.apart;
+        }
+}
+
+// NOTES: one harmony for the whole kit. The first CHORDS that plays leads, else BASS, else LEAD, else TECHNO. While
+// none plays, a part with GEN OFF shows its own.
+template <class Tracks> inline void shareTune(Tracks& tracks) noexcept
+{
+    using namespace model::kit;
+    const GenSpec* leader = nullptr;
+    unsigned parts = 0;
+    const auto rank = [](Role role) { return role == Chords ? 3 : role == Bass ? 2 : role == Lead ? 1 : 0; };
+    for (const auto& g : tracks)
+        if (g.plays() && g.tonal())
+        {
+            if (leader == nullptr || rank(g.role) > rank(leader->role))
+                leader = &g;
+            parts |= 1u << (g.role - Bass);
+        }
+    const auto tuneOf = [parts](const GenSpec& g)
+    {
+        harmony::Tune tune;
+        tune.style = static_cast<std::uint8_t>(lineStyle(g));
+        tune.beat = static_cast<std::uint8_t>(lineBeat(g, false));
+        tune.nextBeat = static_cast<std::uint8_t>(lineBeat(g, true));
+        tune.morph = g.morph;
+        tune.travel = g.travel;
+        tune.morphs = g.feel && tune.nextBeat != tune.beat;
+        tune.key = g.key;
+        tune.scale = g.scale;
+        tune.chords = g.chords;
+        tune.parts = static_cast<std::uint8_t>(parts);
+        return tune;
+    };
+    const auto tune = leader != nullptr ? tuneOf(*leader) : harmony::Tune{};
+    for (auto& g : tracks)
+        if (g.tonal())
+            g.kit.tune = leader != nullptr ? tune : tuneOf(g);
 }
 
 // Compose only when kit membership, the style or the player's steps change. Preserve the user's CELL, ROTATE, PART and
@@ -554,7 +1008,7 @@ template <class Tracks> inline void arrangeKit(Tracks& tracks, const KitSteps& s
     using namespace model::kit;
     unsigned present = 0;
     std::uint32_t timeline = 0; // the first sixteen-step rhythm that plays for itself
-    bool morphs = false;
+    bool morphs = false, machine = false;
     std::size_t i = 0;
     for (auto& g : tracks)
     {
@@ -564,6 +1018,7 @@ template <class Tracks> inline void arrangeKit(Tracks& tracks, const KitSteps& s
         g.kit.keeps = g.plays() && g.mine && g.route != 1 && ! printed && steps.any[at] != 0;
         g.kit.morphs = g.feel && g.role > Auto && ! g.kitCell && (g.nextBeat != g.beat || g.kit.keeps);
         morphs = morphs || g.kit.morphs;
+        machine = machine || (g.enabled && g.drums && morphWay(g) != 0);
         if (g.plays())
         {
             present |= 1u << checked(g.role);
@@ -572,9 +1027,10 @@ template <class Tracks> inline void arrangeKit(Tracks& tracks, const KitSteps& s
                 timeline = strokesOf(g);
         }
     }
+    shareTune(tracks);
     const bool written = steps.any != decltype(steps.any){};
     arrangeBeat(tracks, steps, written, present, timeline, false);
-    if (morphs)
+    if (morphs || (machine && (present >> Techno & 1u) != 0)) // TECHNO hears both beats of a DRUM MACHINE
         arrangeBeat(tracks, steps, written, present, timeline, true);
 }
 
@@ -679,6 +1135,16 @@ inline GenSpec specFrom(const model::GenerativeSettings& s, double bpm = 120.0) 
     g.retimePocket(bpm);
     g.roll = static_cast<std::uint8_t>(std::clamp(s.roll, 0, 100));
     g.freeSteps = freePeriod(g.freeRate, bpm);
+    g.key = static_cast<std::uint8_t>(std::clamp(s.key, 0, static_cast<int>(model::kGenKeys.size()) - 1));
+    g.scale = static_cast<std::uint8_t>(std::clamp(s.scale, 0, model::scales::kScales));
+    for (std::size_t i = 0; i < g.chords.size(); ++i)
+        g.chords[i] = std::min<std::uint8_t>(s.chords[i], model::kGenDegrees);
+    g.octave = static_cast<std::int8_t>(std::clamp(s.octave, -model::kGenOctaves, model::kGenOctaves));
+    g.noteLength = static_cast<std::uint8_t>(std::clamp(s.noteLength, 0, 100));
+    g.motion = static_cast<std::uint8_t>(std::clamp(s.motion, 0, 100));
+    g.tones = static_cast<std::uint8_t>(std::clamp(s.tones, 0, static_cast<int>(model::kGenTones.size()) - 1));
+    g.line = static_cast<std::uint8_t>(std::clamp(s.line, 0, model::kGenLines - 1));
+    g.sampleKey = static_cast<std::uint8_t>(std::clamp(s.sampleKey, 0, static_cast<int>(model::kGenKeys.size()) - 1));
     return g;
 }
 
@@ -764,6 +1230,7 @@ struct GenClock
     }
     long long sixteenth() const noexcept { return (tick + (tick < 0 ? -kTicks / 2 : kTicks / 2)) / kTicks; }
 };
+static_assert(offsetFrom(kGenDriftUnits, GenClock::kTicks) == model::musictime::kOffsetsPerStep);
 
 // A phrase follows the transport even when the lane loops before beat four.
 inline constexpr int kBeatTicks = 4 * GenClock::kTicks;
@@ -804,6 +1271,22 @@ constexpr std::uint16_t crossedAt(const GenSpec& g, model::kit::Role role, GenCl
     return g.kit.morphs ? style::crossed(role, morphAt(g, clock)) : style::kNoSteps;
 }
 
+// On the way to the other beat the kick and the backbeat go over at steps of their own, and may land on a stroke of
+// TECHNO that was placed around them. These steps it leaves out.
+constexpr std::uint16_t contested(const GenSpec& g, GenClock clock) noexcept
+{
+    using namespace model::kit;
+    if (g.role != Techno)
+        return 0;
+    if (g.kit.apart)
+        return g.kit.beats;
+    if (! g.kit.morphs)
+        return 0;
+    const int morph = morphAt(g, clock);
+    const unsigned over = style::crossed(Techno, morph);
+    const auto others = [&](Role role) { return over ^ unturned(style::crossed(role, morph), g.rotate); };
+    return static_cast<std::uint16_t>(g.kit.beats & (others(Kick) | others(Snare)));
+}
 // What a kit voice plays in the bar the clock is in, with the steps the player wrote (`part`), and those steps alone.
 struct KitBar
 {
@@ -818,10 +1301,13 @@ inline KitBar kitBar(const GenSpec& g, GenClock clock) noexcept
                              : static_cast<std::uint16_t>(voice.hits ^ voice.turns[static_cast<std::size_t>(bar)]);
     };
     const auto now = of(g.kit.now);
+    const unsigned leaves = contested(g, clock);
     if (! g.kit.morphs)
-        return {now, g.kit.own};
+        return {static_cast<std::uint16_t>(now & ~leaves), g.kit.own};
     const auto over = crossedAt(g, g.role, clock);
-    return {style::blend(now, of(g.kit.next), over), static_cast<std::uint16_t>(g.kit.own & ~over)};
+    const auto own = static_cast<std::uint16_t>(g.kit.own & ~over);
+    const auto part = style::blend(now, of(g.kit.next), over);
+    return {static_cast<std::uint16_t>(part & ~(leaves & ~own)), own};
 }
 // The strokes the generator brings itself.
 inline std::uint16_t kitStrokes(const GenSpec& g, GenClock clock) noexcept
@@ -1281,6 +1767,8 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
     const auto bit = [](int i) { return i < 32 ? std::uint32_t{1} << i : 0u; };
     const auto point = bit(at);
     const bool body = (mask & point) != 0;
+    if ((part & 3) != 0 && spec.role == model::kit::Techno && (spec.kit.beats & point) != 0)
+        return false; // the echo and the rests of its line still make room
     switch (part & 3)
     {
     case 1:
@@ -1463,6 +1951,22 @@ inline int strokeAccent(const RhythmStep& step) noexcept
                               : 0;
 }
 
+// The strokes of TECHNO's riff that leave its home note, or stay on it for longer, in the bar the clock is in.
+inline std::uint16_t riffAccents(const GenSpec& g, GenClock clock) noexcept
+{
+    const bool turn = g.converses() && phraseBar(clock) == style::kPhraseBars - 1;
+    return marks(g, turn ? &KitVoice::loud : &KitVoice::line, clock);
+}
+// They stand out of a quieter row, with or without GROOVE. In percent.
+inline int pluckOf(const GenSpec& g, int phase, GenClock clock) noexcept
+{
+    constexpr int kAccent = 118, kPlain = 82;
+    if (g.role != model::kit::Techno || ! g.tonal() || ! g.kit.now.hits)
+        return 100;
+    const auto stroke = static_cast<unsigned>(phase - g.rotate) % unsigned{kKitCycle};
+    return riffAccents(g, clock) >> stroke & 1 ? kAccent : kPlain;
+}
+
 inline Feel feelAt(const GenSpec& g, GenClock clock, int phase, int steps) noexcept
 {
     const auto part = style::partOf(g.voice());
@@ -1482,12 +1986,39 @@ inline Feel feelAt(const GenSpec& g, GenClock clock, int phase, int steps) noexc
         if (tick >= kBarTicks / 2 && g.converses() && phraseBar(clock) == style::kPhraseBars - 1)
             accent += kLift;
     }
+    if (g.role == model::kit::Techno)
+        accent /= 2; // its riff has accents of its own: pluckOf()
+    else if (g.kit.now.hits && g.tonal() &&
+             (marks(g, &KitVoice::line, clock) >> (static_cast<unsigned>(phase - g.rotate) % unsigned{kKitCycle}) & 1))
+        accent += style::kSung;
     // Triplets swing by themselves: only a trace of the style's delay is left on them.
     const int most = threes(g, steps) ? lean.late / 4 : lean.late;
     // Late by a share of a sixteenth, counted in the track's own steps like POCKET.
     const int late = (most * style::swingIn(g.style, g.feel) + 50) / 100 * GenClock::kTicks / std::max(1, clock.stride);
     return {(accent * g.feel + (accent < 0 ? -50 : 50)) / 100, std::min(late, kGenFeelReach)};
 }
+
+namespace detail
+{
+// The bar of the phrase a stroke belongs to, and its place there.
+struct LineStep
+{
+    lines::Pick line{};
+    int bar = 0, next = 0, step = 0;
+    const lines::Bar& written() const noexcept { return line.at(bar, step); }
+};
+inline LineStep lineStep(const GenSpec& g, int phase, GenClock clock) noexcept
+{
+    constexpr unsigned kLast = base::kStepsPerBar - 1;
+    // A rhythm of the track's own takes the notes of the line at the same place in the bar.
+    const int step = g.kit.now.hits ? static_cast<int>(static_cast<unsigned>(phase - g.rotate) & kLast)
+                                    : tickInBar(clock) / GenClock::kTicks;
+    const bool over = (crossedAt(g, g.role, clock) >> step & 1) != 0;
+    const bool phrases = g.feel >= style::kPhrase && ! g.fixed;
+    const int bar = phrases ? phraseBar(clock) : lineBar(g);
+    return {lines::pick(g.role, lineStyle(g), lineBeat(g, over), g.line), bar, phrases ? bar + 1 : bar, step};
+}
+} // namespace detail
 
 // A soft stroke GROOVE adds where the voice rests: from the style on a kit figure, or just before the next stroke of a
 // named rhythm when its gap leaves room. ACTIVITY and BALANCE open and thin them too.
@@ -1502,6 +2033,11 @@ inline bool ghostAt(const GenSpec& g, int phase, int density, GenClock clock) no
         constexpr unsigned kCycleMask = 16u - 1;
         unsigned open = (depth >= style::kSoft ? marks(g, &KitVoice::soft, clock) : 0u) |
                         (depth >= style::kBusy ? marks(g, &KitVoice::busy, clock) : 0u);
+        if (g.tonal() && open) // the marks are of the whole phrase, and a ghost only has a note in its own bar
+        {
+            const auto at = detail::lineStep(g, phase, clock);
+            open &= (unsigned{at.written().soft} | at.written().busy) & ~unsigned{contested(g, clock)};
+        }
         if (g.role == model::kit::Closed) // one pair of cymbals
             open &= ~unsigned{figureStrokes(g, model::kit::Open, clock)};
         return ! g.part && (open >> (static_cast<unsigned>(phase - g.rotate) & kCycleMask) & 1u) != 0;
@@ -1550,6 +2086,7 @@ inline int ornamentRank(const GenSpec& g, int phase, GenClock clock, int beat) n
     const int count = (beat == 3 ? phase / 3 : phase / 4) % 4;
     const bool pickup = slot == beat - 1;
     const bool backbeat = (count & 1) != 0;
+    constexpr int kSilent = 45;
     const int rank = stepRank(g, phase, clock, 479u + 31u * g.role);
     switch (g.role)
     {
@@ -1566,6 +2103,16 @@ inline int ornamentRank(const GenSpec& g, int phase, GenClock clock, int beat) n
     case Shaker: return pickup && ! backbeat ? rank / 4 : 21 + rank;
     case Perc:
     case Tom: return (count == 1 && pickup) || (count == 3 && slot == 1) ? rank / 4 : 18 + rank;
+    // Notes only lead into the next beat. More of a chord would just be in the way.
+    case Bass: return pickup ? rank / 3 : 40 + rank;
+    case Lead: return pickup ? rank / 2 : 30 + rank;
+    case Chords: return 45 + rank;
+    // TECHNO fills what nobody else has first, and never lands on the beat.
+    case Techno:
+    {
+        const unsigned here = stepBit(phase - g.rotate);
+        return here & g.kit.beats ? kSilent : (here & g.kit.taken ? 24 : 6) + rank;
+    }
     default:
         if (beat == 3)
             return pickup && backbeat ? rank / 5 : 18 + rank;
@@ -1575,24 +2122,35 @@ inline int ornamentRank(const GenSpec& g, int phase, GenClock clock, int beat) n
 
 // Share the last count between the kit voices. A single, unassigned track
 // can play both strokes. Leave beat four itself for the backbeat.
+struct LastCount
+{
+    bool in = false, first = false, last = false; // after beat four, right after it, and right before the bar line
+};
+constexpr LastCount lastCount(GenClock clock) noexcept
+{
+    const int tick = tickInBar(clock) - 3 * kBeatTicks;
+    return {tick > 0, tick > 0 && tick <= clock.stride, tick + clock.stride >= kBeatTicks};
+}
 inline bool fillStroke(const GenSpec& g, GenClock clock) noexcept
 {
     using namespace model::kit;
-    const int tick = tickInBar(clock) - 3 * kBeatTicks;
-    if (tick <= 0)
+    const auto [in, first, last] = lastCount(clock);
+    if (! in)
         return false;
-    const bool first = tick <= clock.stride;
-    const bool last = tick + clock.stride >= kBeatTicks;
     switch (g.role)
     {
     case Kick:
     case Tom:
-    case Perc: return last;
+    case Perc:
+    case Bass: return last;
+    case Lead:
+    case Chords:
+    case Techno: return false;
     case Snare:
     case Clap:
     case Shaker: return first;
     case Closed:
-    case Open: return ! first && tick <= 2 * clock.stride;
+    case Open: return ! first && tickInBar(clock) - 3 * kBeatTicks <= 2 * clock.stride;
     default: return first || last;
     }
 }
@@ -1620,6 +2178,10 @@ inline FillStep fillAt(const GenSpec& g, GenClock clock) noexcept
         at({8, 9, 10, 11}),       // SHAKER
         at({9, 11, 13}),          // PERC
         at({11, 13, 14, 15}),     // TOM
+        at({8, 11, 14}),          // BASS
+        at({8}),                  // LEAD
+        at({8, 14}),              // CHORDS
+        at({9}),                  // TECHNO, and then it gets out of the way
     };
     static constexpr std::uint32_t kHatRun = at({8, 10, 12, 13, 14, 15}), kPickup = at({13, 14, 15});
     const auto role = model::kit::checked(g.voice());
@@ -1628,6 +2190,7 @@ inline FillStep fillAt(const GenSpec& g, GenClock clock) noexcept
         tick < (g.fillBar ? 2 * kBeatTicks : 3 * kBeatTicks + GenClock::kTicks))
         return {};
     // One voice carries the run when the kit has no snare of its own to play it.
+    const bool foundation = role == model::kit::Kick || role == model::kit::Bass;
     const auto strokes = g.run == 2                                                 ? 0u
                          : ! g.run                                                  ? kStrokes[role]
                          : ! g.fillBar                                              ? kPickup
@@ -1635,7 +2198,19 @@ inline FillStep fillAt(const GenSpec& g, GenClock clock) noexcept
                                                                                     : kStrokes[model::kit::Snare];
     const int slot = tick / GenClock::kTicks;
     return {true, (strokes >> slot & 1u) != 0,
-            role == model::kit::Kick ? 100 : 64 + (127 - 64) * (slot - 8) / 7}; // a crescendo into the next bar
+            foundation ? 100 : 64 + (127 - 64) * (slot - 8) / 7}; // a crescendo into the next bar
+}
+
+// TECHNO was placed around the kick and the backbeat. Where a phrase moves it, it rests on the ones that stay, and on
+// the pickups of a turnaround.
+inline bool stepsAside(const GenSpec& g, int phase, int shape, GenClock clock) noexcept
+{
+    if (g.role != model::kit::Techno)
+        return false;
+    if ((shape == 1 || g.fillBar) && (g.kit.still & stepBit(phase - g.rotate)) != 0)
+        return true;
+    const auto end = lastCount(clock);
+    return shape == 3 && end.in && (end.first || end.last);
 }
 
 // MY PARTS: a step the player wrote here plays as it is, whatever the generator does around it.
@@ -1683,11 +2258,11 @@ inline int rollSpace(const GenDecision& d, const GenSpec& spec, int phase, int s
     return unit - parts.swing - (late * unit + kGenDriftUnits - 1) / kGenDriftUnits;
 }
 
-// GROOVE keeps the kick and the open hat to single hits.
+// GROOVE keeps the kick and the open hat to single hits, and a note is never rolled.
 inline bool staysSingle(const GenSpec& g) noexcept
 {
     const auto part = style::partOf(g.voice());
-    return g.feel && (part == style::KickPart || part == style::OpenPart);
+    return g.tonal() || (g.feel && (part == style::KickPart || part == style::OpenPart));
 }
 
 // Where FUNKY ROLL belongs while GROOVE plays. The hats lead: they roll into the backbeat and out of the phrase.
@@ -2065,7 +2640,7 @@ inline GenLanding landAt(const GenSpec& g, int part, int phase, int span, GenClo
     auto result = rawLanding<PresenceOnly>(g, part, source, span, point.advance(source - phase), seed, starts, half);
     if (const auto fill = fillAt(g, clock); fill.owns)
     {
-        result.hit = fill.hit;
+        result.hit = fill.hit && ! stepsAside(g, phase, shape, clock);
         result.chaos.velocity = fill.velocity;
         return result;
     }
@@ -2080,16 +2655,21 @@ inline GenLanding landAt(const GenSpec& g, int part, int phase, int span, GenClo
     {
         // Thin the syncopations before losing the kick or the backbeat.
         const int rank = stepRank(g, phase, clock, 307u + 31u * g.role);
-        const bool foundation = g.role == model::kit::Kick || g.role == model::kit::Snare || g.role == model::kit::Clap;
+        const bool foundation = g.role == model::kit::Kick || g.role == model::kit::Snare ||
+                                g.role == model::kit::Clap || g.role == model::kit::Bass;
         result.hit = (foundation && ! slotInBeat ? rank / 4 : rank) < density * 2;
     }
-    else if (! result.hit && ((slotInBeat && density > 55 && ornamentRank(g, phase, clock, beat) < density - 55) ||
+    else if (! result.hit && ((slotInBeat && density > 55 &&
+                               ornamentRank(g, g.role == model::kit::Techno ? source : phase, clock, beat) <
+                                   density - 55) ||
                               (shape == 3 && fillStroke(g, clock))))
     {
         result.hit = true;
         result.chaos.velocity = g.role == model::kit::Snare || g.role == model::kit::Clap ? 48
-                              : g.role == model::kit::Kick || (beat == 3 && slotInBeat == 2) ? 78 : 60;
+                              : g.role == model::kit::Kick || (beat == 3 && slotInBeat == 2) ? 78
+                              : g.role == model::kit::Bass                                   ? 70 : 60;
     }
+    result.hit = result.hit && ! stepsAside(g, phase, shape, clock);
     return result;
 }
 
@@ -2121,6 +2701,8 @@ struct RollRow
     void observe(int track, const GenSpec& g, int phase, int span, GenClock clock, std::uint64_t seed,
                  std::uint64_t starts, Step step, RandomHalf* half = nullptr) noexcept
     {
+        if (g.tonal())
+            return;
         for (int delta = -1; delta <= 1; ++delta)
         {
             const int at = detail::wrap(phase + delta, span);
@@ -2238,7 +2820,7 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     // DRIFT times every step that plays, programmed or generated, by the woggle's voltage where it plays (driftWave),
     // apart from the rhythm.
     d.option = ! hit && (! stored || spec.route == 0) && mayReply(spec, phase, span, clock);
-    const bool rolls = hit && ! d.kept && spec.roll && spec.route != 1;
+    const bool rolls = hit && ! d.kept && spec.rolls() && spec.route != 1;
     const bool addGroove = grooves(spec) && (hit || d.option);
     if (shadeLater && (rolls || addGroove))
     {
@@ -2267,10 +2849,13 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
             if ((spec.route != 2 && ! d.kept) || d.bare || d.option) // ADD and MY PARTS leave programmed steps in time
                 d.drift += feel.timing;
         }
+        // A ghost is quiet already, and a fill's crescendo is its own accent.
+        constexpr int kGhost = 90;
+        if (hit && ! d.kept && c.velocity >= kGhost)
+            d.velocity = std::min((d.velocity * pluckOf(spec, phase, clock) + 50) / 100, 127);
         if (spec.feel && (hit || d.option))
         {
-            // A ghost is quiet already, and a fill's crescendo is its own accent.
-            constexpr int kGhost = 90, kGhostAccent = -20, kGhostLift = 8;
+            constexpr int kGhostAccent = -20, kGhostLift = 8;
             auto feel = feelAt(spec, clock, phase, cellSteps(spec, span));
             if (fillAt(spec, clock).owns)
                 feel.accent = 0;
@@ -2289,7 +2874,7 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         if (! parts.defer && ! (d.bare && parts.action == KitAction::Rest))
             funkyRoll(d, spec, phase, span, clock, seed, starts, parts);
     }
-    else if (hit && ! d.kept && c.burstRatchet >= 2)
+    else if (hit && ! d.kept && c.burstRatchet >= 2 && ! spec.tonal())
         d.burst = c.burstRatchet;
     if (d.bare)
         d.ratchet = d.burst;
