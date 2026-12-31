@@ -1222,9 +1222,10 @@ TEST_CASE("AUTOMATION: a pending CLEAR ALL never clears another pattern or proje
     {
         message->press(0);
         scene.tracks[0].motion.push_back(lane("track.sendAmount", 0, {{0, 20, {}}}));
+        scene.tracks[0].motion.push_back(lane("midi.velocity", 0, {{0, 20, {}}})); // CLEAR ALL keeps those
         REQUIRE(host.router().command({"motion.confirmClearAll", 0, 1}));
         CHECK(asks("This also clears 1 recorded take."));
-        CHECK(scene.tracks[0].motion.size() == 2);
+        CHECK(scene.tracks[0].motion.size() == 3);
     }
     SECTION("same pattern clears only the displayed data")
     {
@@ -1241,6 +1242,7 @@ TEST_CASE("AUTOMATION: a pending CLEAR ALL never clears another pattern or proje
         message->press(1);
         CHECK(scene.patterns[1].locks.size() == 1);
         CHECK(scene.tracks[0].motion.size() == 1);
+        CHECK(asks("Another pattern is on now. Nothing was cleared"));
     }
     SECTION("project is replaced")
     {
