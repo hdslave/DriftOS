@@ -10,6 +10,7 @@
 
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
@@ -3004,7 +3005,58 @@ TEST_CASE("surface in the app: BACK exits XY FX assigning and SceneManager patte
     CHECK(r.screen() == "home");
 }
 
-TEST_CASE("surface in the app: SHIFT + BACK/HOME undo and redo 4 steps across edits with toast feedback", "[undo][redo]")
+TEST_CASE("surface in the app: SHIFT + the UTILITY key lists the undo steps and goes to one of them", "[undo][redo][history]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    const auto drew = [&](std::string_view text) {
+        gui::DrawList dl;
+        shell.frame(dl, r.now);
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
+                return true;
+        return false;
+    };
+    const auto cell = [&](int step) { return r.bus.project().scenes[0].patterns[0].cells[0][static_cast<std::size_t>(step)].trig; };
+    const auto utility = [&] {
+        const auto key = gui::layout::menuButton(4);
+        r.ev(Kind::Press, Control::Shift);
+        r.touch(key.x + key.w / 2, key.y + key.h / 2);
+        r.ev(Kind::Release, Control::Shift, 0);
+        r.frame();
+    };
+    r.frame();
+    r.tap(Control::Step1);
+    r.tap(Control::Step5);
+    r.tap(Control::Step9);
+    REQUIRE(r.bus.history().undoDepth() == 3);
+    utility();
+    REQUIRE(r.screen() == "history");
+    CHECK(drew("SCENE 01 \xC2\xB7 PATTERN 01 \xC2\xB7 TRACK 1 \xC2\xB7 STEP 9"));
+    CHECK(drew("OFF \xE2\x86\x92 ON"));
+    CHECK(drew("UNDO 1 STEP"));
+
+    r.ev(Kind::Turn, Control::Selector, 1);
+    CHECK(drew("UNDO 2 STEPS"));
+    r.tap(Control::SelectorPush);
+    CHECK(cell(8) == model::Trig::Off);
+    CHECK(cell(4) == model::Trig::Off);
+    CHECK(cell(0) == model::Trig::Full);
+    CHECK(drew("REDO 1 STEP")); // the picked step is the one that comes back next
+    r.shiftTap(Control::Home); // … and the page follows a redo from the keys
+    CHECK(cell(4) == model::Trig::Full);
+    CHECK(drew("+1"));
+    CHECK_FALSE(drew("+2"));
+
+    // A step key still edits here: its step is new at the top, and the undone one is gone.
+    r.tap(Control::Step13);
+    CHECK(drew("SCENE 01 \xC2\xB7 PATTERN 01 \xC2\xB7 TRACK 1 \xC2\xB7 STEP 13"));
+    CHECK_FALSE(drew("SCENE 01 \xC2\xB7 PATTERN 01 \xC2\xB7 TRACK 1 \xC2\xB7 STEP 9"));
+    utility();
+    CHECK(r.screen() == "home");
+}
+
+TEST_CASE("surface in the app: SHIFT + BACK/HOME undo and redo 16 steps across edits with toast feedback", "[undo][redo]")
 {
     int exits = 0;
     app::AppContext ctx;
@@ -3021,31 +3073,36 @@ TEST_CASE("surface in the app: SHIFT + BACK/HOME undo and redo 4 steps across ed
     };
     r.frame();
 
-    // Make 5 distinct project edits (> 4-step cap, so edit 1 is evicted).
+    // Make 17 project edits, one more than the history keeps, so edit 1 is evicted.
     // 1: Step 1 trigger (evicted)
     r.tap(Control::Step1);
     REQUIRE(r.bus.project().scenes[0].patterns[0].cells[0][0].trig == model::Trig::Full);
-    // 2: Track 1 volume turn
+    // 2-13: twelve tracks' pan
+    constexpr int kMore = 12;
+    for (int t = 0; t < kMore; ++t)
+        REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::TrackPan, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {t + 4}), 11)));
+    // 14: Track 1 volume turn
     const int volBefore = r.bus.project().scenes[0].tracks[0].volume;
     r.ev(Kind::Turn, Control::Knob1, -5);
     REQUIRE(r.bus.project().scenes[0].tracks[0].volume != volBefore);
     const int volAfter = r.bus.project().scenes[0].tracks[0].volume;
-    // 3: Mute track 2 via MUTE mode + Pad 2 (PATTERN mute memory is default after frame())
+    // 15: Mute track 2 via MUTE mode + Pad 2 (PATTERN mute memory is default after frame())
     r.tap(Control::PadModeMute);
     r.tap(Control::Pad2);
     r.tap(Control::PadModeMute);
     REQUIRE(r.bus.project().scenes[0].patterns[0].trackMutes[1]);
-    // 4: Toggle project MIDI OUT clock setting
+    // 16: Toggle project MIDI OUT clock setting
     REQUIRE(shell.values().get("midi.out.clock", 0) == 1.0f);
     shell.values().set("midi.out.clock", 0, 0.0f);
     REQUIRE_FALSE(r.bus.project().midi.output.clock);
-    // 5: Step 5 trigger
+    // 17: Step 5 trigger
     r.tap(Control::Step5);
     REQUIRE(r.bus.project().scenes[0].patterns[0].cells[0][4].trig == model::Trig::Full);
 
-    CHECK(r.bus.history().undoDepth() == 4);
+    CHECK(r.bus.history().undoDepth() == 16);
 
-    // Undo 4 steps with SHIFT + BACK (including while Length mode is active).
+    // Undo them with SHIFT + BACK (including while Length mode is active).
     r.shiftTap(Control::Pattern);
     r.shiftTap(Control::Back);
     CHECK(r.bus.project().scenes[0].patterns[0].cells[0][4].trig == model::Trig::Off);
@@ -3057,12 +3114,23 @@ TEST_CASE("surface in the app: SHIFT + BACK/HOME undo and redo 4 steps across ed
     r.shiftTap(Control::Back);
     CHECK(r.bus.project().scenes[0].tracks[0].volume == volBefore);
 
-    // 5th SHIFT + BACK cannot undo evicted edit 1 and shows NOTHING TO UNDO.
+    for (int t = kMore; t-- > 0;)
+    {
+        const auto& track = r.bus.project().scenes[0].tracks[static_cast<std::size_t>(t + 4)];
+        REQUIRE(track.pan == 11);
+        r.shiftTap(Control::Back);
+        CHECK(track.pan == 0);
+    }
+
+    // The 17th SHIFT + BACK cannot undo evicted edit 1 and shows NOTHING TO UNDO.
     r.shiftTap(Control::Back);
     CHECK(r.bus.project().scenes[0].patterns[0].cells[0][0].trig == model::Trig::Full);
     CHECK(drewToast("NOTHING TO UNDO"));
 
-    // Redo all 4 steps with SHIFT + HOME.
+    // Redo them all with SHIFT + HOME.
+    for (int t = 0; t < kMore; ++t)
+        r.shiftTap(Control::Home);
+    CHECK(r.bus.project().scenes[0].tracks[4 + kMore - 1].pan == 11);
     r.shiftTap(Control::Home);
     CHECK(r.bus.project().scenes[0].tracks[0].volume == volAfter);
     r.shiftTap(Control::Home);
@@ -3073,6 +3141,20 @@ TEST_CASE("surface in the app: SHIFT + BACK/HOME undo and redo 4 steps across ed
     CHECK(r.bus.project().scenes[0].patterns[0].cells[0][4].trig == model::Trig::Full);
     r.shiftTap(Control::Home);
     CHECK(drewToast("NOTHING TO REDO"));
+
+    // A step that may not run: whoever refuses it says why, and that stays on the screen.
+    r.bus.setGuard([&](const edit::Command&) {
+        shell.showToast("Save the take first");
+        return true;
+    });
+    r.shiftTap(Control::Back);
+    CHECK(drewToast("Save the take first"));
+    CHECK(r.bus.history().undoDepth() == 16);
+    r.bus.setGuard(nullptr);
+    r.bus.beginGroup("RECORD");
+    r.shiftTap(Control::Back);
+    CHECK(drewToast("UNDO UNAVAILABLE"));
+    r.bus.endGroup();
 
     // Open modal popup blocks SHIFT + BACK undo and SHIFT + HOME redo.
     REQUIRE(shell.open("track.type"));

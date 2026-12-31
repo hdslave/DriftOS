@@ -289,6 +289,34 @@ TEST_CASE("NOTE auditions, writes, advances, recalls and undoes on the selected 
     }
 }
 
+TEST_CASE("CHORDS' UNDO takes back as many chords as the project can", "[chord-mode]")
+{
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Midi;
+    const auto& pat = project->scenes[0].patterns[0];
+    const auto original = pat;
+    edit::CommandBus bus(std::move(project));
+    bus.history().setAppLimits();
+    app::AppContext ctx;
+    ctx.bus = &bus;
+    app::UiRouter router;
+    app::registerTrackArea(router, ctx);
+    const auto act = [&](ChordAction a, int n = 0)
+    { REQUIRE(router.command({"chords.edit", static_cast<int>(a), n, 0})); };
+    act(ChordAction::Key, 57);
+    constexpr int kChords = static_cast<int>(edit::UndoStack::kAppMaxEntries);
+    for (int i = 0; i < kChords; ++i)
+        act(ChordAction::Write);
+    REQUIRE(bus.history().undoDepth() == edit::UndoStack::kAppMaxEntries);
+    for (int i = 0; i < kChords; ++i)
+    {
+        CAPTURE(i);
+        act(ChordAction::Undo);
+        REQUIRE(bus.history().redoDepth() == static_cast<std::size_t>(i + 1));
+    }
+    CHECK(pat == original);
+}
+
 TEST_CASE("Kept pads recall the result and timing without reapplying edits", "[chord-mode]")
 {
     auto project = model::newProject();

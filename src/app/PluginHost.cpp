@@ -87,8 +87,12 @@ PluginHost::PluginHost(plugin::clap::DsoRegistry& registry, engine::bridge::Engi
             plugin::host::StatePlace place {.scene = change.scope.scene.value()};
             if (change.kind == edit::Structure::Track)
                 place.track = change.scope.track.value();
-            if (! saveForEdit(place))
+            if (const auto saved = saveForEdit(place); ! saved)
+            {
+                if (notice_)
+                    notice_(saved.error().message);
                 return false;
+            }
         }
         return true;
     });
