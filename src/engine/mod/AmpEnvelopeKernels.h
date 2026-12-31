@@ -5,8 +5,6 @@
 // allocation, no libm.
 //
 //   fillLinear     g[i] = a + d × (k0 + i)              k0 = samples into the segment + 1 (index-based: no drift)
-//   fillGeometric  g[i] = a + t × ρ^(i + 1)             4 lanes seeded {tρ, tρ², tρ³, tρ⁴}, stepped by ρ⁴; the scalar
-//                                                       reference runs the same four recurrences
 //   fillCubic      g[i] = to + span × ((left − i) × step)³   left = samples of the segment after the first one here,
 //                                                       step = 1 / its length (index-based: no drift)
 //   applyGain      l[i] *= g[i], r[i] *= g[i]
@@ -15,17 +13,9 @@
 
 namespace engine::mod::envk
 {
-// Lane seeds of a geometric run: t × ρ^1…4 and the lane step ρ^4 (computed by the caller from its double state).
-struct GeoSeed
-{
-    float lane[4];
-    float step;
-};
-
 #define APP_ENVK_DECLARE                                                                                              \
     void fillConstant(float* g, int n, float v) noexcept;                                                            \
     void fillLinear(float* g, int n, float a, float d, float k0) noexcept;                                           \
-    void fillGeometric(float* g, int n, float a, const GeoSeed& s) noexcept;                                         \
     void fillCubic(float* g, int n, float to, float span, float left, float step) noexcept;                          \
     void applyGain(float* l, float* r, const float* g, int n) noexcept;                                              \
     void applyConstant(float* l, float* r, float v, int n) noexcept;
@@ -45,7 +35,6 @@ struct KernelSet
 {
     void (*fillConstant)(float*, int, float) noexcept;
     void (*fillLinear)(float*, int, float, float, float) noexcept;
-    void (*fillGeometric)(float*, int, float, const GeoSeed&) noexcept;
     void (*fillCubic)(float*, int, float, float, float, float) noexcept;
     void (*applyGain)(float*, float*, const float*, int) noexcept;
     void (*applyConstant)(float*, float*, float, int) noexcept;

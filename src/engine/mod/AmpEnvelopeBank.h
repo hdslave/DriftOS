@@ -27,13 +27,11 @@
 // measured with generated tones: ATTACK 250 ms with HOLD 125 ms releases at 250 ms from the peak; HOLD 0 notes in a row
 // each return to the peak).
 //
-// Gain curves (ENV-004): LINEAR = straight ramps; CURVE = attack g = P − (P − g0)·(1 − n/N)³, the curve stock 1.60
-// plays (measured with a steady tone), release g = L·ρ^n reaching −80 dB at the release time then cut (the SP16 profile:
-// L·(1 − n/N)³, as stock). Each segment's last sample lands exactly on its target. Per block a track costs one gain fill
-// per segment run (vector: 4 lanes; a release is seeded {g0ρ, g0ρ², g0ρ³, g0ρ⁴} and stepped by ρ⁴, linear and cubic runs
-// are index-based) and one stereo multiply; a constant segment (hold, sustain, idle, bypass) costs one scalar multiply
-// or nothing at unity. Geometric state is carried in double between runs (ρ^m by binary powering, no libm), so 32 s
-// curves keep their closed form within 1e-5.
+// Gain curves (ENV-004): LINEAR = straight ramps; CURVE = the curves stock 1.60 plays (measured with a steady tone):
+// attack g = P − (P − g0)·(1 − n/N)³, release g = L·(1 − n/N)³. Each segment's last sample lands exactly on its target.
+// Per block a track costs one gain fill per segment run (vector: 4 lanes) and one stereo multiply; a constant segment
+// (hold, sustain, idle, bypass) costs one scalar multiply or nothing at unity. Runs are index-based, so 32 s curves keep
+// their closed form within 1e-5.
 //
 // Details of our own: a running segment keeps its coefficients when a parameter changes (the change
 // applies from the next segment or trigger), except BYPASS, which a sounding note follows at once (setParams: on → the
@@ -174,10 +172,9 @@ private:
         Const,
         Linear,
         LinearRelease,
-        Cubic,       // the SP16 profile's CURVE attack and release
-        CubicAttack, // DRIFT's CURVE attack: the same curve through the kernel; Lane::d = 1 / its length
-        Geo,
-        M2k // 2000 MODE: Lane::m2k renders every frame, scaled by Lane::a
+        Cubic,      // CURVE; Lane::d = 1 / its length
+        StockCubic, // the SP16 profile's CURVE: the same curve in double precision
+        M2k         // 2000 MODE: Lane::m2k renders every frame, scaled by Lane::a
     };
     enum EventType : std::uint8_t
     {
@@ -212,8 +209,7 @@ private:
     void settle(int lane) noexcept;
     void setConst(int lane, AmpEnvStage, float value, std::int32_t frames) noexcept;
     void setLinear(int lane, AmpEnvStage, float from, float to, std::int32_t frames) noexcept;
-    void setGeo(int lane, AmpEnvStage, float asymptote, double term, double rho, float target, std::int32_t frames,
-                bool snap) noexcept;
+    void curve(int lane) noexcept; // bends the ramp that setLinear() has just set
     void startAttack(int lane, float peak, std::int32_t attack, std::int32_t holdEnd) noexcept; // lengths in frames
     void startRelease(int lane) noexcept;
     void bypassChanged(int lane) noexcept;
@@ -246,8 +242,6 @@ private:
         std::int32_t age = 0, holdEnd = 0;
         std::int32_t noteId = 0; // the sounding note's id (an Off of another id is ignored)
         std::int16_t lockedRelease = 0, lockedDecay = 0, lockedSustain = 0;
-        double term = 0.0;
-        std::array<double, 7> rhoPow {}; // ρ^(2^b), b = 0…6 (runs are ≤ 64 = 2^6 frames)
         std::int32_t nextAttack = 0; // frames
         // Parameters and the queued events of this block.
         AmpEnvParams base {};

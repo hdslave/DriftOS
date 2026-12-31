@@ -55,7 +55,7 @@ TEST_CASE("ampenv: stock-format Attack, Hold and Release round half samples to e
     auto verify = [&](std::uint8_t index, int frames)
     {
         CHECK(tables.hold(index, false, true) == frames);
-        CHECK(tables.release(index, false, true).frames == frames);
+        CHECK(tables.release(index, false, true) == frames);
     };
     verify(18, 4961);
     verify(20, 5512); // 5512.5 rounds down to the even integer
@@ -70,12 +70,12 @@ TEST_CASE("ampenv: stock-format Attack, Hold and Release round half samples to e
     CHECK(tables.attack(105, false, true) == 143325);
     CHECK(tables.attack(119, false, true) == 264600);
     CHECK(tables.hold(128, false, true) == engine::mod::AmpEnvTables::kInfinite);
-    CHECK(tables.release(128, false, true).frames == engine::mod::AmpEnvTables::kInfinite);
+    CHECK(tables.release(128, false, true) == engine::mod::AmpEnvTables::kInfinite);
     tables.setTempo(60.0);
     CHECK(tables.hold(25, true, true) == framesOf(0.375));
-    CHECK(tables.release(25, true, true).frames == framesOf(0.375));
+    CHECK(tables.release(25, true, true) == framesOf(0.375));
     CHECK(tables.hold(25, false) == framesOf(0.006129));
-    CHECK(tables.release(25, false).frames == framesOf(0.007028));
+    CHECK(tables.release(25, false) == framesOf(0.007028));
 
     auto params = envParams(0, 25, 45);
     params.stockTiming = true;
@@ -196,7 +196,6 @@ TEST_CASE("ampenv.shape: LINEAR and CURVE match their closed forms within 1e-5",
         env.trigger(hit(0), false);
         std::vector<float> g;
         render(env, g, static_cast<int>((Nh + Nr) / kBlock) + 3);
-        const double rr = std::pow(1e-4, 1.0 / static_cast<double>(Nr));
         double worst = 0;
         for (std::int64_t k = 0; k < static_cast<std::int64_t>(g.size()); ++k)
         {
@@ -210,8 +209,8 @@ TEST_CASE("ampenv.shape: LINEAR and CURVE match their closed forms within 1e-5",
                 ref = P;
             else if (k < Nh + Nr - 1)
             {
-                const auto j = static_cast<double>(k - Nh + 1);
-                ref = cr ? P * std::pow(rr, j) : P - P * j / static_cast<double>(Nr);
+                const double rest = 1.0 - static_cast<double>(k - Nh + 1) / static_cast<double>(Nr);
+                ref = cr ? P * rest * rest * rest : P * rest;
             }
             else
                 ref = 0.0;
@@ -244,6 +243,31 @@ TEST_CASE("ampenv.shape: a 32 s CURVE attack keeps its closed form (no drift)", 
     CHECK(worst <= 1e-5);
     CHECK(rises);
     CHECK(g[static_cast<std::size_t>(Na - 1)] == static_cast<float>(P));
+}
+
+TEST_CASE("ampenv.shape: a 20 s CURVE release keeps its closed form and is silent only at its end", "[ampenv]")
+{
+    const double P = static_cast<double>(model::ampenv::velocityGain(100));
+    auto p = envParams(0, 0, 127, false, true);
+    p.velocity = 100;
+    auto env = make(p);
+    env.trigger(hit(0), false);
+    std::vector<float> g;
+    render(env, g, static_cast<int>(20.0 * kRate / kBlock) + 2);
+    const auto Nr = framesOf(20.0);
+    double worst = 0;
+    bool falls = true;
+    for (std::int64_t k = 0; k < Nr - 1; ++k)
+    {
+        const double rest = 1.0 - static_cast<double>(k + 1) / static_cast<double>(Nr);
+        const float gain = g[static_cast<std::size_t>(k)];
+        worst = std::max(worst, std::fabs(static_cast<double>(gain) - P * rest * rest * rest));
+        falls = falls && gain > 0.0f && gain >= g[static_cast<std::size_t>(k + 1)];
+    }
+    CHECK(worst <= 1e-5);
+    CHECK(falls);
+    CHECK(g[static_cast<std::size_t>(Nr - 1)] == 0.0f);
+    CHECK(env.finished());
 }
 
 TEST_CASE("ampenv.retrigger: every hit fades in from silence, as the first one does (ENV-007, stock)", "[ampenv]")
