@@ -114,6 +114,7 @@ void Workers::loop()
             ++running_;
         }
         job();
+        job = nullptr; // what it holds goes first: after drain() no worker still owns a file or a table
         {
             std::lock_guard<std::mutex> lock(mutex_);
             --running_;
