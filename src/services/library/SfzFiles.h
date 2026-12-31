@@ -2,7 +2,8 @@
 // names them from its own folder, with a `default_path` before them, macros in them, and "../" to a folder beside it. They
 // are found as the Palette plug-in finds them, which plays them (domain/PluginFiles.h copies them into a project): one that
 // is not where the instrument says is looked for by the last parts of its path, since kits get moved, and some name their
-// samples by a folder on the computer they were made on.
+// samples by a folder on the computer they were made on. A path can go into a folder and out of it again ("x/../a.wav"). It
+// is followed without that folder too, since a project has only the folders that something is in.
 #pragma once
 
 #include <filesystem>

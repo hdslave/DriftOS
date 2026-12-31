@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -896,6 +897,31 @@ TEST_CASE("lib.workers: jobs run off the caller's thread; completions run on pum
     w.post([&] { ++completed; });
     CHECK(w.pump() == 1);
     CHECK(completed == 21);
+}
+
+TEST_CASE("lib.workers: after drain() nothing a job held is left on its worker", "[library][workers]")
+{
+    // An import's temporary copy goes with the last owner of the import, which can be the job itself.
+    struct Slow
+    {
+        explicit Slow(std::atomic<int>& count) : left(count) { ++left; }
+        ~Slow()
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            --left;
+        }
+        std::atomic<int>& left;
+    };
+    std::atomic<int> left {0};
+    Workers w(2);
+    for (int i = 0; i < 4; ++i)
+    {
+        auto held = std::make_shared<Slow>(left);
+        w.run([held = std::move(held)] { (void) held; }); // the worker is its only owner
+        w.drain();
+        CHECK(left.load() == 0);
+        CHECK(w.idle());
+    }
 }
 
 TEST_CASE("lib.locations: aliases split, join and resolve; unsafe paths never leave their root", "[library][locations]")

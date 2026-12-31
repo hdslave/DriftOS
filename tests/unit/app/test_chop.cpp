@@ -29,6 +29,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 namespace
@@ -43,7 +44,8 @@ std::vector<float> floatsOf(const dsp::SampleBuffer& b, int c, std::int64_t coun
 
 struct Recording
 {
-    fs::path directory = fs::path(APP_ARTIFACT_DIR) / "chop-fixture";
+    // One folder a process: ctest runs the cases of this file side by side.
+    fs::path directory = fs::path(APP_ARTIFACT_DIR) / ("chop-fixture-" + std::to_string(::getpid()));
     fs::path input = directory / "Take.wav";
     Recording()
     {

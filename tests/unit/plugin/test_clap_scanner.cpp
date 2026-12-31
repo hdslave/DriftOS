@@ -42,9 +42,15 @@ ScanOptions options(const TempDir& t)
 {
     ScanOptions o;
     o.probeExe = CLAP_PROBE_TOOL;
-    o.timeoutNs = 1'500'000'000;
     o.cacheFile = t.path + "/cache.txt";
     o.workDir = t.path;
+    return o;
+}
+// For a case that waits for a plug-in that hangs.
+ScanOptions shortOptions(const TempDir& t)
+{
+    ScanOptions o = options(t);
+    o.timeoutNs = 1'500'000'000;
     return o;
 }
 
@@ -207,14 +213,15 @@ TEST_CASE("probe: every plug-in of a binary with its ports and roles", "[plugin]
     CHECK(back.outChannels == 2);
 }
 
-TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, caches", "[plugin][scan]")
+// [serial]: on a busy machine, a crash or a good plug-in can take longer than the 1.5 s that a hang is told by.
+TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, caches", "[plugin][scan][serial]")
 {
     TempDir t;
     const std::string dir = fs::path(plugintest::exampleSynth()).parent_path().string();
     const auto found = Scanner::findBinaries({dir});
     REQUIRE(found.size() >= 5);
 
-    Scanner s(options(t));
+    Scanner s(shortOptions(t));
     s.scanAll({dir});
     CHECK(s.probesRun() == found.size());
     const auto* synth = s.find(fs::weakly_canonical(plugintest::exampleSynth()).string());
@@ -239,7 +246,7 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
 
     // The next start repeats the two checks that did not finish, and nothing else.
     {
-        Scanner again(options(t));
+        Scanner again(shortOptions(t));
         REQUIRE(again.loadCache());
         again.scanAll({dir});
         CHECK(again.probesRun() == 2);
@@ -247,7 +254,7 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
     }
 
     // From the cache: nothing is probed again, the blocklist included.
-    Scanner c(options(t));
+    Scanner c(shortOptions(t));
     REQUIRE(c.loadCache());
     c.scanAll({dir});
     CHECK(c.probesRun() == 0);
@@ -257,7 +264,7 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
     CHECK(c.find(synth->path)->plugins[0].outChannels == 2);
 
     // A cached desktop acceptance cannot stand in for a scan with the unit's stricter ABI.
-    auto unitOptions = options(t);
+    auto unitOptions = shortOptions(t);
     unitOptions.abi.unit = true;
     Scanner strict(unitOptions);
     CHECK_FALSE(strict.loadCache());
@@ -279,7 +286,7 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
     // A damaged cache is refused.
     const char junk[] = "garbage\n";
     REQUIRE(base::os::writeFileSynced(t.path + "/cache.txt", {reinterpret_cast<const std::byte*>(junk), sizeof junk - 1}));
-    Scanner d(options(t));
+    Scanner d(shortOptions(t));
     CHECK_FALSE(d.loadCache());
     const char previousCache[] = "sp16-clap-cache\t1\nend\n";
     REQUIRE(base::os::writeFileSynced(t.path + "/cache.txt",

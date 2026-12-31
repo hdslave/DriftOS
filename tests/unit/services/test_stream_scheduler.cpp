@@ -147,7 +147,7 @@ TEST_CASE("StreamScheduler: audio load feedback and clean client removal on live
     sched.removeClient(&client);
 }
 
-TEST_CASE("StreamScheduler: urgent playback interrupts an in-flight paced rest", "[services][stream]")
+TEST_CASE("StreamScheduler: urgent playback interrupts an in-flight paced rest", "[services][stream][serial]")
 {
     using namespace std::chrono_literals;
     struct Probe final : StreamScheduler::Client

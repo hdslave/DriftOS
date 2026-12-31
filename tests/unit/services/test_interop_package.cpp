@@ -346,18 +346,30 @@ TEST_CASE("package: a project stock firmware saved from it finds the settings in
     CHECK(merged->project->scenes[0].tracks[0].volume == 3);  // stock's edit
 }
 
-TEST_CASE("package: a project edited or renamed in stock firmware finds its package",
-          "[services][interop][project-io][stock-save][stock-edits]")
+namespace
 {
-    const fs::path disk = interop_test::runDir() / "pkg-stock-edits", projects = disk / "Projects";
-    fs::remove_all(disk); // a package of another section would be found too
-    fs::create_directories(projects);
-    const auto url = [](const std::string& folder) {
+// Projects, their packages, and what stock saves of them, on a disk of their own. Every SECTION starts with the packages
+// Song and Other. An export takes seconds with the sanitizers, so these two are made once a process.
+struct StockPackages
+{
+    using Project = std::unique_ptr<model::Project>;
+    StockPackages()
+    {
+        fs::remove_all(disk); // a package of another section would be found too
+        fs::create_directories(projects);
+        static const auto songFile = packageOf(*song, "Song"), otherFile = packageOf(*other, "Other");
+        write(songFile, "Song", projects);
+        write(otherFile, "Other", projects);
+        edited->scenes[0].tracks[2].volume = 99;
+    }
+    static ExportOptions url(const std::string& folder)
+    {
         ExportOptions options;
         options.sampleUrl = [folder](const model::SampleRef& ref) -> std::optional<std::string> { return folder + ref.name; };
         return options;
-    };
-    const auto make = [](const std::string& name, const std::string& sample, int seed) {
+    }
+    static Project make(const std::string& name, const std::string& sample, int seed)
+    {
         auto project = model::newProject();
         for (std::size_t t = 0; t < 16; ++t)
         {
@@ -371,9 +383,9 @@ TEST_CASE("package: a project edited or renamed in stock firmware finds its pack
             project->scenes[0].tracks[0].playback.sample = "s";
         }
         return project;
-    };
-    const auto pack = [&](const model::Project& project, const std::string& name, bool firstRelease = false,
-                          const fs::path& folder = {}) {
+    }
+    static std::vector<std::byte> packageOf(const model::Project& project, const std::string& name, bool firstRelease = false)
+    {
         auto exported = exportTree(project, nullptr, url("$Int0/%Smp/"));
         REQUIRE(exported);
         auto package = packTree(exported->tree, name, [](const std::string&) { return PackSample {noise(100, 1), std::nullopt}; });
@@ -393,29 +405,42 @@ TEST_CASE("package: a project edited or renamed in stock firmware finds its pack
         package->project.props.emplace_back(kInlineExtras, Var::ofBinary(settings.value()));
         auto file = writePackage(package.value());
         REQUIRE(file);
-        REQUIRE(base::os::writeFileSynced(((folder.empty() ? projects : folder) / (name + ".tpkg")).string(), file.value()));
-    };
+        return std::move(file.value());
+    }
+    static void write(const std::vector<std::byte>& file, const std::string& name, const fs::path& folder)
+    {
+        REQUIRE(base::os::writeFileSynced((folder / (name + ".tpkg")).string(), file));
+    }
+    void pack(const model::Project& project, const std::string& name, bool firstRelease = false, const fs::path& folder = {}) const
+    {
+        write(packageOf(project, name, firstRelease), name, folder.empty() ? projects : folder);
+    }
     // What stock saves as `name`: no settings, the samples in a folder with the new name.
-    const auto save = [&](const model::Project& project, const std::string& name, const std::string& folder) {
+    void save(const model::Project& project, const std::string& name, const std::string& folder) const
+    {
         auto exported = exportTree(project, nullptr, url("$Int0/%Smp/" + folder));
         REQUIRE(exported);
         REQUIRE(base::os::writeFileSynced((projects / (name + ".prj")).string(), writeContainer(exported->tree)));
-    };
-    int bundles = 0;
-    PrjBundleOptions volumes;
-    const auto open = [&](const std::string& name) {
+    }
+    PrjBundleImport open(const std::string& name)
+    {
         auto opened = importPrjFile(projects / (name + ".prj"), disk / ("bundle" + std::to_string(++bundles)), volumes);
         REQUIRE(opened);
         return std::move(opened.value());
-    };
-    const auto nameIn = [](const PrjBundleImport& opened) { return opened.project->scenes[0].tracks[5].name; };
+    }
+    static std::string nameIn(const PrjBundleImport& opened) { return opened.project->scenes[0].tracks[5].name; }
 
-    const auto song = make("SONG", "kick.wav", 3), other = make("OTHER", "kick.wav", 5), plain = make("PLAIN", "", 2);
-    pack(*song, "Song");
-    pack(*other, "Other");
-    auto edited = std::make_unique<model::Project>(*song);
-    edited->scenes[0].tracks[2].volume = 99;
+    const fs::path disk = interop_test::runDir() / "pkg-stock-edits", projects = disk / "Projects";
+    int bundles = 0;
+    PrjBundleOptions volumes;
+    const Project song = make("SONG", "kick.wav", 3), other = make("OTHER", "kick.wav", 5), plain = make("PLAIN", "", 2);
+    const Project edited = std::make_unique<model::Project>(*song);
+};
+} // namespace
 
+TEST_CASE_METHOD(StockPackages, "package: a project edited in stock firmware finds its package",
+                 "[services][interop][project-io][stock-save][stock-edits]")
+{
     SECTION("under the package's name")
     {
         save(*edited, "Song", "[Imported]/Song/");
@@ -461,6 +486,11 @@ TEST_CASE("package: a project edited or renamed in stock firmware finds its pack
         fs::remove(stick / "Projects" / "Song.tpkg");
         CHECK(nameIn(open("Song")) == "OLDER");
     }
+}
+
+TEST_CASE_METHOD(StockPackages, "package: a project renamed in stock firmware finds its package",
+                 "[services][interop][project-io][stock-save][stock-edits]")
+{
     SECTION("under a new name")
     {
         save(*song, "New", "[Imported]/New/");
@@ -502,6 +532,11 @@ TEST_CASE("package: a project edited or renamed in stock firmware finds its pack
         save(*plain, "New", "");
         CHECK(nameIn(open("New")) == "LONG");
     }
+}
+
+TEST_CASE_METHOD(StockPackages, "package: how much of a stock project tells its package",
+                 "[services][interop][project-io][stock-save][stock-edits]")
+{
     SECTION("a small or blank project beside a package")
     {
         for (const std::string name : {"New", "Song"})
@@ -571,6 +606,11 @@ TEST_CASE("package: a project edited or renamed in stock firmware finds its pack
         save(*edited, "New", "[Imported]/New/");
         CHECK(nameIn(open("New")) == "V1");
     }
+}
+
+TEST_CASE_METHOD(StockPackages, "package: stock projects that get no settings of a package",
+                 "[services][interop][project-io][stock-save][stock-edits]")
+{
     SECTION("with settings of its own")
     {
         pack(*edited, "Mine");

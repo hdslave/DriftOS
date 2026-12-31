@@ -23,9 +23,12 @@ concurrency:
 
 jobs:
   # Each job's timeout is at least twice its longest run in the 200 completed runs from 2026-12-08 to 2026-12-14, and
-  # 10 minutes at least, so a hung test stops there instead of at GitHub's 6-hour default. The longest were the full
-  # suites of manual and tag runs: linux-gcc 80, headless 78, the unit build and ARM suite 59 minutes. linux-release
-  # had no runs yet: its 45 minutes is an estimate.
+  # 10 minutes at least, so a hung test stops there instead of at GitHub's 6-hour default. linux-release had no runs
+  # yet: its 45 minutes is an estimate. The full suites of manual and tag runs had grown to over 3 hours by 2026-12-31.
+  # Since then their tests run side by side, on several machines.
+  #
+  # The test builds take what an earlier run on main compiled from a cache (ccache). Only pushes to main save it, so a
+  # pull request cannot change what others get, and the build for the SP-16 that people download never uses it.
   lint:
     name: layers and lint
     runs-on: ubuntu-24.04
@@ -66,51 +69,93 @@ jobs:
         run: "! grep SKIPPED launcher-tests.log"
 
   build:
-    name: ${{ matrix.preset }}
+    name: ${{ matrix.preset }}${{ matrix.part && format(' (tests {0} of 2)', matrix.part) || '' }}
     strategy:
       fail-fast: false
       matrix:
-        preset: [linux-gcc, linux-clang, headless]
+        include: >-
+          ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+          && '[{"preset": "linux-gcc", "part": 1}, {"preset": "linux-gcc", "part": 2}, {"preset": "linux-clang"},
+          {"preset": "headless", "part": 1}, {"preset": "headless", "part": 2}]'
+          || '[{"preset": "linux-gcc"}, {"preset": "linux-clang"}, {"preset": "headless", "part": 1},
+          {"preset": "headless", "part": 2}]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 120
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CCACHE_COMPILERCHECK: content
+      # Every source is preprocessed for the look-up. By its list of headers alone, ccache misses a new header that hides
+      # another one of its name.
+      CCACHE_NODIRECT: 1
+      CCACHE_MAXSIZE: 1G
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true  # boot/, the bootloader
       - name: Dependencies
-        run: .github/scripts/install-ubuntu-deps.sh ninja-build libasound2-dev libx11-dev libxext-dev libxi-dev libegl-dev libgles-dev clang
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build libasound2-dev libx11-dev libxext-dev libxi-dev libegl-dev libgles-dev clang ccache mold
+      - name: What earlier runs compiled
+        uses: actions/cache/restore@v6
+        with:
+          path: build/ccache
+          key: ccache-${{ matrix.preset }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.preset }}-
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }}
-      - name: Build
+        # cmake/Flags.cmake finds mold. Without it, four links at once need more than the runner's 16 GB of memory.
         run: |
-          if [ "$FULL_TEST_SUITE" = true ]; then
-            cmake --build --preset ${{ matrix.preset }}
-          else
-            cmake --build --preset ${{ matrix.preset }} --target driftos tests_app tests_plugin tests_sync
+          cmake --preset ${{ matrix.preset }}
+          grep '^APP_MOLD:.*/mold$' build/${{ matrix.preset }}/CMakeCache.txt
+      - name: Build
+        # A push to main builds every test program, also for the cache. With Clang it builds what a pull request does,
+        # because Clang refuses two effect tests, which DriftOS and DriftMix can only change together.
+        run: |
+          targets=()
+          if [ "$FULL_TEST_SUITE" != true ] && [ "$GITHUB_REF ${{ matrix.preset }}" != "refs/heads/main linux-gcc" ] &&
+             [ "$GITHUB_REF ${{ matrix.preset }}" != "refs/heads/main headless" ]; then
+            targets=(--target driftos tests_app tests_plugin tests_sync)
+            case "${{ matrix.preset }} ${{ matrix.part }}" in
+              "headless 1") targets+=(tests_fx tests_platform_headless);;
+              "headless 2") targets+=(tests_services tests_universal tests_base);;
+            esac
           fi
+          cmake --build --preset ${{ matrix.preset }} "${targets[@]}"
+          ccache --show-stats
+      - name: Keep what this run compiled
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && matrix.part != 2
+        uses: actions/cache/save@v6
+        with:
+          path: build/ccache
+          key: ccache-${{ matrix.preset }}-${{ github.sha }}
+      # ctest -j runs the test cases side by side, and those tagged [serial] alone (tests/CMakeLists.txt). With parts, a
+      # job runs every second test from its part on.
       - name: Focused app, plug-in and sync tests
         if: env.FULL_TEST_SUITE != 'true'
-        run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin|sync)$'
+        run: >-
+          ctest --preset ${{ matrix.preset }} -j"$(nproc)" --no-tests=error -L '^unit:(app|plugin|sync)$'
+          ${{ matrix.part && format('-I {0},,2', matrix.part) || '' }}
       - name: Effect slot contracts, live edits and wet mix
-        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless'
-        run: |
-          cmake --build --preset headless --target tests_fx
-          build/headless/tests/tests_fx '[contract],[automation],[ring],[wet-mix]'
+        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless' && matrix.part == 1
+        run: build/headless/tests/tests_fx '[contract],[automation],[ring],[wet-mix]'
       - name: Project recovery, interchange, audio file and queue regressions
-        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless'
+        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless' && matrix.part == 2
+        # tests_services one case a part, side by side: these cases took most of the step. A part without a case fails.
         run: |
-          cmake --build --preset headless --target tests_services tests_universal tests_base
-          build/headless/tests/tests_services '[project-io]'
+          cases=$(build/headless/tests/tests_services '[project-io]' --list-tests --verbosity quiet | wc -l)
+          test "$cases" -gt 0
+          seq 0 $((cases - 1)) | xargs -P "$(nproc)" -I{} \
+            build/headless/tests/tests_services '[project-io]' --shard-count "$cases" --shard-index {}
           build/headless/tests/tests_universal '[universal][import]'
           build/headless/tests/tests_base 'MpscQueue:*'
       - name: The whole program starts, quits and switches off
-        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless'
-        run: |
-          cmake --build --preset headless --target tests_platform_headless
-          build/headless/tests/tests_platform_headless
+        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless' && matrix.part == 1
+        run: build/headless/tests/tests_platform_headless
       - name: Full unit tests
         if: env.FULL_TEST_SUITE == 'true'
-        run: ctest --preset ${{ matrix.preset }}
+        run: >-
+          ctest --preset ${{ matrix.preset }} -j"$(nproc)" --no-tests=error
+          ${{ matrix.part && format('-I {0},,2', matrix.part) || '' }}
       - name: Boot smoke (2 s, tone into a WAV file)
         # The CI runner has no desktop D-Bus session. The smoke check exercises boot and audio.
         run: scripts/smoke-boot.sh build/${{ matrix.preset }}/src/app/driftos --display=none --dbus_library=off
@@ -149,13 +194,11 @@ jobs:
 
   stick:
     name: unit build + stick package
-    # Runs beside the build and SDK jobs, so a tag's full ARM suite under QEMU overlaps their tests.
-    # The release waits for every job.
+    # Runs beside the build and SDK jobs. The release waits for every job.
     needs: lint
     runs-on: ubuntu-24.04
-    # The ARM suite took 110 to 128 minutes with one test program after another, and over 140 on a slow runner. They run
-    # side by side since. Building the toolchain image cold adds about 13.
-    timeout-minutes: 150
+    # Building the toolchain image cold adds about 13 minutes.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -186,9 +229,6 @@ jobs:
         run: scripts/unit-build.sh sp16-toolchain:v2-gcc13 -j4
       - name: ARM runtime smoke (Cortex-A9 under QEMU)
         run: scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke
-      - name: Full ARM suite (QEMU)
-        if: env.FULL_TEST_SUITE == 'true'
-        run: scripts/armel-check.sh sp16-toolchain:v2-gcc13
       - name: Stick package (scripts/stick-package.sh)
         # boot/autoexec.bin is made by hand, because it takes the unit's key. A branch may be ahead of it, a release not.
         run: |
@@ -249,10 +289,55 @@ jobs:
           path: deliverables/package/*
           if-no-files-found: error
 
+  # Every test program for the unit's processor and C library, under QEMU. In one job, one program after another, it took
+  # up to 2 hours. A push to main only builds the programs, for the cache.
+  arm:
+    name: ARM suite  # GitHub adds the part. It would show an expression as it stands here where the job is skipped.
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && '["1/3", "2/3", "3/3"]' || '["build only"]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ARM_CCACHE: build/ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true  # boot/, the bootloader
+      - uses: docker/setup-buildx-action@v4
+      - name: Toolchain image (toolchain/Dockerfile; from the cache that the unit build keeps)
+        uses: docker/build-push-action@v7
+        with:
+          context: toolchain
+          tags: sp16-toolchain:v2-gcc13
+          load: true
+          cache-from: type=gha,scope=toolchain-v2
+      - name: What earlier runs compiled
+        uses: actions/cache/restore@v6
+        with:
+          path: build/ccache
+          key: ccache-arm-${{ hashFiles('toolchain/Dockerfile') }}-${{ github.sha }}
+          restore-keys: ccache-arm-${{ hashFiles('toolchain/Dockerfile') }}-
+      - name: Build the test programs
+        run: ARM_BUILD_ONLY=1 scripts/armel-check.sh sp16-toolchain:v2-gcc13
+      - name: Keep what this run compiled
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: build/ccache
+          key: ccache-arm-${{ hashFiles('toolchain/Dockerfile') }}-${{ github.sha }}
+      - name: Run this job's part of them (QEMU)
+        if: matrix.part != 'build only'
+        run: ARM_PART=${{ matrix.part }} scripts/armel-check.sh sp16-toolchain:v2-gcc13
+
   release:
     name: draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, launcher, build, release-build, sdk, stick]
+    needs: [lint, launcher, build, release-build, sdk, stick, arm]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

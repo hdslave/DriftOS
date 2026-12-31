@@ -2100,6 +2100,10 @@ ctest --preset linux-gcc -j8
 deliverables/linux-gcc/driftos
 ```
 
+`ctest -j` runs the test cases side by side. A case that needs the machine to itself, because it watches the clock or
+uses a fixed network port, has the tag `[serial]` and runs alone. Each test program gets a temporary folder of its own.
+Give every other case that writes files in the build folder a name that no other case uses.
+
 For an existing checkout, run `git remote set-url origin https://github.com/hdslave/DriftOS.git` to update
 its GitHub remote.
 
@@ -2122,8 +2126,9 @@ debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, a Linux Release
-build, an SDK build, and the unit package. A matching version tag creates a draft release with four files: the DriftOS
-ZIP, the manuals' ZIP, the exact tagged source archive and their SHA-256 checksums. Keep both versions of the
+build, an SDK build, and the unit package. On a version tag or a manual run it runs every test, and all of them again as
+ARM programs under QEMU (`scripts/armel-check.sh`). A matching version tag creates a draft release with four files: the
+DriftOS ZIP, the manuals' ZIP, the exact tagged source archive and their SHA-256 checksums. Keep both versions of the
 [Quest manual](docs/quest/README.md) current.
 Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
 the tag's version. To reproduce an alpha package locally, check out its tag and export

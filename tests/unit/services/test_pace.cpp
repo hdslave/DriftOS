@@ -252,7 +252,8 @@ TEST_CASE("save pace: a paced save writes the same files, and only its own threa
     CHECK(contents(dir / "Paced.sixteen") == plain);
 }
 
-TEST_CASE("autosave: whoever waits for a background copy does not wait for its rests", "[services][autosave][pace]")
+TEST_CASE("autosave: whoever waits for a background copy does not wait for its rests",
+          "[services][autosave][pace][serial]")
 {
     const auto dir = scratch("hurry");
     // Resting at every point, a copy of this project takes over half a minute. One that does not rest is done well

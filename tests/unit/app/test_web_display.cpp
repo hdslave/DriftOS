@@ -332,7 +332,8 @@ TEST_CASE("Web display frames: only changed tiles are sent, and applying them re
     }
 }
 
-TEST_CASE("Web display's server holds a request until its handler answers, and wakes on an event", "[web-display]")
+TEST_CASE("Web display's server holds a request until its handler answers, and wakes on an event",
+          "[web-display][serial]")
 {
     using namespace base::os;
     HttpServer server;
@@ -447,7 +448,7 @@ TEST_CASE("Web display capture yields to audio load and new drop reports, then r
     CHECK(cadence.acquire(5034 * ms));
 }
 
-TEST_CASE("Web display connects before sending pixels or operating the GUI", "[web-display]")
+TEST_CASE("Web display connects before sending pixels or operating the GUI", "[web-display][serial]")
 {
     using namespace base::os;
     app::WebDisplay web({}, "", 0, 200'000'000); // frame requests wait 0.2 s for a frame here, 1 s on the unit
