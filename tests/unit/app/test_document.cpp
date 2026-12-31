@@ -1974,3 +1974,41 @@ TEST_CASE("document: an older import's RETRIGGER SPEEDs are corrected when it op
     CHECK(d.bus().dirtyChunks().scenes.none());
     d.shutdown();
 }
+
+TEST_CASE("document: a scene that the autosave copy cannot give whole comes back with its RETRIGGER correction",
+          "[app][document][retrig]")
+{
+    const auto dir = scratch("old-retrigs-copy");
+    fs::create_directories(dir / "Projects");
+    const auto bundle = dir / "Projects" / "Rolls.sixteen";
+    interop_test::importedBy(17, interop_test::retrigStock(), bundle);
+    fs::path copy;
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        REQUIRE(d.open(bundle));
+        setTempo(d, 149);
+        d.shutdown();
+        copy = d.autosaveCopy();
+    }
+    {
+        // As an earlier version left it: its speeds, no mark, and one scene that cannot be read.
+        auto older = services::store::openBundle(copy);
+        auto speeds = services::store::openBundle(bundle);
+        REQUIRE((older && speeds));
+        REQUIRE(older->project->origin.stockRetrigs != 0);
+        older->project->origin.stockRetrigs = 0;
+        older->project->scenes = speeds->project->scenes;
+        REQUIRE(services::store::saveBundle(*older->project, copy));
+        const auto chunk = copy / "scene-01.cbor";
+        const auto size = fs::file_size(chunk);
+        std::ofstream(chunk, std::ios::binary | std::ios::trunc) << std::string(size, '\xff');
+    }
+    app::Document d(config(dir));
+    d.start(0);
+    REQUIRE(d.bus().project().settings.tempo == 149); // restored
+    for (std::size_t s : {0u, 7u})
+        CHECK(d.bus().project().scenes[s].tracks[0].seq.retriggerSpeed == (s == 0 ? 5 : 4));
+    CHECK(d.bus().project().origin.stockRetrigs == services::interop::sp16::kAllStockRetrigs);
+    d.shutdown();
+}

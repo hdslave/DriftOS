@@ -14,7 +14,9 @@
 #include <bitset>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string_view>
+#include <vector>
 
 namespace services::interop::sp16
 {
@@ -61,7 +63,8 @@ std::unique_ptr<StockScenes> retrigsOf(const ir::Project& file, int importer)
     if (importer < kStockSequencerImporterVersion)
         earlier.sequencer = StockSequencerLayout::Legacy;
     const int lastRate = earlier.retrig == StockRetrigLayout::SixSteps ? 5 : base::retrig::kCount - 1;
-    const auto version = file.props.versionNo ? static_cast<int>(*file.props.versionNo) : kFormatVersion;
+    const bool known = file.props.versionNo && stepLayout(static_cast<int>(*file.props.versionNo)) != nullptr;
+    const int version = known ? static_cast<int>(*file.props.versionNo) : kFormatVersion; // as the import reads others
     auto out = std::make_unique<StockScenes>();
     for (std::size_t s = 0; s < base::kScenes; ++s)
     {
@@ -140,25 +143,27 @@ StepBits stepsOf(const model::Pattern& pattern) noexcept
 
 struct Likeness // of steps here to steps of the file
 {
-    int shared = 0, stock = 0, all = 0;
-    void add(std::uint64_t here, std::uint64_t there) noexcept
+    int shared = 0, used = 0, all = 0; // `used`: on the tracks of patterns that the file uses. More may have been added since
+    void add(std::uint64_t here, std::uint64_t there, bool same = true) noexcept
     {
-        shared += std::popcount(here & there);
-        stock += std::popcount(there);
-        all += std::popcount(here | there);
+        const int both = std::popcount(here | there);
+        shared += same ? std::popcount(here & there) : 0;
+        used += there != 0 ? both : 0;
+        all += both;
     }
     bool above(const Likeness& o) const noexcept { return shared * std::max(o.all, 1) > o.shared * std::max(all, 1); }
 };
-enum class Holds : std::uint8_t { HalfOfThePart, HalfOfBoth }; // a scene or track may have more patterns now than its part had
 
-// Which of the `count` parts of the file is most like a part of the project: `home`, unless another is more like it.
-template <typename Of> std::size_t mostAlike(std::size_t count, std::size_t home, Holds least, Of likeness)
+// Which of the `count` parts of the file a part of the project came from: `home`, unless the steps of another are more
+// alike. Of parts with the same steps it is the one with the most speeds that are still here.
+template <typename Steps, typename Speeds>
+std::size_t originOf(std::size_t count, std::size_t home, Steps steps, Speeds speeds)
 {
     auto best = home;
-    Likeness most = likeness(home);
+    Likeness most = steps(home);
     for (std::size_t i = 0; i < count; ++i)
-        if (const Likeness l = likeness(i);
-            l.shared > 0 && 2 * l.shared >= (least == Holds::HalfOfBoth ? l.all : l.stock) && l.above(most))
+        if (const Likeness l = steps(i); i != best && l.shared > 0 && 2 * l.shared >= l.used &&
+                                         (l.above(most) || (! most.above(l) && speeds(i) > speeds(best))))
         {
             best = i;
             most = l;
@@ -170,80 +175,127 @@ template <typename Of> std::size_t mostAlike(std::size_t count, std::size_t home
 int correct(model::Scene& scene, std::size_t s, const StockScenes& file)
 {
     constexpr std::size_t kTracks = base::kTracks, kPatterns = base::kPatterns;
+    struct Lock
+    {
+        std::size_t pattern, track;
+        model::StepLock* lock;
+    };
+    std::vector<Lock> locks;
     std::array<StepBits, kPatterns> steps;
+    std::array<std::optional<std::string_view>, kTracks> samples; // as the file names them; none: not of the file
     for (std::size_t p = 0; p < kPatterns; ++p)
+    {
         steps[p] = stepsOf(scene.patterns[p]);
-    const auto from = mostAlike(file.size(), s, Holds::HalfOfThePart, [&](std::size_t other) {
-        Likeness l;
-        for (std::size_t p = 0; p < kPatterns; ++p)
+        for (auto& lock : scene.patterns[p].locks)
+            if (lock.slot == kSpeed && lock.rollShape == 0 && lock.track < kTracks)
+                locks.push_back({p, lock.track, &lock});
+    }
+    for (std::size_t t = 0; t < kTracks; ++t)
+        if (const std::string_view sample = scene.tracks[t].playback.sample; sample.empty() || sample.starts_with("sp16:"))
+            samples[t] = sample.substr(sample.empty() ? 0 : 5);
+    // What the file has for a speed that is still as it was read there.
+    const auto ofTrack = [&](std::size_t t, const StockTrack& there) {
+        return scene.tracks[t].seq.retriggerSpeed == there.speed.was ? &there.speed : nullptr;
+    };
+    const auto ofLock = [](const Lock& lock, const StockPattern& there, std::size_t track) -> const Speed* {
+        const auto it = there.speeds.find({track, lock.lock->step});
+        return it != there.speeds.end() && lock.lock->value == it->second.was ? &it->second : nullptr;
+    };
+
+    const auto from = originOf(
+        file.size(), s,
+        [&](std::size_t other) {
+            Likeness l;
+            bool sampled = false; // a beat like it on other samples is another one
             for (std::size_t t = 0; t < kTracks; ++t)
-                l.add(steps[p][t], file[other].patterns[p].steps[t]);
-        return l;
-    });
+            {
+                const auto& sample = file[other].tracks[t].sample;
+                const bool same = samples[t] == sample;
+                const int before = l.shared;
+                for (std::size_t p = 0; p < kPatterns; ++p)
+                    l.add(steps[p][t], file[other].patterns[p].steps[t], same);
+                sampled = sampled || (! sample.empty() && l.shared > before);
+            }
+            l.shared = sampled ? l.shared : 0;
+            return l;
+        },
+        [&](std::size_t other) {
+            int n = 0;
+            for (std::size_t t = 0; t < kTracks; ++t)
+                n += ofTrack(t, file[other].tracks[t]) != nullptr ? 1 : 0;
+            return n;
+        });
     const auto here = retriggering(scene);
     // Where the file does not retrigger, the retriggers were made here, at the speed they play.
-    const auto stockTrack = [&](std::size_t place, std::size_t t) -> const StockTrack* {
-        const auto& track = file[place / kTracks].tracks[place % kTracks];
-        return ! here[t] || track.retriggers ? &track : nullptr;
-    };
+    const auto madeHere = [&](std::size_t t, const StockTrack& there) { return here[t] && ! there.retriggers; };
     int count = 0;
     const auto set = [&count](auto& value, int speed) {
         count += static_cast<int>(value) != speed;
         value = speed;
     };
     std::array<std::size_t, kTracks> origins {}; // the track of the file: its scene × kTracks + its number
+    const auto trackAt = [&](std::size_t place) -> const StockTrack& { return file[place / kTracks].tracks[place % kTracks]; };
     for (std::size_t t = 0; t < kTracks; ++t)
     {
-        auto& track = scene.tracks[t];
-        const std::string_view sample = track.playback.sample;
         origins[t] = from * kTracks + t;
-        if (here[t] && sample.starts_with("sp16:")) // it went with its sample
-            origins[t] = mostAlike(file.size() * kTracks, origins[t], Holds::HalfOfThePart, [&](std::size_t other) {
-                Likeness l;
-                const auto& there = file[other / kTracks];
-                if (there.tracks[other % kTracks].sample == sample.substr(5))
-                    for (std::size_t p = 0; p < kPatterns; ++p)
-                        l.add(steps[p][t], there.patterns[p].steps[other % kTracks]);
-                return l;
-            });
+        if (here[t] && samples[t] && ! samples[t]->empty()) // it went with its sample
+            origins[t] = originOf(
+                file.size() * kTracks, origins[t],
+                [&](std::size_t other) {
+                    Likeness l;
+                    if (trackAt(other).sample == samples[t])
+                        for (std::size_t p = 0; p < kPatterns; ++p)
+                            l.add(steps[p][t], file[other / kTracks].patterns[p].steps[other % kTracks]);
+                    return l;
+                },
+                [&](std::size_t other) {
+                    return std::ranges::count_if(locks, [&](const Lock& lock) {
+                               return lock.track == t &&
+                                      ofLock(lock, file[other / kTracks].patterns[lock.pattern], other % kTracks) != nullptr;
+                           }) + (ofTrack(t, trackAt(other)) != nullptr ? 1 : 0);
+                });
         for (const auto place : {origins[t], s * kTracks + t})
-            if (const auto* stock = stockTrack(place, t); stock != nullptr && track.seq.retriggerSpeed == stock->speed.was)
+            if (const auto* speed = ofTrack(t, trackAt(place)); speed != nullptr && ! madeHere(t, trackAt(place)))
             {
-                set(track.seq.retriggerSpeed, stock->speed.is);
+                set(scene.tracks[t].seq.retriggerSpeed, speed->is);
                 break;
             }
     }
+    std::array<std::size_t, kPatterns> patterns {}; // the pattern of the file: its scene × kPatterns + its number
+    const auto patternAt = [&](std::size_t place) -> const StockPattern& {
+        return file[place / kPatterns].patterns[place % kPatterns];
+    };
     for (std::size_t p = 0; p < kPatterns; ++p)
+        if (std::ranges::any_of(locks, [p](const Lock& lock) { return lock.pattern == p; }))
+            patterns[p] = originOf(
+                file.size() * kPatterns, from * kPatterns + p,
+                [&](std::size_t other) {
+                    Likeness l;
+                    for (std::size_t t = 0; t < kTracks; ++t)
+                        l.add(steps[p][t], patternAt(other).steps[t]);
+                    return l;
+                },
+                [&](std::size_t other) {
+                    return std::ranges::count_if(locks, [&](const Lock& lock) {
+                        return lock.pattern == p && ofLock(lock, patternAt(other), lock.track) != nullptr;
+                    });
+                });
+    for (const auto& lock : locks)
     {
-        auto& locks = scene.patterns[p].locks;
-        if (std::ranges::none_of(locks, [](const auto& lock) { return lock.slot == kSpeed; }))
-            continue;
-        const auto like = mostAlike(file.size() * kPatterns, from * kPatterns + p, Holds::HalfOfBoth, [&](std::size_t other) {
-            Likeness l;
-            for (std::size_t t = 0; t < kTracks; ++t)
-                l.add(steps[p][t], file[other / kPatterns].patterns[other % kPatterns].steps[t]);
-            return l;
-        });
-        for (auto& lock : locks)
+        struct Place
         {
-            if (lock.slot != kSpeed || lock.rollShape != 0 || lock.track >= kTracks)
-                continue;
-            struct Place
+            std::size_t scene, pattern, track;
+        };
+        const auto like = patterns[lock.pattern], origin = origins[lock.track];
+        for (const auto& place : {Place {like / kPatterns, like % kPatterns, lock.track},
+                                  Place {origin / kTracks, lock.pattern, origin % kTracks}, Place {s, lock.pattern, lock.track}})
+        {
+            const auto& there = file[place.scene];
+            if (const auto* speed = ofLock(lock, there.patterns[place.pattern], place.track);
+                speed != nullptr && ! madeHere(lock.track, there.tracks[place.track]))
             {
-                std::size_t scene, pattern, track;
-            };
-            const auto origin = origins[lock.track];
-            for (const auto& place : {Place {like / kPatterns, like % kPatterns, lock.track},
-                                      Place {origin / kTracks, p, origin % kTracks}, Place {s, p, lock.track}})
-            {
-                const auto& speeds = file[place.scene].patterns[place.pattern].speeds;
-                if (const auto there = speeds.find({place.track, lock.step});
-                    there != speeds.end() && lock.value == there->second.was &&
-                    stockTrack(place.scene * kTracks + place.track, lock.track) != nullptr)
-                {
-                    set(lock.value, there->second.is);
-                    break;
-                }
+                set(lock.lock->value, speed->is);
+                break;
             }
         }
     }
@@ -265,7 +317,7 @@ bool holdsTristanEffect(const Node& node)
 
 // The project was made in DriftOS and came as a package: it has the settings in the file, or had them beside it. The
 // bundle keeps those beside it like the ones it made of EMBER16's.
-bool madeHere(const ExportSource& source, const fs::path& bundle)
+bool madeInDriftOS(const ExportSource& source, const fs::path& bundle)
 {
     if (source.tree->prop(kInlineExtras) != nullptr)
         return true;
@@ -289,7 +341,7 @@ int correctRetrigSpeeds(store::OpenedProject& opened, const fs::path& bundle)
         std::ranges::none_of(project.scenes, [](const auto& scene) { return retriggering(scene).any(); }))
         return 0;
     const auto source = readExportSource(project, bundle);
-    if (! source || ! source->tree || madeHere(source.value(), bundle))
+    if (! source || ! source->tree || madeInDriftOS(source.value(), bundle))
         return 0;
     const auto file = std::make_unique<ir::Project>();
     MigrationReport report;
@@ -299,12 +351,10 @@ int correctRetrigSpeeds(store::OpenedProject& opened, const fs::path& bundle)
     int count = 0;
     for (std::size_t s = 0; s < project.scenes.size(); ++s)
     {
-        if ((corrected >> s & 1) != 0)
+        if ((corrected >> s & 1) != 0 || opened.unreadScenes.test(s)) // it waits until it can be read whole
             continue;
         const int changed = correct(project.scenes[s], s, *stock);
         count += changed;
-        if (opened.unreadScenes.test(s)) // it stays on the disk as it is, for the next open to correct
-            continue;
         corrected |= 1 << s;
         opened.migrated.project = true;
         if (changed > 0)

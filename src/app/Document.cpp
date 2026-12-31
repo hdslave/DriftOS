@@ -463,6 +463,7 @@ std::vector<std::string> Document::start(double nowMs)
                 if (copy.value().unreadScenes.test(s))
                 {
                     scenes[s] = bus_.project().scenes[s];
+                    copy.value().project->origin.stockRetrigs |= bus_.project().origin.stockRetrigs & (1 << s);
                     log.push_back("the autosave copy's scene " + std::to_string(s + 1) +
                                   " could not be read: the saved one is kept");
                 }

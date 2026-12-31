@@ -31,7 +31,8 @@ inline services::interop::sp16::Node retrigScene(int index, const std::string& n
     Node scene {"SceneData" + std::to_string(index), {{"name", Var::ofString(name)}}, {}};
     for (std::size_t t = 0; t < tracks.size(); ++t)
         scene.children.push_back({"TrackData" + std::to_string(t), {},
-            {{"PlaybackData", {{"audioSourceUrl", Var::ofString("$Int0/%Smp/" + name + std::to_string(t) + ".wav")}}, {}},
+            {{"PlaybackData",
+              {{"audioSourceUrl", Var::ofString(name.empty() ? "" : "$Int0/%Smp/" + name + std::to_string(t) + ".wav")}}, {}},
              {"SequencerData", {{"retriggerCount", Var::ofInt(tracks[t].count)}, {"retriggerSpeed", Var::ofInt(tracks[t].speed)}}, {}}}});
     for (std::size_t p = 0; p < patterns.size(); ++p)
     {
@@ -56,7 +57,8 @@ inline services::interop::sp16::Node retrigScene(int index, const std::string& n
 
 // Scene 1 has two patterns and a sample on each of six tracks: tracks 0, 1 and 4 retrigger, 2 on its first step only, 3 and
 // 5 not at all, though they have a speed. The first step has a speed of its own on all but track 3. Scene 2 has steps, and
-// retriggers nothing.
+// retriggers nothing. Scene 8 is scene 1 at other speeds. Scene 9 has two patterns with the same steps, at other speeds.
+// Scene 10 has another beat on the samples of scene 1, and scene 11 has no samples.
 inline services::interop::sp16::Node retrigStock()
 {
     using namespace services::interop::sp16;
@@ -67,7 +69,14 @@ inline services::interop::sp16::Node retrigStock()
                           {2, kBeat + 2, -1, 4, 6}, {1, kBeat + 4, -1, 4, 6}},
                          {{0, 8, 16, 24}, {0, 4, 12, 20, 28}}),
              retrigScene(1, "plain", {{1, kBeat + 8, -1, -1, -1}, {1, kBeat + 8, -1, -1, -1}, {1, kBeat + 8, -1, -1, -1}},
-                         {{2, 10, 18}, {3, 7}})}};
+                         {{2, 10, 18}, {3, 7}}),
+             retrigScene(7, "roll",
+                         {{3, kBeat + 8, -1, 8, 2}, {4, kBeat + 2, -1, 2, 4}, {1, kBeat + 8, 3, 2, 8}, {1, kBeat + 8, -1, -1, -1},
+                          {2, kBeat + 4, -1, 8, 2}, {1, kBeat + 8, -1, 8, 2}},
+                         {{0, 8, 16, 24}, {0, 4, 12, 20, 28}}),
+             retrigScene(8, "twin", {{2, kBeat + 4, -1, 4, 8}, {2, kBeat + 8, -1, 8, 4}}, {{0, 6, 22}, {0, 6, 22}}),
+             retrigScene(9, "roll", {{3, kBeat + 8, -1, 2, 8}, {4, kBeat + 4, -1, 8, 4}}, {{1, 9, 17}, {5, 13}}),
+             retrigScene(10, "", {{3, kBeat + 4, -1, 4, 8}, {4, kBeat + 4, -1, 8, 4}}, {{3, 11, 19}, {7, 15}})}};
 }
 
 // The project as the importer of that version read `stock`.
