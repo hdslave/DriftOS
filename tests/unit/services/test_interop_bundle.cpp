@@ -1104,7 +1104,8 @@ TEST_CASE("prj bundle: a RETRIGGER SPEED made here stays, also where one in the 
 TEST_CASE("prj bundle: RETRIGGER SPEEDs are corrected in a scene whose busiest track got another sample, not those put right",
           "[services][interop][retrig]")
 {
-    // Scenes 1 and 2: the same beat and samples, and the third track retriggers at 1/8 and at 1/2 beat. Scene 3: one step.
+    // Scenes 1 and 2: the same beat and samples, and the third track retriggers at 1/8 and at 1/2 beat. Scenes 3
+    // and 4: one step.
     constexpr int kBeat = 65536;
     constexpr auto kSpeed = model::LockSlot::RetriggerSpeed;
     const std::vector<std::vector<int>> beat {{0, 8, 16, 24, 32, 40, 48, 56}};
@@ -1114,7 +1115,8 @@ TEST_CASE("prj bundle: RETRIGGER SPEEDs are corrected in a scene whose busiest t
     };
     const Node stock {
         "ProjectData", {{"versionNo", Var::ofInt(3)}},
-        {scene(0, 8, 2), scene(1, 2, 6), interop_test::retrigScene(2, "one", {{3, kBeat + 4, 3, 4, -1}}, {{0}})}};
+        {scene(0, 8, 2), scene(1, 2, 6), interop_test::retrigScene(2, "one", {{3, kBeat + 4, 3, 4, -1}}, {{0}}),
+         interop_test::retrigScene(3, "other", {{3, kBeat + 4, 5, 8, -1}}, {{0}})}};
     const auto bundle = interop_test::runDir() / "retrigs-uneven.sixteen";
     auto edited = interop_test::importedBy(17, stock, bundle);
     const auto right = interop_test::readBy(kImporterVersion, stock);
@@ -1125,6 +1127,7 @@ TEST_CASE("prj bundle: RETRIGGER SPEEDs are corrected in a scene whose busiest t
     // What one is put right to, the other was read as.
     REQUIRE(speedOf(right->scenes[0], 2) == speedOf(edited->scenes[1], 2));
     REQUIRE(lockOf(right->scenes[0], 0, 2) == lockOf(edited->scenes[1], 0, 2));
+    REQUIRE(lockOf(right->scenes[2], 0, 0) == lockOf(edited->scenes[3], 0, 0));
 
     // Copies of the second: whole, in a scene and as a pattern, and with another sample on the third track, which has more
     // steps than the others have together.
@@ -1150,6 +1153,13 @@ TEST_CASE("prj bundle: RETRIGGER SPEEDs are corrected in a scene whose busiest t
     }
     std::erase_if(edited->scenes[2].patterns[4].locks, [](const auto& lock) { return lock.slot != kSpeed; });
     edited->scenes[2].patterns[5].setLock({0, 0, model::LockSlot::RetriggerCount, 2});
+    // That pattern alone, at another RETRIGGER CNT. The original, put right by hand, with more steps and the CNT of the
+    // fourth scene's.
+    edited->scenes[2].patterns[6] = edited->scenes[2].patterns[0];
+    edited->scenes[2].patterns[6].setLock({0, 0, model::LockSlot::RetriggerCount, 2});
+    edited->scenes[2].patterns[0].cells = edited->scenes[2].patterns[3].cells;
+    edited->scenes[2].patterns[0].setLock({0, 0, model::LockSlot::RetriggerCount, 5});
+    edited->scenes[2].patterns[0].setLock({0, 0, kSpeed, static_cast<double>(lockOf(right->scenes[2], 0, 0))});
     REQUIRE(store::saveBundle(*edited, bundle));
     auto opened = store::openBundle(bundle);
     REQUIRE(opened);
@@ -1167,7 +1177,11 @@ TEST_CASE("prj bundle: RETRIGGER SPEEDs are corrected in a scene whose busiest t
     CHECK(speedOf(scenes[6], 2) == speedOf(edited->scenes[6], 2));
     CHECK(speedOf(scenes[1], 2) == speedOf(right->scenes[1], 2));
     CHECK(lockOf(scenes[1], 0, 2) == lockOf(right->scenes[1], 0, 2));
-    CHECK(lockOf(scenes[2], 3, 0) == lockOf(right->scenes[2], 0, 0));
+    for (std::size_t p : {0u, 3u, 6u})
+    {
+        CAPTURE(p);
+        CHECK(lockOf(scenes[2], p, 0) == lockOf(right->scenes[2], 0, 0));
+    }
     for (std::size_t p : {4u, 5u})
     {
         CAPTURE(p);

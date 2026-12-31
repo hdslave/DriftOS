@@ -288,8 +288,9 @@ int correct(model::Scene& scene, std::size_t s, const StockScenes& file)
                     Likeness l;
                     for (std::size_t t = 0; t < kTracks; ++t)
                         l.add(steps[p][t], patternAt(other).steps[t]);
-                    // One step says little, unless it has the file's RETRIGGER CNT too.
-                    const bool same = l.shared != 1 || std::ranges::any_of(locks, [&](const Lock& lock) {
+                    // One step among others says little, unless it has the file's RETRIGGER CNT too.
+                    const bool own = other == from * kPatterns + p;
+                    const bool same = l.shared != 1 || l.all <= 2 || own || std::ranges::any_of(locks, [&](const Lock& lock) {
                         const auto* there = lock.pattern == p ? ofLock(lock, patternAt(other), lock.track) : nullptr;
                         const auto* locked = scene.patterns[p].lock(lock.lock->step, lock.lock->track, kCount);
                         return there != nullptr && there->count == (locked != nullptr ? locked->value : 0);
