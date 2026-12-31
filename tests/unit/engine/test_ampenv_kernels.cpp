@@ -53,6 +53,12 @@ void compare(const envk::KernelSet& x, const envk::KernelSet& y)
             x.fillGeometric(g1.data() + off, n, 1.0f, seed);
             y.fillGeometric(g2.data() + off, n, 1.0f, seed);
             CHECK(same(g1, g2));
+            for (const float left : {66.0f, 1411199.0f}) // the last frames of an attack, the first of the longest one
+            {
+                x.fillCubic(g1.data() + off, n, 0.9f, -0.87f, left, 1.0f / (left + 1.0f));
+                y.fillCubic(g2.data() + off, n, 0.9f, -0.87f, left, 1.0f / (left + 1.0f));
+                CHECK(same(g1, g2));
+            }
             auto l1 = noise(n, 1u + static_cast<unsigned>(n)), r1 = noise(n, 99u + static_cast<unsigned>(n));
             auto l2 = l1, r2 = r1;
             x.applyGain(l1.data() + off, r1.data() + off, g1.data(), n);
@@ -79,6 +85,10 @@ TEST_CASE("ampenv.kernels: scalar references compute the documented formulas", "
     k.fillGeometric(g, 9, 0.0f, s);
     for (int i = 0; i < 9; ++i)
         CHECK(std::fabs(static_cast<double>(g[i]) - std::pow(rho, i + 1)) < 1e-6);
+    k.fillCubic(g, 8, 1.0f, -1.0f, 7.0f, 0.125f); // a whole eight-frame rise from silence
+    CHECK(g[0] == 1.0f - 0.875f * 0.875f * 0.875f);
+    CHECK(g[3] == 0.875f);
+    CHECK(g[7] == 1.0f);
     float l[3] = {1, 2, 3}, r[3] = {-1, -2, -3};
     k.applyGain(l, r, g, 3);
     CHECK(l[1] == 2.0f * g[1]);

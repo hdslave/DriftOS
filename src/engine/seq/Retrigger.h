@@ -21,6 +21,11 @@
 //   pending    fixed per-track state (one start frame + an index per track): nothing
 //              allocates. A new step of the track (onStep), cancel(track) (choke, panic) and cancelAll() (STOP) drop
 //              what is pending.
+//   carry on   a FULL's repeats go on past the track's HALF and PARAM steps, as measured on stock 1.60 (carryOn): the
+//              step sets the number of repeats still to come to its own count, from the next one on they have its
+//              locks and its speed, and that next one keeps its time. A repeat due on the step itself is the first of
+//              them, the run's last one included; once a run is over, such a step does not start it again. Runs with a
+//              gate (notes) and shaped rolls do not carry on: a HALF ends them and a PARAM leaves them alone.
 //   latches    a switch to another pattern ends LATCH there (Engine): endLatchesAt makes the repeats from that frame
 //              on, of steps before it, play without the given slots' LATCH (or GLIDE) locks, so those slots are back
 //              on their own values as after a step without the ratchet; each step keeps the first switch after it.
@@ -36,6 +41,7 @@
 #include "engine/notes/OwnNotes.h"
 #include "model/Enums.h"
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstdint>
@@ -84,7 +90,7 @@ public:
     // thread).
     void reset(std::int64_t clock = 0) noexcept
     {
-        active_ = 0;
+        cancelAll();
         blockStart_ = clock;
         unlatchAt_ = kNever;
     }
@@ -109,8 +115,33 @@ public:
                         double swing = 0.0) noexcept;
 
     bool shaped(int track) const noexcept { return pending_[static_cast<std::size_t>(track & kTrackMask)].rollShape != 0; }
-    void cancel(int track) noexcept { active_ = static_cast<std::uint16_t>(active_ & ~(1u << (track & kTrackMask))); }
-    void cancelAll() noexcept { active_ = 0; }
+    void cancel(int track) noexcept
+    {
+        const auto others = static_cast<std::uint16_t>(~(1u << (track & kTrackMask)));
+        active_ &= others;
+        ended_ &= others;
+    }
+    void cancelAll() noexcept { active_ = ended_ = 0; }
+
+    // ---- a FULL's repeats past a HALF or PARAM step ----
+    // The track has repeats that such a step may take over: pending, or just played to the last (carryOn looks when).
+    bool carries(int track) const noexcept
+    {
+        const auto t = static_cast<std::size_t>(track & kTrackMask);
+        const Pending& p = pending_[t];
+        return ((active_ | ended_) >> t & 1u) != 0 && p.kind == notes::NoteKind::On && p.rollShape == 0 && p.gate == 0;
+    }
+    // A repeat this many frames before a step, or fewer, is the one that falls on the step: the two are rounded, and
+    // follow a changing tempo, on their own.
+    int onStepFrames(int track) const noexcept
+    {
+        const Pending& p = pending_[static_cast<std::size_t>(track & kTrackMask)];
+        return static_cast<int>(std::min(static_cast<double>(kOnStepFrames), p.step / p.divisor / 4.0));
+    }
+    // A HALF or PARAM step of a track that carries(), after emitUntil(its frame − onStepFrames): the repeats go on with
+    // the step's count, speed and locks, and with a HALF's velocity and note (a PARAM step has none). False when the
+    // run was over before the step.
+    bool carryOn(const notes::NoteEvent& step, RetrigSpec spec, double stepSamples, double swing) noexcept;
     // A switch to another pattern at `frame` of the current block: the repeats due from there on, of the steps before
     // it (those pending now and those the old pattern still steps in this block), play without their LATCH or GLIDE
     // locks of `slots` (lock slots below 64). A later switch does not move a pending step's frame.
@@ -121,7 +152,7 @@ public:
         for (std::uint32_t m = active_; m != 0; m &= m - 1)
         {
             Pending& p = pending_[static_cast<std::size_t>(__builtin_ctz(m))];
-            if (p.origin < unlatchAt_ && unlatchAt_ < p.unlatchAt)
+            if (p.stepAt < unlatchAt_ && unlatchAt_ < p.unlatchAt)
                 p.unlatchAt = unlatchAt_;
         }
     }
@@ -158,15 +189,15 @@ public:
             e.frame = static_cast<std::uint8_t>(rel < 0 ? 0 : rel);
             e.ducks = true;
             e.dry = p.dry;
-            const std::int64_t at = p.nextAt;
+            const std::int64_t at = p.lastAt = p.nextAt;
             if (p.hasLocks && at >= p.unlatchAt)
             {
-                Locks& l = locks_[static_cast<std::size_t>(t)];
+                Locks& l = locksOf(t);
                 for (std::uint64_t m = unlatchSlots_ & l.set.mask; m != 0; m &= m - 1)
                     if (l.change[static_cast<std::size_t>(__builtin_ctzll(m))] != 0)
                         l.set.mask &= ~(std::uint64_t {1} << __builtin_ctzll(m));
             }
-            e.locks = p.hasLocks ? &locks_[static_cast<std::size_t>(t)].set : nullptr;
+            e.locks = p.hasLocks ? &locksOf(t).set : nullptr;
             const bool last = p.next + 1 >= p.count;
             const std::int64_t following = last ? 0 : p.origin + offsetOf(p, p.next + 1);
             if (p.gate > 0)
@@ -188,6 +219,7 @@ public:
             {
                 ++p.next;
                 active_ = static_cast<std::uint16_t>(active_ & ~(1u << t));
+                ended_ = static_cast<std::uint16_t>(ended_ | 1u << t);
                 break;
             }
             ++p.next;
@@ -208,6 +240,8 @@ public:
 
     // ---- state ----
     std::uint16_t pendingMask() const noexcept { return active_; }
+    // The tracks a choke has to stop: those pending and those a step may still take over at their last repeat.
+    std::uint16_t runMask() const noexcept { return static_cast<std::uint16_t>(active_ | ended_); }
     bool pending(int track) const noexcept { return (active_ >> (track & kTrackMask) & 1u) != 0; }
     int remaining(int track) const noexcept // repeats still to fire
     {
@@ -224,27 +258,40 @@ public:
 private:
     static constexpr int kTrackMask = kTracks - 1;
     static constexpr std::int64_t kNever = INT64_MAX;
+    static constexpr int kOnStepFrames = 44; // 1 ms
     struct Pending
     {
-        std::int64_t origin = 0, nextAt = 0; // absolute frames: the step, the next repeat
+        std::int64_t origin = 0, nextAt = 0; // absolute frames: where the grid starts (the step), the next repeat
+        std::int64_t stepAt = 0;             // the step the locks are from
+        std::int64_t lastAt = kNever;        // the repeat played last
         double step = 0.0, divisor = 1.0, swing = 0.0;
-        std::uint8_t next = 0, count = 0;    // index of the next repeat (1 …), the step's count
+        std::int32_t next = 0, count = 0;    // index of the next repeat (1 …), the step's count (a run can carry on)
         std::uint8_t velocity = 0, rollShape = 0, rests = 0; // rests: NoteEvent::restNotes of the step
         std::int8_t semitones = 0;
         std::uint8_t key = 60;
         notes::NoteKind kind = notes::NoteKind::On;
         bool hasLocks = false;
+        std::uint8_t copy = 0; // which of the track's two lock copies is in use
         bool dry = false;      // NoteEvent::dry of the step
         std::int64_t gate = 0; // frames, 0 = ungated
         std::int64_t unlatchAt = kNever; // the first switch after the step (endLatchesAt): its LATCH ends there
     };
-    struct Locks // the step's lock values, owned here while its repeats are pending
+    // The step's lock values, owned here while its repeats are pending. A track has two copies: a repeat pushed earlier
+    // in the block still points at the one before.
+    struct Locks
     {
         notes::LockSet set {};
         std::array<float, kRetrigLockSlots> values;        // written before read (onStep)
         std::array<std::uint8_t, kRetrigLockSlots> change; // idem
     };
 
+    Locks& locksOf(int track) noexcept
+    {
+        const auto t = static_cast<std::size_t>(track);
+        return locks_[t][pending_[t].copy];
+    }
+    static void setRate(Pending& p, int speedIndex, double stepSamples, double swing) noexcept;
+    void copyLocks(int track, const notes::NoteEvent& step) noexcept;
     static std::int64_t offsetOf(const Pending& p, int k) noexcept
     {
         if (p.rollShape != 0)
@@ -257,11 +304,12 @@ private:
     }
 
     std::array<Pending, kTracks> pending_;
-    std::array<Locks, kTracks> locks_;
+    std::array<std::array<Locks, 2>, kTracks> locks_;
     std::int64_t blockStart_ = 0;
     std::int64_t unlatchAt_ = kNever; // endLatchesAt's absolute frame
     std::uint64_t unlatchSlots_ = 0;
     std::uint16_t active_ = 0;
+    std::uint16_t ended_ = 0; // the last step's repeats have all played (not cancelled)
     static_assert(kTracks <= 16, "active_ holds one bit per track"); // lint-ok: the mask width
 };
 } // namespace engine::seq
