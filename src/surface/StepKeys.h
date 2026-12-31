@@ -26,7 +26,9 @@
 //   step entry       no mode on and the screen does not take the step keys: a short press of step key n toggles a
 //                    trigger of the selected track on step (bar × 16 + n) of the current pattern (SEQ-040). Holding the
 //                    keys and turning a knob writes locks instead (the shell's UID-166); those releases do not
-//                    toggle. In SLICE pad mode a new FULL step plays the slice a pad played last, in SCALE pad mode a
+//                    toggle. Nor does a release take a lit step off after a long hold (kLongHoldMs) or when a finger
+//                    went to the screen under it: the key was held to look at the step or to edit it.
+//                    In SLICE pad mode a new FULL step plays the slice a pad played last, in SCALE pad mode a
 //                    new FULL or HALF step takes the pitch of the pad hit last, and a pad hit under held steps gives
 //                    them its slice or pitch (Performer::entryPitches, padToSteps). On a DRUM MAP track whose NOTE is
 //                    not on the map, a step entered before any pad takes pad 1's drum. With SEQUENCE FOLLOW enabled,
@@ -55,19 +57,22 @@ class StepKeys
 {
 public:
     static constexpr int kKeys = base::kPads; // step keys
+    static constexpr double kLongHoldMs = 300.0; // a lit step's key held this long is no tap: the step stays
 
     StepKeys(domain::Performer& perf, ShellPort& shell) noexcept;
 
     void sceneKey(bool pressed);
     void patternKey(bool pressed, bool shift);
     void padWhilePatternHeld() noexcept { patternUsed_ = true; }
-    // A step key (1–16) press / release. Modes and SHIFT + step take the press exclusively.
-    bool stepKey(int key, bool pressed, bool shift = false);
+    // A step key (1–16) press / release at `ms`. Modes and SHIFT + step take the press exclusively.
+    bool stepKey(int key, bool pressed, double ms, bool shift = false);
     // The bar (1–8; 1–4 in BAR MODE 4 BARS) selected with a BAR key.
     bool barKey(int bar);
     // BAR MODE (model/BarMode.h): the bars a pattern can have, 4 or 8 (SHIFT + BAR reaches 5–8 only with 8).
     int maxBars() const noexcept;
     void knobTurned() noexcept;
+    // A finger went down on the screen: the lit steps held now stay when their keys are let go.
+    void screenTouched() noexcept;
     // SCALE pad `pad` (0–15) sounded: the steps held now take its pitch, and their release leaves them as they are.
     void scalePad(int pad);
     // BACK: leaves LENGTH / TRACK LENGTH (true = it was on, the key is taken).
@@ -93,8 +98,10 @@ private:
         int patternStep = -1;
         int scene = 0, pattern = 0, track = 0;
         bool added = false, lockWritten = false;
-        bool keepLit = false; // a pad without a pitch was hit: the release may enter the step, but never takes it off
+        // The screen was touched or a pad without a pitch was hit: the release may enter the step, never take it off.
+        bool keepLit = false;
         int deferredEntry = 0;
+        double downMs = 0;
     };
 
     int entrySlice() const; // for a new step: the slice played last in SLICE mode, else -1
