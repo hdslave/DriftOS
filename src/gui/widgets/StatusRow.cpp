@@ -1,7 +1,6 @@
 #include "gui/widgets/StatusRow.h"
 
 #include "gui/core/Layout.h"
-#include "gui/core/Timing.h"
 #include "gui/theme/Noir.h"
 
 namespace gui
@@ -139,10 +138,10 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     dl.text(ix, cy, Align::Right, TextStyleId::Label, recLit ? p.rec : idle, "\xE2\x97\x8F"); // ●
     ix -= layout::indicatorPitch;
     dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Label,
-            now - model_.midiOutAtMs < timing::midiActivityMs ? p.accent : p.text3, "OUT");
+            model_.midiOut ? p.accent : p.text3, "OUT");
     ix -= layout::indicatorPitch;
     dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Label,
-            now - model_.midiInAtMs < timing::midiActivityMs ? p.accent : p.text3, "IN");
+            model_.midiIn ? p.accent : p.text3, "IN");
     ix -= layout::indicatorPitch;
     // In Label, so the badges read well beside the screen's name.
     const auto labelW = [&ctx](std::string_view s)
@@ -270,9 +269,8 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     }
 }
 
-bool StatusRow::dirty(double nowMs) const
+bool StatusRow::dirty(double) const
 {
-    return (model_.recArmed && ! model_.playing) || nowMs - model_.midiInAtMs < timing::midiActivityMs + 20 ||
-           nowMs - model_.midiOutAtMs < timing::midiActivityMs + 20;
+    return model_.recArmed && ! model_.playing;
 }
 } // namespace gui

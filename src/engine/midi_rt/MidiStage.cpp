@@ -65,7 +65,6 @@ void MidiStage::prepare(double sampleRate) noexcept
     allOffOwed_ = chokeOwed_ = 0;
     changedPorts_ = 0;
     remoteScene_ = -1;
-    activityAt_.fill(-(1LL << 40));
     for (int p = 0; p < kMaxPorts; ++p)
         generation_[static_cast<std::size_t>(p)] = hub_.generation(p);
     setCcResend(ccResend_);

@@ -79,6 +79,19 @@ struct PortStats
     bool lost = false, hardwareThru = false;
 };
 
+// Whether a message (its status byte) lights the screen's IN / OUT: all but the streams that run by themselves, which
+// would keep the lights on: MTC quarter frames, timing clock (and the undefined F9) and active sensing.
+constexpr bool lightsPort(std::uint8_t status) noexcept
+{
+    return status != 0xF1 && status != 0xF8 && status != 0xF9 && status != 0xFE;
+}
+
+// The messages that light IN / OUT, over all ports since the start (wrapping: compare with the last ones seen).
+struct PortTraffic
+{
+    std::uint32_t in = 0, out = 0;
+};
+
 class PortManager
 {
 public:
@@ -103,6 +116,12 @@ public:
     // MIDI OUT MODE (route()) and the unit's own transport outputs (the merge filter). Takes effect at once.
     void setRouting(const Routing& r, const OwnOutput& own) noexcept;
     PortStats stats(int slot) const noexcept;
+    // Received on any port (a mapped CC and a controller port's input too), and handed to any port's writer: the
+    // engine's own and what is merged or passed THRU.
+    PortTraffic traffic() const noexcept
+    {
+        return {trafficIn_.load(std::memory_order_relaxed), trafficOut_.load(std::memory_order_relaxed)};
+    }
     // The messages a tapped input (PortOptions::tap) received since the last call, oldest first; at most out.size().
     // One consumer thread (the message thread).
     std::size_t takeTapped(int slot, std::span<TapMessage> out) noexcept;
@@ -138,5 +157,6 @@ private:
     std::atomic<std::uint32_t> unitOut_ {0};                      // outputs that carry the unit (merge filter applies)
     std::atomic<std::uint32_t> hardwareThru_ {0};                 // outputs to switch to hardware THRU
     std::atomic<std::uint8_t> own_ {0};                           // OwnOutput bits: clock 1, startStop 2, spp 4
+    std::atomic<std::uint32_t> trafficIn_ {0}, trafficOut_ {0};   // traffic()
 };
 } // namespace midi
