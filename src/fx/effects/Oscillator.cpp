@@ -793,6 +793,33 @@ void ModOscillator::processDelay(float* l, float* r, int n, DelayGlide& glide) n
     sm_[1] = y1;
 }
 
+void ModOscillator::processLast(float* l, float* r, int n) noexcept
+{
+    APP_FX_NOFUSE
+    if (n <= 0 || wave_ != kTriangle || hold_ || ! smoothOff_)
+        return process(l, r, n);
+
+    // Phaser interpolates the all-pass coefficients to the final LFO value.
+    // Use the same exact-counter test as runTriangle. Near a wrap or a
+    // change in float precision, preserve every rounded increment instead.
+    const float end = c_ + static_cast<float>(n);
+    if (c_ >= 0.0f && end < P_ && end < 16777216.0f && end - static_cast<float>(n) == c_)
+        c_ = end - 1.0f;
+    else
+        for (int i = 1; i < n; ++i)
+        {
+            c_ = c_ + 1.0f;
+            if (c_ >= P_)
+                c_ = c_ - P_;
+        }
+    const int last = n - 1;
+    runTriangle(l + last, r + last, 1);
+    countFrames(n);
+    l[last] = off_ + amp_ * l[last];
+    r[last] = off_ + amp_ * r[last];
+    sm_[0] = sm_[1] = 0.0f;
+}
+
 void ModOscillator::process(float* l, float* r, int n) noexcept // 0x101bdc
 {
     APP_FX_NOFUSE

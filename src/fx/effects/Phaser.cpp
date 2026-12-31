@@ -343,7 +343,7 @@ void Phaser::advance(std::int64_t frames) noexcept
     }
     // All but the last block jumps; the last runs, so the all-pass coefficients end where that block would leave them.
     lfo_.advance(frames - N);
-    lfo_.process(lL_, lR_, N);
+    lfo_.processLast(lL_, lR_, N);
     coefficientTargets();
     if (cntA_ <= 0)
     {
@@ -372,7 +372,7 @@ void Phaser::process(float* left, float* right, const ProcessContext& ctx) noexc
         lfo_.setPhaseOffset(p_[2].get() * 0.5f);
         cntA_ = rc_;
     }
-    lfo_.process(lL_, lR_, N);
+    lfo_.processLast(lL_, lR_, N);
     if (p_[3].changed() || p_[1].changed())
         updateRange(true);
     coefficientTargets();

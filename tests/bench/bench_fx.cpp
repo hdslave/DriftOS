@@ -783,7 +783,7 @@ BENCH(fx_chorus_phase_edits, 10000) { liveKnobEdits<::fx::Chorus>(state); }
 BENCH(fx_flanger_phase_edits, 10000) { liveKnobEdits<::fx::Flanger>(state); }
 BENCH(fx_lofi_bits_edits, 12000) { liveKnobEdits<::fx::LoFi>(state); }
 
-static void sweepOrParallelMix(bench::State& state, bool phaser)
+static void sweepOrParallelMix(bench::State& state, bool phaser, int sweepKnob = 1)
 {
     const auto& d = phaser ? ::fx::effects::kPhaserEffect : ::fx::effects::kCompressorEffect;
     auto effect = d.create();
@@ -805,12 +805,13 @@ static void sweepOrParallelMix(bench::State& state, bool phaser)
         std::memcpy(b.l, input.l[i], sizeof b.l);
         std::memcpy(b.r, input.r[i], sizeof b.r);
         if (phaser)
-            shell.setParam(1, (i & 1u) ? 1.0f : 0.0f);
+            shell.setParam(sweepKnob, (i & 1u) ? 1.0f : 0.0f);
         shell.process(b.l, b.r, ctx);
         bench::doNotOptimize(b.r[5]);
     });
 }
 BENCH(fx_phaser_width_edits, 14000) { sweepOrParallelMix(state, true); }
+BENCH(fx_phaser_stereo_phase_edits, 14000) { sweepOrParallelMix(state, true, 2); }
 BENCH(fx_compressor_parallel, 8000) { sweepOrParallelMix(state, false); }
 
 static void compressorBench(bench::State& state, int detect, float scHpf, bool metered, bool belowThr)
