@@ -1498,6 +1498,208 @@ TEST_CASE("NOTE overview drags independently and the next Pot 1 edit follows its
     CHECK(r.bus.project().scenes[0].tracks[0].midi.notes[0] == 0);
 }
 
+TEST_CASE("a NOTE key goes to the held steps, again and again, and leaves the track's note", "[note-touch][step-hold]")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[0];
+    track.type = GENERATE(model::TrackType::Plugin, model::TrackType::Midi);
+    r.bus.replaceProject(std::move(project));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.note"));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+    const auto& scene = r.bus.project().scenes[0];
+    const auto& pat = scene.patterns[0];
+    const auto& own = scene.tracks[0].midi.notes;
+    const auto before = own;
+    const auto lock = [&](int step, model::LockSlot slot = model::LockSlot::MidiNote) {
+        const auto* l = pat.lock(step, 0, slot);
+        return l != nullptr ? l->value : -1.0;
+    };
+    const auto lit = [&](int step) { return pat.cells[0][static_cast<std::size_t>(step)].trig == model::Trig::Full; };
+    const auto key = [&](int white) { // the window shows C4 to B5: white key 7 = C5
+        r.touch(gui::PianoKeyboard::whiteX(white) + 30, 440);
+        shell.frame(dl, r.now += 5);
+    };
+    const auto hold = [&](Control step, auto&& act) { // far shorter than a long hold
+        r.ev(Kind::Press, step);
+        shell.frame(dl, r.now);
+        act();
+        r.ev(Kind::Release, step, 0);
+        shell.frame(dl, r.now);
+    };
+    r.tap(Control::Step5);
+    REQUIRE(lit(4));
+
+    hold(Control::Step5, [&] { key(10); });
+    CHECK(lock(4) == 65); // F5
+    CHECK(lit(4));
+    hold(Control::Step5, [&] { key(11); key(8); }); // edited further: G5, then D5
+    CHECK(lock(4) == 62);
+    CHECK(lit(4));
+    CHECK(own == before);
+
+    hold(Control::Step5, [&] { // SHIFT: the step's own chord, up from its note
+        r.ev(Kind::Press, Control::Shift);
+        key(10);
+        key(12);
+        r.ev(Kind::Release, Control::Shift, 0);
+    });
+    CHECK(lock(4) == 62);
+    CHECK(lock(4, model::LockSlot::Note2) == 3);
+    CHECK(lock(4, model::LockSlot::Note3) == 7);
+    CHECK(lit(4));
+    CHECK(own == before);
+
+    hold(Control::Step5, [&] { hold(Control::Step9, [&] { key(9); }); }); // two steps, one of them new
+    CHECK(lock(4) == 64);
+    CHECK(lock(8) == 64);
+    CHECK(lit(4));
+    CHECK(lit(8));
+    CHECK(own == before);
+    hold(Control::Step9, [&] { key(7); }); // C5 again
+    hold(Control::Step5, [&] { // each takes a chord key as its own interval, on its own first free note
+        hold(Control::Step9, [&] {
+            r.ev(Kind::Press, Control::Shift);
+            key(10);
+            r.ev(Kind::Release, Control::Shift, 0);
+        });
+    });
+    CHECK(lock(4, model::LockSlot::Note4) == 1);
+    CHECK(lock(8, model::LockSlot::Note2) == 5);
+    CHECK(own == before);
+
+    key(11); // nothing held: the track's note, as ever
+    CHECK(own[0] == 67);
+    CHECK(lock(4) == 64);
+
+    // Nothing is written on a pattern the hold did not begin on.
+    r.ev(Kind::Press, Control::Step5);
+    shell.state().pattern = 2;
+    const auto was = scene;
+    key(8);
+    r.ev(Kind::Release, Control::Step5, 0);
+    CHECK(scene == was);
+}
+
+TEST_CASE("a NOTE key writes on no step past LENGTH, nor on a track whose steps have no notes", "[note-touch][step-hold]")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& type = project->scenes[0].tracks[0].type;
+    type = GENERATE(model::TrackType::Midi, model::TrackType::Sample, model::TrackType::Deck);
+    const bool notes = type == model::TrackType::Midi;
+    CAPTURE(notes);
+    r.bus.replaceProject(std::move(project));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.note"));
+    gui::DrawList dl;
+    const auto& scene = r.bus.project().scenes[0];
+    const auto& pat = scene.patterns[0];
+    const auto& note = scene.tracks[0].midi.notes[0];
+    const auto before = note;
+    const auto length = [&](int steps) {
+        REQUIRE(r.gui.surface().router().performer().setPatternLength(0, 0, steps));
+        r.frame();
+        shell.frame(dl, r.now);
+    };
+    const auto keyUnder = [&](Control step) { // F5
+        r.ev(Kind::Press, step);
+        shell.frame(dl, r.now);
+        r.touch(gui::PianoKeyboard::whiteX(10) + 30, 440);
+        r.ev(Kind::Release, step, 0);
+        shell.frame(dl, r.now);
+    };
+    length(12);
+    keyUnder(Control::Step14);
+    CHECK(pat.locks.empty());
+    CHECK(note == (notes ? before : 65)); // without steps for its notes the page edits the track, as ever
+
+    length(32);
+    r.tap(Control::Bar2);
+    shell.frame(dl, r.now);
+    keyUnder(Control::Step3);
+    const auto* lock = pat.lock(18, 0, model::LockSlot::MidiNote);
+    REQUIRE((lock != nullptr) == notes);
+    if (notes)
+        CHECK(lock->value == 65);
+    CHECK(note == (notes ? before : 65));
+}
+
+TEST_CASE("NOTE shows the held step's notes and stays on the keys used when it is let go", "[note-touch][step-hold]")
+{
+    Rig r;
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Midi;
+    r.bus.replaceProject(std::move(project));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.note"));
+    gui::DrawList dl;
+    const auto draw = [&] { shell.frame(dl, r.now += 5); };
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    const auto lock = [&](int step) {
+        const auto* l = pat.lock(step, 0, model::LockSlot::MidiNote);
+        return l != nullptr ? l->value : -1.0;
+    };
+    const auto key = [&] { // the first C on show
+        r.touch(gui::PianoKeyboard::whiteX(0) + 30, 440);
+        draw();
+    };
+    draw();
+    r.tap(Control::Step1);
+    r.tap(Control::Step2);
+    r.ev(Kind::Turn, Control::Selector, -3); // C1 to B2
+    draw();
+    r.ev(Kind::Press, Control::Step1);
+    draw();
+    key();
+    r.ev(Kind::Release, Control::Step1, 0);
+    draw(); // the track's C5 is not on show, and the window stays for the next step
+    r.ev(Kind::Press, Control::Step2);
+    draw();
+    key();
+    r.ev(Kind::Release, Control::Step2, 0);
+    draw();
+    CHECK(lock(0) == 12);
+    CHECK(lock(1) == 12);
+
+    r.ev(Kind::Turn, Control::Selector, 7); // C8 to B9
+    draw();
+    r.ev(Kind::Press, Control::Step1); // its C1 comes into view: the first C on show is C0
+    draw();
+    key();
+    r.ev(Kind::Release, Control::Step1, 0);
+    CHECK(lock(0) == 0);
+}
+
+TEST_CASE("a touch on a page's picture keeps the step held under it", "[step-hold]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    const std::string screen = GENERATE("track.playback", "track.ampEnvelope", "track.lfo", "track.generate");
+    CAPTURE(screen);
+    r.tap(Control::Step5);
+    REQUIRE(shell.open(screen));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+    const auto lit = [&] { return r.bus.project().scenes[0].patterns[0].cells[0][4].trig == model::Trig::Full; };
+    for (int round = 0; round < 2; ++round)
+    {
+        r.ev(Kind::Press, Control::Step5);
+        r.screenTouch(730, 360, gui::touch::kDown);
+        r.now += 10;
+        r.screenTouch(770, 330, gui::touch::kDrag);
+        r.now += 10;
+        r.screenTouch(770, 330, gui::touch::kUp);
+        r.ev(Kind::Release, Control::Step5, 0);
+        shell.frame(dl, r.now);
+        CHECK(lit());
+    }
+    r.tap(Control::Step5); // a plain tap still takes it off
+    CHECK_FALSE(lit());
+}
+
 TEST_CASE("SHIFT tapping a knob resets its value and a SHIFT drag still edits it", "[shift-tap]")
 {
     Rig r;

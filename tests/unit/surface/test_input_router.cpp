@@ -15,6 +15,7 @@
 #include "model/Project.h"
 #include "params/Params.h"
 #include "surface/ShellPort.h"
+#include "surface/StepKeys.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -2489,6 +2490,63 @@ TEST_CASE("SHIFT + step copies once and replaces each destination with the cell 
     CHECK_FALSE(r.bus.canUndo());
     REQUIRE(r.perf.redo());
     CHECK(pat.cells[2][6] == before.cells[2][4]);
+}
+
+TEST_CASE("a tap of its key takes a lit step off, a long hold or a touch on the screen under it does not", "[step-hold]")
+{
+    constexpr double kHold = surface::StepKeys::kLongHoldMs;
+    constexpr int kDown = 1; // a Touch on Control::Screen: 0 = lifted, 1 = down, 2 = moved
+    const bool defer = GENERATE(false, true); // a plug-in strip is open: entry waits for the release
+    CAPTURE(defer);
+    Rig r;
+    r.shell.deferEntry = defer;
+    const auto lit = [&] { return r.perf.stepTrig(0, 0, 0, 4) == 1; };
+    const auto hold = [&](double ms, int touch = -1) {
+        r.press(Control::Step5);
+        if (touch >= 0)
+            r.ev(Kind::Touch, Control::Screen, touch, hal::kSourceVirtual);
+        r.now += ms;
+        r.release(Control::Step5);
+        r.now += 1000;
+    };
+    hold(kHold * 10); // an empty step: a long press enters it as a tap does
+    REQUIRE(lit());
+
+    SECTION("held")
+    {
+        hold(kHold);
+        CHECK(lit());
+        hold(kHold * 10); // and again
+        CHECK(lit());
+        CHECK(r.bus.project().scenes[0].patterns[0].locks.empty());
+        hold(kHold - 1);
+        CHECK_FALSE(lit());
+    }
+    SECTION("a finger goes down on the screen")
+    {
+        hold(20, kDown);
+        CHECK(lit());
+        hold(20); // the touch counts for its own hold only
+        CHECK_FALSE(lit());
+        hold(20, kDown); // an empty step is entered under it
+        CHECK(lit());
+    }
+    SECTION("a finger was down before the key")
+    {
+        hold(20, GENERATE(0, 2));
+        CHECK_FALSE(lit());
+    }
+    SECTION("a late frame hands over a short tap")
+    {
+        const auto at = [&](Kind kind, double ms, double handledMs) {
+            hal::ControlEvent e {.kind = kind, .control = Control::Step5, .value = 100, .source = hal::kSourcePanel};
+            e.timeNs = static_cast<std::int64_t>(ms * 1e6);
+            r.router.handle(e, handledMs);
+        };
+        at(Kind::Press, r.now, r.now);
+        at(Kind::Release, r.now + 80, r.now + kHold * 3);
+        CHECK_FALSE(lit());
+    }
 }
 
 TEST_CASE("SHIFT + step skips keys past LENGTH and an empty source clears the whole destination", "[step-copy]")
