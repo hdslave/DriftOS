@@ -2062,6 +2062,75 @@ TEST_CASE("Foundry overdubs keep the velocity and length of the hits already on 
     CHECK(heardOn(bus, 2, 4) == Heard {{36, 100, 1}, {38, 40, 0.5}, {42, 120, 2}, {46, 50, 0.25}});
 }
 
+TEST_CASE("A later pass replaces the part of a plug-in it plays and leaves the others on the step",
+          "[midi-in-tracks][scale-pads][chord-notes]")
+{
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[2];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = "test.groovebox";
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    // Two drums of two keys each, 24–25 and 26–27. Every other key is the synth's.
+    const auto part = [](int k) { return k >= 24 && k < 28 ? k / 2 : 0; };
+    rec.keepsNote = [&](int scene, int t, int played, int held) {
+        CHECK(scene == 0);
+        CHECK(t == 2);
+        return part(played) != part(held);
+    };
+    const auto play = [&](int note, int velocity, float length) {
+        REQUIRE(rec.onEvent(scalePad(2, 4, velocity, note - 60), 0, 0));
+        REQUIRE(rec.onEvent(keyUp(2, 4, length, note - 60, true), 0, 0));
+    };
+    play(24, 100, 0.5f);
+    play(60, 90, 4.0f);
+    CHECK(heardOn(bus, 2, 4) == Heard {{24, 100, 0.5}, {60, 90, 4}});
+    rec.update(true, false);
+
+    SECTION("a chord of the synth")
+    {
+        play(64, 70, 1.0f);
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 100, 0.5}, {64, 70, 1}});
+        play(67, 80, 2.0f);
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 100, 0.5}, {64, 70, 1}, {67, 80, 2}});
+    }
+    SECTION("until the new key's release the drum is as long as it was")
+    {
+        REQUIRE(rec.onEvent(scalePad(2, 4, 70, 64 - 60), 0, 0));
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 100, 0.5}, {64, 70, 0.5}});
+        REQUIRE(rec.onEvent(keyUp(2, 4, 0.25f, 64 - 60, true), 0, 0));
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 100, 0.5}, {64, 70, 0.25}});
+        CHECK(lockValue(bus, 2, 4, model::LockSlot::MidiLength) == 0.5); // not the old note's 4
+    }
+    SECTION("the synth comes after a drum in the same pass")
+    {
+        play(26, 110, 0.25f);
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 100, 0.5}, {26, 110, 0.25}, {60, 90, 4}});
+        play(62, 50, 1.0f);
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 100, 0.5}, {26, 110, 0.25}, {62, 50, 1}});
+        rec.update(true, false);
+        REQUIRE(bus.undo()); // the pass
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 100, 0.5}, {60, 90, 4}});
+    }
+    SECTION("the same key, softer")
+    {
+        play(24, 30, 0.5f);
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 30, 0.5}, {60, 90, 4}});
+    }
+    SECTION("the plug-in hears which key is the new one")
+    {
+        rec.keepsNote = [](int, int, int played, int held) { return played == 62 && held == 24; };
+        play(62, 50, 1.0f);
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 100, 0.5}, {62, 50, 1}});
+    }
+    SECTION("a plug-in that does not say")
+    {
+        rec.keepsNote = [](int, int, int, int) { return false; };
+        play(24, 30, 1.0f);
+        CHECK(heardOn(bus, 2, 4) == Heard {{24, 30, 1}});
+    }
+}
+
 TEST_CASE("end to end: three SCALE pads of one step record their own velocities and holds",
           "[midi-in-tracks][scale-pads][chord-notes]")
 {

@@ -1488,6 +1488,51 @@ TEST_CASE("PluginHost: a project opened with a plug-in that names its keys keeps
     CHECK(rig.track().midiScale == model::MidiScale {});
 }
 
+TEST_CASE("PluginHost: on its open page a plug-in can take its named keys off the pads and put them back",
+          "[plugin][pads][clap-rules]")
+{
+    ChosenRig rig;
+    const auto changed = rig.lib.value().function<ClapFixtureNoteNamesChangedFn>("clap_fixture_note_names_changed");
+    REQUIRE(changed != nullptr);
+    const auto name = [&](std::uint32_t count) {
+        rig.probe->noteNames = count;
+        changed();
+        rig.frames();
+        rig.router.view("plugin.page");
+    };
+    rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, 0, "test.instrument"));
+    rig.frames();
+    REQUIRE(rig.plugins->tracks().live(0, 0));
+    const auto scale = [&] { return rig.track().midiScale; }; // of the project there is now
+    name(16);
+    CHECK(scale() == model::MidiScale {}); // its page is closed, so nobody asked for it
+    name(0);
+    CHECK(scale() == model::MidiScale {});
+    rig.router.view("plugin.page");
+    REQUIRE(rig.router.command({"plugin.screen", 1, 0, 0}));
+    REQUIRE(rig.plugins->tracks().node(0, 0)->instance().steps().source() != nullptr);
+
+    SECTION("the pads were never on them")
+    {
+        name(16);
+        CHECK(scale() == model::MidiScale {}); // when its names went, the player had the pads elsewhere
+    }
+    SECTION("back and forth")
+    {
+        rig.bus.replaceProject(withPlugin(model::Project {}, 0, 0, "test.instrument"));
+        rig.frames();
+        rig.router.view("plugin.page");
+        for (int k = 0; k < 2; ++k)
+        {
+            name(16);
+            CHECK(scale().type == model::scales::kDrumMap);
+            CHECK_FALSE(rig.bus.canUndo());
+            name(0);
+            CHECK(scale() == model::MidiScale {});
+        }
+    }
+}
+
 TEST_CASE("PluginHost: a chosen instrument that hears the live input says so once", "[plugin][clap-rules]")
 {
     ChosenRig rig;

@@ -69,6 +69,7 @@
 #include "plugin/clap/Events.h"
 #include "plugin/clap/ParamsState.h"
 #include "plugin/clap/SampleMenu.h"
+#include "plugin/clap/Steps.h"
 
 #include <clap/host.h>
 #include <clap/plugin.h>
@@ -353,6 +354,8 @@ public:
     std::uint32_t pageSuggestionSerial() const noexcept { return pageSuggestionSerial_.load(std::memory_order_acquire); }
     bool takeRedrawRequest() noexcept { return redraw_.exchange(false, std::memory_order_acq_rel); }
     SampleMenu& sampleMenu() noexcept { return sampleMenu_; } // the host's BROWSE, asked for by the plug-in
+    Steps& steps() noexcept { return steps_; }                // the track's steps, on the plug-in's own page
+    const Steps& steps() const noexcept { return steps_; }
     bool takePresetLoaded() noexcept { return presetLoaded_.exchange(false, std::memory_order_acq_rel); }
     const std::string& presetError() const noexcept { return presetError_; }
 
@@ -637,6 +640,7 @@ private:
     int touchDrains_ = 0;
     std::uint32_t gesturesSeen_ = 0;
     SampleMenu sampleMenu_ {*this};
+    Steps steps_ {*this};
 
     struct Timer
     {

@@ -318,11 +318,25 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
             }
     }
     const auto& stored = pat.cells[static_cast<std::size_t>(t.value())][static_cast<std::size_t>(step)];
-    if (fresh && plugins::isFoundry(track))
+    const auto stays = [&](int held) { return noteStays(keepsNote, track, scene, t.value(), key, held); };
+    bool regrouped = false;
+    if (! fresh)
     {
-        // A later drum take adds to the step's sounding hits. Use the pitches as stored, before track transpose.
+        // The pass goes on with another of the plug-in's sounds: what that one had on the step before makes room now.
+        auto keys = std::span(c.keys).first(static_cast<std::size_t>(c.count));
+        const auto gone = std::ranges::remove_if(keys, [&](const Key& k) { return k.before && ! stays(k.note); });
+        regrouped = ! gone.empty();
+        c.count -= static_cast<int>(gone.size());
+        std::ranges::fill(gone, Key {});
+    }
+    else if (type == model::TrackType::Plugin)
+    {
+        // A later take adds to the drums and the parts it leaves alone. Use the pitches as stored, before track transpose.
         std::array<StepNote, base::kMidiNotesPerStep> notes {};
-        c.count = keptNotes(pat, track, t.value(), step, notes);
+        const auto held = std::span(notes).first(static_cast<std::size_t>(keptNotes(pat, track, t.value(), step, notes)));
+        const auto gone = std::ranges::remove_if(held, [&](int k) { return ! stays(k); }, &StepNote::pitch);
+        c.count = static_cast<int>(held.size() - gone.size());
+        regrouped = c.count > 0;
         const auto chord = chordOf(pat, track, t.value(), step, track.seq.offset);
         for (std::size_t i = 0; i < static_cast<std::size_t>(c.count); ++i)
         {
@@ -337,9 +351,13 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
                 kept.at = own->at;
                 kept.take = own->take;
             }
-            longest = std::max(longest, kept.length);
+            kept.before = true;
         }
     }
+    if (regrouped) // the step's LENGTH is its longest note's, and that one may have gone
+        longest = std::ranges::max(c.keys, {}, &Key::length).length;
+    const bool shorter = regrouped && longest > 0.0f &&
+                         lengthOf(longest) != lengthOf(static_cast<float>(storedLength(pat, track, t.value(), step)));
     const bool startsStep = fresh && c.count == 0;
     const bool onStep = e.plays == 0.0f; // a step without an OFF SET plays at the track's
     if (fresh)
@@ -356,7 +374,10 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     }
     const auto kept = std::span(c.keys).first(static_cast<std::size_t>(c.count));
     if (const auto same = std::ranges::find(kept, key, &Key::note); same != kept.end())
+    {
         same->velocity = std::max(same->velocity, velocity);
+        same->before = false;
+    }
     else if (mono || c.count == 0)
     {
         c.keys[0] = played; // AS-1: the latest key is the one it plays
@@ -408,6 +429,8 @@ void Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, b
     // too (recordLength); until then the step keeps the LENGTH it had (a fresh hit that is never released keeps it).
     if (startsStep && ! pad)
         lock(model::LockSlot::MidiLength, std::nullopt);
+    else if (shorter)
+        lock(model::LockSlot::MidiLength, lengthOf(longest));
     if (fresh && type == model::TrackType::Plugin) // it adds to the notes: the take's would sound elsewhere
         lock(model::LockSlot::Pitch, std::nullopt);
     if (moves) // an older OFF SET lock would play over the cell's, and a plain 0 at the track's

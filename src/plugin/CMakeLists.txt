@@ -16,6 +16,7 @@ app_module(plugin
         clap/SampleMenu.cpp
         clap/ScreenExt.cpp
         clap/StateFiles.cpp
+        clap/Steps.cpp
         clap/UserPresets.cpp
         lv2/Metadata.cpp
         lv2/Adapter.cpp

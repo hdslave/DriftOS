@@ -72,6 +72,21 @@ TEST_CASE("CLAP Events clamp velocities, reject non-finite values, and count out
     std::memcpy(&note, noteHeader, sizeof note);
     CHECK(note.velocity == Catch::Approx(1.0));
 
+    // A plug-in can tell what is played by hand from what the steps play.
+    using engine::notes::NoteSource;
+    for (const auto source : {NoteSource::Pad, NoteSource::Midi, NoteSource::Sequencer, NoteSource::Retrigger,
+                              NoteSource::Repeat, NoteSource::Preview})
+        for (const auto kind : {NK::On, NK::Off})
+        {
+            InputEvents one;
+            auto e = on;
+            e.kind = kind;
+            e.source = source;
+            REQUIRE(plugin::clap::pushNote(one, NoteDialect::Clap, 0, e, 64));
+            const bool steps = source == NoteSource::Sequencer || source == NoteSource::Retrigger;
+            CHECK(one.at(0)->flags == (steps ? 0u : static_cast<std::uint32_t>(CLAP_EVENT_IS_LIVE)));
+        }
+
     // Non-finite Bend, Pressure, and Cc are rejected before std::lround.
     for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
                       -std::numeric_limits<float>::infinity()})
