@@ -19,6 +19,7 @@
 #include "base/Result.h"
 #include "dsp/SampleBuffer.h"
 #include "services/library/AudioFile.h"
+#include "services/library/Overview.h"
 
 #include <atomic>
 #include <cstdint>
@@ -40,12 +41,14 @@ struct DecodeOptions
     const std::atomic<bool>* cancel = nullptr;       // set → the decode stops with kCancelled
     std::atomic<float>* progress = nullptr;          // 0…1 while decoding
     bool keepFloat = false;                          // store float whatever the source (callers reading floats())
+    bool wantFileId = false;                         // give DecodeReport::fileId too: taken from the same reading
 };
 
 struct DecodeReport
 {
     AudioFileInfo source {};
     std::vector<std::string> notes; // user-facing notes: mixdown, resampling, truncation, length warning
+    std::string fileId;             // when asked for: "sha256:<hex>" of the whole file (Locations.h's contentIdOfFile)
     bool mixedDown = false, resampled = false, truncated = false, longSample = false, partial = false;
     bool tooManyOpen = false; // LongSamples: it could play from the drive if fewer other long samples were open
 };
@@ -54,6 +57,7 @@ struct DecodedAudio
 {
     SampleBufferPtr buffer;                         // refs = 0; the pool publishes it
     std::optional<std::int64_t> loopStart, loopEnd; // the file's loop, in buffer (engine-rate) frames
+    std::shared_ptr<const Overview> overview;       // its waveform, when reading the file has made it (LongSamples.h)
 };
 
 class Decoder

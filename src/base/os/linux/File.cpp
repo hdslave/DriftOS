@@ -308,7 +308,7 @@ InputFile::~InputFile()
 }
 
 InputFile::InputFile(InputFile&& other) noexcept
-    : fd_(std::exchange(other.fd_, -1)), size_(std::exchange(other.size_, 0))
+    : fd_(std::exchange(other.fd_, -1)), size_(std::exchange(other.size_, 0)), keep_(std::exchange(other.keep_, false))
 {
 }
 
@@ -319,6 +319,7 @@ InputFile& InputFile::operator=(InputFile&& other) noexcept
         close();
         fd_ = std::exchange(other.fd_, -1);
         size_ = std::exchange(other.size_, 0);
+        keep_ = std::exchange(other.keep_, false);
     }
     return *this;
 }
@@ -327,7 +328,7 @@ void InputFile::close() noexcept
 {
     if (fd_ < 0)
         return;
-    if (size_ >= 2 * 1024 * 1024) // small files are browsed repeatedly
+    if (size_ >= 2 * 1024 * 1024 && ! keep_) // small files are browsed repeatedly
         (void)::posix_fadvise64(fd_, 0, 0, POSIX_FADV_DONTNEED);
     ::close(fd_);
     fd_ = -1;
