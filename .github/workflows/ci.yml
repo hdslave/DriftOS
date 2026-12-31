@@ -23,9 +23,10 @@ concurrency:
 
 jobs:
   # Each job's timeout is at least twice its longest run in the 200 completed runs from 2026-12-08 to 2026-12-14, and
-  # 10 minutes at least, so a hung test stops there instead of at GitHub's 6-hour default. The longest were the full
-  # suites of manual and tag runs: linux-gcc 80, headless 78, the unit build and ARM suite 59 minutes. linux-release
-  # had no runs yet: its 45 minutes is an estimate.
+  # 10 minutes at least, so a hung test stops there instead of at GitHub's 6-hour default. linux-release had no runs
+  # yet: its 45 minutes is an estimate. The full suites of manual and tag runs have grown since: on 2026-12-31
+  # linux-gcc and headless took over 3 hours on slow runners, so each is two jobs there, and the unit build and ARM
+  # suite took 145 minutes.
   lint:
     name: layers and lint
     runs-on: ubuntu-24.04
@@ -66,13 +67,17 @@ jobs:
         run: "! grep SKIPPED launcher-tests.log"
 
   build:
-    name: ${{ matrix.preset }}
+    name: ${{ matrix.preset }}${{ matrix.part && format(' (tests {0} of 2)', matrix.part) || '' }}
     strategy:
       fail-fast: false
       matrix:
-        preset: [linux-gcc, linux-clang, headless]
+        include: >-
+          ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+          && '[{"preset": "linux-gcc", "part": 1}, {"preset": "linux-gcc", "part": 2}, {"preset": "linux-clang"},
+          {"preset": "headless", "part": 1}, {"preset": "headless", "part": 2}]'
+          || '[{"preset": "linux-gcc"}, {"preset": "linux-clang"}, {"preset": "headless"}]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
         with:
@@ -112,7 +117,8 @@ jobs:
           build/headless/tests/tests_platform_headless
       - name: Full unit tests
         if: env.FULL_TEST_SUITE == 'true'
-        run: ctest --preset ${{ matrix.preset }}
+        # Every second test from the job's part on, one after another: some of them measure time.
+        run: ctest --preset ${{ matrix.preset }} ${{ matrix.part && format('-I {0},,2', matrix.part) || '' }}
       - name: Boot smoke (2 s, tone into a WAV file)
         # The CI runner has no desktop D-Bus session. The smoke check exercises boot and audio.
         run: scripts/smoke-boot.sh build/${{ matrix.preset }}/src/app/driftos --display=none --dbus_library=off
@@ -155,9 +161,9 @@ jobs:
     # The release waits for every job.
     needs: lint
     runs-on: ubuntu-24.04
-    # The ARM suite took 110 to 128 minutes with one test program after another, and over 140 on a slow runner. They run
-    # side by side since. Building the toolchain image cold adds about 13.
-    timeout-minutes: 150
+    # The ARM suite's test programs run side by side. With them the job took 80 to 90 minutes on 2026-12-31, and 145 on a
+    # slow runner. Building the toolchain image cold adds about 13.
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7
         with:
