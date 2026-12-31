@@ -80,7 +80,9 @@ jobs:
       - name: Dependencies
         run: .github/scripts/install-ubuntu-deps.sh ninja-build libasound2-dev libx11-dev libxext-dev libxi-dev libegl-dev libgles-dev clang
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }}
+        # Two links at a time: four test programs with the sanitizers and debug information need more than the runner's
+        # 16 GB, and GitHub then stops the machine.
+        run: cmake --preset ${{ matrix.preset }} -DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link
       - name: Build
         run: |
           if [ "$FULL_TEST_SUITE" = true ]; then
