@@ -30,7 +30,8 @@ the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which s
 In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and a pale outline marks the other unmuted tracks.
 
 - Sixteen tracks: Sample, Thru (the audio input through the track's effects), External MIDI, PLUGIN and DECK
-  tracks. A DECK plays a whole song from the stick, two at once, with scratching, hot cues, beat sync, key and an XY pad.
+  tracks. A DECK plays a whole song from the stick, two at once, with scratching, hot cues, loops, beat sync, key and an
+  XY pad.
   In SLICE mode hold a step and press a lit pad to sequence its hot cue. Use step 1 to launch on the downbeat.
   Arm REC and tap lit SLICE pads or on-screen hot cues to record a performance. SEQUENCE shows each cue as a
   MIDI note in the piano roll. Notes 36–51 recall cues 1–16 on the deck's input channel and record the same way.

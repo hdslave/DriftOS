@@ -1269,7 +1269,7 @@ The song goes through the track's effects, sends, mute and fader like any other 
 
 ## Cue, sync, nudge and scratch a deck {deckplay}
 
-The full DECK page has the same song with more keys. The tab at the top right shows the scene's other deck and switches to it.
+The full DECK page adds more keys. The tab at the top right switches to the scene's other deck. For loops, see [[deckloop]].
 
 | CUE | While the song plays: back to the cue point and pause. Paused somewhere else: the cue point moves here. Paused on it: plays for as long as you hold the key. Tap PLAY meanwhile to keep it playing. |
 | RESTART | Back to the start, playing on or paused as it was. |
@@ -1286,6 +1286,26 @@ The full DECK page has the same song with more keys. The tab at the top right sh
 Cues are saved with the project. DriftOS also keeps them for the song itself, with its waveform and BPM, so another project that loads the song has them at once.
 
 **Clean up.** UTILITY > SYSTEM > **SONG DATA** lists kept songs. Tap rows or SELECT NOT FOUND, then DELETE; song files and project cues stay (unplugged sticks count as not found).
+
+## Loop a song and jump by beats {deckloop}
+
+On the full DECK page, tap **LOOPS**. The sixteen hot-cue keys turn into loop keys, and the key now says HOT CUES to bring the cues back. The SLICE pads stay hot cues all the time.
+
+| 1/4 BEAT to 32 BEATS | Auto loop. It starts on the beat nearest to what you hear, or right there with QUANTIZE off, and repeats that many beats. Tap another length to change a running loop. |
+| LOOP IN, LOOP OUT | Set the start, then the end, by ear. With QUANTIZE on, both land on the beat. |
+| HALVE, DOUBLE | Make the running loop half or twice as long. Its start stays. |
+| EXIT, RELOOP | Leave the loop and play on. The same key then starts the last loop again. |
+| SLIP | The song keeps running silently while you loop, scratch, pause or hold a hot cue. When you stop, it is where it would have been. |
+| -4 BEATS, +4 BEATS | Jump four beats back or ahead. With SHIFT, sixteen. |
+
+1. Play the song and tap **4 BEATS**. The key lights up, the loop shows as a band on both waveforms, and the page's top line says LOOP 4.
+2. Tap **HALVE** a few times for a build-up, then **EXIT** on the one.
+3. Turn **SLIP** on and do the same again. A second line on the waveform shows where the song will return. Turn SLIP off before you leave the loop to stay where you are.
+4. With SLIP on, hold a lit hot cue on a pad or on the page. It plays for as long as you hold it. With SLIP off, a tap plays on from the cue.
+
+Auto loops and beat jumps need the song's BPM. Until it is found, those keys are dim, and LOOP IN, LOOP OUT and SLIP work. Jumping, cueing or scratching ends a loop. A loop can last about 23 seconds in a 44.1 kHz file and 10 in a 96 kHz file. The page says TOO LONG or TOO SHORT when a loop cannot be made.
+
+**Correct the bar.** When the four lamps count the bar from the wrong beat, tap **SET 1** above them as the first beat plays. DriftOS keeps that with the song. SHIFT + tap goes back to the beat it found.
 
 ## Build a device chain {rack}
 
@@ -1829,7 +1849,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Count-in | [[record]], [[tempo]] |
 | Crossfader | [[xfader]] |
 | Cue and headphones | [[output]] |
-| Decks | [[deck]], [[deckplay]] |
+| Decks | [[deck]], [[deckplay]], [[deckloop]] |
 | Delay | [[timefx]] |
 | Display | [[lan]], [[display]] |
 | DriftNet | [[network]] |

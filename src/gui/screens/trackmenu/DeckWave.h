@@ -64,13 +64,15 @@ private:
         double beat = 0, downbeat = 0, cue = 0;
         std::array<double, base::kPads> hotCues {};
         float aim = -1;
+        base::DeckLoop<double> loop {};
         friend bool operator== (const Marks&, const Marks&) = default;
     };
-    Marks marksOf(const DeckView& v) const noexcept { return {v.beat, v.downbeat, v.cue, v.hotCues, aim_}; }
+    Marks marksOf(const DeckView& v) const noexcept { return {v.beat, v.downbeat, v.cue, v.hotCues, aim_, v.loop}; }
     void hand(bool on);
     void take(float x, bool settled);
     float aimAt(float x) const noexcept;
     void marks(DrawList& dl, const UiContext& ctx, const DeckView& v) const;
+    void loop(DrawList& dl, const UiContext& ctx, const DeckView& v, std::uint32_t ground) const;
 
     ScreenHost* host_;
     int width_, rows_;

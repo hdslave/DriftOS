@@ -153,12 +153,49 @@ void DeckWave::draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::
     const int at = pixel(static_cast<double>(v.fraction()));
     if (at > 0)
         dl.fill({whole_.x, whole_.y, static_cast<float>(at) * px, whole_.h}, theme::withOpacity(ground, 0.6f * fade));
+    loop(dl, ctx, v, ground);
     marks(dl, ctx, v);
     const auto groundInk = theme::withOpacity(ground, fade);
     mark(dl, near_, width_, picture_->playhead(), 2, p.playhead, groundInk);
     mark(dl, whole_, width_, at, 2, p.playhead, groundInk);
     if (aim_ >= 0)
         mark(dl, whole_, width_, pixel(static_cast<double>(aim_)), 2, p.accent, groundInk);
+}
+
+// The loop as a band between its two ends in both parts, grey once it is left (RELOOP starts it again); and where the
+// song would be by now with SLIP.
+void DeckWave::loop(DrawList& dl, const UiContext& ctx, const DeckView& v, std::uint32_t ground) const
+{
+    const auto& p = ctx.palette;
+    const auto& l = v.loop;
+    if (v.length <= 0 || v.wave.perSecond <= 0)
+        return;
+    const auto part = [&](RectF r, auto pixelAt) {
+        const auto line = [&](double seconds, std::uint32_t ink) {
+            if (const int x = pixelAt(seconds); x >= 0 && x < width_)
+                mark(dl, r, width_, x, 2, ink, ground);
+        };
+        if (l.in >= 0)
+        {
+            const auto ink = l.active || l.pending() ? p.warn : p.text3;
+            const int first = std::max(0, pixelAt(l.in)), last = l.active ? std::min(width_, pixelAt(l.out)) : 0;
+            if (last > first)
+            {
+                RectF band {r.x + static_cast<float>(first) * px, r.y, static_cast<float>(last - first) * px, r.h};
+                dl.fill(band, theme::withOpacity(ink, 0.16f));
+                band.h = 3 * px;
+                dl.fill(band, ink);
+            }
+            line(l.in, ink);
+            if (l.out > l.in)
+                line(l.out, ink);
+        }
+        if (l.returning >= 0)
+            line(l.returning, p.accent);
+    };
+    constexpr std::int64_t kFar = 1 << 20;
+    part(near_, [&](double t) { return static_cast<int>(std::clamp(picture_->pixelOf(v, t), -kFar, kFar)); });
+    part(whole_, [&](double t) { return static_cast<int>(std::lround(std::min(t / v.length, 1.0) * (width_ - 1))); });
 }
 
 // The beats at the edges of the near part, a bar's first one longer; CUE and the hot cues as lines with their names, and

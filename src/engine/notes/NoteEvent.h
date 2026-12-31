@@ -97,6 +97,7 @@ struct NoteEvent
     bool scalePad = false;           // physical pad pressed in SCALE mode
     bool pluginScalePad = false;    // a physical SCALE press routed to a plug-in, even at zero transpose
     DeckPad deck = DeckPad::Play; // a DECK track's live pads and MIDI keys
+    bool cueHeld = false;         // its hot cue is held down: the release comes as an Off with the same pad or key
     bool chordMember = false; // a delayed attack owned by noteId, already resolved
     bool notesLater = false; // all of the trigger's notes come later, as chord members: this event starts none
     int memberLength = 0; // MIDI duration at the original attack; on a PLUGIN track the note's own (OwnNotes), or 0

@@ -48,6 +48,7 @@ public:
     void want(std::int64_t frame) noexcept
     {
         needed_.store(frame, std::memory_order_seq_cst);
+        history_.store(0, std::memory_order_relaxed);
         wanted_.store(frame, std::memory_order_relaxed);
         asked_.store(++asks_, std::memory_order_release);
         if (wake_ != nullptr)
@@ -55,8 +56,11 @@ public:
     }
     bool ready() const noexcept { return answered_.load(std::memory_order_acquire) == asks_; }
     // Frames from `frame` on stay readable. False: some of them are gone already (ask for the place with want).
-    bool hold(std::int64_t frame) noexcept
+    // A loop retains already played frames. The decoder still needs to know
+    // the actual margin in front of the playhead when deciding which song is urgent.
+    bool hold(std::int64_t frame, int history = 0) noexcept
     {
+        history_.store(history, std::memory_order_relaxed);
         needed_.store(frame, std::memory_order_seq_cst);
         return begin_.load(std::memory_order_seq_cst) <= frame;
     }
@@ -142,6 +146,10 @@ public:
     {
         return end_.load(std::memory_order_relaxed) - needed_.load(std::memory_order_acquire);
     }
+    std::int64_t playableAhead() const noexcept
+    {
+        return ahead() - history_.load(std::memory_order_relaxed);
+    }
     // Adds n interleaved frames at end(), dropping the oldest. False: the reader still needs what they would replace
     // (try again later; nothing was written).
     bool append(const std::int16_t* frames, std::int64_t n) noexcept
@@ -177,6 +185,7 @@ private:
     const std::unique_ptr<std::int16_t[]> data_;
     const std::shared_ptr<StreamWake> wake_;
     std::atomic<std::int64_t> begin_ {0}, end_ {0}; // written by the streamer
+    std::atomic<int> history_ {0}; // scheduling hint only, never used for ring ownership
     std::atomic<std::int64_t> needed_ {0}, wanted_ {0}; // written by the reader
     std::atomic<std::uint32_t> asked_ {0}, answered_ {0};
     std::atomic<bool> finished_ {false};

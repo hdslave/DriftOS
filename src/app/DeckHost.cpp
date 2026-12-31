@@ -206,6 +206,7 @@ void DeckHost::opened(Deck& deck, Opened result)
             break;
         }
     latestCues(deck.kept, deck.data);
+    deck.player->setBeatOne(deck.data.beatOne);
     deck.feed->setCues(deck.data.cue, deck.data.hotCues);
     deck.pad = makePad(deck);
     deck.load = DeckStatus::Load::Ready;
@@ -232,6 +233,7 @@ void DeckHost::latestCues(std::string_view song, decks::SongData& data) const
     for (const auto& d : decks_)
         if (d->kept == song && d->player != nullptr && &d->data != &data)
         {
+            data.beatOne = d->data.beatOne;
             data.cue = d->data.cue;
             data.hotCues = d->data.hotCues;
         }
@@ -592,6 +594,8 @@ void DeckHost::follow(int scene, int queued)
             held = -1; // the player itself lets go when its scene does
     if (cueTrack_ >= 0 && playerAt(scene_, cueTrack_) == nullptr)
         cueTrack_ = -1;
+    if (cueEnds_) // the queue was full
+        endHotCue();
 
     if (settled_)
         return;
@@ -645,6 +649,8 @@ void DeckHost::exchange(int scene, int a, int b)
         deck->track = moved(deck->track);
     stripTrack_ = moved(stripTrack_);
     cueTrack_ = moved(cueTrack_);
+    if (heldCue_.deckCueScene == scene)
+        heldCue_.track = static_cast<std::uint8_t>(moved(heldCue_.track));
     for (auto& held : hands_)
         held = moved(held);
 }
@@ -711,6 +717,7 @@ DeckStatus DeckHost::status(int scene, int track) const
         out.playing = state.playing;
         out.waiting = state.waiting;
         out.position = state.position;
+        out.loop = state.loop;
         out.frames = deck->player->frames();
         out.sampleRate = deck->player->sampleRate();
         out.cueing = state.cueing;
@@ -724,6 +731,8 @@ DeckStatus DeckHost::status(int scene, int track) const
         out.analysed = deck->feed->analysed() || deck->feed->cutOff();
         std::uint32_t seen = 0;
         (void) deck->feed->grid()->read(out.grid, seen);
+        out.markedBar = deck->data.beatOne >= 0;
+        out.grid = out.grid.anchored(deck->data.beatOne);
         if (deck->feed->failed())
             out.error = "The song's file cannot be read any more";
     }
@@ -757,6 +766,7 @@ void DeckHost::cue(int scene, int track, bool down)
 
 void DeckHost::hotCue(int scene, int track, int i)
 {
+    endHotCue();
     auto* player = playerAt(scene, track);
     if (! player || i < 0 || i >= base::kPads)
         return;
@@ -771,7 +781,42 @@ void DeckHost::hotCue(int scene, int track, int i)
     note.track = static_cast<std::uint8_t>(track);
     note.key = static_cast<std::uint8_t>(model::kFirstDeckCue + i);
     note.velocity = 100;
-    bridge_.postNote(note);
+    if (bridge_.postNote(note))
+        heldCue_ = note;
+}
+
+void DeckHost::endHotCue()
+{
+    if (heldCue_.deckCueScene < 0)
+        return;
+    heldCue_.velocity = 0;
+    cueEnds_ = ! bridge_.postNote(heldCue_);
+    if (! cueEnds_)
+        heldCue_ = {};
+}
+
+void DeckHost::loop(int scene, int track, base::LoopAction action, int eighths)
+{
+    if (auto* player = playerAt(scene, track))
+        player->loop(action, eighths);
+}
+
+bool DeckHost::markBeatOne(int scene, int track, bool reset)
+{
+    if (playerAt(scene, track) == nullptr)
+        return false;
+    auto* deck = find(track, trackAt(bus_.project(), scene, track).deck.song);
+    const auto s = status(scene, track);
+    if (deck == nullptr || (! reset && (! s.grid.known() || s.waiting || s.position < 0 || s.position >= s.frames)))
+        return false;
+    for (auto& d : decks_) // it is the song's, on whatever deck it is
+        if (d->kept == deck->kept && d->player != nullptr)
+        {
+            d->data.beatOne = reset ? -1 : s.position;
+            d->player->setBeatOne(d->data.beatOne);
+        }
+    deck->unsaved = kKeepAfter;
+    return true;
 }
 
 void DeckHost::clearHotCue(int scene, int track, int i)

@@ -38,6 +38,7 @@ struct SongData
     bool analysed = false; // read through: `grid` and the picture are final
     dsp::BeatGrid grid {};
     std::int64_t framesPerColumn = 0; // the picture's
+    std::int64_t beatOne = -1; // source frame marked by the DJ, independent of the analyser's grid
     std::int64_t cue = 0;
     std::array<std::int64_t, base::kPads> hotCues = [] {
         std::array<std::int64_t, base::kPads> none {};

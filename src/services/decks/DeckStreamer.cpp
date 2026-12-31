@@ -49,7 +49,7 @@ SongFeed::Need SongFeed::serve() noexcept
         window_->finish();
         return Need::Nothing;
     }
-    return window_->ahead() < safe() ? Need::Now : Need::More;
+    return window_->playableAhead() < safe() ? Need::Now : Need::More;
 }
 
 std::int64_t SongFeed::safe() const noexcept
@@ -62,7 +62,9 @@ bool SongFeed::urgent() const noexcept
 {
     std::int64_t frame = 0;
     std::uint32_t serial = 0;
-    return window_->asked(frame, serial) || (! over_ && window_->ahead() < safe());
+    // (A loop keeps its beginning: with a long one the window can be full before the margin is there.)
+    return window_->asked(frame, serial) ||
+           (! over_ && window_->playableAhead() < safe() && window_->ahead() < window_->capacity() / 4 * 3);
 }
 
 bool SongFeed::picture() noexcept
