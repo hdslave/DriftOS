@@ -130,17 +130,23 @@ std::string replacedMessage(int n)
                   : std::to_string(n) + " parameters this version does not know were replaced by their defaults.";
 }
 
-// SAVE's message for samples that are not in the project: `missing` were not found, and `left` do not fit on `disk`.
-std::string samplesMessage(const std::vector<std::string>& missing, int left, std::string_view disk)
+// SAVE's message for samples that are not in the project: `missing` were not found, `older` could not replace the copies
+// that it has, and `left` do not fit on `disk`.
+std::string samplesMessage(const std::vector<std::string>& missing, const std::vector<std::string>& older, int left,
+                           std::string_view disk)
 {
-    constexpr std::size_t kNamed = 3; // the message's room
     std::string text;
-    for (std::size_t i = 0; i < std::min(missing.size(), kNamed); ++i)
-        text += (i == 0 ? "Not found, so not in the project: " : ", ") + missing[i];
-    if (missing.size() > kNamed)
-        text += " and " + std::to_string(missing.size() - kNamed) + " more";
-    if (! text.empty())
-        text += ". ";
+    const auto name = [&text](const char* what, const std::vector<std::string>& files) {
+        constexpr std::size_t kNamed = 3; // the message's room
+        for (std::size_t i = 0; i < std::min(files.size(), kNamed); ++i)
+            text += (i == 0 ? what : ", ") + files[i];
+        if (files.size() > kNamed)
+            text += " and " + std::to_string(files.size() - kNamed) + " more";
+        if (! files.empty())
+            text += ". ";
+    };
+    name("Not found, so not in the project: ", missing);
+    name("Not copied, so the project keeps its older version of ", older);
     if (left == 1)
         text += "1 sample does not fit on " + std::string(disk) + ". The project plays it from where it is.";
     else if (left > 1)
@@ -618,7 +624,7 @@ public:
         std::erase_if(missing, [this](const auto& name) { return std::ranges::count(told_.missing, name) != 0; });
         told_.missing.insert(told_.missing.end(), missing.begin(), missing.end());
         const int before = std::exchange(told_.left, doc_.withoutRoomInLastSave());
-        const auto samples = samplesMessage(missing, told_.left > before ? told_.left : 0, disk);
+        const auto samples = samplesMessage(missing, doc_.olderInLastSave(), told_.left > before ? told_.left : 0, disk);
         auto text = doc_.leftByLastSave() ? std::string("Saved without the files that only the missing USB stick has.")
                                           : replacedMessage(doc_.replacedByLastSave());
         if (! text.empty() && ! samples.empty())
@@ -786,6 +792,8 @@ public:
         source.bundle = held->bundle;
         if (samples_ != nullptr)
             source.samples = samples_->sources(*project, {});
+        if (context_.plugins != nullptr)
+            source.pluginFiles = context_.plugins->fileSources(true);
         source.recordings = {doc_.autosaveCopy()};
         source.version = APP_VERSION;
         source.anyway = request.anyway;

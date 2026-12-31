@@ -145,6 +145,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   stick as it is. A sample that is missing or does not fit is named, and the rest is saved. To leave samples where they
   are, set **UTILITY › SYSTEM › COPY SAMPLES INTO PROJECT** to **OFF**. The first SAVE of an older project takes longer
   because of the copying. **CREATE NEW** opens an empty project at once, and its first SAVE names it.
+- **What plug-ins play is saved too**: the WAV files on Foundry's drums, and a SoundFont, or an SFZ instrument with all its
+  samples. The project then plays its own copies, whatever happens to the files in your library. To use a file that
+  you have changed since, load it again in the plug-in and SAVE. Copies that nothing plays any more stay in the project,
+  as samples do. Another plug-in's own files are not included.
 - If the power goes or the stick is pulled out during a SAVE, the project is there as it was before or as it was saved. On
   a FAT32 stick DriftOS may then ask you to check the drive for errors on a computer. Until you have, keep what ends in
   **.orphan-1**: it may share data with a project.
@@ -155,7 +159,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   scene, the samples its tracks play, frozen tracks, and the plug-ins it uses with their settings. Anything it cannot
   find is named before it saves. OPEN lists the file and makes a project of it. If plug-ins in it are not installed,
   **PLUG-INS** offers to install them. A plug-in you have already is never replaced.
-  Files that a plug-in plays from your own folders are not in the package.
+  The files that plug-ins play go along as in a SAVE.
 - **SAVE AS PACKAGE › STOCK SP-16 › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/` on
   the stick, where the stock software saves and lists its own. It has no plug-ins.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.

@@ -35,6 +35,7 @@ app_module(services
         library/SampleLibrary.cpp
         library/SamplePool.cpp
         library/SampleStreamer.cpp
+        library/SfzFiles.cpp
         library/StreamScheduler.cpp
         library/TrackSamples.cpp
         library/Workers.cpp

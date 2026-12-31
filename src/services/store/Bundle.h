@@ -84,6 +84,9 @@ struct Folder
     std::vector<std::pair<std::string, std::filesystem::path>> files; // (file name, source)
 };
 
+// The folder of the files that plug-ins play (plugin/clap/NamedFiles.h), which goes where samples/ goes.
+inline constexpr const char* kPluginFiles = "plugin-files";
+
 struct SaveOptions
 {
     Dirty dirty = Dirty::all();

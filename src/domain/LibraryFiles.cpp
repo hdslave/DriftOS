@@ -4,6 +4,7 @@
 #include "base/os/File.h"
 #include "domain/Projects.h"
 #include "model/Project.h"
+#include "plugin/clap/NamedFiles.h"
 #include "services/interop/sp16/PrjBundle.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StockDisk.h"
@@ -987,7 +988,8 @@ Result<std::vector<fs::path>> unused(const Catalog& catalog, const fs::path& fol
         if (fs::is_directory(status) && (path.filename().string().starts_with('.') ||
                                         projects::extensionIs(path, projects::kExtension)))
             it.disable_recursion_pending();
-        if (fs::is_regular_file(status) && lib::isAudioFileName(path.filename().string()) && ! used.contains(normalized(path)))
+        if (fs::is_regular_file(status) && lib::isAudioFileName(path.filename().string()) &&
+            ! used.contains(normalized(path)) && plugin::clap::originalOf(path.string()) == path.string()) // a plug-in may play it
             files.push_back(path);
     }
     if (ec)

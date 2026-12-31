@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <iterator>
 #include <map>
@@ -834,6 +836,22 @@ Result<void> AtomicWriter::stageFrom(const Path& from, const Path& folder, const
     return {};
 }
 
+bool sameContent(const fs::path& a, const fs::path& b)
+{
+    const auto one = base::os::InputFile::open(a.string()), other = base::os::InputFile::open(b.string());
+    if (! one || ! other || one->size() != other->size())
+        return false;
+    std::vector<std::byte> x(64 * 1024), y(x.size());
+    for (std::int64_t at = 0; at < one->size(); at += static_cast<std::int64_t>(x.size()))
+    {
+        const auto n = static_cast<std::size_t>(std::min<std::int64_t>(static_cast<std::int64_t>(x.size()), one->size() - at));
+        if (one->read(at, x.data(), n) != n || other->read(at, y.data(), n) != n || ! std::equal(x.begin(), x.end(), y.begin()))
+            return false;
+        Pace::point(2 * n);
+    }
+    return true;
+}
+
 Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, const std::function<bool(const Path&)>& skip,
                                       Stage how)
 {
@@ -883,8 +901,8 @@ Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, cons
         if (present(dst))
         {
             // One of two files that differ in letters only, or the short name of a longer one: this disk has one file for
-            // both, and the project would play that for both.
-            if (staged.contains(small(rel.generic_string())) || isAlias(dst))
+            // both, and the project would play that for both. (An SFZ from a FAT disk can call one file by two such names.)
+            if ((staged.contains(small(rel.generic_string())) && ! sameContent(source, dst)) || isAlias(dst))
                 return Result<void>::failure("Could not save: this disk cannot tell " + rel.filename().string() +
                                                  " from another file of the project",
                                              str(source));

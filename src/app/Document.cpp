@@ -122,6 +122,8 @@ struct Document::SaveJob
     Companions companions;
     std::optional<domain::projectSamples::Sources> samples; // the hook's
     domain::projectSamples::Collected collected;
+    std::optional<domain::pluginFiles::Sources> plugged; // the hook's
+    domain::pluginFiles::Collected pluggedIn;
     store::SaveOptions options;
     edit::DirtyChunks chunks {}; // taken from the bus: marked again when the save fails
     int replaced = 0;            // the open file's values this build does not name, in the chunks the save writes
@@ -144,10 +146,13 @@ struct Document::SaveJob
             options.folders.push_back(companions(*snapshot, openBundle));
         if (result && companions)
             result = checkVolume();
-        if (samples)
+        if (samples || plugged)
             options.samples = [this](const fs::path& staging, const fs::path& kept)
             {
-                collected = domain::projectSamples::collect(*snapshot, *samples, staging, kept, &leaving);
+                if (samples)
+                    collected = domain::projectSamples::collect(*snapshot, *samples, staging, kept, &leaving);
+                if (plugged && ! options.folders.empty())
+                    pluggedIn = domain::pluginFiles::collect(*snapshot, options.folders.back(), *plugged, staging, kept, &leaving);
                 return collected.samples.empty() ? nullptr : &collected.samples;
             };
         if (result)
@@ -662,6 +667,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     leftByLastSave_ = false;
     missingInLastSave_.clear();
     withoutRoomInLastSave_ = 0;
+    olderInLastSave_.clear();
     if (fileEditInProgress_)
         return base::Result<void>::failure("A file operation is still in progress");
     if (readOnly())
@@ -759,6 +765,8 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     job->companions = companions_;
     if (samples_.sources)
         job->samples = samples_.sources(bus_.project(), job->bundle);
+    if (pluginFiles_.sources)
+        job->plugged = pluginFiles_.sources(! job->samples || job->samples->copy);
     // A restored recording may exist only in the autosave. Finish its write before handing the paths to the worker.
     autosave_.waitForWrite();
     job->options.recordingsFrom = {autosave_.file(), restoredFrom_};
@@ -799,8 +807,13 @@ base::Result<void> Document::finishSave(bool notify)
         }
         if (samples_.saved)
             samples_.saved(bus_.project(), job->collected.paths);
+        if (pluginFiles_.saved && job->plugged)
+            pluginFiles_.saved(*job->plugged, job->pluggedIn);
         missingInLastSave_ = std::move(job->collected.missing);
-        withoutRoomInLastSave_ = job->collected.noRoom;
+        for (auto& name : job->pluggedIn.missing)
+            missingInLastSave_.push_back(std::move(name));
+        withoutRoomInLastSave_ = job->collected.noRoom + job->pluggedIn.noRoom;
+        olderInLastSave_ = std::move(job->pluggedIn.older);
         unread_ &= ~job->written; // written from the project now (SAVE AS: every scene)
         if (unread_.none())
             unreadFiles_.reset();
@@ -812,6 +825,8 @@ base::Result<void> Document::finishSave(bool notify)
         for (std::size_t i = 0; i < unknownValues_.size(); ++i) // the written chunks hold the defaults now
             if (rewrites(job->options.dirty, i))
                 unknownValues_[i] = 0;
+        if (! olderInLastSave_.empty())
+            bus_.markModified({}); // what plays is not what the project has
     }
     else
     {
