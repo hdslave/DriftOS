@@ -473,6 +473,7 @@ conf={name}.conf
 prefix={name.upper()}_
 animation=vhs
 splash={SPLASH}
+units=sp16,djs1000
 """
 
 
