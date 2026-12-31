@@ -121,7 +121,7 @@ struct NoSeat final : WaylandSeatClient
 };
 } // namespace
 
-TEST_CASE("a Wayland window: fixed size, decorations, paced soft frames, close", "[wayland]")
+TEST_CASE("a Wayland window: fixed size, decorations, paced soft frames, close", "[wayland][serial]")
 {
     Compositor compositor;
     if (! compositor.ok)

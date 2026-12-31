@@ -5,7 +5,7 @@
 
 #include <catch_amalgamated.hpp>
 
-TEST_CASE("the headless platform boots the UI loop on a virtual clock")
+TEST_CASE("the headless platform boots the UI loop on a virtual clock", "[serial]")
 {
     hal::PlatformSettings s {{"clock", "virtual"},
                              {"display", "offscreen"},

@@ -642,7 +642,7 @@ TEST_CASE("DriftNet switches the network tap without replaying buffered tracks",
     CHECK_FALSE(pop(*tap, block));
 }
 
-TEST_CASE("DriftNet route follows Utility only without an explicit launch setting", "[driftnet]")
+TEST_CASE("DriftNet route follows Utility only without an explicit launch setting", "[driftnet][serial]")
 {
     app::SettingsValues prefs;
     const base::threads::ThreadMap map;
@@ -761,7 +761,7 @@ TEST_CASE("DriftNet route follows Utility only without an explicit launch settin
     CHECK_FALSE(bad->tap.consume([](const auto&) {}));
 }
 
-TEST_CASE("DriftNet starts a manual route at once when it is chosen", "[driftnet]")
+TEST_CASE("DriftNet starts a manual route at once when it is chosen", "[driftnet][serial]")
 {
     // The menu writes a choice on the push only, so no intermediate one has to be waited out.
     app::SettingsValues prefs;
@@ -1380,7 +1380,8 @@ TEST_CASE("DriftNet batches a wake's packets and keeps each packet's send result
     }
 }
 
-TEST_CASE("DriftNet sends every flow of a tick with one sequence number, timestamp and SSRC family", "[driftnet]")
+TEST_CASE("DriftNet sends every flow of a tick with one sequence number, timestamp and SSRC family",
+          "[driftnet][serial]")
 {
     using namespace base::os;
     std::array<UdpSocket, kFlows> rx;
@@ -1734,7 +1735,7 @@ TEST_CASE("A DriftNet repair packet rebuilds any one lost packet of its tick", "
     }
 }
 
-TEST_CASE("DriftNet sends repair packets only when asked, one behind every native tick", "[driftnet]")
+TEST_CASE("DriftNet sends repair packets only when asked, one behind every native tick", "[driftnet][serial]")
 {
     using namespace base::os;
     std::array<UdpSocket, kFlows + 1> rx;
@@ -1855,7 +1856,7 @@ TEST_CASE("DriftNet's tap uses no more slots than the device period needs", "[dr
     }
 }
 
-TEST_CASE("DriftNet adds repair packets in place and marks a new session after lost audio", "[driftnet]")
+TEST_CASE("DriftNet adds repair packets in place and marks a new session after lost audio", "[driftnet][serial]")
 {
     using namespace base::os;
     std::array<UdpSocket, 2> rx; // tracks 1-4 and the repair packets
