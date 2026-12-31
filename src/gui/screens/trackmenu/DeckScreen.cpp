@@ -1,13 +1,14 @@
 // DECK: the full page of a DECK track. The song runs through a playhead that stands still, with its beats, CUE and hot
-// cues in it, over the whole song; below them its time, tempo, key and place in the bar, the deck's keys, its sixteen hot
-// cues or, in their place, its loop keys (LOOPS), and its own XY pad. Hold a step to assign a hot cue. TRACK MENU's
-// SEQUENCE shows those steps. SET 1 makes the beat that is heard the first of a bar, SHIFT and a tap there forgets it.
+// cues in it, over the whole song; below them its time, tempo, key and place in the bar, the deck's keys, its sixteen
+// hot cues or, in their place, its loop keys (LOOPS), and its own XY pad. Hold a step to assign a hot cue. TRACK MENU's
+// SEQUENCE shows those steps. -4 and +4 on the song jump by beats, with SHIFT by 16. SET 1 makes the beat that is heard
+// the first of a bar, SHIFT and a tap there forgets it.
 //
-// A finger that moves on the song or stays on it scratches here, or nudges it (JOG); a tap leaves the song alone. One on
-// the whole song jumps. CUE plays as long as it is held. A tap on a hot cue sets it or jumps to it, SHIFT and a tap takes
-// it off, as the pads do in SLICE; with SLIP one plays as long as it is held. STRIP hands the touch strip to this deck:
-// SEARCH moves through the song, SCRATCH or NUDGE does what a finger on the song does. The rotary goes from key to key and
-// presses them; the knobs are the deck's (DeckKnobs.h), the pad's own while its name is selected.
+// A finger that moves on the song or stays on it scratches here, or nudges it (JOG); a tap leaves the song alone. One
+// on the whole song jumps. CUE plays as long as it is held. A tap on a hot cue sets it or jumps to it, SHIFT and a tap
+// takes it off, as the pads do in SLICE; with SLIP one plays as long as it is held. STRIP hands the touch strip to this
+// deck: SEARCH moves through the song, SCRATCH or NUDGE does what a finger on the song does. The rotary goes from key
+// to key and presses them; the knobs are the deck's (DeckKnobs.h), the pad's own while its name is selected.
 #include "gui/core/Owners.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/ScreenSpec.h"
@@ -51,6 +52,10 @@ constexpr RectF kBody = pixels(4, 88, 792, 310);
 constexpr int kWaveW = 784, kWaveRows = 104; // in pixels
 constexpr RectF kWave = pixels(8, 91, kWaveW, kWaveRows);
 
+// The jumps by beats, see-through keys in the upper right corner of the song: back, ahead.
+constexpr int kJumpBeats = 4, kShiftedJumpBeats = 16;
+constexpr RectF jumpRect(int i) noexcept { return pixels(704 + 44 * i, 95, 40, 40); }
+
 constexpr RectF kInfo = pixels(4, 232, 792, 28);
 constexpr RectF kBeatOne = pixels(238, 232, 96, 28); // the four beats of the bar, and SET 1
 constexpr RectF kOther = pixels(598, 232, 198, 28);  // the scene's other deck
@@ -73,7 +78,8 @@ enum Key : int
 };
 constexpr std::string_view kLabels[kKeys] = {"CUE", "PLAY", "RESTART", "SYNC", "QUANTIZE", "JOG", "STRIP", "LOOPS"};
 constexpr int kHotCue0 = kKeys, kPadItem = kHotCue0 + base::kPads, kOtherItem = kPadItem + 1,
-              kBeatOneItem = kOtherItem + 1, kItems = kBeatOneItem + 1;
+              kBeatOneItem = kOtherItem + 1, kBackItem = kBeatOneItem + 1,
+              kAheadItem = kBackItem + 1, kItems = kAheadItem + 1;
 
 // The loop keys, in the hot cues' places.
 using Loop = base::LoopAction;
@@ -82,17 +88,15 @@ struct LoopKey
     std::string_view label;
     Loop action = Loop::Auto;
     int eighths = 0; // of a beat, Auto's
-    int jump = 0;    // … or a jump by so many beats
 };
-constexpr int kReloop = 4, kSlip = 5;
-constexpr std::array<LoopKey, base::kPads> kLoopKeys {{{"LOOP IN", Loop::In},
+constexpr int kReloop = 4, kSlip = 5, kLoops = 14;
+constexpr int kLoopsAcross = kLoops - kCuesAcross; // six wide ones over the lengths
+constexpr std::array<LoopKey, kLoops> kLoopKeys {{{"LOOP IN", Loop::In},
                                                        {"LOOP OUT", Loop::Out},
                                                        {"HALVE", Loop::Half},
                                                        {"DOUBLE", Loop::Double},
                                                        {"RELOOP", Loop::Reloop},
                                                        {"SLIP", Loop::Slip},
-                                                       {"-4 BEATS", Loop::Auto, 0, -4},
-                                                       {"+4 BEATS", Loop::Auto, 0, 4},
                                                        {"1/4 BEAT", Loop::Auto, 2},
                                                        {"1/2 BEAT", Loop::Auto, 4},
                                                        {"1 BEAT", Loop::Auto, 8},
@@ -101,7 +105,6 @@ constexpr std::array<LoopKey, base::kPads> kLoopKeys {{{"LOOP IN", Loop::In},
                                                        {"8 BEATS", Loop::Auto, 64},
                                                        {"16 BEATS", Loop::Auto, 128},
                                                        {"32 BEATS", Loop::Auto, 256}}};
-constexpr int kShiftedJump = 4; // times as far with SHIFT
 bool available(const LoopKey& k, const DeckView& v) noexcept
 {
     if (! v.ready())
@@ -122,6 +125,13 @@ bool available(const LoopKey& k, const DeckView& v) noexcept
 // Three rows of eight: the deck's keys, then the hot cues or the loop keys.
 constexpr RectF keyRect(int i) noexcept { return pixels(4 + 74 * i, 264, 70, 44); }
 constexpr RectF hotCueRect(int i) noexcept { return pixels(4 + 74 * (i % kCuesAcross), 312 + 45 * (i / kCuesAcross), 70, 41); }
+constexpr RectF loopRect(int i) noexcept
+{
+    if (i >= kLoopsAcross)
+        return hotCueRect(kCuesAcross + i - kLoopsAcross);
+    const auto left = [](int k) { return 4 + (592 * k + kLoopsAcross / 2) / kLoopsAcross; }; // whole pixels
+    return pixels(left(i), 312, left(i + 1) - left(i) - 4, 41);
+}
 static_assert(static_cast<int>(kKeys) == kCuesAcross);
 
 class DeckPanel final : public Widget, public StripOwner, public HoldOwner, public LeaveGuard
@@ -228,7 +238,7 @@ public:
         else
             draw::controlFace(dl, ctx.palette, song, draw::plotPanelInk(ctx.palette), tk::radiusS);
         if (v != nullptr && v->ready())
-            wave_.draw(dl, ctx, *v, colour);
+            wave_.draw(dl, ctx, *v, colour), jumps(dl, ctx.palette);
         else
             DeckDisplay::nothing(dl, ctx, isDeck() ? v : nullptr, song);
         info(dl, ctx, v);
@@ -295,8 +305,10 @@ private:
             return v != nullptr && v->otherTrack > 0;
         if (i == kBeatOneItem)
             return v != nullptr && v->ready() && (host_->state().shift ? v->markedBar : v->beat > 0 && ! v->waiting);
+        if (i == kBackItem || i == kAheadItem)
+            return v != nullptr && v->ready() && v->beat > 0;
         if (i >= kHotCue0 && i < kPadItem && v != nullptr && v->loopKeys)
-            return available(kLoopKeys[static_cast<std::size_t>(i - kHotCue0)], *v);
+            return i < kHotCue0 + kLoops && available(kLoopKeys[static_cast<std::size_t>(i - kHotCue0)], *v);
         return i >= 0 && i < kItems;
     }
     void turn(int detents)
@@ -324,15 +336,14 @@ private:
             host_->selectTrack(v->otherTrack);
         else if (i == kBankItem)
             host_->command({kDeckBank, v->loopKeys ? 0 : 1});
+        else if (i == kBackItem || i == kAheadItem)
+            host_->command({kDeckJump, i == kBackItem ? -jumpBeats() : jumpBeats()});
         else if (i == kBeatOneItem)
             host_->command({kDeckBeatOne, host_->state().shift ? 1 : 0});
         else if (i >= kHotCue0 && v->loopKeys)
         {
             const auto& k = kLoopKeys[static_cast<std::size_t>(i - kHotCue0)];
-            if (k.jump != 0)
-                host_->command({kDeckJump, k.jump * (host_->state().shift ? kShiftedJump : 1)});
-            else
-                host_->command({kDeckLoop, static_cast<int>(k.action), k.eighths});
+            host_->command({kDeckLoop, static_cast<int>(k.action), k.eighths});
         }
         else if (i == kStripItem) // OFF, SEARCH, JOG's, OFF …
             host_->values().set(kDeckStripKey, track, static_cast<float>((v->strip + 1) % 3));
@@ -374,6 +385,13 @@ private:
         }
         if (v == nullptr)
             return false;
+        for (int i = 0; i < 2 && v->ready(); ++i)
+            if (contains(grown(jumpRect(i)), x, y)) // over the song, which a finger here leaves alone
+            {
+                if (usable(kBackItem + i))
+                    press(focus_ = kBackItem + i);
+                return true;
+            }
         if (v->ready() && contains(wave_.wholeHit(), x, y))
             wave_.press(*v, x, y, DeckWave::Grip::Aim, nowMs);
         else if (v->ready() && contains(wave_.nearArea(), x, y))
@@ -389,15 +407,18 @@ private:
             return false;
         return true;
     }
+    int jumpBeats() const { return host_->state().shift ? kShiftedJumpBeats : kJumpBeats; }
+    // Half of the gap around each key belongs to it.
+    static constexpr RectF grown(RectF r) noexcept { return {r.x - 3.2f, r.y - 3.2f, r.w + 6.4f, r.h + 6.4f}; }
     int itemAt(float x, float y) const
     {
-        // Half of the gap around each belongs to it.
-        const auto grown = [](RectF r) { return RectF {r.x - 3.2f, r.y - 3.2f, r.w + 6.4f, r.h + 6.4f}; };
         for (int i = 0; i < kKeys; ++i)
             if (contains(grown(keyRect(i)), x, y))
                 return i;
-        for (int i = 0; i < base::kPads; ++i)
-            if (contains(grown(hotCueRect(i)), x, y))
+        const auto* v = view();
+        const bool loops = v != nullptr && v->loopKeys;
+        for (int i = 0; i < (loops ? kLoops : base::kPads); ++i)
+            if (contains(grown(loops ? loopRect(i) : hotCueRect(i)), x, y))
                 return kHotCue0 + i;
         if (contains(kBeatOne, x, y) && usable(kBeatOneItem))
             return kBeatOneItem;
@@ -425,6 +446,23 @@ private:
         FixedText<4> n; // lint-ok: text size
         n.format(p.noir ? "%02d" : "%d", track);
         dl.text(r.x + r.w / 2, CapMid {r.y + r.h / 2}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p), n.view());
+    }
+    // The song shows through them.
+    void jumps(DrawList& dl, const tk::Palette& p) const
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto r = jumpRect(i);
+            const bool on = usable(kBackItem + i);
+            dl.fill(r, theme::withOpacity(p.surface2, 0.45f), tk::radiusS);
+            dl.stroke(r, theme::withOpacity(on ? p.text1 : p.text3, 0.55f), 1.6f, tk::radiusS);
+            FixedText<4> text; // lint-ok: text size. "+16"
+            text.format("%+d", i == 0 ? -jumpBeats() : jumpBeats());
+            dl.text(r.x + r.w / 2, CapMid {r.y + r.h / 2}, Align::Centre, TextStyleId::Value, on ? p.text1 : p.text3,
+                    text.view());
+            if (focus_ == kBackItem + i)
+                draw::focusRing(dl, p, r, tk::radiusS);
+        }
     }
     // The scene's other deck: a tap goes to it.
     void other(DrawList& dl, const UiContext& ctx, const DeckView* v) const
@@ -562,7 +600,7 @@ private:
     {
         const auto& l = v.loop;
         const double beats = l.active && v.beat > 0 ? (l.out - l.in) / v.beat : 0.0;
-        for (int i = 0; i < base::kPads; ++i)
+        for (int i = 0; i < kLoops; ++i)
         {
             const auto& k = kLoopKeys[static_cast<std::size_t>(i)];
             const bool lit = (k.action == Loop::In && l.pending()) || (i == kReloop && l.active) || (i == kSlip && l.slip) ||
@@ -571,9 +609,7 @@ private:
                            .disabled = ! available(k, v), .focused = focus_ == kHotCue0 + i};
             if (i == kReloop && l.active)
                 m.label = "EXIT";
-            else if (k.jump != 0 && host_->state().shift)
-                m.label = k.jump < 0 ? "-16 BEATS" : "+16 BEATS";
-            Button::draw(dl, ctx, hotCueRect(i), m);
+            Button::draw(dl, ctx, loopRect(i), m);
         }
     }
     // A set one has its number and place, on its pad's colour; an empty one is a place's outline.

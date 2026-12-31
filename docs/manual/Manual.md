@@ -1296,7 +1296,7 @@ On the full DECK page, tap **LOOPS**. The sixteen hot-cue keys turn into loop ke
 | HALVE, DOUBLE | Make the running loop half or twice as long. Its start stays. |
 | EXIT, RELOOP | Leave the loop and play on. The same key then starts the last loop again. |
 | SLIP | The song keeps running silently while you loop, scratch, pause or hold a hot cue. When you stop, it is where it would have been. |
-| -4 BEATS, +4 BEATS | Jump four beats back or ahead. With SHIFT, sixteen. |
+| -4, +4 | On the large waveform, with the hot cues too: jump four beats back or ahead. With SHIFT, sixteen. |
 
 1. Play the song and tap **4 BEATS**. The key lights up, the loop shows as a band on both waveforms, and LOOP 4 stands above the time left.
 2. Tap **HALVE** a few times for a build-up, then **EXIT** on the one.

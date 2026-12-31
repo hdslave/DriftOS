@@ -890,23 +890,26 @@ TEST_CASE("snapshot.deck: LOOPS puts the loop keys in the hot cues' places", "[s
     fx.view = playing(song);
     REQUIRE(fx.shell->open(kDeckScreen));
     const auto at = [](int i) { return 62.4f + 118.4f * static_cast<float>(i % 8); };
-    const auto press = [&](int i) { fx.tap(at(i), i < 8 ? 532 : 604); };
+    const auto press = [&](int i) { i < 6 ? fx.tap(82 + 158 * static_cast<float>(i), 532) : fx.tap(at(i - 6), 604); };
+    constexpr float back = 1158, ahead = 1229; // the jumps, on the song
     CHECK(fx.drew("LOOPS"));
     CHECK_FALSE(fx.drew("LOOP IN"));
     fx.tap(at(7), 458);
     REQUIRE(fx.sentOf(kDeckBank).size() == 1);
     CHECK(fx.sentOf(kDeckBank)[0].a == 1);
     fx.view.loopKeys = true;
-    for (const auto text : {"LOOP IN", "LOOP OUT", "HALVE", "DOUBLE", "RELOOP", "SLIP", "-4 BEATS", "+4 BEATS", "1/4 BEAT",
-                            "1/2 BEAT", "1 BEAT", "2 BEATS", "4 BEATS", "8 BEATS", "16 BEATS", "32 BEATS", "HOT", "CUES"})
+    for (const auto text : {"LOOP IN", "LOOP OUT", "HALVE", "DOUBLE", "RELOOP", "SLIP", "-4", "+4", "1/4 BEAT", "1/2 BEAT",
+                            "1 BEAT", "2 BEATS", "4 BEATS", "8 BEATS", "16 BEATS", "32 BEATS", "HOT", "CUES"})
     {
         CAPTURE(text);
         CHECK(fx.drew(text));
     }
 
     // Without a loop there is nothing to end, to change or to start again.
-    for (int i = 0; i < base::kPads; ++i)
+    for (int i = 0; i < 14; ++i)
         press(i);
+    fx.tap(back, 184), fx.tap(ahead, 184);
+    CHECK(fx.sentOf(kDeckGrab).empty()); // no hand on the song under them
     auto loops = fx.sentOf(kDeckLoop);
     REQUIRE(loops.size() == 10);
     CHECK(loops[0].a == static_cast<int>(Loop::In));
@@ -921,10 +924,14 @@ TEST_CASE("snapshot.deck: LOOPS puts the loop keys in the hot cues' places", "[s
     CHECK((jumps[0].a == -4 && jumps[1].a == 4));
     CHECK(fx.sentOf(kDeckHotCue).empty());
     fx.shell->state().shift = true;
-    CHECK(fx.drew("-16 BEATS"));
-    press(6);
+    CHECK((fx.drew("-16") && fx.drew("+16")));
+    fx.tap(back, 184);
     fx.shell->state().shift = false;
     CHECK(fx.sentOf(kDeckJump).back().a == -16);
+    fx.view.loopKeys = false; // beside the hot cues too
+    fx.tap(ahead, 184);
+    CHECK(fx.sentOf(kDeckJump).back().a == 4);
+    fx.view.loopKeys = true;
 
     fx.view.loop = {.in = 92.5};
     CHECK(fx.drew("SET LOOP OUT"));
@@ -953,8 +960,12 @@ TEST_CASE("snapshot.deck: LOOPS puts the loop keys in the hot cues' places", "[s
     fx.view.loop = {};
     fx.view.beat = 0;
     fx.sent.clear();
-    for (int i = 0; i < base::kPads; ++i)
+    for (int i = 0; i < 14; ++i)
         press(i);
+    fx.finger(gui::touch::kDown, back, 184);
+    fx.finger(gui::touch::kDrag, back - 200, 184);
+    fx.finger(gui::touch::kUp, back - 200, 184);
+    CHECK(fx.sentOf(kDeckGrab).empty());
     CHECK(fx.sentOf(kDeckLoop).size() == 2);
     CHECK(fx.sentOf(kDeckJump).empty());
 }
