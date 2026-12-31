@@ -439,7 +439,14 @@ void DynamicEq::detectKeys(const float* stereo, int windows, Peaks& peaks) noexc
     {
         if (shape == deq::HighShelf)
             return detectFourKeys<false>(stereo, windows, peaks);
-        if (shape == deq::Bell)
+        // On AArch64 the transpose pays for itself across a full block.
+        // During a retune, keep each stereo pair in its existing layout.
+#if APP_SIMD_NEON_64
+        const bool parallelBells = windows > 1;
+#else
+        constexpr bool parallelBells = true;
+#endif
+        if (shape == deq::Bell && parallelBells)
             return detectFourKeys<true>(stereo, windows, peaks);
     }
     for (int i = 0; i < deq::kBands; i += 2)
