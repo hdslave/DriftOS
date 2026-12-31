@@ -269,7 +269,7 @@ TEST_CASE("fx.freqshift: rotation steps match libm on the stereo grid", "[fx][fr
         int differences = 0;
         for (int step = -100; step <= 100; ++step)
         {
-            const double hz = fx::FreqShifter::shiftHz(shiftV(step));
+            const auto hz = static_cast<double>(fx::FreqShifter::shiftHz(shiftV(step)));
             for (int spread = 0; spread <= 100; ++spread)
             {
                 const double angle = 2.0 * kPi * (hz * (1.0 - 2.0 * spread / 100.0) / rate);
