@@ -2113,6 +2113,8 @@ TEST_CASE("deck: two cached hot cues close together play as one piece", "[engine
         CHECK_FALSE(song.window->ready());
         CHECK(peak(out, 200) > 0.49f);
         CHECK(worstStep(out) < 0.05f);
+    }
+}
 
 TEST_CASE("deck: manual loop stays pinned across ring rollover and reloops after exit", "[engine][deck][loop]")
 {
