@@ -40,6 +40,7 @@
 #include "fx/effects/Distortion.h"
 #include "fx/effects/Effects.h"
 #include "fx/effects/Flanger.h"
+#include "fx/effects/MultiModeFilter.h"
 #include "fx/effects/InsertDelay.h"
 #include "fx/effects/Limiter.h"
 #include "fx/effects/LoFi.h"
@@ -934,6 +935,30 @@ BENCH(fx_imager_active_side, 8000)
         std::memcpy(r, signal.r[index], sizeof r);
         imager.setParam(0, (block & 8u) ? 0.75f : 0.5f);
         imager.process(l, r, ctx);
+        bench::doNotOptimize(l[3]);
+    });
+}
+
+// Retarget the cutoff and resonance while changing the glide speed every block.
+BENCH(fx_filter_glide_edits, 9000)
+{
+    ::fx::effects::MultiModeFilter filter;
+    filter.prepare(44100, N);
+    filter.setOption(::fx::effects::MultiModeFilter::kOptSlope, ::fx::effects::MultiModeFilter::k24dB);
+    filter.reset();
+    const auto ctx = context();
+    const Signal signal;
+    unsigned block = 0;
+    state.disableBatching();
+    state.run([&] {
+        const auto index = block % Signal::kBlocks;
+        alignas(16) float l[N], r[N];
+        std::memcpy(l, signal.l[index], sizeof l);
+        std::memcpy(r, signal.r[index], sizeof r);
+        filter.setParam(0, (block & 1u) ? 0.7f : 0.3f);
+        filter.setParam(2, (block & 2u) ? 0.8f : 0.2f);
+        filter.setParam(3, static_cast<float>(block++ % 101u) / 100.0f);
+        filter.process(l, r, ctx);
         bench::doNotOptimize(l[3]);
     });
 }
