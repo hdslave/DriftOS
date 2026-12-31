@@ -10,6 +10,7 @@
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/utility/SongDataView.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
@@ -36,6 +37,11 @@ constexpr RectF kTitle {16, 152, 1248, 48};
 constexpr float kRowH = 44;
 constexpr int kRows = 8;
 constexpr RectF kList {16, 200, 1240, kRowH * kRows};
+constexpr RectF songRow(int place, int total)
+{
+    const float width = total > kRows ? kTitle.w - 16 : kTitle.w;
+    return {kList.x, kList.y + static_cast<float>(place) * kRowH, width, kRowH};
+}
 constexpr float kKeysY = 564, kKeysH = 60, kKeyGap = 12;
 constexpr float kNameX = 72, kLengthX = 684, kBpmX = 804, kCuesX = 944, kSizeX = 1064, kStateX = 1232; // right edges
 
@@ -83,11 +89,28 @@ public:
         const auto* v = view();
         drawn_ = v != nullptr ? v->changes : 0;
         const auto fill = p.classic && ! p.driftos ? p.accentWeak : p.surface2; // the band of UTILITY's lists
-        dl.fill(kTitle, fill, p.classic ? 1 : tk::radiusM);
-        dl.fill({kTitle.x, kTitle.bottom() - 8, kTitle.w, 8}, fill);
-        draw::hline(dl, kTitle.x, kTitle.right(), kTitle.bottom(), p.border);
-        dl.text(kTitle.x + 24, CapMid {176}, Align::Left, TextStyleId::Value, p.text1, "SONG DATA");
         const int n = count();
+        if (p.cloudPop)
+        {
+            theme::cloud::Panels glass;
+            glass.add(theme::cloud::utilityTitle, 16);
+            for (int i = 0; i < std::min(n, kRows); ++i)
+                glass.add(theme::cloud::listFace(songRow(i, n)), 14);
+            if (! n)
+                glass.add({192, kList.y + kList.h / 2 - 52, 896, 104}, 20);
+            for (int i = 0; i < kKeys; ++i)
+                glass.add(keyRect(i), draw::cloudRadius(keyRect(i), tk::radiusS));
+            glass.draw(dl, p.onAccent);
+        }
+        else
+        {
+            dl.fill(kTitle, fill, p.classic ? 1 : tk::radiusM);
+            dl.fill({kTitle.x, kTitle.bottom() - 8, kTitle.w, 8}, fill);
+            draw::hline(dl, kTitle.x, kTitle.right(), kTitle.bottom(), p.border);
+        }
+        const CapMid centre{p.cloudPop ? 174.0f : 176.0f};
+        dl.text(kTitle.x + 24, centre, Align::Left, p.cloudPop ? TextStyleId::Title : TextStyleId::Value, p.text1,
+                "SONG DATA");
         if (v != nullptr && v->ready && n > 0)
         {
             double all = 0;
@@ -98,7 +121,7 @@ public:
             FixedText<48> note;
             note.format("%d song%s \xC2\xB7 %.*s", n, n == 1 ? "" : "s", static_cast<int>(bytes.view().size()),
                         bytes.view().data());
-            dl.text(kTitle.right() - 24, CapMid {176}, Align::Right, TextStyleId::Body, p.text2, note.view());
+            dl.text(kTitle.right() - 24, centre, Align::Right, TextStyleId::Body, p.text2, note.view());
         }
         if (n == 0)
         {
@@ -112,7 +135,7 @@ public:
         const int first = shownFirst();
         for (int i = first; i < std::min(n, first + kRows); ++i)
             row(dl, ctx, v->songs[static_cast<std::size_t>(i)], i, i - first);
-        Scrollbar::draw(dl, ctx, {1256, kList.y + 4, 4, kList.h - 8},
+        Scrollbar::draw(dl, ctx, {p.cloudPop ? kTitle.right() - 4 : 1256, kList.y + 4, 4, kList.h - 8},
                         {static_cast<float>(n), static_cast<float>(kRows), static_cast<float>(first)});
         keys(dl, ctx);
     }
@@ -242,9 +265,12 @@ private:
     void row(DrawList& dl, const UiContext& ctx, const SongDataView::Song& s, int i, int place) const
     {
         const auto& p = ctx.palette;
-        const RectF r {kList.x, kList.y + static_cast<float>(place) * kRowH, kList.w, kRowH};
+        auto r = songRow(place, count());
+        if (! p.cloudPop)
+            r.w = kList.w;
         const bool focused = i == shownFocus();
         ListRowModel m;
+        m.glassBacking = p.cloudPop;
         m.zebra = i;
         m.focused = focused;
         ListRow::draw(dl, ctx, r, m);

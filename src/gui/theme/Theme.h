@@ -1,9 +1,8 @@
 // The active theme: generated token constants (tools/gen/gen_theme.py <- resources/design/tokens.json and the app's
 // palettes in resources/design/app-tokens.json) plus the THEME choice and the motion helpers. Components reference
 // token names only (UID-050, UID-230); no colour, size or duration is written in a component. DARK is the spec's palette
-// (UID-051, UID-017); LIGHT, DRIFTOS, SP-16 CLASSIC and NOIR use the app's palettes. The choice reaches every widget through
-// UiContext::palette, whose flags select the face, typography and artwork for each skin. Ported from
-// v1 ui/theme/Theme.h.
+// (UID-051, UID-017). The other skins use the app's palettes. UiContext::palette carries the choice to every widget,
+// with flags for the face, typography and artwork of each skin. Ported from v1 ui/theme/Theme.h.
 #pragma once
 
 #include "base/Limits.h"
@@ -36,12 +35,14 @@ inline const tk::Palette& palette(Skin skin) noexcept
         return tk::classic;
     case Skin::Noir:
         return tk::noir;
+    case Skin::CloudPop:
+        return tk::cloudPop;
     default:
         return tk::dark;
     }
 }
 
-// LIGHT uses dark lettering on pastel track plates, and white on their dark (empty) variants.
+// Light skins use dark lettering on pastel track plates, and white on their dark (empty) variants.
 inline std::uint32_t trackLabelInk(const tk::Palette& p, bool dim = false) noexcept
 {
     return (dim != p.outlined) ? p.text1 : p.onAccent;
@@ -63,7 +64,7 @@ inline std::uint32_t trackColour(int track1Based, bool dim = false) noexcept
     return dim ? t.dim : t.base;
 }
 
-// The track colour as the palette draws it: token colours (above) in DARK and LIGHT, independent of geometry;
+// The track colour as the palette draws it: token colours (above) in DARK, LIGHT and CLOUD POP, independent of geometry;
 // in SP-16 CLASSIC saturated strips for the same sixteen pad assignments, DRIFTOS's own sixteen inks in its skin. In
 // pad order, each dim variant at half brightness; the alpha follows the palette's (a faded screen).
 //

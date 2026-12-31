@@ -7,6 +7,7 @@
 #include "gui/screens/Screens.h"
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/touchstrip/TouchStripView.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Theme.h"
 #include "params/MidiFxTarget.h"
@@ -172,6 +173,7 @@ struct Paint
     const UiContext& ctx;
     std::vector<Button>& buttons;
     const tokens::Palette& p;
+    theme::cloud::Panels& glass;
     void label(RectF r, SV text, Style style, std::uint32_t colour, Align align = Align::Centre) const
     {
         if (ctx.measure && ctx.measure(style, text) > r.w - 16)
@@ -181,6 +183,14 @@ struct Paint
     }
     void panel(RectF r, bool on = false) const
     {
+        if (p.cloudPop)
+        {
+            glass.add(r, draw::cloudRadius(r, tokens::radiusM));
+            draw::panelFace(dl, p, r, p.surface2, tokens::radiusM, on);
+            if (on)
+                draw::focusRing(dl, p, r, tokens::radiusM);
+            return;
+        }
         dl.fill(r, on ? p.accentWeak : p.surface1, tokens::radiusXs);
         dl.stroke(r, on ? p.accent : p.border, on ? 2.0f : 1.0f, tokens::radiusXs);
         if (on)
@@ -189,7 +199,7 @@ struct Paint
     void button(RectF r, SV text, Action action, int arg = 0, bool on = false) const
     {
         panel(r, on);
-        if (! on)
+        if (! on && ! p.cloudPop)
             dl.fill({r.x + 1, r.y + 1, r.w - 2, r.h - 2}, p.surface2, tokens::radiusXs);
         label(r, text, Style::Title, p.text1);
         buttons.push_back({r, action, arg});
@@ -896,7 +906,19 @@ public:
         hits_.clear();
         moving_ = v.contact || v.step >= 0 || (mode_ == 4 && v.play >= 0);
         const auto& p = ctx.palette;
-        Paint b{dl, ctx, hits_, p};
+        theme::cloud::Panels glass;
+        if (p.cloudPop)
+            glass.queue(dl, p.onAccent);
+        const Paint b{dl, ctx, hits_, p, glass};
+        drawPage(b, v);
+        if (p.cloudPop)
+            glass.update();
+    }
+
+    void drawPage(const Paint& b, const View& v) const
+    {
+        auto& dl = b.dl;
+        const auto& p = b.p;
         if (page_ == Picker)
         {
             drawPicker(b, v);
@@ -908,10 +930,19 @@ public:
             const bool current = mode_ == i;
             const auto colour = p.classic ? theme::trackColour(p, v.track) : p.accent;
             const auto ink = current ? colour : p.text2;
-            dl.fill(r, current ? p.surface3 : p.surface2, tokens::radiusXs);
-            dl.stroke(r, current ? p.text1 : p.border, current ? 2.f : 1.f, tokens::radiusXs);
-            if (actual() == i)
-                dl.fill({r.x + 4, r.y + 5, 5, r.h - 10}, colour);
+            if (p.cloudPop)
+            {
+                b.panel(r, current);
+                if (actual() == i)
+                    dl.fill({r.x + 10, r.y + 24, 5, r.h - 48}, colour, 2.5f);
+            }
+            else
+            {
+                dl.fill(r, current ? p.surface3 : p.surface2, tokens::radiusXs);
+                dl.stroke(r, current ? p.text1 : p.border, current ? 2.f : 1.f, tokens::radiusXs);
+                if (actual() == i)
+                    dl.fill({r.x + 4, r.y + 5, 5, r.h - 10}, colour);
+            }
             const float x = r.x + 22, y = r.y + 44;
             if (i == 0)
             {
@@ -1299,7 +1330,10 @@ public:
     void drawOther(const Paint& b, const View& v) const
     {
         const auto& p = b.p;
-        b.label({224, 152, 540, 76}, modes[mode_], Style::Title, p.text1, Align::Left);
+        const RectF title{224, 152, 540, 76};
+        if (p.cloudPop)
+            b.panel(title);
+        b.label(title, modes[mode_], Style::Title, p.text1, Align::Left);
         if (mode_ == 1)
         {
             b.button({772, 152, 492, 76}, "PRIORITY   " + setting(priority), Pref, 3);
