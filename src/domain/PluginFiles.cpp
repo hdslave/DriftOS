@@ -60,6 +60,7 @@ struct Unit
     std::string name;        // in the states
     std::vector<File> files; // all of them are copied or none; an SFZ comes after what it names
     bool replaces = false;   // what the project has of it
+    bool gone = false;       // the file that the player picked: these are what the project's older one lacks
 };
 
 struct Found
@@ -118,7 +119,7 @@ public:
         if (! std::ranges::all_of(files, hasPlace) || ! std::ranges::all_of(way, isMade))
             return addOnce(replace && ! there.empty() ? found.played.older : found.played.missing, // the plug-in would not
                            to.filename().string());                                               // find all of it there
-        Unit unit {name, {}, replace && ! there.empty()};
+        Unit unit {name, {}, replace && ! there.empty(), gone};
         for (const auto& file : files)
             take(unit, file, replace);
         if (! unit.files.empty())
@@ -366,11 +367,10 @@ Collected collect(const model::Project& project, const services::store::Folder& 
     for (const auto& unit : found.units)
     {
         const auto copied = copier.add(unit.files);
-        if (copied)
-        {
+        if (copied && ! unit.gone)
             out.done.insert(unit.name);
+        if (copied)
             continue;
-        }
         if (copier.stopped())
             break;
         if (copied.error().code == ENOSPC || copied.error().code == EDQUOT)

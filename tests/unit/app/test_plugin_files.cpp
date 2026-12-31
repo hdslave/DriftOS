@@ -250,6 +250,37 @@ TEST_CASE("plug-in files: a picked file that a SAVE cannot copy stays one to sav
     CHECK(song.read(song.copy("Samples/kick.wav")) == "a better kick by the same name");
 }
 
+TEST_CASE("plug-in files: a plug-in that was mounted while a save had the project's files away gets them after it",
+          "[plugin-files]")
+{
+    Song song("app-plugin-files-away");
+    fs::remove_all(song.stick / "Samples");
+    song.write("Samples/kick.wav", "another kick");
+    song.reopen(song.bundle);
+    CHECK(song.heard(kDrums, 0) == "kick");
+
+    const auto files = song.bundle / "plugin-files", away = song.bundle / "away";
+    fs::rename(files, away); // as a save does on a FAT disk
+    auto& bus = song.machine.document->bus();
+    for (const auto type : {model::TrackType::Sample, model::TrackType::Plugin})
+    {
+        bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::TrackType, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kDrums}),
+            static_cast<double>(type)));
+        song.machine.host->frame(song.now += 100, 0, -1);
+    }
+    song.settle();
+    CHECK(song.heard(kDrums, 0) == "another kick");
+    CHECK(song.heard(kDrums, 1).empty());
+    fs::rename(away, files);
+    REQUIRE(song.machine.document->save());
+    song.settle();
+    CHECK(song.heard(kDrums, 0) == "kick");
+    CHECK(song.heard(kDrums, 1) == "snare");
+    CHECK(song.namesIn(kDrums, kFoundry) == Names {"Samples/kick.wav", "Samples/snare.wav"});
+    CHECK(song.read(song.copy("Samples/kick.wav")) == "kick");
+}
+
 TEST_CASE("plug-in files: what was picked in a project that was not saved is not another project's", "[plugin-files]")
 {
     Song song("app-plugin-files-discard");

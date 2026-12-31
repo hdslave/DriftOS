@@ -279,7 +279,7 @@ private:
     // its held states are dropped.
     bool sameProject();
     // Tells the plug-ins where the project's own files are. When it got another name, those that play files of it are
-    // mounted again, from there.
+    // mounted again, from there; and after a save, those that were mounted while it had the project's files away.
     void followBundle(bool same);
     void reconcile();
     // The changed states into the session store, their ids into the project (`settle`: Instance::saveSettledState).
@@ -321,6 +321,7 @@ private:
     bool waitingForMount_ = false;
     bool adopted_ = false; // the session store has adopted the project
     std::filesystem::path filesIn_; // the bundle that followBundle() told of
+    bool saved_ = false; // since then
     int currentScene_ = -1, queuedScene_ = -1; // the engine's, as of the last frame()
     std::string lastError_;
     std::string thawWarning_;

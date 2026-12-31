@@ -321,3 +321,61 @@ TEST_CASE("named files: a folder whose name is not UTF-8 does not get into a sta
     CHECK(to("/media/M\xFCnchen.sixteen/kick.wav") == kept);
     CHECK(to("/media/M\xC3\xBCnchen.sixteen/kick.wav") == foundry({{0, "/media/M\xC3\xBCnchen.sixteen/kick.wav"}}));
 }
+
+TEST_CASE("named files: a plug-in that got the original while a save had the copies away is told of", "[plugin][named-files]")
+{
+    Rig rig;
+    rig.write(rig.library, "the library's");
+    const std::string name = "Samples/kick.wav";
+    const auto kept = foundry({{0, name}});
+    const auto folder = rig.project / clap::kPluginFilesFolder, away = rig.project / "away";
+    const auto missed = [&rig] { return rig.files.missedCopyOf(rig.has); };
+    SECTION("the project had none: nothing was away, also when the first save has made one")
+    {
+        rig.files.setBundle(rig.project, false);
+        CHECK(rig.give(kept) == kept);
+        rig.write(rig.project / clap::projectCopyOf(name), "of another size");
+        rig.files.setBundle(rig.project, true);
+        rig.files.saved({}, {name});
+        CHECK_FALSE(missed());
+    }
+    SECTION("it had one")
+    {
+        const bool other = GENERATE(true, false);
+        if (other)
+            rig.write(rig.project / clap::projectCopyOf(name), "of the project");
+        else
+            rig.copy(name, rig.library);
+        rig.files.setBundle(rig.project, false);
+        fs::rename(folder, away);
+        CHECK(rig.give(kept) == kept);
+        CHECK_FALSE(missed()); // it is away still
+        fs::rename(away, folder);
+        CHECK(missed() == other); // else it plays the same
+        fs::remove(rig.library);
+        CHECK(missed());
+        if (other)
+        {
+            // What the player picked comes first.
+            rig.write(rig.library, "picked");
+            rig.has.clear();
+            (void) rig.take(kept);
+            CHECK_FALSE(missed());
+        }
+        rig.files.setBundle(rig.project, false); // opened again
+        CHECK_FALSE(missed());
+    }
+    SECTION("it has the project's copy")
+    {
+        rig.copy(name, rig.library);
+        rig.files.setBundle(rig.project, false);
+        (void) rig.give(kept);
+        const auto first = rig.has;
+        fs::rename(folder, away);
+        (void) rig.give(kept); // another plug-in, meanwhile
+        fs::rename(away, folder);
+        rig.write(rig.project / clap::projectCopyOf(name), "saved again");
+        CHECK_FALSE(rig.files.missedCopyOf(first));
+        CHECK(missed());
+    }
+}

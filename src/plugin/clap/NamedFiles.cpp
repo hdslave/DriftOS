@@ -217,8 +217,11 @@ void ProjectFiles::setBundle(fs::path bundle, bool same)
 {
     const std::lock_guard lock(mutex_);
     bundle_ = std::move(bundle);
+    std::error_code ec;
+    copies_ = ! bundle_.empty() && fs::is_directory(bundle_ / kPluginFilesFolder, ec);
     if (! same)
     {
+        away_.clear();
         picked_.clear();
         replaced_ = false;
     }
@@ -246,13 +249,29 @@ void ProjectFiles::saved(const AllPicked& taken, const std::set<std::string>& do
     });
 }
 
-std::vector<std::byte> ProjectFiles::toPlugin(const Plugin& plugin, std::span<const std::byte> state, Files& files) const
+bool ProjectFiles::missedCopyOf(const Files& files) const
+{
+    const std::lock_guard lock(mutex_);
+    return std::ranges::any_of(files, [this](const auto& given) {
+        const auto& [file, name] = given;
+        if (! away_.contains(name) || picked_.contains(name) || originalOf(file.string()) != file.string())
+            return false;
+        const auto copy = NamedFileStamp::of(bundle_ / projectCopyOf(name)), now = NamedFileStamp::of(file);
+        return copy && ! (now && now->same(*copy));
+    });
+}
+
+std::vector<std::byte> ProjectFiles::toPlugin(const Plugin& plugin, std::span<const std::byte> state, Files& files)
 {
     const std::lock_guard lock(mutex_);
     auto out = withNamedFiles(plugin.id, state, [&](const std::string& name) {
         if (const auto it = picked_.find(name); it != picked_.end() && it->second.there())
             return it->second.file == plugin.shared / name ? name : it->second.file.string();
-        return has(name) ? (bundle_ / projectCopyOf(name)).string() : name;
+        if (has(name))
+            return (bundle_ / projectCopyOf(name)).string();
+        if (copies_)
+            away_.insert(name);
+        return name;
     });
     files.clear();
     const auto given = namedFiles(plugin.id, out), kept = namedFiles(plugin.id, state);

@@ -74,7 +74,7 @@ public:
     };
     using Files = std::map<std::filesystem::path, std::string>; // what a plug-in has, and its name in the states kept
     // What to give the plug-in for a state that DriftOS keeps. `files`: those that it names then.
-    std::vector<std::byte> toPlugin(const Plugin& plugin, std::span<const std::byte> state, Files& files) const;
+    std::vector<std::byte> toPlugin(const Plugin& plugin, std::span<const std::byte> state, Files& files);
     // The state to keep of what the plug-in gave. A file that was not in `files`, which becomes the ones it names now, is
     // one that the player picked.
     std::vector<std::byte> fromPlugin(const Plugin& plugin, std::span<const std::byte> state, Files& files);
@@ -99,11 +99,16 @@ public:
     // The player picked a file in the place of one of the project's copies since the last call. That is a change to save,
     // also when the state stays the same.
     bool replacedOne() noexcept { return replaced_.exchange(false); }
+    // A plug-in was given one of `files` because the project's copy was away: on a FAT disk a save moves the project's
+    // files for a moment. The copy is back, and it is another file or the one given is gone.
+    bool missedCopyOf(const Files& files) const;
 
 private:
     bool has(const std::string& name) const; // the project has a copy of the file by this name
     mutable std::mutex mutex_;
     std::filesystem::path bundle_;
+    bool copies_ = false;        // it has some, but for the moment that a save has them away
+    std::set<std::string> away_; // names of those that were missing nevertheless
     AllPicked picked_;
     std::uint64_t picks_ = 0;
     std::atomic<bool> replaced_ {false};

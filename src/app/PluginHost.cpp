@@ -301,6 +301,7 @@ void PluginHost::attach(Document& document)
                              {
                                  registry_.files().setBundle(bundle(), true);
                                  registry_.files().saved(sources.picked, collected.done);
+                                 saved_ = true;
                              }});
 }
 
@@ -1235,20 +1236,26 @@ domain::render::Plugins PluginHost::forRender(model::Project& copy)
 
 void PluginHost::followBundle(bool same)
 {
+    const bool saved = std::exchange(saved_, false);
     auto now = bundle();
-    if (same && now.native() == filesIn_.native())
+    const bool elsewhere = ! same || now.native() != filesIn_.native();
+    if (! elsewhere && ! saved)
         return;
     const auto before = std::exchange(filesIn_, std::move(now));
-    registry_.files().setBundle(filesIn_, same);
+    if (elsewhere)
+        registry_.files().setBundle(filesIn_, same);
     std::error_code ec;
-    if (! same || before.empty() || std::filesystem::exists(before, ec))
+    const bool renamed = elsewhere && ! before.empty() && ! std::filesystem::exists(before, ec);
+    if (! same || (! renamed && ! saved))
         return;
+    const auto hasOthers = [&](const plugin::clap::Instance& instance)
+    { return (renamed && instance.hasFilesIn(before)) || (saved && instance.missedCopies()); };
     for (int s = 0; s < base::kScenes; ++s)
         for (int t = 0; t < base::kTracks; ++t)
         {
             auto& m = mounted_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
             const auto* node = m.id.empty() ? nullptr : tracks_.node(s, t);
-            if (node == nullptr || ! node->instance().hasFilesIn(before) || ! saveInto(true, {s, t}))
+            if (node == nullptr || ! hasOthers(node->instance()) || ! saveInto(true, {s, t}))
                 continue;
             tracks_.unmount(s, t);
             m = {};

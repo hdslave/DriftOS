@@ -272,6 +272,25 @@ TEST_CASE("plug-in files: a picked file that has gone or changed since is not ta
     CHECK(domain::pluginFiles::played(*rig.project, rig.states, rig.sources, rig.staging).older == Names {"kick.wav"});
 }
 
+TEST_CASE("plug-in files: what the project's older instrument lacks is copied, but that is not the picked one",
+          "[plugin-files]")
+{
+    Rig rig;
+    const std::string name = "Samples/Kit/k.sfz";
+    const auto kept = rig.staging / "plugin-files/shared";
+    rig.write(kept / name, "<region> sample=a.wav <region> sample=b.wav");
+    rig.write(kept / "Samples/Kit/a.wav", "a");
+    rig.write(rig.stick / name, "<region> sample=b.wav");
+    rig.write(rig.stick / "Samples/Kit/b.wav", "b");
+    rig.plugin(0, kPalette, palette(name));
+    rig.picks(name, rig.stick / name);
+    rig.write(rig.stick / name, "<region> sample=b.wav key=60"); // edited since
+    const auto out = rig.run();
+    CHECK(rig.copies().at("shared/Samples/Kit/b.wav") == "b");
+    CHECK(out.older == Names {"k.sfz"});
+    CHECK(out.done.empty());
+}
+
 TEST_CASE("plug-in files: a picked file that was edited before the first save is copied as it is", "[plugin-files]")
 {
     Rig rig;

@@ -311,6 +311,7 @@ public:
         files_.erase(file);
         dirty_.store(true, std::memory_order_release);
     }
+    bool missedCopies() const; // it plays an original in the place of the project's copy (ProjectFiles::missedCopyOf)
     bool hasFilesIn(const std::filesystem::path& folder) const
     {
         return std::ranges::any_of(files_, [below = folder.string() + "/"](const auto& file)

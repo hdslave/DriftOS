@@ -1391,6 +1391,8 @@ base::Result<std::vector<std::byte>> Instance::saveClapState(std::uint64_t& deli
     return dso_ == nullptr ? bytes : registry_->files().fromPlugin({info_.id, sharedFolderOf(info_.path)}, bytes, files_);
 }
 
+bool Instance::missedCopies() const { return dso_ != nullptr && registry_->files().missedCopyOf(files_); }
+
 base::Result<void> Instance::loadState(std::span<const std::byte> bytes)
 {
     // Older projects also saved bare params-v1 for the built-in LV2 adapter, which owns no CLAP DSO.
