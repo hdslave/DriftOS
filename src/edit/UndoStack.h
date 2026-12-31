@@ -1,6 +1,7 @@
 // The undo history (v1 core/commands/UndoStack, ported; plan §4.3): two stacks of small inverse commands — never model
-// snapshots — with a memory cap (256 MB), coalescing (the same target within 1 s) and a save checkpoint for the dirty
-// state. Message thread only; the CommandBus is its only writer.
+// snapshots — with a cap on what they hold (256 MB with recordings' files; in the app also 16 steps and 64 MB in RAM),
+// coalescing (the same target within 1 s) and a save checkpoint for the dirty state. Message thread only; the
+// CommandBus is its only writer.
 //
 // Undo is "execute the inverse": undo()/redo() hand the entry to a runner (the bus applies it, publishes the changes
 // and returns the inverse of what it just did), and the runner's result becomes the opposite stack's entry.
@@ -28,7 +29,10 @@ class UndoStack
 {
 public:
     static constexpr std::size_t kDefaultCapBytes = std::size_t {256} << 20;
-    static constexpr std::size_t kAppMaxEntries = 4;
+    static constexpr std::size_t kAppMaxEntries = 16;
+    // What the app's steps may hold in RAM. A whole scene is 0.25 MB, one with eight locks on every step of every track
+    // 6.5 MB: only steps like that are fewer than kAppMaxEntries.
+    static constexpr std::size_t kAppMaxMemory = std::size_t {64} << 20;
     static constexpr double kCoalesceWindowMs = 1000.0;
     static constexpr std::uint64_t kUnclean = std::numeric_limits<std::uint64_t>::max();
 
@@ -93,6 +97,12 @@ public:
     void setCapBytes(std::size_t cap); // evicts at once when lowered
     std::size_t maxEntries() const noexcept { return maxEntries_; }
     void setMaxEntries(std::size_t maxEntries); // 0 = unlimited; evicts oldest beyond maxEntries
+    void setMaxMemory(std::size_t bytes);       // the entries' memory alone, without files; 0 = capBytes() only
+    void setAppLimits()
+    {
+        setMaxMemory(kAppMaxMemory);
+        setMaxEntries(kAppMaxEntries);
+    }
     std::uint64_t evicted() const noexcept { return evicted_; }
 
 private:
@@ -126,8 +136,9 @@ private:
     std::deque<Entry> undo_, redo_; // back() = next to undo / redo
     std::size_t cap_;
     std::size_t maxEntries_ = 0; // 0 = unlimited
-    std::size_t bytes_ = 0;  // the entries' memory
-    std::vector<Held> held_; // the working files the entries hold
+    std::size_t maxMemory_ = 0;  // 0 = unlimited
+    std::size_t bytes_ = 0;      // the entries' memory
+    std::vector<Held> held_;     // the working files the entries hold, by key
     std::uint64_t state_ = 0, clean_ = 0, nextState_ = 1;
     std::uint64_t nextEntry_ = 0;
     std::uint64_t evicted_ = 0;
