@@ -197,7 +197,8 @@ void UndoStack::dropAll(std::deque<Entry>& stack) noexcept
     stack.clear();
 }
 
-// Oldest history first (the bottom of the undo stack), then the farthest redo; the entry just recorded stays.
+// The side the step went to loses its farthest steps first, so going on in the same direction stays possible; the entry
+// just recorded stays.
 void UndoStack::enforceCap(bool newestOnUndo) noexcept
 {
     if (maxEntries_ > 0)
@@ -211,10 +212,10 @@ void UndoStack::enforceCap(bool newestOnUndo) noexcept
                 ++evicted_;
             }
     }
-    const std::size_t keepUndo = newestOnUndo ? 1 : 0, keepRedo = newestOnUndo ? 0 : 1;
-    for (auto* stack : {&undo_, &redo_})
+    auto* const newest = newestOnUndo ? &undo_ : &redo_;
+    for (auto* stack : {newest, newestOnUndo ? &redo_ : &undo_})
         while (((maxMemory_ > 0 && bytes_ > maxMemory_) || bytes() > cap_) &&
-               stack->size() > (stack == &undo_ ? keepUndo : keepRedo))
+               stack->size() > (stack == newest ? 1U : 0U))
         {
             bytes_ -= stack->front().bytes;
             forget(stack->front());
