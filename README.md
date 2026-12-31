@@ -602,7 +602,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   Steps imported from a MIDI file play the same way, a chord at its lowest note's velocity and length.
 - **Pitches on steps from the SCALE pads.** With SCALE lit, hit a pad and press a step key to put that pitch on the
   step, or hold a step key and hit the pad. Pads held together write a chord on a PLUGIN or EXTERNAL MIDI track. It works on
-  SAMPLE, PLUGIN and EXTERNAL MIDI tracks, and the step holds the notes REC would store for the same pads.
+  SAMPLE, PLUGIN and EXTERNAL MIDI tracks, and the step holds the notes REC would store for the same pads. Each track
+  keeps the pad you hit last on it, so another track, scene or pad mode in between changes nothing.
 - **PLUGIN velocity** starts ON. Use knob 4 on HOME, knob 2 on TRACK MENU › NOTE or knob 1 on TRACK SETTING.
   OFF sends steps, pads and keys at 127 before MIDI FX. REC keeps the velocities you played either way, so turning
   VELOCITY back ON restores the dynamics.

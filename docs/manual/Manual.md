@@ -973,7 +973,7 @@ With SCALE on, all sixteen pads address the selected track. Start by finding two
 
 ### Put a pad's pitch on a step
 
-With SCALE lit, open HOME, hit a pad, then press a step key. The step plays that pitch. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. A Foundry step adds the drum to the ones it has. On a PLUGIN or EXTERNAL MIDI track hold several pads together for a chord. The step holds the notes REC would store for the same pads, all at the step's velocity. While REC runs, a pad hit under a held step goes to that step only.
+With SCALE lit, open HOME, hit a pad, then press a step key to give it that pitch. Each track remembers its last pad. Or hold a step key and hit the pad. A lit step keeps its timing and velocity and takes the new pitch. A Foundry step adds the drum to the ones it has. On a PLUGIN or EXTERNAL MIDI track hold several pads together for a chord. The step holds the notes REC would store, all at its own velocity. While REC runs, a pad hit under a held step goes to that step only.
 
 ### Map drum sounds
 
