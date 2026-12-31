@@ -385,11 +385,23 @@ std::string placeText(const Command& step)
     return out;
 }
 
-// One step of the history, `index` steps from NOW, read with what lies between them.
+// What is known of an entry of the history for as long as it stays as it is.
+struct Known
+{
+    edit::UndoStack::Id id;
+    edit::ChangeSet touched {};             // a group's: a long pass is walked only for what it holds
+    std::optional<HistoryView::Step> row {}; // read with everything it depends on: no later step changes it
+};
+
+// One step of the history, `index` steps from NOW, read with what lies between them. `known`: the undone steps and the
+// others, the newest first.
 class Reader
 {
 public:
-    Reader(const edit::CommandBus& bus, std::size_t index, bool undone) : bus_(bus), index_(index), undone_(undone) {}
+    Reader(const edit::CommandBus& bus, const std::vector<Known>& known, std::size_t index, bool undone)
+        : bus_(bus), known_(known), index_(index), undone_(undone)
+    {
+    }
 
     HistoryView::Step read()
     {
@@ -403,24 +415,39 @@ public:
             out.name = "EDIT";
         return out;
     }
-    // All of it was known, so no later step changes what the row says.
-    bool complete() const noexcept { return complete_; }
-    edit::UndoStack::Id id() const { return undone_ ? bus_.history().redoId(index_) : bus_.history().undoId(index_); }
+    bool complete() const noexcept { return complete_; } // see Known::row
 
 private:
     const model::Project& project() const { return bus_.project(); }
     const Command& at(std::size_t i) const { return undone_ ? bus_.history().redoAt(i) : bus_.history().undoAt(i); }
+    const Known& known(std::size_t i) const
+    {
+        const auto undone = bus_.history().redoDepth();
+        return known_[undone_ ? undone - 1 - i : undone + i];
+    }
+    // The group `i` steps from NOW may put something where `t` is.
+    bool mayBear(std::size_t i, const Target& t, bool device) const
+    {
+        const auto& touched = known(i).touched;
+        return std::ranges::any_of(touched.structural(), [&](const auto& c) { return covers(c, t); }) ||
+               std::ranges::any_of(touched.params(), [&](const auto& c) {
+                   return t.kind == CommandKind::SetParam   ? c.id == t.param
+                          : t.kind == CommandKind::SetValue ? ! device && c.scope == t.scope
+                                                            : false;
+               });
+    }
 
     // Who says what stood at `t` on this step's side towards NOW; not `any`: the project does.
     Bearing beside(const Target& t, bool device = false)
     {
         // Selecting a scene with a BPM of its own sets the tempo to it, and that is no step.
         auto b = t.kind == CommandKind::SetParam && t.param == params::ParamId::ProjectTempo &&
-                         id().number < bus_.tempoMoved()
+                         known(index_).id.number < bus_.tempoMoved()
                      ? kUnknown
                      : Bearing {};
         for (auto i = index_; i-- > 0 && ! b.any;)
-            b = bearingOf(at(i), t, device);
+            if (at(i).kind() != CommandKind::Group || mayBear(i, t, device))
+                b = bearingOf(at(i), t, device);
         if (const auto* pass = bus_.openGroup(); pass != nullptr && ! b.any)
             for (const auto& c : pass->children()) // in the order they were made: the first puts back what NOW has
                 if (b = bearingOf(*c, t, device); b.any)
@@ -605,6 +632,7 @@ private:
     }
 
     const edit::CommandBus& bus_;
+    const std::vector<Known>& known_;
     std::size_t index_;
     bool undone_, complete_ = true;
 };
@@ -624,25 +652,42 @@ public:
         if (seen_ == seen)
             return view_;
         seen_ = seen;
-        std::vector<Kept> kept;
-        kept.reserve(h.redoDepth() + h.undoDepth());
-        const auto row = [&](std::size_t i, bool undone) {
-            Reader reader(bus, i, undone);
-            if (const auto old = std::ranges::find(kept_, reader.id(), &Kept::id); old != kept_.end())
-                return kept.emplace_back(*old).row;
-            auto r = reader.read();
-            if (reader.complete())
-                kept.push_back({reader.id(), r});
-            return r;
-        };
+        const auto undone = h.redoDepth(), all = undone + h.undoDepth();
+        std::vector<Known> known;
+        known.reserve(all);
+        for (std::size_t n = 0; n < all; ++n)
+        {
+            const auto id = n < undone ? h.redoId(undone - 1 - n) : h.undoId(n - undone);
+            if (const auto old = std::ranges::find(known_, id, &Known::id); old != known_.end())
+            {
+                known.push_back(std::move(*old));
+                continue;
+            }
+            auto& k = known.emplace_back(Known {id});
+            const auto& c = n < undone ? h.redoAt(undone - 1 - n) : h.undoAt(n - undone);
+            if (c.kind() == CommandKind::Group)
+            {
+                c.collectChanges(k.touched);
+                k.touched.normalise();
+            }
+        }
+        known_ = std::move(known);
         HistoryView next;
-        next.undone = static_cast<int>(h.redoDepth());
+        next.undone = static_cast<int>(undone);
         next.recording = bus.inGroup();
-        for (auto i = h.redoDepth(); i-- > 0;)
-            next.steps.push_back(row(i, true));
-        for (std::size_t i = 0; i < h.undoDepth(); ++i)
-            next.steps.push_back(row(i, false));
-        kept_ = std::move(kept);
+        for (std::size_t n = 0; n < all; ++n)
+        {
+            auto& row = known_[n].row;
+            if (row)
+            {
+                next.steps.push_back(*row);
+                continue;
+            }
+            Reader reader(bus, known_, n < undone ? undone - 1 - n : n - undone, n < undone);
+            next.steps.push_back(reader.read());
+            if (reader.complete())
+                row = next.steps.back();
+        }
         if (next.steps == view_.steps && next.undone == view_.undone && next.recording == view_.recording)
             return view_;
         next.changes = view_.changes + 1;
@@ -660,15 +705,9 @@ public:
     }
 
 private:
-    struct Kept
-    {
-        edit::UndoStack::Id id;
-        HistoryView::Step row;
-    };
-
     AppContext& ctx_;
     HistoryView view_;
-    std::vector<Kept> kept_; // the rows that stay as they are
+    std::vector<Known> known_; // the rows' entries, as view_.steps
     std::optional<std::tuple<std::uint64_t, std::uint64_t, std::size_t, std::size_t, bool>> seen_;
 };
 } // namespace

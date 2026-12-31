@@ -399,7 +399,8 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
     if (! plan)
         return plan.error();
     std::error_code ec;
-    fs::create_directories(folder, ec);
+    if (fs::create_directories(folder, ec); ec)
+        return base::Error {"Could not make the folder " + folder.filename().string(), ec.message(), ec.value()};
     const auto free = base::os::freeBytes(folder.string());
     if (free && free.value() < plan->estimatedBytes + kKeepOnDisk)
         return R::failure("Not enough space to save the package",

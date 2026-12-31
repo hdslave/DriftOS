@@ -4,13 +4,13 @@
 // body draws them as RailTabs and switches the tab; slot 4 stays free); the selected tab, the clipboard and INCLUDE
 // SEQUENCE are remembered for the session.
 //   PATTERN: 16 SceneKeys of the scenes over 16 of the focused scene's patterns; two-level selection (turn over scenes,
-//     push into the patterns, turn and push to commit; tap = focus, tap again = enter / commit, UID-603); the commit
-//     posts `scene.queue` (scene × 16 + pattern) — queued to the switch boundary while playing (pending key blinking
-//     at 2 Hz from the PlayheadFeed until the engine switches), immediate when stopped. Closing before a commit
-//     changes nothing. COPY / PASTE / DELETE act on the focused scene or pattern (PASTE disabled for an empty clipboard
-//     or the other kind, UI-286; the copied key carries the copy glyph); deleting a scene or the playing pattern asks
-//     (UI-287); results are toasts (UID-611). SCENE BPM (set, OFF, USE CURRENT) and FILE (EXPORT / IMPORT SCENE)
-//     apply to the focused scene.
+//     push into the patterns, turn and push to commit; a tap on a scene focuses it and a tap on a pattern commits, as
+//     on stock 1.60, UID-603); the commit posts `scene.queue` (scene × 16 + pattern) — queued to the switch boundary
+//     while playing (pending key blinking at 2 Hz from the PlayheadFeed until the engine switches), immediate when
+//     stopped. Closing before a commit changes nothing. COPY / PASTE / DELETE act on the focused scene or pattern
+//     (PASTE disabled for an empty clipboard or the other kind, UI-286; the copied key carries the copy glyph);
+//     deleting a scene or the playing pattern asks (UI-287); results are toasts (UID-611). SCENE BPM (set, OFF, USE
+//     CURRENT) and FILE (EXPORT / IMPORT SCENE) apply to the focused scene.
 //     Strip `SCENE nn`: NAME (turning opens the name dialog) and COLOR of the focused scene (UID-609).
 //     FOLLOW ACTIONS (ported from tristantinus's SP-16 APP, its layout): SHIFT held shows `FOLLOW`, knobs 3–6 FOLLOW ·
 //     COUNT · CHANCE · GOTO of the focused scene while the scene row is focused (COUNT 1–64 PLAYS, then on to 1–64
@@ -1215,14 +1215,17 @@ private:
                 for (int n = 1; n <= base::kScenes; ++n)
                     if (contains(patternKey(row, n), x, y))
                     {
-                        const bool focusedNow = level_ == row && (row == 0 ? focusScene_ : focusPattern_) == n;
+                        const bool enters = row == 0 && level_ == 0 && focusScene_ == n; // the focused scene (UI-284)
                         level_ = row;
-                        if (row == 0)
-                            focusScene(n);
-                        else
-                            focusPattern_ = n;
-                        if (focusedNow) // a tap on the focused key enters / commits (UI-284)
+                        if (enters)
                             enter();
+                        else if (row == 0)
+                            focusScene(n);
+                        else // one tap switches, as on stock 1.60
+                        {
+                            focusPattern_ = n;
+                            commit(focusScene_, n);
+                        }
                         return true;
                     }
             return true;

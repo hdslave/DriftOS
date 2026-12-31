@@ -457,7 +457,7 @@ With no note selected, knob 1 moves the pads' AREA through the scale and knob 4 
 Use SCENE MANAGER when you need to move a larger piece of music. Make a second pattern now, before building a song.
 
 1. Press **SHIFT + SCENE** or tap the scene and pattern display. Open **PATTERN**. Turn to the current scene and push to enter its patterns. Focus pattern 1. Choose **COPY**.
-2. Focus an unused pattern 2 and choose **PASTE**. Check the destination first. Push to select it for playback. With touch, tap once for focus and again to enter or commit. A blinking choice is waiting for its boundary.
+2. Focus an unused pattern 2 and choose **PASTE**. Check the destination first. Push to select it for playback. With touch, tap a scene to see its patterns, then tap a pattern once to switch to it. A blinking choice is waiting for its boundary.
 3. Return HOME and change the last beat of pattern 2. Switch back to pattern 1 to check the original. The two beats share the scene's sounds.
 
 ### What the clipboard carries

@@ -421,13 +421,10 @@ TEST_CASE("CHOP keeps the slice edits when an export fails or is cancelled", "[c
     b.set(1, "REVERSE");
     const bool cancelled = GENERATE(false, true);
     std::promise<void> go;
-    if (cancelled) // both workers held: the export waits behind them
+    const std::shared_future<void> held = go.get_future().share();
+    if (cancelled) // every worker held: the export waits behind them
         for (int i = 0; i < services::library::Workers::kDefaultThreads; ++i)
-            b.samples.workers().run([wait = std::make_shared<std::shared_future<void>>(i == 0 ? go.get_future().share()
-                                                                                               : std::shared_future<void> {})] {
-                if (wait->valid())
-                    wait->wait();
-            });
+            b.samples.workers().run([held] { held.wait(); });
     else
         fs::remove(b.input);
     b.choose("EXPORT ALL");
