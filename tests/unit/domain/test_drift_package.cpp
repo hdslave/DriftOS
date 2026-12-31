@@ -10,6 +10,7 @@
 #include "services/interop/sp16/StockZip.h"
 #include "services/store/Bundle.h"
 #include "services/store/FreezeFiles.h"
+#include "unit/plugin/FileStates.h"
 #include "unit/services/LibraryTestAudio.h"
 
 #include <catch_amalgamated.hpp>
@@ -189,6 +190,55 @@ TEST_CASE("DriftOS package: a project opens on another machine with its samples,
 
     CHECK_FALSE(drift::unpack(moved, bundle)); // never over a project that is there
     CHECK(readText(bundle / "samples" / "kick.wav") == "kick");
+}
+
+TEST_CASE("DriftOS package: it takes the files that plug-ins play, from the library and from the open project",
+          "[drift-package][plugin-files]")
+{
+    Rig rig;
+    const auto stick = rig.tmp.dir() / "stick";
+    rig.source.pluginFiles.shared = {{filestates::kFoundry, stick}, {filestates::kPalette, stick}};
+    const std::string deep = "Samples/1/2/3/4/5/6/7/8/9/.kits/";
+    writeText(stick / deep / "kick.wav", "kick");
+    writeText(stick / "Samples/snare.wav", "another snare");
+    writeText(stick / "Samples/Piano/p.sfz", "<region> sample=wav/a.wav <region> sample=wav/b.wav");
+    writeText(stick / "Samples/Piano/wav/a.wav", "a");
+    writeText(rig.open / "plugin-files/shared/Samples/snare.wav", "the project's snare");
+    writeText(rig.open / "plugin-files/shared/Samples/old.wav", "no plug-in plays it");
+    const auto state =
+        rig.plugin(0, filestates::kFoundry, "Foundry", filestates::foundry({{0, deep + "kick.wav"}, {1, "Samples/snare.wav"}}));
+    rig.plugin(1, filestates::kPalette, "Palette", filestates::palette("Samples/Piano/p.sfz"));
+
+    auto saved = rig.save();
+    REQUIRE(saved);
+    CHECK(saved->file.empty());
+    CHECK(saved->missing == std::vector<std::string> {"b.wav"});
+    CHECK(names(rig.projects) == std::vector<std::string> {"Song.sixteen"});
+    writeText(stick / "Samples/Piano/wav/b.wav", "b");
+    saved = rig.save();
+    REQUIRE(saved);
+    REQUIRE(saved->missing.empty());
+    CHECK(names(rig.open / "plugin-files/shared/Samples") == std::vector<std::string> {"old.wav", "snare.wav"});
+
+    const auto bundle = rig.other / "Song.sixteen";
+    REQUIRE(drift::unpack(rig.package, bundle));
+    const auto files = bundle / "plugin-files/shared";
+    CHECK(readText(files / deep / "kick.wav") == "kick");
+    CHECK(readText(files / "Samples/snare.wav") == "the project's snare");
+    CHECK(readText(files / "Samples/Piano/wav/a.wav") == "a");
+    CHECK(readText(files / "Samples/Piano/wav/b.wav") == "b");
+    CHECK(fs::exists(files / "Samples/Piano/p.sfz"));
+    CHECK_FALSE(fs::exists(files / "Samples/old.wav"));
+    CHECK(readText(bundle / "plugins" / state) == filestates::foundry({{0, deep + "kick.wav"}, {1, "Samples/snare.wav"}}));
+
+    // The one who gets it can pass it on: the project has all that it takes.
+    fs::remove_all(stick);
+    rig.source.bundle = bundle;
+    rig.package = rig.projects / "Again.driftos";
+    saved = rig.save();
+    REQUIRE(saved);
+    CHECK(saved->missing.empty());
+    CHECK(saved->file == rig.package);
 }
 
 TEST_CASE("DriftOS package: what is missing is named before anything is written", "[drift-package]")
@@ -573,6 +623,8 @@ TEST_CASE("DriftOS package: two samples whose names differ in capital letters ar
     CHECK(saved.ok() == same);
     if (! same)
         CHECK(saved.error().message == "Two files are named kick.wav. Rename one of them.");
+    writeText(rig.open / "samples" / "Kick.wav", "another"); // the same in both: one of them is enough
+    CHECK(rig.save());
 }
 
 TEST_CASE("DriftOS package: a file name cannot lead out of the project", "[drift-package]")

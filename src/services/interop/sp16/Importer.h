@@ -21,8 +21,8 @@
 
 namespace services::interop::sp16
 {
-// The importer's version, kept in ProjectOrigin.importer: a project imported by an older version and not edited since
-// is re-imported from source/original.prj (v1's importers were 1 and 2).
+// The importer's version, kept in ProjectOrigin.importer (v1's importers were 1 and 2). What an older one read wrongly
+// is corrected when its project opens: store::openBundle, and EarlierRetrigs.h for RETRIGGER SPEED.
 inline constexpr int kStockSequencerImporterVersion = 11;
 // A SAMPLE track's slot 13 is VOLUME and 15 SEND AMOUNT. Earlier importers read the two the other way round: opening
 // a bundle they made converts its scenes (store::openBundle, which keeps this number as kStockMixerLockImporter).
@@ -35,6 +35,8 @@ inline constexpr int kStockOffsetImporterVersion = 13;
 // PATTERN QUANTIZE as packed hi/lo ratios of a beat. Earlier importers read SWING as this app's unit and the ratios as
 // fractions of a whole note, as earlier releases' exports wrote them (StockTransportLayout::Legacy).
 inline constexpr int kStockTransportImporterVersion = 14;
+// All nine of the unit's RETRIGGER SPEEDs. Earlier importers knew six (StockRetrigLayout::SixSteps).
+inline constexpr int kNineRetrigsImporterVersion = 15;
 inline constexpr int kStockCompressorOptionsImporterVersion = 16;
 // EMBER16's patterns of more than 64 steps, and the options of its FX3 and bus effects. Earlier importers left them out:
 // updateTristanExtras leaves what EMBER16 saved there alone in the packages of a project they imported.
@@ -42,6 +44,7 @@ inline constexpr int kEmberSequenceImporterVersion = 17;
 // RETRIGGER SPEED as the unit plays it, a fraction of a beat. Earlier importers took it for a fraction of a step, four
 // times as fast (StockRetrigLayout::Steps).
 inline constexpr int kStockRetrigImporterVersion = 18;
+inline constexpr int kAllStockRetrigs = (1 << base::kScenes) - 1; // ProjectOrigin::stockRetrigs of a corrected project
 inline constexpr int kImporterVersion = kStockRetrigImporterVersion;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
@@ -120,6 +123,10 @@ constexpr int retrigToStock(int index) noexcept
 }
 constexpr bool stockHoldsRetrig(int index) noexcept { return retrigFromStock(retrigToStock(index)) == index; }
 inline constexpr int kLegacyRetrigFromStock[] = {0, 0, 0, 1, 2, 3, 4, 4, 5}; // StockRetrigLayout::SixSteps
+// The native index of a track's RETRIGGER SPEED property. Nothing: a value that this app does not know.
+std::optional<int> readRetrigSpeed(const Var& value, StockRetrigLayout layout) noexcept;
+// The same for the word of a step's lock. Legacy sequencer words are the index, in range or not.
+int readRetrigSpeed(int word, const StockProjectLayout& layout) noexcept;
 
 struct LockRule
 {

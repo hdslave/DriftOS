@@ -34,7 +34,7 @@ constexpr int kSamplesTag = 8;  // Project::samples in fields.def
 constexpr int kStockSwingTag = 18; // ProjectSettings::stockSwing in fields.def
 constexpr int kStockMixerLocksTag = 16; // Scene::stockMixerLocks in fields.def
 constexpr int kStockOffsetsTag = 17;    // Scene::stockOffsets in fields.def
-constexpr std::array kAssetFolders {"samples", "source"};
+constexpr std::array kAssetFolders {"samples", "source", kPluginFiles};
 
 struct ChunkEntry
 {
@@ -444,7 +444,8 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     {
         const auto* samples = options.samples(writer.stagingFolder(), options.copyAssetsFrom ? fs::path {} : bundle);
         if (! options.copyAssetsFrom || options.copyAssetsFrom->empty()) // else copies are there that nobody flushed yet
-            writer.flushed("samples");
+            for (const auto* folder : {"samples", kPluginFiles})
+                writer.flushed(folder);
         if (samples != nullptr || writesProject)
             addProject(samples);
     }
@@ -720,9 +721,9 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         if (parts[i].report.migratedPluginIds && parts[i].report.warnings.empty())
         {
             if (i == 0)
-                out.migratedPlugins.project = true;
+                out.migrated.project = true;
             else
-                out.migratedPlugins.scenes.set(i - 1);
+                out.migrated.scenes.set(i - 1);
         }
         out.report.merge(std::move(parts[i].report));
     }

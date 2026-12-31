@@ -1170,6 +1170,19 @@ TEST_CASE("stock retrigger speeds: a changed project of an earlier importer expo
     CHECK(RetrigFile::of(exportOf(project, &stock).tree) == RetrigFile {{kBeat8, kBeat16, kBeat8}, {4, 4, -1}});
 }
 
+TEST_CASE("stock retrigger speeds: a corrected project of an earlier importer exports the file's own words", "[interop][retrig]")
+{
+    const RetrigFile file {{kBeat8, kBeat4, kBeat4}, {4, 2, -1}};
+    const auto stock = file.tree();
+    auto project = importOf(stock); // the speeds as this importer reads them
+    project->origin.importer = kStockRetrigImporterVersion - 1;
+    project->origin.stockRetrigs = kAllStockRetrigs;
+    project->scenes[0].tracks[0].volume = 55;
+    CHECK(RetrigFile::of(exportOf(*project, &stock).tree) == file);
+    project->scenes[0].tracks[1].seq.retriggerSpeed = 2; // what the earlier importer had read
+    CHECK(RetrigFile::of(exportOf(*project, &stock).tree) == RetrigFile {{kBeat8, kBeat16, kBeat4}, {4, 2, -1}});
+}
+
 TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[services][interop][sequence]")
 {
     std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());

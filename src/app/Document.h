@@ -32,6 +32,7 @@
 #include "base/Result.h"
 #include "base/os/File.h"
 #include "base/threads/ThreadMap.h"
+#include "domain/PluginFiles.h"
 #include "domain/ProjectSamples.h"
 #include "edit/CommandBus.h"
 #include "services/store/Autosave.h"
@@ -180,6 +181,14 @@ public:
         std::function<void(const model::Project&, const services::library::SavedPaths&)> saved {};
     };
     void setSamples(Samples hooks) { samples_ = std::move(hooks); }
+    // The same for the files that plug-ins play (app/PluginHost). `all`: COPY SAMPLES INTO PROJECT is on.
+    struct PluginFiles
+    {
+        std::function<domain::pluginFiles::Sources(bool all)> sources {};
+        // The project at bundle() has them now, as far as `collected` says.
+        std::function<void(const domain::pluginFiles::Sources&, const domain::pluginFiles::Collected&)> saved {};
+    };
+    void setPluginFiles(PluginFiles hooks) { pluginFiles_ = std::move(hooks); }
 
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
@@ -223,6 +232,8 @@ public:
     // The samples that the last save did not put into the project. SAVE says so.
     const std::vector<std::string>& missingInLastSave() const noexcept { return missingInLastSave_; } // names: not found
     int withoutRoomInLastSave() const noexcept { return withoutRoomInLastSave_; }                    // how many
+    // Names of the files that a plug-in plays, but that could not replace the project's older copies.
+    const std::vector<std::string>& olderInLastSave() const noexcept { return olderInLastSave_; }
     bool untitled() const noexcept { return bundle_.empty() && ! imported_; } // new: it has no name yet
     std::string describe() const;
 
@@ -293,6 +304,7 @@ private:
     bool leftByLastSave_ = false;
     std::vector<std::string> missingInLastSave_;
     int withoutRoomInLastSave_ = 0;
+    std::vector<std::string> olderInLastSave_;
     bool fileEditInProgress_ = false;
     std::shared_ptr<std::atomic<bool>> stopEdit_;
     std::string startNotice_;
@@ -302,6 +314,7 @@ private:
     BeforeSave beforeSave_;
     Companions companions_;
     Samples samples_;
+    PluginFiles pluginFiles_;
     double startedMs_ = 0;
     bool settled_ = false;
     bool playing_ = false; // at the last frame

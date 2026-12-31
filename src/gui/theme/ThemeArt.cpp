@@ -743,7 +743,7 @@ void cloud::Panels::queue(DrawList& dl, std::uint32_t ink)
 void cloud::Panels::update() const
 {
 #if defined(APP_CLOUD_POP)
-    auto& sheet = panelSheet();
+    auto& surface = panelSheet();
     static Panels previous;
     const auto same = [](const Face& a, const Face& b) {
         return a.radius == b.radius && a.rect.x == b.rect.x && a.rect.y == b.rect.y &&
@@ -752,11 +752,11 @@ void cloud::Panels::update() const
     if (count_ != previous.count_ ||
         ! std::equal(faces_.begin(), faces_.begin() + count_, previous.faces_.begin(), same))
     {
-        std::fill(sheet.pixels.begin(), sheet.pixels.end(), 0u);
+        std::fill(surface.pixels.begin(), surface.pixels.end(), 0u);
         for (std::size_t i = 0; i < count_; ++i)
-            sheet.paint(faces_[i].rect, faces_[i].radius, FrostedRow::Finish::Panel);
+            surface.paint(faces_[i].rect, faces_[i].radius, FrostedRow::Finish::Panel);
         previous = *this;
-        ++sheet.image.serial;
+        ++surface.image.serial;
     }
 #endif
 }

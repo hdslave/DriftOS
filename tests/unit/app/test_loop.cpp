@@ -37,7 +37,12 @@ bool popEvent(std::deque<Event>& events, Event& out) noexcept
 class Touch final : public hal::TouchInput
 {
 public:
-    bool pop(hal::TouchEvent& out) noexcept override { return popEvent(events, out); }
+    bool pop(hal::TouchEvent& out) noexcept override
+    {
+        ++polls;
+        return popEvent(events, out);
+    }
+    int polls = 0;
     std::deque<hal::TouchEvent> events;
 };
 
@@ -234,6 +239,165 @@ TEST_CASE("loop: reports arriving during dispatch reach the current frame", "[ap
     loop.run();
 
     CHECK(delivered == std::vector<C> {C::Shift, C::Strip, C::Screen, C::Shift});
+}
+
+TEST_CASE("loop: strip reports from a draw can arrive before sleep without another frame", "[app][loop][strip]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    Platform platform;
+    platform::shared::MemoryDisplay display;
+    platform.surface = &display;
+    app::Loop loop(platform, {}, nullptr);
+    const bool allowEarly = GENERATE(true, false); // deck SEARCH waits for the next frame
+    int frames = 0, draws = 0, checks = 0;
+    loop.setEarlyStripPredicate([&] {
+        ++checks;
+        return allowEarly;
+    });
+    std::vector<Kind> kinds;
+    std::vector<std::int64_t> stamps, times;
+    loop.setFrameHook([&] {
+        if (++frames == 2)
+            loop.quit();
+    });
+    loop.setDrawHook([&](hal::RenderSurface&) {
+        if (++draws == 1)
+        {
+            platform.ribbon.events = {{true, 20, kMs}, {true, 20, 2 * kMs}, {true, 70, 3 * kMs}, {false, 70, 4 * kMs}};
+            platform.time.advance(5 * kMs);
+        }
+        return true;
+    });
+    loop.setControlHook([&](const hal::ControlEvent& e) {
+        kinds.push_back(e.kind);
+        stamps.push_back(e.timeNs);
+        times.push_back(platform.time.monotonicNs());
+    });
+    CHECK(loop.run().frames == 2);
+    CHECK(draws == 2);
+    CHECK(frames == 2);
+    CHECK(platform.time.monotonicNs() == 1'000 * kMs / 60);
+    CHECK(kinds == std::vector<Kind> {Kind::Touch, Kind::Value, Kind::Release});
+    CHECK(stamps == std::vector<std::int64_t> {kMs, 3 * kMs, 4 * kMs});
+    CHECK(checks == 1);
+    const auto when = allowEarly ? 5 * kMs : 1'000 * kMs / 60;
+    CHECK(times == std::vector<std::int64_t> {when, when, when});
+}
+
+TEST_CASE("loop: the extra pass only checks other queues with a waiting strip and spare time", "[app][loop][strip]")
+{
+    constexpr auto period = 1'000 * kMs / 60;
+    const bool late = GENERATE(false, true);
+    const bool report = GENERATE(false, true);
+    Platform platform;
+    app::Loop loop(platform, {}, nullptr);
+    int frames = 0, checks = 0, delivered = 0;
+    loop.setEarlyStripPredicate([&] {
+        ++checks;
+        return true;
+    });
+    loop.setFrameHook([&] {
+        if (++frames == 2)
+        {
+            loop.quit();
+            return;
+        }
+        if (report)
+            platform.ribbon.events = {{true, 20, kMs}};
+        platform.time.advance(late ? period - kMs / 2 : 5 * kMs);
+    });
+    loop.setControlHook([&](const hal::ControlEvent&) { ++delivered; });
+    CHECK(loop.run().frames == 2);
+    CHECK(delivered == (report ? 1 : 0));
+    const int extra = report && ! late ? 1 : 0;
+    CHECK(checks == extra);
+    CHECK(platform.screen.polls == 2 + (report ? 1 : 0));
+}
+
+TEST_CASE("loop: an early strip never overtakes a panel key or a screen touch", "[app][loop][strip]")
+{
+    using C = hal::Control;
+    using Kind = hal::ControlEvent::Kind;
+    constexpr auto period = 1'000 * kMs / 60;
+    Platform platform;
+    app::Loop loop(platform, {}, nullptr);
+    std::vector<std::pair<C, std::int64_t>> delivered;
+    int frames = 0;
+    loop.setFrameHook([&] {
+        if (++frames == 2)
+        {
+            loop.quit();
+            return;
+        }
+        platform.time.advance(8 * kMs);
+        platform.ribbon.events = {{true, 20, kMs}, {true, 30, 3 * kMs}, {false, 30, 6 * kMs}};
+        platform.screen.events = {{hal::TouchEvent::Kind::Down, 20, 20, 0, kMs},
+                                  {hal::TouchEvent::Kind::Up, 20, 20, 0, 4 * kMs}};
+        REQUIRE(platform.keys.inject({Kind::Press, C::Shift, 127, hal::kSourcePanel, 3 * kMs}));
+    });
+    loop.setControlHook([&](const hal::ControlEvent& e) {
+        delivered.emplace_back(e.control, platform.time.monotonicNs());
+    });
+    loop.setTouchHook([&](const hal::TouchEvent&) {
+        delivered.emplace_back(C::Screen, platform.time.monotonicNs());
+    });
+    CHECK(loop.run().panelEvents == 1);
+    const std::vector<std::pair<C, std::int64_t>> expected {
+        {C::Strip, 8 * kMs}, {C::Screen, period}, {C::Shift, period},
+        {C::Strip, period}, {C::Screen, period}, {C::Strip, period}};
+    CHECK(delivered == expected);
+}
+
+TEST_CASE("loop: the strip pass respects its time and report limits without losing the lift", "[app][loop][strip]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    const int expectedEarly = GENERATE(0, 1, 4);
+    constexpr auto period = 1'000 * kMs / 60;
+    Platform platform;
+    app::Loop loop(platform, {}, nullptr);
+    std::vector<int> positions;
+    int frames = 0, early = 0;
+    loop.setFrameHook([&] {
+        if (++frames == 2)
+        {
+            loop.quit();
+            return;
+        }
+        platform.time.advance(expectedEarly == 0 ? period - kMs / 4 : 8 * kMs);
+        platform.ribbon.events = {{true, 10, kMs}, {true, 20, 2 * kMs}, {true, 30, 3 * kMs},
+                                  {true, 40, 4 * kMs}, {true, 50, 5 * kMs}, {false, 50, 6 * kMs}};
+    });
+    loop.setControlHook([&](const hal::ControlEvent& e) {
+        positions.push_back(e.kind == Kind::Release ? -e.value : e.value);
+        if (platform.time.monotonicNs() < period)
+        {
+            ++early;
+            if (expectedEarly == 1)
+                platform.time.advance(period - 8 * kMs - kMs / 4);
+        }
+    });
+    CHECK(loop.run().frames == 2);
+    CHECK(early == expectedEarly);
+    CHECK(positions == std::vector<int> {10, 20, 30, 40, 50, -50});
+    CHECK(platform.time.monotonicNs() == period);
+}
+
+TEST_CASE("loop: quitting in a strip callback skips the wait and remaining inputs", "[app][loop][strip]")
+{
+    Platform platform;
+    app::Loop loop(platform, {}, nullptr);
+    int delivered = 0;
+    loop.setFrameHook([&] {
+        platform.time.advance(3 * kMs);
+        platform.ribbon.events = {{true, 20, kMs}, {false, 20, 2 * kMs}};
+    });
+    loop.setControlHook([&](const hal::ControlEvent&) {
+        ++delivered;
+        loop.quit();
+    });
+    CHECK(loop.run().frames == 1);
+    CHECK(delivered == 1);
+    CHECK(platform.time.monotonicNs() == 3 * kMs);
 }
 
 TEST_CASE("loop: queued input wakes an idle wait and a held button keeps the active cadence", "[app][loop]")

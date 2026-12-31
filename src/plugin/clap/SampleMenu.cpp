@@ -77,7 +77,9 @@ bool SampleMenu::load(const std::string& path, std::string& why)
     const bool taken = e->load(owner_.plugin(), target_, path.c_str(), reason.data(),
                                static_cast<std::uint32_t>(reason.size()));
     reason.back() = 0;
-    if (! taken)
+    if (taken)
+        owner_.fileChosen(path);
+    else
         why = reason.data();
     return taken;
 }

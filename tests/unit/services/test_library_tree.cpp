@@ -247,3 +247,30 @@ TEST_CASE("lib.library: natural order without case", "[library][tree]")
     CHECK(compareNatural("x", "x") == 0);
     CHECK(compareNatural("x", "x1") < 0);
 }
+
+TEST_CASE("lib.library: instrument files are opt-in for listings, folder counts and search", "[library][tree]")
+{
+    Fixture f;
+    const auto folder = f.samples();
+    touch(folder / "Keys.SF2");
+    touch(folder / "Keys.sfZ");
+    touch(folder / "Keys.wav");
+    touch(folder / "Keys.sfz.bak");
+    touch(folder / ".hidden.sf2");
+    const auto roots = f.library.locations();
+    const std::vector<Location> locations(roots.begin(), roots.end());
+    const BrowseFiles instruments {false, true, true};
+    const auto list = SampleLibrary::listIn(locations, "$Lib/Samples", SortOrder::AToZ, {}, instruments);
+    REQUIRE(names(list) == std::vector<std::string> {"Keys.SF2", "Keys.sfZ"});
+    CHECK(list.front().instrument);
+    CHECK(list.front().readable); // validated by the plug-in, never by the WAV decoder
+    CHECK(list.front().rate == 0);
+    CHECK(SampleLibrary::countChildren(folder, false, {}, instruments) == 2);
+    CHECK(names(SampleLibrary::searchIn(locations, "kEyS", 10, {}, instruments)) == names(list));
+    CHECK(names(SampleLibrary::searchIn(locations, "keys", 1, {}, {false, false, true})) ==
+          std::vector<std::string> {"Keys.sfZ"});
+    CHECK(SampleLibrary::listIn(locations, "$Lib/Samples", SortOrder::AToZ, {}, {true, true, false}).size() == 2);
+    CHECK(SampleLibrary::countChildren(folder, false) == 1);
+    CHECK(names(f.library.searchNow("Keys")) == std::vector<std::string> {"Keys.wav"});
+    CHECK_FALSE(f.library.listNow("$Lib/Samples", SortOrder::AToZ).front().readable);
+}

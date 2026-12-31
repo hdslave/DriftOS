@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -369,6 +370,40 @@ TEST_CASE("fx.tapeecho: a tape still filling, or crossing the ring's end, gives 
             CHECK(p.same);
             CHECK(p.awake > 2000);
         }
+}
+
+TEST_CASE("fx.tapeecho: a TIME jump onto blank tape keeps the feedback history", "[fx][tapeecho][simd]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    const auto ctx = fxtest::context(44100.0);
+    auto vector = make(0.0f, false, 0.85f, 0.1f, 0.65f, 0.6f);
+    auto scalar = make(0.0f, false, 0.85f, 0.1f, 0.65f, 0.6f);
+    // Move beyond the recording after the first repeats, then back into
+    // audio written while the heads were still over unrecorded tape.
+    float before = 0.0f, after = 0.0f;
+    for (int b = 0; b < 400; ++b)
+    {
+        if (b == 16 || b == 48)
+            for (auto* tape : {&vector, &scalar})
+                tape->setParam(0, b == 16 ? 1.0f : 0.0f);
+        float l[N]{}, r[N]{}, sl[N]{}, sr[N]{};
+        if (b < 48)
+            l[7] = r[7] = sl[7] = sr[7] = 0.35f;
+        vector.process(l, r, ctx);
+        scalar.processScalar(sl, sr, ctx);
+        INFO("block " << b);
+        REQUIRE(std::memcmp(l, sl, sizeof l) == 0);
+        REQUIRE(std::memcmp(r, sr, sizeof r) == 0);
+        for (float sample : l)
+        {
+            if (b < 16)
+                before = std::max(before, std::fabs(sample));
+            if (b >= 48)
+                after = std::max(after, std::fabs(sample));
+        }
+    }
+    CHECK(before > 0.01f);
+    CHECK(after > 0.01f);
 }
 
 TEST_CASE("fx.tapeecho: the first repeat starts on the original loop's frame", "[fx][tapeecho][simd]")

@@ -2,6 +2,7 @@
 
 #include "base/os/Fpu.h"
 #include "base/rt/RealtimeContract.h"
+#include "dsp/stretch/StretchFft.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -10,6 +11,8 @@
 #include <cstdint>
 #include <cstring>
 #include <numbers>
+#include <numeric>
+#include <vector>
 
 namespace
 {
@@ -210,6 +213,55 @@ TEST_CASE("Reverse Reverb starts a SHAPE lock without a wet-signal jump", "[fx][
     CHECK_FALSE(std::equal(modL, modL + kBlock, l));
 }
 
+TEST_CASE("Reverse Reverb keeps a clear wet spectrum across TIME and SHAPE", "[fx][reversereverb]")
+{
+    // Include the longest swell and its release. A single test pitch can miss a narrow
+    // resonance entirely when TIME changes by even a few milliseconds.
+    constexpr int kFrames = 65536;
+    const auto ctx = fxtest::context();
+    const auto* descriptor = fx::EffectRegistry::builtin().find("reversereverb");
+    REQUIRE(descriptor != nullptr);
+    auto effect = descriptor->create();
+    effect->prepare(ctx.sampleRate, kBlock);
+    dsp::stretch::StretchFft fft;
+    fft.prepare(kFrames);
+    std::vector<float> left(kFrames), right(kFrames), imaginary(kFrames), power(kFrames / 2);
+
+    for (float time : {0.0f, 0.375f, 1.0f})
+        for (float shape : {0.0f, 0.65f, 1.0f})
+        {
+            CAPTURE(time, shape);
+            effect->setParam(0, time);
+            effect->setParam(1, shape);
+            effect->reset();
+            std::fill(left.begin(), left.end(), 0.0f);
+            std::fill(right.begin(), right.end(), 0.0f);
+            left[0] = right[0] = 1.0f;
+            for (int frame = 0; frame < kFrames; frame += kBlock)
+                effect->process(left.data() + frame, right.data() + frame, ctx);
+
+            // Average channel powers rather than summing the channels, which can hide
+            // a peak in the side signal. Keep the default TONE and WIDTH.
+            std::fill(power.begin(), power.end(), 0.0f);
+            for (auto* channel : {left.data(), right.data()})
+            {
+                std::fill(imaginary.begin(), imaginary.end(), 0.0f);
+                fft.forward(channel, imaginary.data());
+                for (std::size_t i = 0; i < power.size(); ++i)
+                    power[i] += 0.5f * (channel[i] * channel[i] + imaginary[i] * imaginary[i]);
+            }
+            const auto bin = [&](double hz) { return power.begin() + std::lround(hz * kFrames / ctx.sampleRate); };
+            const auto mean = [&](double low, double high)
+            { return std::accumulate(bin(low), bin(high), 0.0) / static_cast<double>(bin(high) - bin(low)); };
+            const auto mid = mean(500, 3000);
+            const double peak = *std::max_element(bin(120), bin(8000));
+            CHECK(mid > 0.50);                    // preserve useful wet level
+            CHECK(peak < 4.0 * mid);              // within 6 dB of the midband
+            CHECK(mean(30, 120) < 0.18 * mid);    // leave space for bass and kick
+            CHECK(mean(4000, 8000) > 0.50 * mid); // keep transient detail
+        }
+}
+
 TEST_CASE("Reverse Reverb avoids excessive resonant gain on sustained notes", "[fx][reversereverb]")
 {
     const auto* descriptor = fx::EffectRegistry::builtin().find("reversereverb");
@@ -294,12 +346,58 @@ TEST_CASE("Reverse Reverb renders the same impulse after the delay cursors wrap"
     }
 }
 
+TEST_CASE("Reverse Reverb restarts sample-exactly across edits and sample rate changes", "[fx][reversereverb]")
+{
+    const auto* descriptor = fx::EffectRegistry::builtin().find("reversereverb");
+    REQUIRE(descriptor != nullptr);
+    const base::os::ScopedDenormalsOff flush;
+    auto reused = descriptor->create();
+    for (double fs : {44100.0, 96000.0, 32000.0})
+    {
+        CAPTURE(fs);
+        const auto ctx = fxtest::context(fs);
+        reused->prepare(fs, kBlock);
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            // First after prepare, then after a reset during a TIME transition.
+            auto fresh = descriptor->create();
+            fresh->prepare(fs, kBlock);
+            for (auto* effect : {fresh.get(), reused.get()})
+            {
+                effect->setParam(0, 0.375f);
+                effect->setParam(2, 0.42f);
+                effect->reset();
+            }
+            alignas(16) float l[kBlock], r[kBlock], refL[kBlock], refR[kBlock];
+            for (int block = 0; block < 550; ++block)
+            {
+                std::fill_n(l, kBlock, 0.0f);
+                std::fill_n(r, kBlock, 0.0f);
+                l[0] = block % 13 == 0 ? 0.5f : 0.0f;
+                r[9] = block % 19 == 0 ? -0.25f : 0.0f;
+                std::copy_n(l, kBlock, refL);
+                std::copy_n(r, kBlock, refR);
+                fresh->process(refL, refR, ctx);
+                reused->process(l, r, ctx);
+                if (std::memcmp(l, refL, sizeof l) != 0 || std::memcmp(r, refR, sizeof r) != 0)
+                {
+                    CAPTURE(pass, block);
+                    FAIL("Restart differs from a fresh effect");
+                }
+            }
+            if (pass == 0)
+            {
+                reused->setParam(0, 0.0f);
+                reused->process(l, r, ctx);
+            }
+        }
+    }
+}
+
 TEST_CASE("Reverse Reverb gives the same bits with denormals flushed as without", "[fx][reversereverb]")
 {
-    // On the unit, steady blocks run the paired NEON loops and the fused reflections only while FPSCR.FZ is set, as on
-    // every DSP thread, and the per-frame loops and stage-by-stage reflections otherwise. Normal-level noise makes no
-    // subnormals, so the two must agree bit for bit, including across ring wraps and the TONE and WIDTH transition.
-    // Elsewhere this checks that the flush mode changes nothing.
+    // On the unit FPSCR.FZ selects paired rather than per-frame resampling and diffusion.
+    // Normal-level noise must agree bit for bit, even through wraps and control ramps.
     const auto* descriptor = fx::EffectRegistry::builtin().find("reversereverb");
     REQUIRE(descriptor != nullptr);
     for (double fs : {44100.0, 48000.0})
@@ -328,6 +426,8 @@ TEST_CASE("Reverse Reverb gives the same bits with denormals flushed as without"
                 if (block == 1100)
                     for (auto* effect : {plain.get(), flushed.get()})
                     {
+                        effect->setParam(0, 1.0f - time);
+                        effect->setParam(1, 0.15f);
                         effect->setParam(2, 0.3f);
                         effect->setParam(4, 0.5f);
                     }

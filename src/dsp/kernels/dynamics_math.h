@@ -9,6 +9,18 @@
 
 namespace dsp::dynamics
 {
+constexpr std::array<double, 18> inverseFactorials() noexcept
+{
+    std::array<double, 18> c{};
+    double factorial = 1;
+    for (std::size_t i = 0; i < c.size(); ++i)
+    {
+        c[i] = 1.0 / factorial;
+        factorial *= static_cast<double>(i + 1);
+    }
+    return c;
+}
+
 // Evaluate tan(2x) for |x| <= 0.23 pi, as bounded by the EQs and resonator.
 inline double tanDoubleAngle(double x) noexcept
 {
@@ -16,16 +28,7 @@ inline double tanDoubleAngle(double x) noexcept
     // Through terms 17 and 16 the series remainders
     // are below 5e-19, avoiding the unit's costly libm range reduction.
     const double t = -x * x;
-    static constexpr auto coefficients = [] {
-        std::array<double, 18> c{};
-        double factorial = 1;
-        for (std::size_t i = 0; i < c.size(); ++i)
-        {
-            c[i] = 1.0 / factorial;
-            factorial *= static_cast<double>(i + 1);
-        }
-        return c;
-    }();
+    static constexpr auto coefficients = inverseFactorials();
     double sn = coefficients.back(), cs = coefficients[coefficients.size() - 2];
     for (int i = 14; i >= 0; i -= 2)
     {
@@ -80,6 +83,34 @@ inline bool roundsSafely(double x) noexcept
     // 8192 double ulps of a midpoint, well beyond the series error.
     const auto low = std::bit_cast<std::uint64_t>(x) & 0x1fffffffU;
     return std::abs(x) >= 1.0e-30 && std::abs(x) < 1.0e30 && (low < 0x0fffe000U || low > 0x10002000U);
+}
+
+// The shifter needs only the rounded float pair. At up to 2000 Hz
+// and 44.1 kHz or higher, |x| < 0.3. Terms through x^13 and x^12
+// leave remainders below 6e-19. Retain libm near either float midpoint
+// and for larger angles at low sample rates.
+inline void rotationStep(double x, float& cosine, float& sine) noexcept
+{
+    if (std::abs(x) <= 0.3)
+    {
+        static constexpr auto c = inverseFactorials();
+        const double t = -x * x;
+        double sn = c[13], cs = c[12];
+        for (int i = 10; i >= 0; i -= 2)
+        {
+            sn = c[i + 1] + t * sn;
+            cs = c[i] + t * cs;
+        }
+        sn *= x;
+        if (roundsSafely(cs) && (x == 0.0 || roundsSafely(sn)))
+        {
+            cosine = static_cast<float>(cs);
+            sine = static_cast<float>(sn);
+            return;
+        }
+    }
+    cosine = static_cast<float>(std::cos(x));
+    sine = static_cast<float>(std::sin(x));
 }
 
 // Fixed-base knob laws. Include the scale in the final rounding test.

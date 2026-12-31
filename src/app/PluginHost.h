@@ -43,6 +43,7 @@
 
 #include "app/ChangeGate.h"
 #include "app/PluginPresets.h"
+#include "domain/PluginFiles.h"
 #include "domain/Recorder.h"
 #include "domain/Render.h"
 
@@ -151,7 +152,9 @@ public:
     // The same for a worker, which reads the states to check them: needs nothing of this host. `bundle`: the project's own.
     using Companions = std::function<services::store::Folder(const model::Project&, const std::filesystem::path& bundle)>;
     Companions companionsOnWorker() const;
-    // The Document's save hooks: saveFor() and companions() (detach() before this host goes).
+    // What a save, or a package, copies the files that the plug-ins play from (domain/PluginFiles.h).
+    domain::pluginFiles::Sources fileSources(bool all) const;
+    // The Document's save hooks: saveFor(), companions() and fileSources() (detach() before this host goes).
     void attach(Document& document);
     void detach(Document& document);
     // The states: written into the session store, read from it and then from the bundle's plugins/.
@@ -275,6 +278,9 @@ private:
     // False when the project was replaced (OPEN, CREATE NEW) since the last frame: the slots still hold the one before;
     // its held states are dropped.
     bool sameProject();
+    // Tells the plug-ins where the project's own files are. When it got another name, those that play files of it are
+    // mounted again, from there; and after a save, those that were mounted while it had the project's files away.
+    void followBundle(bool same);
     void reconcile();
     // The changed states into the session store, their ids into the project (`settle`: Instance::saveSettledState).
     base::Result<int> saveInto(bool settle, plugin::host::StatePlace place = {}); // the first failure, the rest tried
@@ -314,6 +320,8 @@ private:
     std::uint32_t savedMs_ = 0;
     bool waitingForMount_ = false;
     bool adopted_ = false; // the session store has adopted the project
+    std::filesystem::path filesIn_; // the bundle that followBundle() told of
+    bool saved_ = false; // since then
     int currentScene_ = -1, queuedScene_ = -1; // the engine's, as of the last frame()
     std::string lastError_;
     std::string thawWarning_;

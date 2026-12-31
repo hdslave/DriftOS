@@ -1,4 +1,5 @@
 #include "base/os/Fpu.h"
+#include "dsp/kernels/dynamics_math.h"
 #include "fx/effects/FreqShifter.h"
 #include "fx/effects/Resonator.h"
 #include "fx/effects/StereoImager.h"
@@ -7,6 +8,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -256,6 +258,32 @@ TEST_CASE("fx.freqshift: live ring and feedback edits preserve the first sample"
     CHECK(after.l.front() == Catch::Approx(before.l.front()).margin(1e-6));
     CHECK(after.r.front() == Catch::Approx(before.r.front()).margin(1e-6));
     CHECK(finite(after));
+}
+
+TEST_CASE("fx.freqshift: rotation steps match libm on the stereo grid", "[fx][freqshift]")
+{
+    // The lowest rate also takes the large-angle fallback. Include
+    // negative zero when SPREAD reverses a zero shift.
+    for (const double rate : {8000.0, 44100.0, 48000.0, 96000.0})
+    {
+        int differences = 0;
+        for (int step = -100; step <= 100; ++step)
+        {
+            const double hz = fx::FreqShifter::shiftHz(shiftV(step));
+            for (int spread = 0; spread <= 100; ++spread)
+            {
+                const double angle = 2.0 * kPi * (hz * (1.0 - 2.0 * spread / 100.0) / rate);
+                float c, s;
+                dsp::dynamics::rotationStep(angle, c, s);
+                const auto bits = [](float f) { return std::bit_cast<std::uint32_t>(f); };
+                if (bits(c) != bits(static_cast<float>(std::cos(angle))) ||
+                    bits(s) != bits(static_cast<float>(std::sin(angle))))
+                    ++differences;
+            }
+        }
+        INFO("rate " << rate);
+        CHECK(differences == 0);
+    }
 }
 
 TEST_CASE("fx.freqshift: the laws", "[fx][freqshift]")
