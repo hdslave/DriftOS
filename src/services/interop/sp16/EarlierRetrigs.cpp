@@ -291,8 +291,8 @@ int correct(model::Scene& scene, std::size_t s, const StockScenes& file)
                     // One step says little, unless it has the file's RETRIGGER CNT too.
                     const bool same = l.shared != 1 || std::ranges::any_of(locks, [&](const Lock& lock) {
                         const auto* there = lock.pattern == p ? ofLock(lock, patternAt(other), lock.track) : nullptr;
-                        const auto* count = scene.patterns[p].lock(lock.lock->step, lock.lock->track, kCount);
-                        return there != nullptr && there->count == (count != nullptr ? count->value : 0);
+                        const auto* locked = scene.patterns[p].lock(lock.lock->step, lock.lock->track, kCount);
+                        return there != nullptr && there->count == (locked != nullptr ? locked->value : 0);
                     });
                     return same ? l : Likeness {0, l.used, l.all};
                 },
