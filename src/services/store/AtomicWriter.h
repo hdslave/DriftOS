@@ -59,6 +59,9 @@
 
 namespace services::store
 {
+// Both can be read and hold the same. At the pace of a save.
+bool sameContent(const std::filesystem::path& a, const std::filesystem::path& b);
+
 // Install an immutable file at a fresh path in a private working or staging directory.
 // Across volumes and on FAT use buffered I/O, as for an independent bundle copy.
 base::Result<void> linkOrCopyFile(const std::filesystem::path& source, const std::filesystem::path& dest);

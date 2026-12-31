@@ -25,6 +25,7 @@ struct ListRowModel
     float labelX = 24; // 72 with an icon column
     std::string_view note{}; // a quiet line between the label and the value
     float noteX = -1;        // the note column's offset from the row's x; < 0 = the list has none
+    bool glassBacking = false; // row already has a refracted background
     bool scrollNote = false; // a note wider than its room scrolls (ctx's trackTextStep) instead of being cut
 };
 

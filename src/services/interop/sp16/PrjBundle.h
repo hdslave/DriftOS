@@ -7,10 +7,9 @@
 //   source/import-report.json  the MigrationReport
 //   source/import-state        "sha256:<hex>" of the project as imported (its canonical CBOR)
 //
-// ProjectOrigin gets the file's name, its content id and the importer's version. When a later build has a newer
-// importer and the project is still as imported (its state matches), opening it imports source/original.prj again
-// with that importer and saves the result: fixes to the importer reach unedited projects without a migration (v1's
-// repair migrations V3/V4). An edited project is never re-imported. Worker threads only.
+// ProjectOrigin gets the file's name, its content id and the importer's version. A later build finds in
+// source/original.prj what an older importer read wrongly: EarlierRetrigs.h corrects it when a project opens. refreshImport
+// imports a project again that is still as imported (its state matches); the app does not use it. Worker threads only.
 #pragma once
 
 #include "model/Project.h"
@@ -28,6 +27,7 @@
 namespace services::interop::sp16
 {
 inline constexpr std::string_view kOriginalPrjFile = "source/original.prj";
+inline constexpr std::string_view kOriginalSidecarFile = "source/original.prj.sp16x"; // its DriftOS settings, empty without any
 inline constexpr std::string_view kImportReportFile = "source/import-report.json";
 inline constexpr std::string_view kImportStateFile = "source/import-state";
 inline constexpr std::size_t kMaxPrjBytes = 64u << 20; // real projects are a few MB

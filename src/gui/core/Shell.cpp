@@ -8,6 +8,7 @@
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/theme/ClassicMixer.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/ThemeArt.h"
 #include "gui/widgets/Button.h"
@@ -168,6 +169,8 @@ Shell::Shell(ShellConfig cfg)
         { return measure_(classicTextStyle(style), text); };
         noirMeasure_ = [this](TextStyleId style, std::string_view text)
         { return measure_(faceTextStyle(TextFace::Noir, style), text); };
+        cloudPopMeasure_ = [this](TextStyleId style, std::string_view text)
+        { return measure_(faceTextStyle(TextFace::CloudPop, style), text); };
     }
     nav_.setPresenter(this);
     rail_.reserve(L::railCompactMax);
@@ -204,7 +207,10 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
 {
     const auto face = textFace(p);
     return UiContext{p,
-                     face == TextFace::Noir ? noirMeasure_ : (face == TextFace::Classic ? classicMeasure_ : measure_),
+                     face == TextFace::CloudPop ? cloudPopMeasure_
+                     : face == TextFace::Noir    ? noirMeasure_
+                     : face == TextFace::Classic ? classicMeasure_
+                                                 : measure_,
                      nowMs,
                      focus_,
                      trackTextStep_,
@@ -661,7 +667,9 @@ void Shell::updateStripModel(double nowMs)
     m.groupMask = groupMask_;
     // "{track}" in a tab is the selected track's number (HOME: "TRACK {track}" → "TRACK 1").
     const auto overrideTab = stripOwner_ && ! popupStrip_ ? stripOwner_->stripTab() : std::string_view {};
-    const auto t = overrideTab.empty() ? tab_.view() : overrideTab;
+    auto t = overrideTab.empty() ? tab_.view() : overrideTab;
+    if (state_.skin == theme::Skin::CloudPop && t == "TRACK {track}")
+        t = "Track {track}";
     if (const auto at = t.find("{track}"); at != std::string_view::npos)
     {
         tabShown_.format("%.*s%d%.*s", static_cast<int>(at), t.data(), state_.selectedTrack,
@@ -1053,6 +1061,19 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     dl.fill(L::canvas, base.bg);
     if (base.driftos) // the panel-sized backdrop under everything, never faded
         theme::drawFlare(dl, L::canvas);
+    if (base.cloudPop)
+    {
+        const bool grid = theme::cloud::padGrid(current().id);
+        theme::drawCloudPop(dl, L::canvas, grid);
+        // Both pad grids frost each name separately. Other pages can place text anywhere in the body.
+        if (! grid)
+            dl.fill(theme::cloud::sheet, theme::withOpacity(base.bg, 0.61f));
+        else if (meter_)
+        {
+            draw::controlFace(dl, base, theme::cloud::master, theme::withOpacity(base.surface1, 0.78f),
+                              theme::cloudPadRadius);
+        }
+    }
 
     // Body: a new screen fades in over motion.slow, in place in every theme.
     const double slowMs = state_.reduceMotion ? 0 : tk::motionSlowMs;

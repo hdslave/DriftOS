@@ -614,6 +614,7 @@ APP_FIELD(ProjectOrigin, sourceVersion,      4, "")
 APP_FIELD(ProjectOrigin, sourceMinorVersion, 5, "")
 APP_FIELD(ProjectOrigin, importer,           6, "")
 APP_FIELD(ProjectOrigin, nativeEnvelopeTiming, 7, "")
+APP_FIELD(ProjectOrigin, stockRetrigs,       8, "")
 APP_MODEL_END(ProjectOrigin)
 
 APP_MODEL_STRUCT(Project)

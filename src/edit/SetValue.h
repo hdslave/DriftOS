@@ -22,13 +22,14 @@ public:
     std::uint64_t subkey() const noexcept { return subkey_; }
 
 protected:
-    SetValueBase(const void* type, Coalesce coalesce, std::uint64_t subkey = 0) noexcept
-        : Command(CommandKind::SetValue), type_(type), coalesce_(coalesce), subkey_(subkey)
+    SetValueBase(const void* type, Coalesce coalesce, std::uint64_t subkey = 0, bool gesture = false) noexcept
+        : Command(CommandKind::SetValue), type_(type), coalesce_(coalesce), gesture_(gesture), subkey_(subkey)
     {
     }
     const void* target_ = nullptr;
     const void* type_;
     Coalesce coalesce_;
+    bool gesture_ = false; // the subkey numbers a gesture: its edits join however long it pauses
     std::uint64_t subkey_ = 0;
 
 public:
@@ -37,7 +38,13 @@ public:
         if (coalesce_ == Coalesce::No || target_ == nullptr || newer.kind() != CommandKind::SetValue)
             return false;
         const auto& o = static_cast<const SetValueBase&>(newer); // kind SetValue ⇒ a SetValueBase
-        return o.coalesce_ == Coalesce::Yes && o.target_ == target_ && o.type_ == type_ && o.subkey_ == subkey_;
+        return o.coalesce_ == Coalesce::Yes && o.target_ == target_ && o.type_ == type_ && o.subkey_ == subkey_ &&
+               o.gesture_ == gesture_;
+    }
+    bool merge(Command& newer, bool withinWindow) override
+    {
+        (void) withinWindow;
+        return gesture_ && absorbs(newer);
     }
 };
 
@@ -53,8 +60,9 @@ class SetValue final : public SetValueBase
 public:
     // `label`: a literal (outlives the command).
     SetValue(std::string_view label, ExchangeSlot<T> slot, T value, Coalesce coalesce = Coalesce::Yes,
-             std::uint64_t subkey = 0)
-        : SetValueBase(&detail::kValueTag<T>, coalesce, subkey), label_(label), slot_(slot), value_(std::move(value))
+             std::uint64_t subkey = 0, bool gesture = false)
+        : SetValueBase(&detail::kValueTag<T>, coalesce, subkey, gesture), label_(label), slot_(slot),
+          value_(std::move(value))
     {
     }
 
@@ -65,7 +73,7 @@ public:
     {
         // The accessor only addresses: reading through it does not modify `before`.
         T& now = slot_.get(const_cast<model::Project&>(before), slot_.where);
-        auto inv = std::make_unique<SetValue>(label_, slot_, now, coalesce_, subkey_);
+        auto inv = std::make_unique<SetValue>(label_, slot_, now, coalesce_, subkey_, gesture_);
         inv->target_ = &now;
         return inv;
     }
@@ -90,5 +98,12 @@ std::unique_ptr<Command> makeSetValue(std::string_view label, ExchangeSlot<T> sl
                                       Coalesce coalesce = Coalesce::Yes, std::uint64_t subkey = 0)
 {
     return std::make_unique<SetValue<T>>(label, slot, std::move(value), coalesce, subkey);
+}
+
+// The edits of one gesture, which the caller numbers: one undo step however long it pauses.
+template <typename T>
+std::unique_ptr<Command> makeGestureValue(std::string_view label, ExchangeSlot<T> slot, T value, std::uint64_t gesture)
+{
+    return std::make_unique<SetValue<T>>(label, slot, std::move(value), Coalesce::Yes, gesture, true);
 }
 } // namespace edit

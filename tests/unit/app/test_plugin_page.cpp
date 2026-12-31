@@ -14,6 +14,7 @@
 #include "app/PowerHost.h"
 #include "app/SampleHost.h"
 #include "app/SettingsValues.h"
+#include "app/SurfaceHost.h"
 #include "app/UiRouter.h"
 #include "app/views/track/TrackShared.h"
 #include "base/os/Paths.h"
@@ -21,6 +22,8 @@
 #include "base/threads/ThreadMap.h"
 #include "domain/PluginState.h"
 #include "domain/SceneOps.h"
+#include "domain/StepChord.h"
+#include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/core/Layout.h"
@@ -46,9 +49,13 @@
 #include "SynthCore.h"
 
 #include <catch_amalgamated.hpp>
+#include <sixteen/steps.h>
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <optional>
+#include <vector>
 
 #if defined(CLAP_FIXTURE_DIR) && defined(CLAP_PROBE_TOOL)
 namespace
@@ -827,6 +834,39 @@ TEST_CASE("plugin page: a plug-in opens BROWSE for a file, gets the one the play
     draw();
     auto& again = *static_cast<Screen1Introspect*>(
         const_cast<void*>(plugins->tracks().node(0, 0)->instance().extension(SCREEN1_EXT_INTROSPECT)));
+    // An instrument picker opens at its bank, loads a mapping and restores audio browsing.
+    if (GENERATE(false, true))
+    {
+        std::ofstream(lib / "Samples" / "Drums" / "Kit.SF2") << "bank";
+        std::ofstream(lib / "Samples" / "Drums" / "Kit.sfz") << "<region> sample=kick.wav";
+        const auto bank = (drums / "Kit.SF2").string();
+        again.reset(); // clear the refusal used by the earlier audio picker
+        REQUIRE(again.askMenu(3, "Keys", bank.c_str(), "sf2;SFZ"));
+        draw();
+        REQUIRE(at("plugin.browse"));
+        REQUIRE(rowOf("Kit.SF2") >= 0);
+        REQUIRE(rowOf("Kit.sfz") >= 0);
+        CHECK(rowOf("kick.wav") == -1);
+        CHECK(browser()->focusRow == rowOf("Kit.SF2"));
+        CHECK(browser()->instrumentsOnly);
+        const int mapping = rowOf("Kit.sfz");
+        CHECK(browser()->info[static_cast<std::size_t>(mapping)].instrument);
+        CHECK_FALSE(shell.command({"browse.load", 0, mapping, 0}));
+        CHECK_FALSE(shell.command({"browse.chop", mapping, 0, 0}));
+        REQUIRE(shell.command({"browse.loadPick", mapping, 0, 0}));
+        CHECK(std::string(again.menuPath) == (drums / "Kit.sfz").string());
+        CHECK(browser()->rows[static_cast<std::size_t>(mapping)].assigned);
+        shell.backFromButton();
+        draw();
+        REQUIRE(at("track.plugin"));
+        REQUIRE(shell.open("track.browse"));
+        draw();
+        CHECK_FALSE(browser()->instrumentsOnly);
+        CHECK(rowOf("Kit.sfz") == -1);
+        CHECK(rowOf("Kit.SF2") == -1);
+        CHECK(rowOf("kick.wav") >= 0);
+        return;
+    }
     REQUIRE(again.askMenu(1, nullptr, nullptr, nullptr));
     draw();
     REQUIRE(at("plugin.browse"));
@@ -836,6 +876,329 @@ TEST_CASE("plugin page: a plug-in opens BROWSE for a file, gets the one the play
     CHECK_FALSE(shell.command({"plugin.reset", 0, 0, 0})); // the page's part notices, and the choice ends
     draw();
     CHECK(at("sampling.edit"));
+}
+
+namespace
+{
+// The host's steps as the plug-in calls them.
+struct HostSteps
+{
+    const clap_host_t* host = nullptr;
+    const sixteen_host_steps_t* ext = nullptr;
+    explicit HostSteps(const Screen1Introspect& fx)
+    {
+        const void* h = nullptr;
+        ext = static_cast<const sixteen_host_steps_t*>(fx.hostSteps(&h));
+        host = static_cast<const clap_host_t*>(h);
+        REQUIRE(ext != nullptr);
+        REQUIRE(ext->struct_size == sizeof(*ext));
+        REQUIRE(ext->version == SIXTEEN_STEPS_VERSION);
+    }
+    std::optional<sixteen_steps_info_t> info() const
+    {
+        sixteen_steps_info_t i {};
+        i.struct_size = sizeof(i);
+        return ext->info(host, &i) ? std::optional {i} : std::nullopt;
+    }
+    std::optional<sixteen_step_t> read(std::uint32_t step) const
+    {
+        sixteen_step_t s {};
+        return ext->read(host, step, &s) ? std::optional {s} : std::nullopt;
+    }
+    bool write(std::uint32_t first, std::vector<sixteen_step_t> values, std::uint32_t edit = 0) const
+    {
+        return ext->write(host, first, static_cast<std::uint32_t>(values.size()), values.data(), edit);
+    }
+};
+sixteen_step_t stepOf(std::initializer_list<sixteen_step_note_t> notes, float chance = 1.0f, std::uint32_t repeats = 1)
+{
+    sixteen_step_t s {};
+    s.chance = chance;
+    s.repeats = repeats;
+    for (const auto& n : notes)
+        s.notes[s.count++] = n;
+    return s;
+}
+} // namespace
+
+TEST_CASE("plugin page: a plug-in's own page reads and writes the steps that play it", "[app][plugin][page][steps]")
+{
+    using Slot = model::LockSlot;
+    using Catch::Matchers::WithinAbs;
+    Rig rig;
+    auto plugins = rig.host();
+    makePlugin(*rig.bus, rig.engine, "test.screen1", "Screen one");
+    plugins->frame(0, 0, -1);
+    app::AppContext ctx;
+    ctx.plugins = plugins.get();
+    app::GuiHost gui(*rig.bus, nullptr, APP_SOURCE_DIR "/resources/atlas", {}, ctx);
+    auto& shell = gui.shell();
+    platform::shared::MemorySurface screen({800, 480});
+    double now = 10;
+    const auto draw = [&] { gui.frame(screen, now += 32); };
+    auto& fx = *static_cast<Screen1Introspect*>(
+        const_cast<void*>(plugins->tracks().node(0, 0)->instance().extension(SCREEN1_EXT_INTROSPECT)));
+    fx.reset();
+    const HostSteps steps(fx);
+    const domain::TrackPattern at {0, 0, 0};
+    const auto pattern = [&]() -> const model::Pattern& { return rig.bus->project().scenes[0].patterns[0]; };
+    const auto& track = rig.bus->project().scenes[0].tracks[0];
+    const auto setTrack = [&](params::ParamId id, double value) {
+        REQUIRE(rig.bus->execute(std::make_unique<edit::SetParam>(
+            id, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}), value, edit::Coalesce::No)));
+    };
+    const auto lockStep = [&](int step, Slot slot, double value) {
+        REQUIRE(rig.bus->execute(std::make_unique<edit::SetStepLock>(
+            edit::StepAt {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, step}, slot,
+            edit::SetStepLock::Lock {value}, edit::Coalesce::No)));
+    };
+    draw();
+    auto& recorder = gui.surface().recorder();
+    REQUIRE(recorder.keepsNote); // also while its page is closed
+    CHECK(recorder.keepsNote(0, 0, 24, 60));
+    CHECK_FALSE(recorder.keepsNote(0, 0, 62, 60));
+    CHECK_FALSE(recorder.keepsNote(0, 1, 24, 60)); // no plug-in there
+    CHECK_FALSE(recorder.keepsNote(0, 0, 60, 24));
+    CHECK(gui.surface().performer().keepsNote(0, 0, 24, 60));
+    CHECK_FALSE(steps.info()); // its page is closed
+    CHECK_FALSE(steps.read(0));
+    CHECK_FALSE(steps.write(0, {stepOf({{60, 1, 0, 0.25f}})}));
+    CHECK(fx.stepChanges == 0);
+
+    REQUIRE(shell.open("track.plugin"));
+    draw();
+    draw();
+    CHECK(fx.stepChanges == 1); // it opened
+    auto info = steps.info();
+    REQUIRE(info);
+    CHECK(info->length == static_cast<std::uint32_t>(pattern().length));
+    CHECK(info->first == 0);
+    CHECK(info->loop_first == 0);
+    CHECK(info->loop_length == info->length);
+    CHECK(info->playing == -1);
+    CHECK(info->beats == 0.25);
+    REQUIRE(steps.read(0));
+    CHECK(steps.read(0)->count == 0);
+    CHECK_FALSE(steps.read(info->length));
+
+    SECTION("what the player puts on the steps reaches the plug-in")
+    {
+        const auto serial = info->serial;
+        REQUIRE(domain::addStepNote(*rig.bus, at, 4, 48, model::Trig::Full));
+        REQUIRE(domain::addStepNote(*rig.bus, at, 4, 60, model::Trig::Full));
+        REQUIRE(domain::setNoteVelocity(*rig.bus, at, 4, 1, 50));
+        CHECK(steps.info()->serial != serial);
+        draw();
+        CHECK(fx.stepChanges == 2);
+        draw();
+        CHECK(fx.stepChanges == 2);
+        auto step = steps.read(4);
+        REQUIRE(step);
+        REQUIRE(step->count == 2);
+        CHECK(step->notes[0].key == 48);
+        CHECK(step->notes[1].key == 60);
+        CHECK_THAT(step->notes[0].velocity, WithinAbs(100 / 127.0, 1e-6));
+        CHECK_THAT(step->notes[1].velocity, WithinAbs(50 / 127.0, 1e-6));
+        CHECK_THAT(step->notes[0].length, WithinAbs(track.midi.length / 4, 1e-6));
+        CHECK(step->notes[0].start == 0);
+        CHECK(step->chance == 1);
+        CHECK(step->repeats == 1);
+        setTrack(params::ParamId::SeqProbability, 70); // the track's own value plays on every step without one
+        CHECK_THAT(steps.read(4)->chance, WithinAbs(0.7, 1e-6));
+        lockStep(4, Slot::Pitch, -5);
+        CHECK(steps.read(4)->notes[0].key == 43);
+        lockStep(4, Slot::Velocity, 0); // silenced
+        CHECK(steps.read(4)->count == 0);
+        draw();
+        CHECK(fx.stepChanges == 3);
+    }
+    SECTION("what the plug-in writes are the track's steps, one step to undo")
+    {
+        const auto before = pattern();
+        const auto wanted = stepOf({{48, 0.5f, 0.05f, 0.5f}, {31, 1.0f, -0.05f, 0.125f}}, 0.5f, 3);
+        REQUIRE(steps.write(6, {wanted}));
+        const auto& cell = pattern().cells[0][6];
+        CHECK(cell.trig == model::Trig::Full);
+        const auto chord = domain::chordOf(pattern(), track, 0, 6, 0);
+        REQUIRE(chord.count == 2);
+        REQUIRE(chord.find(48) != nullptr);
+        CHECK_THAT(chord.find(48)->velocity, WithinAbs(63.5, 0.01));
+        CHECK_THAT(chord.find(48)->length, WithinAbs(2, 1e-6));
+        CHECK_THAT(chord.find(48)->at, WithinAbs(0.2, 0.005));
+        CHECK_THAT(chord.find(31)->at, WithinAbs(-0.2, 0.005));
+        CHECK(pattern().lock(6, 0, Slot::Probability)->value == 50);
+        CHECK(pattern().lock(6, 0, Slot::RetriggerCount)->value == 3);
+        CHECK(pattern().lock(6, 0, Slot::RetriggerSpeed)->value == 3); // thirds of the step
+        const auto read = steps.read(6);
+        REQUIRE(read->count == 2);
+        CHECK(read->repeats == 3);
+        CHECK(read->chance == 0.5f);
+        const auto mine = pattern();
+        REQUIRE(steps.write(6, {*read}));
+        CHECK(pattern() == mine); // the same again changes nothing and leaves nothing to undo
+        draw();
+        CHECK(fx.stepChanges == 2);
+        REQUIRE(rig.bus->undo());
+        CHECK(pattern() == before);
+        CHECK_FALSE(steps.read(6)->count);
+    }
+    SECTION("the rest of a step stays, and a step without notes is cleared")
+    {
+        REQUIRE(domain::addStepNote(*rig.bus, at, 2, 60, model::Trig::Full));
+        lockStep(2, Slot::Pan, 20);
+        lockStep(2, Slot::Pitch, 12);
+        auto step = *steps.read(2);
+        REQUIRE(step.count == 1);
+        CHECK(step.notes[0].key == 72);
+        step.notes[0].velocity = 0.25f;
+        REQUIRE(steps.write(2, {step}));
+        CHECK(pattern().lock(2, 0, Slot::Pan)->value == 20);
+        CHECK(pattern().lock(2, 0, Slot::Pitch) == nullptr); // the note holds it now
+        CHECK(steps.read(2)->notes[0].key == 72);
+        REQUIRE(steps.write(2, {stepOf({})}));
+        CHECK(pattern().cells[0][2].empty());
+        CHECK(pattern().lock(2, 0, Slot::Pan) == nullptr);
+        // A PARAM step has no notes to clear, and keeps its locks when it gets some.
+        REQUIRE(rig.bus->execute(std::make_unique<edit::SetStepCell>(
+            edit::StepAt {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, 3},
+            model::StepCell {.trig = model::Trig::Param}, edit::Coalesce::No)));
+        lockStep(3, Slot::Pan, -8);
+        REQUIRE(steps.write(3, {stepOf({})}));
+        CHECK(pattern().cells[0][3].trig == model::Trig::Param);
+        REQUIRE(steps.write(3, {stepOf({{40, 1, 0, 0.25f}})}));
+        CHECK(pattern().cells[0][3].trig == model::Trig::Full);
+        CHECK(pattern().lock(3, 0, Slot::Pan)->value == -8);
+        REQUIRE(steps.write(0, {stepOf({{40, 1, -0.1f, 0.25f}})})); // nothing starts before the loop
+        CHECK(steps.read(0)->notes[0].start == 0);
+    }
+    SECTION("all steps or none, and a drag is one step to undo")
+    {
+        const auto before = pattern();
+        const auto good = stepOf({{40, 1, 0, 0.25f}});
+        CHECK_FALSE(steps.write(4, {good, stepOf({{60, 1, 0, 0.25f}, {60, 1, 0, 0.25f}})}));
+        CHECK_FALSE(steps.write(4, {good, stepOf({{128, 1, 0, 0.25f}})}));
+        CHECK_FALSE(steps.write(4, {good, stepOf({{120, 1, 0, 0.25f}})})); // a step needs one note up to 119
+        CHECK_FALSE(steps.write(4, {good, stepOf({{60, 0, 0, 0.25f}})}));
+        CHECK_FALSE(steps.write(4, {good, stepOf({{60, std::numeric_limits<float>::quiet_NaN(), 0, 0.25f}})}));
+        CHECK_FALSE(steps.write(info->length - 1, {good, good}));
+        CHECK_FALSE(steps.write(0xffffffffu, {good}));
+        CHECK_FALSE(steps.ext->write(steps.host, 0, 0, &good, 0));
+        CHECK_FALSE(steps.ext->write(steps.host, 0, 1, nullptr, 0));
+        CHECK(pattern() == before);
+        for (const float velocity : {0.3f, 0.4f, 0.5f})
+            REQUIRE(steps.write(5, {stepOf({{40, velocity, 0, 0.25f}})}, 9));
+        REQUIRE(steps.write(5, {stepOf({{40, 0.6f, 0, 0.25f}})}, 10));
+        REQUIRE(rig.bus->undo());
+        CHECK_THAT(steps.read(5)->notes[0].velocity, WithinAbs(0.5, 0.005));
+        REQUIRE(rig.bus->undo());
+        CHECK(pattern() == before);
+        REQUIRE(steps.write(5, {good}));
+        REQUIRE(steps.write(7, {good}));
+        REQUIRE(rig.bus->undo());
+        CHECK(steps.read(5)->count == 1);
+        CHECK(steps.read(7)->count == 0);
+    }
+    SECTION("a drag that pauses is still one step to undo, and its number ends with the page")
+    {
+        double ms = 0;
+        rig.bus->setClock([&] { return ms; });
+        const auto before = pattern();
+        const auto put = [&](float velocity) { REQUIRE(steps.write(5, {stepOf({{40, velocity, 0, 0.25f}})}, 1)); };
+        put(0.3f);
+        ms += 60000;
+        put(0.4f);
+        REQUIRE(rig.bus->undo());
+        CHECK(pattern() == before);
+        REQUIRE(rig.bus->redo());
+        put(0.5f); // after an undo it is another one
+        REQUIRE(rig.bus->undo());
+        CHECK_THAT(steps.read(5)->notes[0].velocity, WithinAbs(0.4, 0.005));
+        put(0.6f);
+        shell.home();
+        draw();
+        REQUIRE(shell.open("track.plugin"));
+        draw();
+        put(0.7f); // the plug-in counts from 1 again
+        REQUIRE(rig.bus->undo());
+        CHECK_THAT(steps.read(5)->notes[0].velocity, WithinAbs(0.6, 0.005));
+        rig.bus->setClock({});
+    }
+    SECTION("a drag ends where the pattern under it changes")
+    {
+        const auto step = stepOf({{40, 1, 0, 0.25f}});
+        REQUIRE(steps.write(5, {step}, 1));
+        shell.state().pattern = 2; // counted from 1. A drawing would take the project's again.
+        CHECK(steps.read(5)->count == 0);
+        CHECK_FALSE(steps.write(5, {step}, 1));
+        CHECK(rig.bus->project().scenes[0].patterns[1].cells[0][5].empty());
+        REQUIRE(steps.write(5, {step}, 2)); // the next one goes to the pattern on screen
+        CHECK_FALSE(rig.bus->project().scenes[0].patterns[1].cells[0][5].empty());
+        REQUIRE(steps.write(6, {step}));
+        REQUIRE(steps.write(7, {step}, 1));
+        shell.state().pattern = 1;
+        REQUIRE(steps.write(5, {step})); // each its own
+    }
+    SECTION("a step written back as it was read stays exactly as it is")
+    {
+        for (const int step : {1, 2, 3, 4})
+            REQUIRE(domain::addStepNote(*rig.bus, at, step, 60, model::Trig::Full));
+        REQUIRE(domain::addStepNote(*rig.bus, at, 3, 110, model::Trig::Full));
+        lockStep(1, Slot::Pitch, 12);
+        lockStep(2, Slot::Pitch, -24);
+        lockStep(3, Slot::Pitch, 24); // 84, and one off the keys
+        REQUIRE(rig.bus->execute(std::make_unique<edit::SetStepCell>(
+            edit::StepAt {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, 4},
+            model::StepCell {.trig = model::Trig::Half}, edit::Coalesce::No)));
+        lockStep(4, Slot::Velocity, 0);
+        std::vector<sixteen_step_t> bar;
+        for (std::uint32_t s = 0; s < 8; ++s)
+            bar.push_back(*steps.read(s));
+        CHECK(bar[2].notes[0].key == 36);
+        REQUIRE(bar[3].count == 1); // the other one does not sound
+        CHECK(bar[3].notes[0].key == 84);
+        CHECK(bar[4].count == 1); // a HALF step sounds at VELOCITY 0, too
+        const auto before = pattern();
+        const auto undos = rig.bus->history().undoDepth();
+        REQUIRE(steps.write(0, bar));
+        CHECK(pattern() == before);
+        CHECK(rig.bus->history().undoDepth() == undos);
+        bar[6] = stepOf({{40, 1, 0, 0.25f}});
+        REQUIRE(steps.write(0, bar));
+        CHECK(steps.read(6)->count == 1);
+        for (const int step : {1, 2, 3, 4})
+            CHECK(pattern().lock(step, 0, step < 4 ? Slot::Pitch : Slot::Velocity) != nullptr);
+        bar[4].notes[0].key = 62;
+        REQUIRE(steps.write(4, {bar[4]}));
+        CHECK(pattern().cells[0][4].trig == model::Trig::Half);
+        CHECK(steps.read(4)->notes[0].key == 62);
+    }
+    SECTION("the bar the step keys show, the track's loop and rate")
+    {
+        auto longer = pattern();
+        longer.length = 40;
+        longer.loops.start[0] = 8;
+        longer.loops.length[0] = 24;
+        longer.loops.rate[0] = model::TrackRate::Eighth;
+        REQUIRE(rig.bus->execute(edit::makeExchange("LENGTH", edit::patternSlot(base::SceneIndex {0}, base::PatternIndex {0}),
+                                                    std::make_unique<model::Pattern>(std::move(longer)))));
+        draw();
+        const int heard = fx.stepChanges;
+        shell.state().bars.select(2);
+        draw();
+        CHECK(fx.stepChanges == heard + 1);
+        info = steps.info();
+        CHECK(info->length == 40);
+        CHECK(info->first == 32);
+        CHECK(info->loop_first == 8);
+        CHECK(info->loop_length == 24);
+        CHECK(info->beats == 0.5);
+        REQUIRE(steps.write(39, {stepOf({{40, 1, 0, 0.5f}})}));
+        CHECK_FALSE(pattern().cells[0][39].empty());
+    }
+    shell.home();
+    draw();
+    CHECK_FALSE(steps.info());
+    CHECK_FALSE(steps.write(0, {stepOf({{40, 1, 0, 0.25f}})}));
 }
 
 TEST_CASE("plugin page: the encoders turn the live plug-in's remote-controls page; SHIFT turns slots 7 and 8",

@@ -33,4 +33,4 @@ The layout stops when it cannot fit a page within its type and margin limits. Sh
 
 Of the 21 screenshots, 18 come from main at `0c5ecb8e`, in a Linux ARM64 headless build running the software renderer at 1280 × 768 with the SP-16 CLASSIC theme. That build was changed only to give it this screen size and to let a script tap the screen, press the buttons and turn the knobs. The application's screenshot command supplied the original frames. For **drummachine.png**, **generate.png** and **melody.png**, a small program drew the application's own screen with the same renderer, size and theme. The PNG files preserve their pixels. The examples use generated test sounds. The cover and teaching diagrams are illustrations.
 
-The book, artwork and source files use the project licence in **LICENSE**. See **resources/fonts/INTER-LICENSE.txt** and **resources/fonts/JETBRAINSMONO-LICENSE.txt** for the font notices.
+The book, artwork and source files use the project licence in **LICENSE**. See **resources/fonts/INTER-LICENSE.txt**, **resources/fonts/NUNITO-LICENSE.txt** and **resources/fonts/JETBRAINSMONO-LICENSE.txt** for the font notices.

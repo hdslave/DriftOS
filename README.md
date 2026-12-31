@@ -7,7 +7,7 @@
 
 DriftOS, formerly hdslaveOS-SP16, is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16
 and Linux. The application and its artwork are AGPL-3.0-only. On the SP-16 it runs from a USB stick through
-the [bundled launcher](boot/README.md). It continues the v2 code from
+the [bundled launcher](https://github.com/hdslave/sp16-bootloader). It continues the v2 code from
 hdslaveOS-16 and [freesp16](https://github.com/freesp16/freesp16).
 [hdslave](https://github.com/hdslave) built and maintains DriftOS, porting and combining features from freesp16,
 LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
@@ -21,7 +21,7 @@ LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 The i.MX6 build also has an experimental DJS-1000 profile. The bundled launcher is for the SP-16 only, so the DJS-1000 needs
 the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which selects the profile. It uses stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
 
-![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)
+![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP](.github/screenshots/home-themes.gif)
 
 | SP-16 Classic Mixer (normal playback) | SP-16 Classic Mixer (solo view) |
 | --- | --- |
@@ -71,7 +71,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
-- **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK, LIGHT and NOIR.
+- **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK, LIGHT, NOIR and CLOUD POP.
 - **Nine more insert effects** from tristantinus's EMBER16: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX › NEW
   in any rack device, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
@@ -145,6 +145,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   stick as it is. A sample that is missing or does not fit is named, and the rest is saved. To leave samples where they
   are, set **UTILITY › SYSTEM › COPY SAMPLES INTO PROJECT** to **OFF**. The first SAVE of an older project takes longer
   because of the copying. **CREATE NEW** opens an empty project at once, and its first SAVE names it.
+- **What plug-ins play is saved too**: the WAV files on Foundry's drums, and Palette's SoundFont, or its SFZ instrument
+  with all the samples. The project then plays its own copies, whatever happens to the files in your library. To use a file that
+  you have changed since, load it again in the plug-in and SAVE. Copies that nothing plays any more stay in the project,
+  as samples do. Another plug-in's own files are not included.
 - If the power goes or the stick is pulled out during a SAVE, the project is there as it was before or as it was saved. On
   a FAT32 stick DriftOS may then ask you to check the drive for errors on a computer. Until you have, keep what ends in
   **.orphan-1**: it may share data with a project.
@@ -155,7 +159,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   scene, the samples its tracks play, frozen tracks, and the plug-ins it uses with their settings. Anything it cannot
   find is named before it saves. OPEN lists the file and makes a project of it. If plug-ins in it are not installed,
   **PLUG-INS** offers to install them. A plug-in you have already is never replaced.
-  Files that a plug-in plays from your own folders are not in the package.
+  The files that plug-ins play go along as in a SAVE.
 - **SAVE AS PACKAGE › STOCK SP-16 › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/` on
   the stick, where the stock software saves and lists its own. It has no plug-ins.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
@@ -604,6 +608,12 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **TRANSPOSE on PLUGIN tracks.** An instrument that supports the optional `org.sixteen.transpose/1` extension
   adds the track's TRANSPOSE itself: to the steps, to the notes you play live and, while it runs, to a sequence of
   its own. Any other instrument gets the steps' keys transposed.
+- **A plug-in's own page and your steps.** An instrument that supports the optional `org.sixteen.steps/1` extension
+  shows and edits the steps of the pattern on screen on its own page: the same notes as on the step keys and in the
+  piano roll, in the bar the step keys show. Locks stay, and one drag there is one step to undo. If the plug-in names
+  its pads while its page is open, untouched pads change to them, and back when it takes the names away. One that plays
+  drums and a synth on one track can keep them apart: REC, or a pad on a held step, then replaces the notes of the part
+  you play and leaves the others on the step.
 - **Muting PLUGIN tracks.** In STOP SOUND mode a mute silences everything the instrument plays, held notes, drones
   and a sequence of its own included. In STOP STEPS mode the instrument's own sequence stops with the track's steps
   and comes back in time.
@@ -1018,8 +1028,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   files. If the original sample path is missing and two files share the name, OPEN leaves the sample missing
   instead of guessing. All nine stock retrigger speeds carry through track settings and step locks and play as
   stock plays them, from a quarter step to four steps apart. Earlier versions played them four times too fast. A
-  project they imported is corrected when it opens, unless it was changed since. To correct a changed one, reopen the
-  original stock file. Keep a separate save of any edits first.
+  project they imported is corrected when it opens, also one that was changed since. A speed you set yourself stays,
+  and so does one that DriftOS cannot trace to the stock file, such as on a step you shifted, on a MIDI track you
+  moved or copied, or in a scene from IMPORT SCENE. The next SAVE keeps the correction.
 - **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
   copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
@@ -1059,7 +1070,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **PAD PALETTE** (UTILITY › PADS & STRIP) changes how the pads and step keys light: STOCK, the default, SOFT for the
   paler colors of 0.0.7, or AMBER for every pad in one color, where the selected pad is the bright one. It is kept on
   the machine and changes neither the project's PAD COLORs nor the screen, which shows them in the theme's own colors:
-  the same hue in CLASSIC, DRIFTOS, DARK and LIGHT, and in NOIR only on the selected swatch in TRACK SETTING.
+  the same hue in CLASSIC, DRIFTOS, DARK, LIGHT and CLOUD POP, and in NOIR only on the selected swatch in TRACK SETTING.
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.
@@ -1110,7 +1121,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   handoff, and return to the boot menu, adapted for DriftOS.
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **EMBER16's boot launcher**: starts DriftOS, EMBER16 and the stock software from one stick, installs the ZIPs that you
-  drop into `updates/`, and gives each program its own start screen. [The launcher](boot/README.md)
+  drop into `updates/`, and gives each program its own start screen. [The launcher](https://github.com/hdslave/sp16-bootloader)
 - **Shutdown through the launcher**: rear POWER saves the open project for the next start and lets the launcher
   unmount the stick before cutting power. It always switches off ([below](#run-on-the-sp-16)).
 - **VHS launch transition**: DriftOS's own start animation. The launcher plays rolling VHS tracking and static, then
@@ -1134,8 +1145,13 @@ and tempo controls stay in the same places. The slideshow above shows Home in ea
   Selection turns the pad ivory, and a line through a track number marks a mute. Mixer levels rise from silver to white, with red for high levels.
   Changing digits glide into place in the header, encoder strip and BPM and swing controls. The position counter
   uses a shorter movement to keep pace with playback.
+- **CLOUD POP** uses rounded Nunito lettering on frosted glass pads over a city in the clouds. The glass bends
+  the sky and bubbles at the edges. Pads over darker sky get more frost to keep names legible. Selection turns a pad lime green
+  with a blue outline. An underline marks a muted track number. The selected track appears above the six encoder labels.
+  A numbered bubble shows the beat above the position digits. Below them, a bead lights up for the playing bar
+  and a blue underline marks the bar in view.
 
-On Home in DRIFTOS, DARK and LIGHT, filled track numbers mark loaded pads and outlines mark empty pads.
+On Home in DRIFTOS, DARK, LIGHT and CLOUD POP, filled track numbers mark loaded pads and outlines mark empty pads.
 
 DriftOS keeps saved theme selections and displays the former HDSLAVE theme as DRIFTOS.
 
@@ -1324,8 +1340,8 @@ USB stick/
 ```
 
 You only ever need `updates/`. A folder that isn't needed yet isn't there. `kernel/` is for programs that bring
-[Linux 6.12](boot/README.md#linux-612), as EMBER16 can. DriftOS runs on the SP-16's own Linux and doesn't need it. Two files
-can be added at the top: `bootmenu.conf` with settings for the [launcher](boot/README.md#what-starts) and `driftos.conf` with
+[Linux 6.12](https://github.com/hdslave/sp16-bootloader#linux-612), as EMBER16 can. DriftOS runs on the SP-16's own Linux and doesn't need it. Two files
+can be added at the top: `bootmenu.conf` with settings for the [launcher](https://github.com/hdslave/sp16-bootloader#what-starts) and `driftos.conf` with
 launch settings for DriftOS.
 
 **`PIONEER DJ SAMPLER` is the stock software's folder.** DriftOS and EMBER16 save there too, so all three find the same
@@ -1369,14 +1385,14 @@ one, delete the line `animation=vhs` in `apps/driftos/app.ini` on the computer. 
 
 A program's folder name is its ID, so programs can sit side by side with their own projects and settings. The launcher reads
 `driftos.conf` as `key=value` lines and passes those settings as `DRIFTOS_<KEY>` environment variables. The
-[launcher's guide](boot/README.md) has its settings, how to add a program, and how the image is built.
+[launcher's guide](https://github.com/hdslave/sp16-bootloader) has its settings, how to add a program, and how the image is built.
 
 Use rear **POWER** to shut down. DriftOS first writes unsaved changes to its recovery copy and notes the open project,
 so with RESUME on (the default) the next start reopens it as you left it. SAVE still updates the project file.
 SAVE AS PACKAGE and EXPORT SCENE write the recovery copy too, before they finish. You can then take the stick to a
 computer, and the project is open again at the next start, even if you have never saved it.
 Leave the stick connected while DriftOS writes and the launcher unmounts it.
-The [launcher](boot/README.md#power-off)
+The [launcher](https://github.com/hdslave/sp16-bootloader#power-off)
 keeps the panel link running and checks POWER again before requesting standby. POWER always switches the unit off, without
 a message: a write that fails is logged, and a stick that cannot be unmounted is written out first. Only switching POWER
 back on keeps the unit on. The boot stick counts as a connected USB device, so **AUTO STANDBY** is inhibited while the
@@ -1797,8 +1813,10 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs twenty-one plug-ins.
+All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs twenty-two plug-ins.
 Cirrus works as a granular effect and as an instrument you can play from the pads.
+re:encode cuts the last bars into eight steps and repeats, swaps or reverses them, with clear or rough echoes.
+Projects saved with re:encode 0.2.0 do not open in 0.1.0.
 Smooth Drive adds Tube or Tape saturation to a stereo track. Drag across the curve to adjust Drive.
 Spirals shifts the frequency of each echo. Smear sounds different in 0.2.1. Keep a copy of projects made with
 Spirals 0.1.x before saving them.
@@ -1845,6 +1863,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Nexus | [0.1.12-sp16.2](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.12-sp16.2) | Macro oscillator synth |
 | PRO1 | [1.3.0](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.3.0) | Mono synth with up to four voices |
 | Psychic | [0.3.5-sp16.2](https://github.com/hdslave/hdslave-Psychic-Synth/releases/tag/sp16-v0.3.5-sp16.2) | Generative synth with two eight-step sequencers |
+| re-encode | [0.2.0](https://github.com/hdslave/hdslave-re-encode/releases/tag/v0.2.0) | Rhythmic echo and beat cutter |
 | Reverie | [0.4.4-sp16.36](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.36) | Pad and chord synth |
 | Slink | [0.9.34](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.34) | Acid bass synth and step sequencer |
 | Smooth Drive | [0.1.2](https://github.com/hdslave/SmoothDrive/releases/tag/v0.1.2) | Stereo Tube and Tape saturation |
@@ -1855,7 +1874,7 @@ The manuals of the plug-ins are in the release's `-docs.zip`, with `PLUGINS.txt`
 that goes onto the stick. The licenses of DriftOS and of all plug-ins are in one file, `apps/driftos/LICENSES.txt`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.7.0/release-docs/LICENSES.txt) uses the MIT license for its code.
 Cirrus, Fonic and Zilla include their own notices.
-[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining sixteen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+[PRO1](https://github.com/hdslave/PRO8-SP16/blob/v1.3.0/sp16/README.md#license) uses GPL-3.0-or-later. The remaining seventeen use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
 To add a plug-in made for the SP-16, put its ZIP, unopened, in `updates/`. The launcher puts it in `Plugins/` at the next
 start and leaves its manual out. Or copy its `.clap` file into `Plugins/` yourself, with the folder beside it if there is
@@ -2083,10 +2102,12 @@ its GitHub remote.
 Build and package for the SP-16 with the cross-toolchain image described in [toolchain/Dockerfile](toolchain/Dockerfile).
 If the image is absent, build it once with `docker build -t sp16-toolchain:v2-gcc13 toolchain`.
 The [packager](tools/README.md) fetches the pinned plug-ins and writes the DriftOS ZIP, the manuals' ZIP and
-checksums to `deliverables/package/`. It takes the launcher from `boot/autoexec.bin`. Until that file is there, add
-`--without-launcher` for a ZIP to test with ([how to make it](boot/README.md#build-autoexecbin)).
+checksums to `deliverables/package/`. It takes the launcher from `boot/autoexec.bin`. `boot/` is the
+[SP-16 bootloader](https://github.com/hdslave/sp16-bootloader), a submodule, so fetch it once first. If that file is older than its source, add
+`--without-launcher` for a ZIP to test with ([how to make it](https://github.com/hdslave/sp16-bootloader#build-autoexecbin)).
 
 ```bash
+git submodule update --init
 scripts/unit-build.sh
 scripts/stick-package.sh
 ```

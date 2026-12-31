@@ -10,6 +10,7 @@
 #include "model/Enums.h"
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -44,6 +45,11 @@ int stepNotes(const model::Pattern&, const model::MidiTrack&, model::TrackType, 
 // that no NOTE can hold is left out.
 int keptNotes(const model::Pattern&, const model::Track&, int track, int step,
               std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept;
+// Whether the plug-in of a track says that `held`, a note on a step from before, stays there with `played`, a new one
+// (sixteen/steps.h `keeps`). Both as the step stores them.
+using NoteKeeper = std::function<bool(int scene, int track, int played, int held)>;
+// The same for any track. Without a keeper Foundry's drums stay and other notes make room.
+bool noteStays(const NoteKeeper&, const model::Track&, int scene, int track, int played, int held);
 // The NOTE that replays a key or a SCALE pad as it was heard (EngineEvent::semitones): the track's NOTE + its
 // semitones, less the TRANSPOSE that playback adds to steps only (ownTranspose: the track's plug-in adds it itself, to
 // live notes too, so nothing comes off).

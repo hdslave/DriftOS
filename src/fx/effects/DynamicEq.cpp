@@ -7,6 +7,7 @@
 #include "fx/FxShell.h"
 #include "fx/Knobs.h"
 #include "fx/effects/Effects.h"
+#include "fx/effects/EqGain.h"
 
 #include <algorithm>
 #include <bit>
@@ -68,30 +69,6 @@ float peakDb(float peak) noexcept
     const double r = static_cast<double>(mantissa) * anchor.inverse - 1;
     const double residual = r * (1 + r * (-0.5 + r * (1.0 / 3 + r * (-0.25 + r / 5))));
     return static_cast<float>(exponent * (scale * std::numbers::ln2) + anchor.db + scale * residual);
-}
-
-// Split the bounded ±33 dB sum into a whole-dB factor and a residual.
-// |t| < ln(10)/40, so the degree-seven remainder is below 4e-15.
-APP_NOINLINE double designGain(float db) noexcept
-{
-    constexpr int limit = 33;
-    static constexpr auto factors = [] {
-        std::array<double, 2 * limit + 1> a{};
-        a[limit] = 1;
-        constexpr double step = 1.0592537251772889; // 10^(1/40)
-        for (int i = 1; i <= limit; ++i)
-        {
-            a[limit + i] = a[limit + i - 1] * step;
-            a[limit - i] = 1.0 / a[limit + i];
-        }
-        return a;
-    }();
-    const int whole = static_cast<int>(db);
-    const double t = (static_cast<double>(db) - whole) * (std::numbers::ln10 / 40);
-    const double t2 = t * t;
-    const double even = 1.0 + t2 * (0.5 + t2 * (1.0 / 24 + t2 / 720));
-    const double odd = 1.0 + t2 * (1.0 / 6 + t2 * (1.0 / 120 + t2 / 5040));
-    return factors[std::clamp(whole, -limit, limit) + limit] * (even + t * odd);
 }
 
 // Bounded single-precision fdlibm expm1 for continuous time controls.
@@ -368,18 +345,14 @@ APP_NOINLINE float DynamicEq::Band::targetDb() const noexcept
     return std::bit_cast<float>((bits & 0x80000000u) | magnitude);
 }
 
-// Magnitudes are nonnegative, so integer order matches float order. ARMv7
-// can compare the four lanes without a scalar FP status transfer per lane.
 static base::simd::F32x4 flushTiny(base::simd::F32x4 x) noexcept
 {
-    using namespace base::simd;
-    const auto tiny = I32x4::splat(std::bit_cast<int>(dsp::strip::kTiny));
-    return select(lessThan(bitsOf(abs(x)), tiny), F32x4::zero(), x);
+    return zeroBelow(x, base::simd::F32x4::splat(dsp::strip::kTiny));
 }
 
-// With four high-pass keys, all lanes use the same mix. Run both channels
-// independently over all four bands, sharing the poles and one peak vector.
-void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) noexcept
+// With four bells or four high-pass keys, each channel can scan all
+// four bands at once. The two stereo histories stay independent.
+template <bool Bell> void DynamicEq::detectFourKeys(const float* stereo, int windows, Peaks& peaks) noexcept
 {
     using namespace base::simd;
     using Key = Band::KeyCoefficients;
@@ -388,7 +361,7 @@ void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) n
                           bands_[2].key.*member, bands_[3].key.*member);
     };
     const auto a1 = pack(&Key::a1), a2 = pack(&Key::a2), a3 = pack(&Key::a3);
-    const auto m1 = F32x4::splat(bands_[0].key.m1); // fixed high-pass damping
+    const auto m1 = Bell ? pack(&Key::m1) : F32x4::splat(bands_[0].key.m1);
     const auto history = [&](int i) { return join(states_[i].c1, states_[i].c2); };
     auto l1 = history(0), r1 = history(1), l2 = history(2), r2 = history(3);
     transpose4(l1, r1, l2, r2);
@@ -398,7 +371,10 @@ void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) n
         const auto v2 = addProduct(addProduct(c2, a2, c1), a3, v3);
         c1 = v1 + v1 - c1;
         c2 = v2 + v2 - c2;
-        return absDiff(addProduct(x, m1, v1), v2);
+        if constexpr (Bell)
+            return abs(v1);
+        else
+            return absDiff(addProduct(x, m1, v1), v2);
     };
     for (int w = 0; w < windows; ++w)
     {
@@ -410,6 +386,9 @@ void DynamicEq::detectHighKeys(const float* stereo, int windows, Peaks& peaks) n
             const auto right = step(r1, r2, F32x4::splat(in[1]));
             high = max(high, max(left, right));
         }
+        // The bell scale is positive and constant for the whole window.
+        if constexpr (Bell)
+            high = high * m1;
         high.store(peaks[w]);
         l1 = flushTiny(l1);
         r1 = flushTiny(r1);
@@ -431,9 +410,22 @@ void DynamicEq::detectKeys(const float* stereo, int windows, Peaks& peaks) noexc
     using namespace base::simd;
     // Keep detector pairs in band order even when a neighbouring key changes shape.
     static_assert(deq::kBands == 4);
-    const auto highKey = [&](int k) { return bands_[k].currentShape == deq::HighShelf; };
-    if (highKey(0) && highKey(1) && highKey(2) && highKey(3))
-        return detectHighKeys(stereo, windows, peaks);
+    const int shape = bands_[0].currentShape;
+    if (bands_[1].currentShape == shape && bands_[2].currentShape == shape &&
+        bands_[3].currentShape == shape)
+    {
+        if (shape == deq::HighShelf)
+            return detectFourKeys<false>(stereo, windows, peaks);
+        // On AArch64 the transpose pays for itself across a full block.
+        // During a retune, keep each stereo pair in its existing layout.
+#if APP_SIMD_NEON_64
+        const bool parallelBells = windows > 1;
+#else
+        constexpr bool parallelBells = true;
+#endif
+        if (shape == deq::Bell && parallelBells)
+            return detectFourKeys<true>(stereo, windows, peaks);
+    }
     for (int i = 0; i < deq::kBands; i += 2)
     {
         const int p = i, q = i + 1;
@@ -566,7 +558,7 @@ APP_ALWAYS_INLINE void DynamicEq::Band::update() noexcept
         const auto filter = currentShape == deq::Bell ? Svf::Bell :
                             currentShape == deq::LowShelf ? Svf::LowShelf : Svf::HighShelf;
         // A = 10^(dB/40). Keep the double intermediate for small changes near unity.
-        const double a = designGain(db);
+        const double a = eq::designGain(db);
         audio.designDamped(filter, warped, static_cast<double>(q.cur), a, shelfK);
     }
     else
@@ -624,7 +616,7 @@ void DynamicEq::process(float* left, float* right, const ProcessContext&) noexce
                 if (moving(b.frequency) || moving(b.q))
                     stable = false;
             }
-            stable &= b.shape == b.currentShape;
+            stable = stable && b.shape == b.currentShape;
         }
         return stable;
     };

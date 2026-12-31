@@ -777,7 +777,7 @@ std::optional<int> scalePadSemitones(const model::Track& track, int pad) noexcep
 }
 
 int setStepPitches(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, const PadPitches& pitches,
-                   model::Trig entry, base::StepMask overdub)
+                   model::Trig entry, base::StepMask overdub, const NoteKeeper& keeper)
 {
     const auto t = static_cast<std::uint8_t>(at.track & (base::kTracks - 1));
     edit::StepAt where {base::SceneIndex {at.scene & (base::kScenes - 1)},
@@ -818,8 +818,16 @@ int setStepPitches(edit::CommandBus& bus, TrackPattern at, base::StepMask steps,
                                           stepPitchOf(project, scope, pitches.semitones[pitches.count - 1])};
         else
         {
-            if (overdub[static_cast<std::size_t>(step)] && plugins::isFoundry(track))
-                n = static_cast<std::size_t>(keptNotes(now, track, t, step, notes));
+            if (overdub[static_cast<std::size_t>(step)] && track.type == model::TrackType::Plugin)
+            {
+                const auto held = std::span(notes).first(static_cast<std::size_t>(keptNotes(now, track, t, step, notes)));
+                const auto gone = std::ranges::remove_if(held, [&](int key) {
+                    return ! std::ranges::all_of(std::span(played).first(numPlayed), [&](int k) {
+                        return noteStays(keeper, track, where.scene.value(), t, k, key);
+                    });
+                }, &StepNote::pitch);
+                n = held.size() - gone.size();
+            }
             for (std::size_t i = 0; i < numPlayed; ++i)
             {
                 if (track.usesAs1())

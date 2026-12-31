@@ -304,6 +304,42 @@ TEST_CASE("domain: a pad's pitch replaces a PLUGIN step's PITCH lock, which woul
     CHECK(p.lock(0, 5, LockSlot::Pitch)->value == 4.0);
 }
 
+TEST_CASE("domain: pads on a held step leave the notes that a plug-in keeps", "[domain][step-scale]")
+{
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& p = pat(bus);
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[1].tracks[5];
+    track.type = model::TrackType::Plugin;
+    const domain::NoteKeeper keeper = [](int scene, int t, int played, int held) {
+        CHECK(scene == 1);
+        CHECK(t == 5);
+        CHECK(held <= 60); // the pads come later
+        return (played < 36) != (held < 36); // drums below, the synth above
+    };
+    const auto put = [&](std::initializer_list<int> keys, base::StepMask overdub) {
+        domain::PadPitches pads;
+        for (const int k : keys)
+            pads.add(k - track.midi.notes[0]);
+        return domain::setStepPitches(bus, kAt, base::stepBit(0), pads, model::Trig::Full, overdub, keeper);
+    };
+    const auto value = [&](LockSlot slot) { return p.lock(0, 5, slot) != nullptr ? p.lock(0, 5, slot)->value : -1.0; };
+    REQUIRE(put({60}, base::stepBit(0)) == 1);
+    p.setLock({0, 5, LockSlot::NoteVel1, 0.5});
+    REQUIRE(put({24}, base::stepBit(0)) == 1);
+    CHECK(value(LockSlot::MidiNote) == 24.0);
+    CHECK(value(LockSlot::Note2) == 36.0); // 60
+    CHECK(value(LockSlot::NoteVel2) == 0.5);
+    REQUIRE(put({24, 64, 67}, base::stepBit(0)) == 1); // two more pads while the step is held
+    CHECK(value(LockSlot::MidiNote) == 24.0);
+    CHECK(value(LockSlot::Note2) == 40.0);
+    CHECK(value(LockSlot::Note3) == 43.0);
+    CHECK(value(LockSlot::Note4) == 0.0);
+    REQUIRE(put({62}, {}) == 1); // not asked: the pads alone
+    CHECK(value(LockSlot::MidiNote) == 62.0);
+    CHECK(p.lock(0, 5, LockSlot::Note2) == nullptr);
+}
+
 TEST_CASE("domain: pads add to a Foundry step's drums only where asked", "[domain][step-scale][foundry]")
 {
     using model::LockSlot;

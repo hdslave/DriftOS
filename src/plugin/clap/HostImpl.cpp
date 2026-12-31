@@ -1,6 +1,6 @@
 // The host side of every instance: clap_host_t and the host extensions (plan §10.2): log, thread-check, params,
-// state, latency, audio-ports, note-ports, tail, timer-support, preset-load, remote-controls, the screen and sample
-// menu host extensions. Each callback checks the thread CLAP gives it and counts a plug-in calling on the wrong one.
+// state, latency, audio-ports, note-ports, tail, timer-support, preset-load, remote-controls, the screen, sample menu
+// and steps host extensions. Each callback checks the thread CLAP gives it and counts a plug-in calling on the wrong one.
 #include "plugin/clap/HostImpl.h"
 
 #include "base/Log.h"
@@ -291,6 +291,37 @@ struct HostCallbacks
         }
     }
 
+    // ---- org.sixteen.steps-host/1 ----
+    template <typename Ask>
+    static bool steps(const clap_host_t* h, const char* what, const void* argument, Ask ask) noexcept
+    {
+        try
+        {
+            auto* i = main(h, what);
+            auto* source = i != nullptr ? i->steps_.source() : nullptr;
+            return source != nullptr && argument != nullptr && ask(*source);
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+    static bool stepsInfo(const clap_host_t* h, sixteen_steps_info_t* info) noexcept
+    {
+        return steps(h, "steps.info", info,
+                     [=](StepSource& s) { return info->struct_size >= sizeof(*info) && s.info(*info); });
+    }
+    static bool stepsRead(const clap_host_t* h, std::uint32_t step, sixteen_step_t* value) noexcept
+    {
+        return steps(h, "steps.read", value, [=](StepSource& s) { return s.read(step, *value); });
+    }
+    static bool stepsWrite(const clap_host_t* h, std::uint32_t first, std::uint32_t count,
+                           const sixteen_step_t* values, std::uint32_t edit) noexcept
+    {
+        return steps(h, "steps.write", values,
+                     [=](StepSource& s) { return count > 0 && s.write(first, {values, count}, edit); });
+    }
+
     static const void* extension(const clap_host_t*, const char* id) noexcept
     {
         static const clap_host_log_t kLog {&log};
@@ -309,6 +340,8 @@ struct HostCallbacks
                                                     &requestRedraw};
         static const sixteen_host_sample_menu_t kSampleMenu {sizeof(sixteen_host_sample_menu_t),
                                                              SIXTEEN_SAMPLE_MENU_VERSION, &openSampleMenu};
+        static const sixteen_host_steps_t kSteps {sizeof(sixteen_host_steps_t), SIXTEEN_STEPS_VERSION, &stepsInfo,
+                                                  &stepsRead, &stepsWrite};
         if (id == nullptr)
             return nullptr;
         const auto is = [id](const char* x) { return std::strcmp(id, x) == 0; };
@@ -340,6 +373,8 @@ struct HostCallbacks
             return &kScreen;
         if (is(SIXTEEN_EXT_SAMPLE_MENU_HOST))
             return &kSampleMenu;
+        if (is(SIXTEEN_EXT_STEPS_HOST))
+            return &kSteps;
         return nullptr;
     }
 };

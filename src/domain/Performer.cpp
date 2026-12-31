@@ -347,7 +347,7 @@ bool Performer::padToSteps(int pad, const HeldSteps& held, int entry)
         if (const auto pitch = padPitch(held.at.scene, held.at.track, p))
             pitches.add(*pitch);
     setStepPitches(bus_, held.at, held.steps, pitches, static_cast<model::Trig>(entry),
-                   first ? held.steps & ~held.entered : held.steps);
+                   first ? held.steps & ~held.entered : held.steps, keepsNote);
     return true;
 }
 

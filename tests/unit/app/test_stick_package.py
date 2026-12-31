@@ -33,7 +33,7 @@ PROGRAM = f"app/{NAME}"
 LICENSES = "app/LICENSES.txt"
 LIST = "package.txt"
 BOOT_IMAGE = "autoexec.bin"
-LAUNCHER = subprocess.run(["sh", str(ROOT / "boot/build.sh"), "id"], capture_output=True, text=True, check=True).stdout.strip()
+LAUNCHER = subprocess.run(["sh", str(packager.boot_folder() / "build.sh"), "id"], capture_output=True, text=True, check=True).stdout.strip()
 
 
 def app_elf(version=VERSION, app_id=APP_ID, machine=40, flags=0x05000200, elf_type=2, capability=b"FRM1"):
@@ -247,6 +247,7 @@ class PackageTest(unittest.TestCase):
                        "resources/midi-guide/LICENSE.txt", "resources/midi-guide/NOTICE.txt", "licenses/FDLIBM-LICENSE.txt",
                        "licenses/BOOTMENU-LICENSE.txt", "licenses/VMPC2000XL-LICENSE.txt",
                        "resources/fonts/DEJAVU-LICENSE.txt", "resources/fonts/INTER-LICENSE.txt",
+                       "resources/fonts/NUNITO-LICENSE.txt",
                        "resources/fonts/JETBRAINSMONO-LICENSE.txt"):
             with self.subTest(license=source):
                 self.assertEqual(licenses.count((ROOT / source).read_text(encoding="utf-8").strip("\n")), 1)

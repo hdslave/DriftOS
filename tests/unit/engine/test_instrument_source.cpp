@@ -623,6 +623,7 @@ TEST_CASE("instrument: a chord note with a length of its own ends before its tri
         REQUIRE(plugin.events.size() == 1);
         CHECK(plugin.events[0].kind == NoteKind::Off);
         CHECK(plugin.events[0].noteId == first);
+        CHECK(plugin.events[0].source == engine::notes::NoteSource::Sequencer); // the step's note, so its Off too
         CHECK(plugin.events[0].semitones == 0);
         CHECK(plugin.events[0].frame == 10 + 100 - 64);
         CHECK(plugin.events[0].track == kTrack);
@@ -676,7 +677,11 @@ TEST_CASE("instrument: a chord note with a length of its own ends before its tri
         else
             bank.setNoteDivert(1u << kTrack);
         if (how == 4)
+        {
             CHECK_THAT(keys(plugin.events, NoteKind::Off), Catch::Matchers::UnorderedEquals(std::vector<int> {60, 64, 67}));
+            for (const auto& e : plugin.events)
+                CHECK(e.source == engine::notes::NoteSource::Sequencer);
+        }
         CHECK(bank.pluginNotesHeld() == 0);
         for (int b = 0; b < 12; ++b)
         {
@@ -700,7 +705,11 @@ TEST_CASE("instrument: a chord note with a length of its own ends before its tri
     SECTION("a full track ends its oldest trigger, own lengths or not")
     {
         for (int k = 0; k < 11; ++k)
-            bank.push(note(NoteKind::On, 10 + k, 0, k - 40));
+        {
+            auto pad = note(NoteKind::On, 10 + k, 0, k - 40);
+            pad.source = engine::notes::NoteSource::Pad;
+            bank.push(pad);
+        }
         CHECK(bank.pluginNotesHeld() <= engine::sources::SourceBank::kPluginNotesPerTrack);
         std::vector<std::int32_t> open;
         const auto count = [&] {
@@ -711,9 +720,15 @@ TEST_CASE("instrument: a chord note with a length of its own ends before its tri
                 {
                     const auto it = std::find(open.begin(), open.end(), e.noteId);
                     if (it != open.end())
+                    {
                         open.erase(it);
+                        CHECK(e.source == engine::notes::NoteSource::Pad);
+                    }
                     else
+                    {
                         CHECK(e.semitones == 4); // the first chord's middle note
+                        CHECK(e.source == engine::notes::NoteSource::Sequencer); // it ended for a pad's
+                    }
                 }
         };
         count();

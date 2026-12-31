@@ -1388,8 +1388,10 @@ base::Result<std::vector<std::byte>> Instance::saveClapState(std::uint64_t& deli
         return base::Result<std::vector<std::byte>>::failure("The plug-in could not save its state", info_.id);
     if (delivered == queued_)
         clearDirty(); // else the next save takes the edits the audio thread has not delivered yet
-    return bytes;
+    return dso_ == nullptr ? bytes : registry_->files().fromPlugin({info_.id, sharedFolderOf(info_.path)}, bytes, files_);
 }
+
+bool Instance::missedCopies() const { return dso_ != nullptr && registry_->files().missedCopyOf(files_); }
 
 base::Result<void> Instance::loadState(std::span<const std::byte> bytes)
 {
@@ -1404,6 +1406,9 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
     checkMain("state.load");
     if (stateExt_ == nullptr)
         return base::Result<void>::failure("The plug-in cannot load a state", info_.id);
+    std::vector<std::byte> named;
+    if (dso_ != nullptr)
+        bytes = named = registry_->files().toPlugin({info_.id, sharedFolderOf(info_.path)}, bytes, files_);
     struct Reader
     {
         std::span<const std::byte> data;

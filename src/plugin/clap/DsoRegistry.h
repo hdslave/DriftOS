@@ -17,6 +17,7 @@
 
 #include "base/Result.h"
 #include "base/os/DynLib.h"
+#include "plugin/clap/NamedFiles.h"
 
 #include <clap/entry.h>
 #include <clap/factory/plugin-factory.h>
@@ -87,10 +88,13 @@ public:
         return fn();
     }
 
+    ProjectFiles& files() noexcept { return files_; } // what the instances' states name
+
 private:
     static void lockSegments(Dso& dso); // under the registry lock
     static std::mutex& libraryMutex() noexcept; // every registry's
     std::map<std::string, std::unique_ptr<Dso>> dsos_;
     std::map<std::string, base::Error> failed_;
+    ProjectFiles files_;
 };
 } // namespace plugin::clap

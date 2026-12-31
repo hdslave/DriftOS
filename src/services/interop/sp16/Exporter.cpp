@@ -1171,7 +1171,8 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
             reimport.layout.transport = StockTransportLayout::Legacy;
         if (project.origin.format == "sp16-prj" && project.origin.importer < kStockCompressorOptionsImporterVersion)
             reimport.layout.legacyCompressorOptions = true;
-        if (project.origin.format == "sp16-prj" && project.origin.importer < kStockRetrigImporterVersion)
+        if (project.origin.format == "sp16-prj" && project.origin.importer < kStockRetrigImporterVersion &&
+            project.origin.stockRetrigs != kAllStockRetrigs)
             reimport.layout.retrig = StockRetrigLayout::Steps;
         auto again = importTree(*original, reimport);
         if (! again)

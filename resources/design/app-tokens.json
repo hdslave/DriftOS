@@ -260,6 +260,71 @@
       "meter-high": {
         "$value": "#FF6058"
       }
+    },
+    "cloud-pop": {
+      "bg": {
+        "$value": "#C8EFFF"
+      },
+      "surface-1": {
+        "$value": "#F2FDFF"
+      },
+      "surface-2": {
+        "$value": "#A9E6FC"
+      },
+      "surface-3": {
+        "$value": "#8ACFE6"
+      },
+      "overlay": {
+        "$value": "#032A57A8"
+      },
+      "border": {
+        "$value": "#327797"
+      },
+      "border-strong": {
+        "$value": "#145979"
+      },
+      "text-1": {
+        "$value": "#052B4C"
+      },
+      "text-2": {
+        "$value": "#0B4264"
+      },
+      "text-3": {
+        "$value": "#234C68"
+      },
+      "accent": {
+        "$value": "#004CAE"
+      },
+      "accent-weak": {
+        "$value": "#BAF990"
+      },
+      "on-accent": {
+        "$value": "#FFFFFF"
+      },
+      "mod": {
+        "$value": "#254A87"
+      },
+      "play": {
+        "$value": "#005E3C"
+      },
+      "rec": {
+        "$value": "#A10B33"
+      },
+      "warn": {
+        "$value": "#813A00"
+      },
+      "playhead": {
+        "$value": "#052B4C"
+      },
+      "meter-low": {
+        "$value": "#008568"
+      },
+      "meter-mid": {
+        "$value": "#CB6700"
+      },
+      "meter-high": {
+        "$value": "#DD1748"
+      }
     }
   }
 }
