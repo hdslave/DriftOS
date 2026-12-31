@@ -26,7 +26,7 @@ TEST_CASE("snapshot.text audit: where every text stands on its panel", "[.][text
     REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", snapshot::textaudit::kScale, error));
     const std::pair<Skin, std::string_view> skins[] = {
         {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"},
-        {Skin::Noir, "noir"}};
+        {Skin::Noir, "noir"}, {Skin::CloudPop, "cloud-pop"}};
     gui::ScreenRegistry screens;
     gui::BodyRegistry bodies;
     gui::PopupRegistry popups;
@@ -77,7 +77,7 @@ TEST_CASE("snapshot.text: no two texts share pixels on any screen or popup", "[s
     gui::screens::registerAll(screens, bodies);
     gui::screens::registerPopups(popups);
     int frames = 0;
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop})
     {
         const auto check = [&](std::string_view id, bool popup)
         {
@@ -112,7 +112,7 @@ TEST_CASE("snapshot.text: adjacent locked encoders fit their captions, badges an
                                  .subReadout = "USB · External performance controller",
                                  .valueText = "ONE SHOT", .motion = 1};
     for (const auto skin : {gui::theme::Skin::Dark, gui::theme::Skin::Light, gui::theme::Skin::DriftOS,
-                            gui::theme::Skin::Classic, gui::theme::Skin::Noir})
+                            gui::theme::Skin::Classic, gui::theme::Skin::Noir, gui::theme::Skin::CloudPop})
     {
         CAPTURE(static_cast<int>(skin));
         gui::DrawList dl;
@@ -152,7 +152,7 @@ TEST_CASE("snapshot.text: long labels and details fit in their list columns", "[
     gui::GlyphAtlas atlas;
     std::string error;
     REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", audit::kScale, error));
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop})
     {
         CAPTURE(static_cast<int>(skin));
         const auto face = gui::textFace(gui::theme::palette(skin));

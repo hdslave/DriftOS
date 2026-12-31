@@ -54,6 +54,7 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK(skinFromPreference(1.6f) == Skin::DriftOS); // the nearest option
     CHECK(skinFromPreference(3) == Skin::Classic);
     CHECK(skinFromPreference(4) == Skin::Noir);
+    CHECK(skinFromPreference(5) == Skin::CloudPop);
     CHECK(skinFromPreference(9) == Skin::Dark);
     CHECK(skinFromPreference(-1) == Skin::Dark);
     CHECK(&palette(Skin::Dark) == &tk::dark);
@@ -61,13 +62,16 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK(&palette(Skin::DriftOS) == &tk::driftos);
     CHECK(&palette(Skin::Classic) == &tk::classic);
     CHECK(&palette(Skin::Noir) == &tk::noir);
+    CHECK(&palette(Skin::CloudPop) == &tk::cloudPop);
+    CHECK(tk::cloudPop.outlined);
+    CHECK(tk::cloudPop.cloudPop);
     CHECK(&palette(true) == &tk::dark);
     CHECK(&palette(false) == &tk::lightContrast);
     CHECK_FALSE(tk::dark.classic);
     CHECK_FALSE(tk::dark.driftos);
     CHECK_FALSE(tk::lightContrast.classic);
     CHECK_FALSE(tk::lightContrast.driftos);
-    for (const auto skin : {Skin::Light, Skin::Dark, Skin::DriftOS, Skin::Noir})
+    for (const auto skin : {Skin::Light, Skin::Dark, Skin::DriftOS, Skin::Noir, Skin::CloudPop})
         for (const std::string_view screen : {"home", "mixer", "mixer.output"})
             CHECK(&gui::theme::screenPalette(skin, screen) == &palette(skin));
     CHECK_FALSE(tk::dark.customTrackColours);
@@ -147,6 +151,7 @@ TEST_CASE("theme.skins: colour skins draw PAD COLOR n in colour n's hue, as the 
     };
     const Skinned skins[] = {{&tk::dark, 3.0},
                              {&tk::lightContrast, 3.0},
+                             {&tk::cloudPop, 3.0},
                              {&tk::driftos, 1.0},
                              {&tk::classic, 3.0},
                              {&gui::theme::classicMixer, 3.0}};
@@ -163,7 +168,7 @@ TEST_CASE("theme.skins: colour skins draw PAD COLOR n in colour n's hue, as the 
 TEST_CASE("theme.skins: DARK and NOIR have flat keys, small legends and no readout well", "[ui][theme]")
 {
     using Style = gui::TextStyleId;
-    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::Classic, Skin::DriftOS, Skin::Noir);
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::Classic, Skin::DriftOS, Skin::Noir, Skin::CloudPop);
     const bool flat = skin == Skin::Dark || skin == Skin::Noir;
     const auto& p = gui::theme::palette(skin);
     gui::FocusState focus;
@@ -179,7 +184,7 @@ TEST_CASE("theme.skins: DARK and NOIR have flat keys, small legends and no reado
     CHECK(dl.commands().empty() == flat);
     if (! flat)
     {
-        // LIGHT and SP-16 CLASSIC set the readout in a plain box. Only DRIFTOS draws a lip below it.
+        // Light skins and SP-16 CLASSIC set the readout in a plain box. Only DRIFTOS draws a lip below it.
         const bool lip = skin == Skin::DriftOS;
         REQUIRE(dl.commands().size() == (lip ? 2u : 1u));
         const auto& box = dl.commands().back();
@@ -217,7 +222,7 @@ TEST_CASE("theme.skins: DARK and NOIR have flat keys, small legends and no reado
 TEST_CASE("theme.skins: rounded key edges follow the face and fade with it", "[ui][theme][render]")
 {
     gui::DrawList dl;
-    const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light);
+    const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light, Skin::CloudPop);
     const auto p = gui::theme::faded(gui::theme::palette(skin), 0.5f);
     constexpr gui::RectF key{20, 20, 100, 40};
     const bool selected = GENERATE(false, true);
@@ -236,6 +241,38 @@ TEST_CASE("theme.skins: rounded key edges follow the face and fade with it", "[u
         CHECK(cmd.rect.right() + cmd.strokeWidth / 2 <= key.right());
         CHECK(cmd.rect.bottom() + cmd.strokeWidth / 2 <= key.bottom());
     }
+}
+
+TEST_CASE("theme.skins: CLOUD POP reuses one reflection and leaves meters and dark keys clear", "[ui][theme]")
+{
+    gui::DrawList dl;
+    const auto p = gui::theme::faded(tk::cloudPop, 0.5f);
+    CHECK(gui::textFace(p) == gui::TextFace::CloudPop);
+    constexpr gui::RectF pad {20, 20, 268, 110};
+    constexpr gui::RectF key {20, 20, 90, 72};
+    gui::draw::controlFace(dl, p, pad, p.surface1, tk::radiusL);
+    gui::draw::controlFace(dl, p, key, p.accentWeak, tk::radiusM);
+    const gui::Image* gloss = nullptr;
+    int count = 0;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Image)
+        {
+            REQUIRE(c.image != nullptr);
+            if (gloss == nullptr)
+                gloss = c.image;
+            CHECK(c.image == gloss);
+            CHECK(c.image->persistent);
+            CHECK(c.argb == p.onAccent);
+            ++count;
+        }
+    CHECK(count == 2);
+    dl.clear();
+    gui::draw::controlFace(dl, p, key, p.accent, tk::radiusM);
+    gui::draw::controlFace(dl, p, key, p.surface3, tk::radiusM);
+    gui::draw::controlFace(dl, p, {20, 20, 8, 72}, p.surface2, tk::radiusS);
+    gui::draw::plotPanel(dl, p, pad, tk::radiusM);
+    for (const auto& c : dl.commands())
+        CHECK(c.op != gui::DrawCmd::Op::Image);
 }
 
 TEST_CASE("theme.skins: the DRIFTOS artwork is made once at panel resolution and reused", "[ui][theme]")

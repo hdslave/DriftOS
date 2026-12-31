@@ -1,5 +1,6 @@
 #include "gui/widgets/ListRow.h"
 
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/TrackTile.h"
@@ -64,7 +65,14 @@ void ListRow::drawValue(DrawList& dl, const UiContext& ctx, float left, float ri
         TrackTile::drawName(dl, valueCtx, left, midY + capMidAboveCentre(style), right - left, style, ink, value);
     }
     else
+    {
+        // Leave a whole final glyph before the edge of an idle glass cell.
+        // On focus the marquee still gets the original, unabridged value.
+        char fitted[256];
+        if (ctx.palette.cloudPop)
+            value = endTruncate(value, right - left, style, ctx.measure, fitted);
         dl.text(left, CapMid{midY}, Align::Left, style, ink, value, 0, {left, right});
+    }
 }
 
 // A row's label in title in every theme (as SP-16 CLASSIC set it first), focused or not, so it keeps its width as the
@@ -80,21 +88,42 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
     const float cy = r.y + r.h / 2;
     if (m.header)
     {
-        dl.fill(r, p.surface3);
-        rowText(dl, ctx, r.x + tk::space[4], r.right() - tk::space[5], cy, TextStyleId::BodyStrong, p.text2, m.label);
+        if (m.glassBacking)
+            dl.fill(theme::cloud::listFace(r), theme::withOpacity(p.surface3, 0.52f), 14);
+        else
+            dl.fill(r, p.surface3);
+        const float inset = m.glassBacking ? 24 : tk::space[4];
+        rowText(dl, ctx, r.x + inset, r.right() - tk::space[5], cy, TextStyleId::BodyStrong, p.text2, m.label);
         return;
     }
-    dl.fill(r, m.zebra % 2 == 0 ? p.surface2 : p.surface1);
+    if (m.glassBacking)
+    {
+        const auto face = theme::cloud::listFace(r);
+        dl.fill(face, theme::withOpacity(p.surface1, m.zebra % 2 == 0 ? 0.38f : 0.27f), 14);
+        if (m.focused)
+        {
+            dl.fill(face, theme::withOpacity(p.accentWeak, 0.72f), 14);
+            dl.stroke({face.x + 1, face.y + 1, face.w - 2, face.h - 2}, p.accent, 2, 13);
+        }
+    }
+    else if (p.cloudPop)
+        dl.fill({r.x, r.y + 1, r.w, r.h - 2}, theme::withOpacity(p.surface1, m.zebra % 2 == 0 ? 0.68f : 0.48f),
+                tk::radiusL);
+    else
+    {
+        dl.fill(r, m.zebra % 2 == 0 ? p.surface2 : p.surface1);
+        draw::hline(dl, r.x, r.right(), r.bottom() - 1, p.border);
+    }
     // With another column, the Classic cursor lights the focused label cell.
-    draw::hline(dl, r.x, r.right(), r.bottom() - 1, p.border);
     const float labelEnd = m.noteX >= 0 ? m.noteX : m.valueX;
     const bool litLabel = labelEnd >= 0 && p.classic && m.focused && ! p.driftos;
-    if (m.focused)
+    if (m.focused && ! m.glassBacking)
     {
         draw::selectedRow(dl, p, r);
         if (litLabel)
             dl.fill({r.x, r.y, labelEnd - 16, r.h}, p.text1);
-        dl.fill({r.x, r.y, 3, r.h}, p.accent);
+        if (!p.cloudPop)
+            dl.fill({r.x, r.y, 3, r.h}, p.accent);
     }
     const auto ink = m.disabled ? p.text3 : (m.current ? p.accent : p.text1);
     const auto labelStyle = ListRow::labelStyle(ctx, m.focused);
@@ -118,9 +147,11 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
     }
     if (m.editing)
     {
-        const RectF cell{vx - 8, r.y + 4, r.x + r.w - (vx - 8) - 8, r.h - 8};
-        dl.fill(cell, p.surface1, tk::radiusS);
-        dl.stroke(cell, p.accent, 1.5f, tk::radiusS);
+        const float inset = m.glassBacking ? 7 : 4;
+        const float radius = m.glassBacking ? 10 : tk::radiusS;
+        const RectF cell{vx - 8, r.y + inset, r.x + r.w - (vx - 8) - 8, r.h - 2 * inset};
+        dl.fill(cell, m.glassBacking ? theme::withOpacity(p.surface1, 0.83f) : p.surface1, radius);
+        dl.stroke(cell, p.accent, 1.5f, radius);
         dl.text(cell.x + 16, cy, Align::Centre, TextStyleId::Title, p.accent, "\xE2\x80\xB9");
         if (m.scrollValue)
             drawValue(dl, ctx, cell.x + 40, cell.right() - 36 - m.trailingValueWidth, cy, labelStyle, p.text1, m.value,
