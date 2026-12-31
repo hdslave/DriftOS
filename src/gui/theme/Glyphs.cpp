@@ -248,6 +248,11 @@ void draw(DrawList& dl, Kind kind, float x, float y, float size, std::uint32_t c
                  y + (12 + 9.5f * sa) * k, 3.8f * k, c);
         }
         break;
+    case Kind::History: // the rim from the arrow at the left round to the lower left, and the hands
+        p.arc(12.5f, 12, 9, -0.93f * pi, 0.72f * pi);
+        p.poly({1, 7, 3.8f, 10.6f, 8, 8.8f});
+        p.poly({12.5f, 7, 12.5f, 12.5f, 16.5f, 14.5f});
+        break;
     case Kind::Display: // a monitor on its stand
         p.poly({2, 4, 22, 4, 22, 17, 2, 17}, true);
         p.l(12, 17, 12, 21);
