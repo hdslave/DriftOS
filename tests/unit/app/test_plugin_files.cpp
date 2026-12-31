@@ -82,7 +82,7 @@ struct Rig
         }
         REQUIRE(machine.host->tracks().live(0, kDrums));
     }
-    void reopen(const fs::path& bundle)
+    void reopen(const fs::path bundle) // a copy: newProject() empties the document's own
     {
         machine.document->newProject();
         machine.host->frame(now += 100, 0, -1);
