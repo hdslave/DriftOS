@@ -13,7 +13,8 @@ namespace
 constexpr std::uint32_t kLegacyFormat = 3;
 constexpr std::uint32_t kClassicFormat = 4;
 constexpr std::uint32_t kKerningFormat = 5;
-constexpr std::uint32_t kFormat = 6;
+constexpr std::uint32_t kNoirFormat = 6;
+constexpr std::uint32_t kFormat = 7;
 constexpr char kMagic[8] = {'S', 'X', 'A', 'T', 'L', 'A', 'S', '\0'};
 constexpr std::size_t kStyles = static_cast<std::size_t>(TextStyleId::Count);
 static_assert(std::is_trivially_copyable_v<GlyphAtlas::Glyph> && sizeof(GlyphAtlas::Glyph) == 20);
@@ -105,6 +106,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     std::array<StyleMetrics, kStyles> metrics{};
     std::array<StyleGlyphs, kStyles> styles{};
     const std::size_t styleCount = format >= kFormat ? kStyles
+                                  : format >= kNoirFormat ? 3 * kBaseTextStyles
                                   : format >= kClassicFormat ? 2 * kBaseTextStyles
                                                              : kBaseTextStyles;
     if (! get(&w, 4) || ! get(&h, 4) || w <= 0 || h <= 0 || w > 8192 || h > 8192 ||

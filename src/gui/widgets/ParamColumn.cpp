@@ -18,6 +18,28 @@ namespace gui
 namespace
 {
 namespace tk = ::gui::tokens;
+
+// Only the built-in strip vocabulary changes case. Preserve acronyms, mapped names and plug-in text.
+std::string_view cloudLabel(std::string_view text)
+{
+    static constexpr struct
+    {
+        std::string_view original, label;
+    } captions[] = {{"VOLUME", "Volume"}, {"PAN", "Pan"}, {"PITCH", "Pitch"}, {"TIME STRETCH", "Time stretch"},
+                    {"LOOP", "Loop"}, {"TRIGGER MODE", "Trigger mode"}, {"ON", "On"}, {"OFF", "Off"},
+                    {"ONE SHOT", "One shot"}, {"GATE", "Gate"}, {"SEND AMOUNT", "Send amount"},
+                    {"HEADPHONES", "Headphones"}, {"MASTER", "Master"}, {"OFFSET", "Offset"},
+                    {"RETRIGGER CNT", "Retrigger cnt"}, {"RETRIGGER SPD", "Retrigger spd"},
+                    {"SHIFT", "Shift"}, {"SHIFT AREA", "Shift area"}, {"TRANSPOSE", "Transpose"},
+                    {"VELOCITY", "Velocity"}, {"CHOKE", "Choke"}, {"PAD COLOR", "Pad color"},
+                    {"MOTION REC", "Motion rec"}, {"MUTE MODE", "Mute mode"}, {"STOP SOUND", "Stop sound"},
+                    {"START", "Start"}, {"LOOP START", "Loop start"}, {"LENGTH", "Length"}};
+    for (const auto& entry : captions)
+        if (entry.original == text)
+            return entry.label;
+    return text;
+}
+
 namespace L = layout;
 } // namespace
 
@@ -64,18 +86,19 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const bool showLock = c.locked || c.pinned;
     const float captionInset = std::max(24.0f, 8 + fineWidth + (showLock ? 24.0f : 0.0f));
     const float captionRoom = 2 * (halfRoom - captionInset);
+    const auto caption = p.cloudPop && ! c.mappedName ? cloudLabel(s.label) : s.label;
     // The caption as large as its room allows, a size at a time before it is shortened (every theme).
     auto captionStyle = c.mappedName
                             ? TextStyleId::BodyStrong
                             : fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption},
-                                       s.label, captionRoom);
+                                       caption, captionRoom);
     if (p.noir && ! c.mappedName && captionStyle == TextStyleId::BodyStrong)
         captionStyle = TextStyleId::Label;
     const bool scrollCaption = c.mappedName && ctx.scrollNames &&
                                spacedTextWidth(ctx.measure, captionStyle, s.label) > captionRoom;
     char labelBuf[96];
     const auto label = scrollCaption ? s.label
-        : TrackTile::middleTruncate(s.label, captionRoom, captionStyle, ctx.measure, labelBuf, sizeof labelBuf);
+        : TrackTile::middleTruncate(caption, captionRoom, captionStyle, ctx.measure, labelBuf, sizeof labelBuf);
     const float spacing = c.mappedName ? 0 : noir::tracking(ctx, captionStyle, label, captionRoom);
     const float labelWidth = scrollCaption ? captionRoom : spacedTextWidth(ctx.measure, captionStyle, label, spacing);
     const float captionY = L::columnCaptionY + (p.noir ? 1.6f : 0.0f);
@@ -100,7 +123,9 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const int len = c.valueText.empty()
                         ? std::clamp(s.formatValue(c.value, buf, sizeof buf), 0, static_cast<int>(sizeof buf) - 1)
                         : 0;
-    const auto value = c.valueText.empty() ? std::string_view(buf, static_cast<std::size_t>(len)) : c.valueText;
+    auto value = c.valueText.empty() ? std::string_view(buf, static_cast<std::size_t>(len)) : c.valueText;
+    if (p.cloudPop && ! c.mappedName && c.valueText.empty() && choice)
+        value = cloudLabel(value);
     // An M badge takes the value row's right end: the value keeps clear of it on both sides.
     const float badgeRoom = c.motion != 0 ? 2 * (MotionBadge::kW + 6) : 0.0f;
     const float room = 2 * halfRoom - 16.0f - badgeRoom;
@@ -135,27 +160,36 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         char subBuf[96];
         const auto sub = TrackTile::middleTruncate(c.subReadout, 2 * halfRoom - 16, TextStyleId::Caption,
                                                    ctx.measure, subBuf, sizeof subBuf);
-        dl.text(cx, CapMid{L::columnSubY}, Align::Centre, TextStyleId::Caption, p.text2, sub);
+        dl.text(cx, CapMid{L::columnSubY - (p.cloudPop ? 4.0f : 0.0f)}, Align::Centre, TextStyleId::Caption, p.text2, sub);
     }
     if (c.readOnly)
         return;
 
     // Value track 115.2 × 2 (72 panel pixels) centred under the readout.
     constexpr float tw = 115.2f;
-    const float tx = cx - tw / 2, ty = c.subReadout.empty() ? L::columnTrackY : L::columnTrackTightY;
+    const float tx = cx - tw / 2;
+    const float ty = (c.subReadout.empty() ? L::columnTrackY : L::columnTrackTightY) - (p.cloudPop ? 4.0f : 0.0f);
     if (choice)
         return;
     // A calibrated scale and a round index distinguish the setting from the live mark's vertical line.
-    if (! p.noir)
+    if (! p.noir && ! p.cloudPop)
         for (int i = 0; i <= 8; ++i)
         {
             const float x = tx + tw * static_cast<float>(i) / 8;
             const float h = i % 4 == 0 ? 8.0f : 5.0f;
             dl.fill({x - 0.8f, ty + 1 - h / 2, 1.6f, h}, p.borderStrong);
         }
-    dl.fill({tx, ty, tw, 2}, p.border, 1);
+    if (p.cloudPop)
+    {
+        // Three calibration marks on a pale rail make the live mark easy to pick out.
+        dl.fill({tx - 1, ty - 1, tw + 2, 4}, theme::withOpacity(p.border, 0.36f), 2);
+        for (float x : {tx, cx, tx + tw})
+            dl.fill({x - 1, ty - 3, 2, 8}, theme::withOpacity(p.borderStrong, 0.66f), 1);
+    }
+    else
+        dl.fill({tx, ty, tw, 2}, p.border, 1);
     const float t = s.normalised(c.value);
-    const auto ink = grey ? p.text3 : p.text2;
+    const auto ink = grey ? p.text3 : p.cloudPop ? p.accent : p.text2;
     if (s.bipolar)
     {
         const float a = std::min(cx, tx + tw * t), b = std::max(cx, tx + tw * t);
@@ -166,6 +200,11 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         dl.fill({tx, ty, std::max(2.0f, tw * t), 2}, ink, 1);
     if (p.noir)
         dl.fill({tx + tw * t - 2, ty - 4, 4, 10}, grey ? p.text3 : p.text1);
+    else if (p.cloudPop)
+    {
+        dl.fill({tx + tw * t - 6, ty - 5, 12, 12}, ink, 6);
+        dl.fill({tx + tw * t - 3, ty - 2, 6, 6}, p.onAccent, 3);
+    }
     else
         dl.fill({tx + tw * t - 4, ty - 3, 8, 8}, grey ? p.text3 : p.text1, 4);
     if (c.hasLive)

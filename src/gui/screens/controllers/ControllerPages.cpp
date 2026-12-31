@@ -21,6 +21,7 @@
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
 
@@ -74,13 +75,29 @@ public:
     {
         refresh(ctx.nowMs);
         const auto& p = ctx.palette;
-        dl.fill({kX, 152, kW, 48}, p.surface1, tk::radiusM);
-        dl.fill({kX, 192, kW, 8}, p.surface1);
-        draw::hline(dl, kX, kX + kW, 200, p.border);
-        dl.text(kX + 24, CapMid{176}, Align::Left, p.driftos ? TextStyleId::Value : TextStyleId::Title, p.text1,
-                title_);
-        dl.text(kX + kW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, subtitle_);
         const int n = std::min(static_cast<int>(rows_.size()) - first_, kVisible);
+        const bool scrolls = static_cast<int>(rows_.size()) > kVisible;
+        const float width = p.cloudPop ? kW - (scrolls ? 16 : 0) : kW - 8;
+        const auto boundsOf = [&](int i) {
+            return RectF{kX, kListY + kRowH * static_cast<float>(i), width, kRowH};
+        };
+        if (p.cloudPop)
+        {
+            theme::cloud::Panels glass;
+            glass.add(theme::cloud::utilityTitle, 16);
+            for (int i = 0; i < n; ++i)
+                glass.add(theme::cloud::listFace(boundsOf(i)), 14);
+            glass.draw(dl, p.onAccent);
+        }
+        else
+        {
+            dl.fill({kX, 152, kW, 48}, p.surface1, tk::radiusM);
+            dl.fill({kX, 192, kW, 8}, p.surface1);
+            draw::hline(dl, kX, kX + kW, 200, p.border);
+        }
+        dl.text(kX + 24, CapMid{p.cloudPop ? 174.0f : 176.0f}, Align::Left, p.driftos ? TextStyleId::Value : TextStyleId::Title, p.text1,
+                title_);
+        dl.text(kX + kW - 24, CapMid{p.cloudPop ? 174.0f : 176.0f}, Align::Right, TextStyleId::Body, p.text2, subtitle_);
         for (int i = 0; i < n; ++i)
         {
             const auto& row = rows_[static_cast<std::size_t>(first_ + i)];
@@ -94,15 +111,17 @@ public:
             m.opens = row.opens;
             m.valueX = 640;
             m.labelX = 40;
-            ListRow::draw(dl, ctx, {kX, kListY + kRowH * static_cast<float>(i), kW - 8, kRowH}, m);
+            m.glassBacking = p.cloudPop;
+            ListRow::draw(dl, ctx, boundsOf(i), m);
         }
-        if (static_cast<int>(rows_.size()) > kVisible)
+        if (scrolls)
         {
             const float h = 400.0f * kVisible / static_cast<float>(rows_.size());
             const float y = 204 + (400.0f - h) * static_cast<float>(first_) /
                                       static_cast<float>(std::max(1, static_cast<int>(rows_.size()) - kVisible));
-            dl.fill({1256, 204, 4, 400}, p.surface2, 2);
-            dl.fill({1256, y, 4, h}, p.surface3, 2);
+            if (! p.cloudPop)
+                dl.fill({1256, 204, 4, 400}, p.surface2, 2);
+            dl.fill({p.cloudPop ? kX + kW - 4 : 1256, y, 4, h}, p.cloudPop ? p.borderStrong : p.surface3, 2);
         }
     }
     bool dirty(double) const override { return true; } // live values (VELOCITY TEST, learn, capture)

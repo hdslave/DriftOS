@@ -3,6 +3,8 @@
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 
+#include <algorithm>
+
 namespace gui
 {
 namespace tk = ::gui::tokens;
@@ -12,7 +14,8 @@ void Toggle::draw(DrawList& dl, const UiContext& ctx, RectF r, const ToggleModel
     const auto& p = ctx.palette;
     draw::controlFace(dl, p, r, m.disabled ? p.surface1 : (m.pressed ? p.surface3 : p.surface2), tk::radiusS,
                       m.focused);
-    const RectF slot {r.x + tk::space[4], r.y + tk::space[2], r.w - 2 * tk::space[4], 4};
+    const float inset = p.cloudPop ? std::min(0.24f * r.w, 36.0f) : tk::space[4];
+    const RectF slot {r.x + inset, r.y + tk::space[2], r.w - 2 * inset, 4};
     const auto onColour = m.onColour != 0 ? m.onColour : p.accent;
     if (lamp == Lamp::FullWidth)
         dl.fill(slot, m.on ? onColour : (m.disabled ? p.border : p.borderStrong), 2);

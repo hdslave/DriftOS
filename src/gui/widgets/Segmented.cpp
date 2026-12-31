@@ -19,16 +19,26 @@ void Segmented::draw(DrawList& dl, const UiContext& ctx, RectF r, const Segmente
                           ctx.measure ? ctx.measure(TextStyleId::Caption, m.caption) : 0,
                           m.captionBackground != 0 ? m.captionBackground : p.bg);
     const float sw = r.w / static_cast<float>(n);
-    dl.fill(r, p.surface2, p.noir ? 0 : tk::radiusM);
+    if (p.cloudPop)
+        dl.fill(r, theme::withOpacity(p.surface1, 0.76f), draw::cloudRadius(r, tk::radiusM));
+    else
+        dl.fill(r, p.surface2, p.noir ? 0 : tk::radiusM);
     for (int i = 0; i < n; ++i)
     {
         const float sx = r.x + sw * static_cast<float>(i);
-        if (i > 0)
+        if (p.cloudPop && i > 0)
+            draw::vline(dl, sx, r.y + r.h * 0.25f, r.y + r.h * 0.75f, theme::withOpacity(p.border, 0.4f));
+        else if (i > 0)
             draw::vline(dl, sx, r.y + 8, r.y + r.h - 8, p.border);
         const bool disabled = (m.disabledMask >> i) & 1u;
         const bool reverse = p.noir && i == m.selected && ! disabled;
         if (reverse)
             dl.fill({sx + 2, r.y + 2, sw - 4, r.h - 4}, p.text1);
+        else if (i == m.selected && p.cloudPop)
+        {
+            const RectF active {sx + 4, r.y + 4, sw - 8, r.h - 8};
+            dl.fill(active, p.accentWeak, draw::cloudRadius(active, tk::radiusS));
+        }
         else if (i == m.selected)
         {
             dl.fill({sx + 2, r.y + 2, sw - 4, r.h - 4}, p.accentWeak, tk::radiusS);
@@ -41,7 +51,7 @@ void Segmented::draw(DrawList& dl, const UiContext& ctx, RectF r, const Segmente
             continue; // the caller draws its own
         const auto style = controlLabelStyle(ctx, legend, sw);
         const auto ink = disabled ? p.text3 : (i == m.selected ? p.text1 : p.text2);
-        dl.text(sx + sw / 2, r.y + r.h / 2 + 2, Align::Centre, style, reverse ? p.bg : ink, legend,
+        dl.text(sx + sw / 2, r.y + r.h / 2 + (p.cloudPop ? capMidAboveCentre(style) : 2), Align::Centre, style, reverse ? p.bg : ink, legend,
                 noir::tracking(ctx, style, legend, sw - 2 * tk::space[3]));
     }
     if (m.focused)

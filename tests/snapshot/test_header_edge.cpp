@@ -39,7 +39,8 @@ Edges edges(const gui::DrawList& dl, float keyTop)
     Edges out;
     for (const auto& c : dl.commands())
     {
-        if (c.op == gui::DrawCmd::Op::Text && out.crumb < 0 && dl.textOf(c) == "HOME")
+        if (c.op == gui::DrawCmd::Op::Text && out.crumb < 0 &&
+            dl.textOf(c) == (c.style == gui::TextStyleId::CloudPopTitle ? "Home" : "HOME"))
             out.crumb = c.rect.x;
         // The first key's face: the leftmost fill that starts on the keys' top and is as tall as a key.
         if (c.op == gui::DrawCmd::Op::Fill && c.rect.y == keyTop && c.rect.h > 60 && c.rect.w < 200 &&
@@ -57,7 +58,7 @@ TEST_CASE("snapshot.header: TRACKS shows a 4x4 grid except for the pencil on TRA
 {
     using gui::theme::Skin;
     const auto key = gui::layout::menuButton(0);
-    for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir})
+    for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir, Skin::CloudPop})
     {
         CAPTURE(static_cast<int>(skin));
         snapshot::ShellFixture fx;
@@ -96,12 +97,12 @@ TEST_CASE("snapshot.header: TRACKS shows a 4x4 grid except for the pencil on TRA
     }
 }
 
-TEST_CASE("snapshot.header: the original four themes keep the same readout size at two- and three-digit tempos",
+TEST_CASE("snapshot.header: the standard header keeps the same readout size at two- and three-digit tempos",
           "[snapshot][theme][header-size]")
 {
     using gui::theme::Skin;
     snapshot::ShellFixture fx;
-    for (const auto skin : {Skin::Classic, Skin::Dark, Skin::Light, Skin::DriftOS})
+    for (const auto skin : {Skin::Classic, Skin::Dark, Skin::Light, Skin::DriftOS, Skin::CloudPop})
         for (const auto* tempo : {"90.0", "120.0"})
         {
             CAPTURE(static_cast<int>(skin), tempo);
@@ -123,7 +124,7 @@ TEST_CASE("snapshot.header: titles keep the HOME inset above the wide BACK and P
 {
     using gui::theme::Skin;
     constexpr float keyMidY = 97;
-    for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir})
+    for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir, Skin::CloudPop})
     {
         CAPTURE(static_cast<int>(skin));
         for (const std::string_view page : {"home", "trackSetting", "mixer", "utility", "arranger", "xyfx", "sceneManager"})
@@ -164,7 +165,7 @@ TEST_CASE("snapshot.header: the HOME and MIXER keys work on both press and relea
 {
     using gui::theme::Skin;
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir, Skin::CloudPop);
     for (const bool onRelease : {false, true})
     {
         fx.values.set("ui.touchRelease", 0, onRelease ? 1.0f : 0.0f);
@@ -234,7 +235,7 @@ TEST_CASE("snapshot.header: the tempo and swing steppers respond at their drawn 
 {
     using gui::theme::Skin;
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir, Skin::CloudPop);
     REQUIRE(fx.shell->open("bpmQuantize"));
     const auto tapMark = [&](std::string_view mark)
     {

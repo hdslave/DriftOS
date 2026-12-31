@@ -108,7 +108,15 @@ public:
         const auto meter = mixerLayout(t, classic, hold).meter;
         return {meter.x + meter.w / 2 - 18, meter.y + meter.h - 32, 36, 28};
     }
-    static void drawClassic(DrawList&, const UiContext&, const ChannelStripModel&);
+    // Centre the lens on the meter and its mute key. Leave a two-pixel gutter
+    // and end above the encoder strip. The touch column keeps its full width.
+    static constexpr RectF glassFace(int t) noexcept
+    {
+        const auto r = mixerLayout(t, true).strip;
+        return {r.x, r.y, r.w - touch::kToCanvas, r.h - 3 * touch::kToCanvas};
+    }
+    enum class Layer { Controls, UnderGlass };
+    static void drawClassic(DrawList&, const UiContext&, const ChannelStripModel&, Layer = Layer::Controls);
     static void draw(DrawList&, const UiContext&, const ChannelStripModel&);
     // Read-only position ring (MiniRing): 24 lpx surface-3 disc, 3 lpx arc from 135° over 270° (bipolar: from 12
     // o'clock), a caption letter in the centre.
