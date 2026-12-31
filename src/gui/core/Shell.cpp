@@ -880,11 +880,13 @@ void Shell::updateFrameModels(double nowMs)
     }
     dspShown_ = showDsp;
     drawnStrip_ = touchStrip();
+    drawnMidiIn_ = midiLit(state_.midiInAtMs, nowMs);
+    drawnMidiOut_ = midiLit(state_.midiOutAtMs, nowMs);
     statusRow_.set({nav_.breadcrumb(),
                     state_.playing,
                     state_.recArmed || state_.samplerRec,
-                    state_.midiInAtMs,
-                    state_.midiOutAtMs,
+                    drawnMidiIn_,
+                    drawnMidiOut_,
                     state_.syncBadge,
                     state_.syncLost,
                     showDsp ? dspText_.view() : std::string_view{},
@@ -1186,6 +1188,11 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
     }
 }
 
+bool Shell::midiLit(double atMs, double nowMs) noexcept
+{
+    return nowMs - atMs < timing::midiActivityMs;
+}
+
 bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
 {
     if (nav_.changes() != seenChanges_)
@@ -1205,6 +1212,7 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
     }
     if (changedSinceFrame_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 || strip_.dirty(nowMs) ||
         contextBar_.dirty(nowMs) || statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
+        midiLit(state_.midiInAtMs, nowMs) != drawnMidiIn_ || midiLit(state_.midiOutAtMs, nowMs) != drawnMidiOut_ ||
         state_.cpuTemp.view() != drawnCpuTemp_.view() || state_.ram.view() != drawnRam_.view() ||
         state_.wallClock.view() != drawnWallClock_.view())
         return true;

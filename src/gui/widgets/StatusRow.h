@@ -24,7 +24,7 @@ struct StatusRowModel
 {
     std::span<const std::string_view> breadcrumb{}; // titles from HOME to the current screen
     bool playing = false, recArmed = false;
-    double midiInAtMs = -1e9, midiOutAtMs = -1e9;
+    bool midiIn = false, midiOut = false; // IN and OUT lit: a message has just passed
     std::string_view syncBadge{};
     bool syncLost = false;
     std::string_view dsp{}; // DSP USAGE ON: "37%" (or "--"); empty = hidden
@@ -48,7 +48,7 @@ public:
     void set(const StatusRowModel& m) noexcept { model_ = m; }
     RectF bounds() const noexcept override;
     void build(DrawList&, const UiContext&) const override;
-    bool dirty(double nowMs) const override; // REC pulse, MIDI activity
+    bool dirty(double nowMs) const override; // REC pulse
     // The take's chip as last drawn (empty = none).
     RectF takeChip() const noexcept { return takeChip_; }
 

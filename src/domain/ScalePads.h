@@ -1,5 +1,5 @@
-// The SCALE pads played last, for the steps they go on (Performer: a pad and then a step key, a step key held and a
-// pad), and the steps held at a pad hit as the shell reports them.
+// The SCALE pads played last on a track, for the steps they go on (Performer: a pad and then a step key, a step key
+// held and a pad), and the steps held at a pad hit as the shell reports them.
 #pragma once
 
 #include "base/Limits.h"
@@ -22,24 +22,24 @@ public:
     {
         keep(down_ & ~bit(pad));
         down_ |= bit(pad);
-        pads_[count_++] = pad;
+        pads_[count_++] = static_cast<std::uint8_t>(pad);
     }
     void release(int pad) noexcept { down_ &= ~bit(pad); }
     void clear() noexcept { *this = {}; }
-    std::span<const int> pads() const noexcept { return {pads_.data(), count_}; }
+    std::span<const std::uint8_t> pads() const noexcept { return {pads_.data(), count_}; }
 
 private:
     static constexpr std::uint32_t bit(int pad) noexcept { return 1u << (pad & (base::kPads - 1)); }
     void keep(std::uint32_t mask) noexcept
     {
-        std::size_t n = 0;
+        std::uint8_t n = 0;
         for (std::size_t i = 0; i < count_; ++i)
             if ((mask & bit(pads_[i])) != 0)
                 pads_[n++] = pads_[i];
         count_ = n;
     }
-    std::array<int, base::kPads> pads_ {};
-    std::size_t count_ = 0;
+    std::array<std::uint8_t, base::kPads> pads_ {};
+    std::uint8_t count_ = 0;
     std::uint32_t down_ = 0;
 };
 
