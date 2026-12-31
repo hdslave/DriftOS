@@ -43,7 +43,8 @@ float clamp01(float v) noexcept
 }
 float oddRound(float x) noexcept // the nearest odd integer
 {
-    return 2.0f * std::floor(x * 0.5f) + 1.0f;
+    // Line lengths are nonnegative and bounded by the ring's int-sized capacity.
+    return 2.0f * static_cast<float>(static_cast<int>(x * 0.5f)) + 1.0f;
 }
 float peak(const float* l, const float* r, int n) noexcept
 {
@@ -457,8 +458,8 @@ template <bool Vec> void Reverb::run(float* l, float* r) noexcept
         static_assert(kN % 4 == 0);
         for (int k = 0; k < kN; k += 4)
         {
-            const auto left = F32x4::load(l + k) * outGain_ + F32x4::load(xl + k) * earlyGain_;
-            const auto right = F32x4::load(r + k) * outGain_ + F32x4::load(xr + k) * earlyGain_;
+            const auto left = addProduct(F32x4::load(l + k) * outGain_, F32x4::load(xl + k), F32x4::splat(earlyGain_));
+            const auto right = addProduct(F32x4::load(r + k) * outGain_, F32x4::load(xr + k), F32x4::splat(earlyGain_));
             if (stereo)
             {
                 const auto w = moving ? F32x4::load(widths + k) : F32x4::splat(width_.current());
