@@ -664,6 +664,23 @@ BENCH(fx_reverb_after_clear, 40000) { wetReverb(state, "reverb", true); }
 BENCH(fx_platereverb_wet_send, 19000) { wetReverb(state, "platereverb"); }
 BENCH(fx_reversereverb_wet_send, 12000) { wetReverb(state, "reversereverb"); }
 
+// Repeated throws start with every delay cursor at the boundary and no valid history.
+BENCH(fx_reversereverb_after_reset, 12000)
+{
+    auto effect = ::fx::EffectRegistry::builtin().find("reversereverb")->create();
+    effect->prepare(44100.0, N);
+    const auto ctx = context();
+    const Buffers input;
+    Buffers buf;
+    state.run([&] {
+        effect->reset();
+        std::memcpy(buf.l, input.l, sizeof buf.l);
+        std::memcpy(buf.r, input.r, sizeof buf.r);
+        effect->process(buf.l, buf.r, ctx);
+        bench::doNotOptimize(buf.l[0]);
+    });
+}
+
 // Repeated TIME edits keep both tap positions running while SHAPE and TONE are automated.
 BENCH(fx_reversereverb_sweep, 12000)
 {
