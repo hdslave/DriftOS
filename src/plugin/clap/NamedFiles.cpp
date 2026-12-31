@@ -254,7 +254,7 @@ bool ProjectFiles::missedCopyOf(const Files& files) const
     const std::lock_guard lock(mutex_);
     return std::ranges::any_of(files, [this](const auto& given) {
         const auto& [file, name] = given;
-        if (! away_.contains(name) || picked_.contains(name) || originalOf(file.string()) != file.string())
+        if (! away_.contains(name) || picked_.contains(name))
             return false;
         const auto copy = NamedFileStamp::of(bundle_ / projectCopyOf(name)), now = NamedFileStamp::of(file);
         return copy && ! (now && now->same(*copy));
