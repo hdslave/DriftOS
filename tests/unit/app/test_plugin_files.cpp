@@ -13,7 +13,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -39,7 +39,9 @@ struct Rig
     static std::string read(const fs::path& file)
     {
         std::ifstream in(file, std::ios::binary);
-        return {std::istreambuf_iterator<char>(in), {}};
+        std::ostringstream text; // (not istreambuf_iterator: GCC 13 -O3 sees a null streambuf in its inlined sbumpc)
+        text << in.rdbuf();
+        return text.str();
     }
     plugin::clap::Instance& instance(int track) const
     {
