@@ -167,7 +167,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   stick.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
   Undo restores the previous scene in one step. The clipboard stays intact.
-- **Undo and redo** up to four recent edits. Hold SHIFT and tap BACK to undo or HOME to redo.
+- **Undo and redo** the last 16 edits. Hold SHIFT and tap BACK to undo or HOME to redo.
   Release BACK promptly. Holding SHIFT + BACK for two seconds returns to the menu when available.
 - **Touch shortcuts**. On NOTE, drag the overview to change octaves. Tap a key to set and hear the root.
   Lift your finger or leave the screen to release it. In SET SCALE, drag the map to move AREA and tap a pad

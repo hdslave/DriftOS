@@ -3,6 +3,7 @@
 #include "edit/DeepSize.h"
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <utility>
 
@@ -133,6 +134,12 @@ void UndoStack::setMaxEntries(std::size_t maxEntries)
     enforceCap(! undo_.empty());
 }
 
+void UndoStack::setMaxMemory(std::size_t bytes)
+{
+    maxMemory_ = bytes;
+    enforceCap(! undo_.empty());
+}
+
 void UndoStack::pushEntry(std::deque<Entry>& stack, std::unique_ptr<Command> cmd, std::uint64_t restores,
                           double nowMs, bool sealed)
 {
@@ -153,6 +160,8 @@ void UndoStack::pushEntry(std::deque<Entry>& stack, std::unique_ptr<Command> cmd
     held_.reserve(held_.size() + files.size());
     for (auto& f : files)
         held_.push_back({number, f.key, std::move(f.file), f.bytes});
+    if (! files.empty())
+        std::ranges::sort(held_, std::less<> {}, &Held::key);
     bytes_ += bytes;
     stack.push_back(Entry {std::move(cmd), bytes, restores, nowMs, sealed, number});
 }
@@ -168,18 +177,12 @@ void UndoStack::forget(const Entry& e) noexcept
 std::size_t UndoStack::fileBytes() const noexcept
 {
     std::size_t total = 0;
-    for (std::size_t i = 0; i < held_.size(); ++i)
+    for (auto file = held_.begin(); file != held_.end();)
     {
-        long refs = 0;
-        bool counted = false;
-        for (std::size_t j = 0; j < held_.size() && ! counted; ++j)
-            if (held_[j].key == held_[i].key)
-            {
-                counted = j < i;
-                ++refs;
-            }
-        if (! counted && held_[i].file.use_count() <= refs)
-            total += static_cast<std::size_t>(held_[i].bytes);
+        const auto next = std::find_if(file, held_.end(), [&](const Held& h) { return h.key != file->key; });
+        if (file->file.use_count() <= next - file)
+            total += static_cast<std::size_t>(file->bytes);
+        file = next;
     }
     return total;
 }
@@ -210,7 +213,8 @@ void UndoStack::enforceCap(bool newestOnUndo) noexcept
     }
     const std::size_t keepUndo = newestOnUndo ? 1 : 0, keepRedo = newestOnUndo ? 0 : 1;
     for (auto* stack : {&undo_, &redo_})
-        while (bytes() > cap_ && stack->size() > (stack == &undo_ ? keepUndo : keepRedo))
+        while (((maxMemory_ > 0 && bytes_ > maxMemory_) || bytes() > cap_) &&
+               stack->size() > (stack == &undo_ ? keepUndo : keepRedo))
         {
             bytes_ -= stack->front().bytes;
             forget(stack->front());

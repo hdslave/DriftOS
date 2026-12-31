@@ -1580,7 +1580,7 @@ RESUME can reopen the working session. With RESUME OFF, each start is a new proj
 
 Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it, but they drop the project's unsaved changes, including which pad plays it. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back from its recovery copy too. SAVE AS PACKAGE and EXPORT SCENE write that copy before they finish, so you can take the stick out then. If you pull it at any other time, you lose the changes since the last recovery copy. If DriftOS stops twice within a minute of starting, it opens a new project and says so. One you had never saved is then in the project list as **Recovered**.
 
-**SHIFT + BACK** undoes up to four recent edits. SHIFT + HOME redoes. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
+**SHIFT + BACK** undoes the last 16 edits, one with each press. SHIFT + HOME redoes them. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
 
 ## Library and USB storage {storage}
 

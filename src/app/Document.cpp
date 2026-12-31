@@ -96,7 +96,7 @@ Document::Document(Config config)
                           base::stick::listed(stick, base::stick::kProjects)};
     if (place_->offered())
         insideProjects_ = base::stick::player(place_->inside(), base::stick::kProjects);
-    bus_.history().setMaxEntries(edit::UndoStack::kAppMaxEntries);
+    bus_.history().setAppLimits();
     autosave_.setEnabled(config_.autosave);
     autosave_.onWritten = [this](const base::Result<void>& r)
     {
