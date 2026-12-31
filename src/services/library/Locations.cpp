@@ -2,6 +2,7 @@
 #include "services/library/Locations.h"
 
 #include "base/Sha256.h"
+#include "base/StickFolders.h"
 
 #include <algorithm>
 #include <cstring>
@@ -130,6 +131,16 @@ fs::path childOf(const fs::path& root, const std::vector<fs::path>& older, std::
                 return there;
     return file;
 }
+
+// Where the start menu puts what a program kept for itself in a folder of its own. A project can name a sample there by
+// its stick and folder, like any other. Empty: `rel` is not in such a folder.
+std::string movedData(std::string_view rel)
+{
+    for (const auto before : {base::stick::kDataOld, base::stick::kDataOldest})
+        if (rel.starts_with(before) && rel.substr(before.size()).starts_with('/'))
+            return std::string(base::stick::kData).append(rel.substr(before.size()));
+    return {};
+}
 } // namespace
 
 std::optional<fs::path> resolveLocation(const SampleLocation& l, const SampleRoots& roots)
@@ -150,8 +161,16 @@ std::optional<fs::path> resolveLocation(const SampleLocation& l, const SampleRoo
         if (it == roots.externals.end() || it->second.empty() || ! safeRelativePath(l.path))
             return std::nullopt;
         const auto older = roots.olderExternals.find(l.volume);
-        return older == roots.olderExternals.end() ? child(it->second, l.path)
-                                                   : childOf(it->second, older->second, l.path);
+        const auto look = [&](std::string_view rel)
+        {
+            return older == roots.olderExternals.end() ? child(it->second, rel) : childOf(it->second, older->second, rel);
+        };
+        auto file = look(l.path);
+        std::error_code ec;
+        if (const auto moved = movedData(l.path); ! moved.empty() && ! fs::exists(file, ec))
+            if (auto there = look(moved); fs::exists(there, ec))
+                return there;
+        return file;
     }
     case LocationKind::Absolute:
         if (l.path.empty() || l.path.find('\0') != std::string::npos || ! fs::path(l.path).is_absolute())
