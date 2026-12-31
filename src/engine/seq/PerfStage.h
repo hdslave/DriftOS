@@ -6,9 +6,10 @@
 //                 TRANSPOSE is not here: the router adds it to every Sequencer / Retrigger note (v2).
 //   process()     after the sequencer pushed this block's steps into the router, before router.process(): walks the
 //                 block's pending events in frame order — a sequencer On / Half step of track t emits t's repeats due
-//                 before it, then re-arms t (count 1 = cancel); an On hit (any source) of a track in a choke group
-//                 cancels the other members' repeats from its frame on (TRK-020); a Choke event cancels its track —
-//                 then pushes the rest of the block's repeats. Transport stopped (STOP, pause) or a start edge:
+//                 before it, then re-arms t (count 1 = cancel); a Half or PARAM (LockOnly) step inside the repeats of
+//                 an On step hands them on instead (RetriggerScheduler::carryOn); an On hit (any source) of a track in
+//                 a choke group cancels the other members' repeats from its frame on (TRK-020); a Choke event cancels
+//                 its track — then pushes the rest of the block's repeats. Transport stopped (STOP, pause) or a start edge:
 //                 everything pending is dropped; a scene switch drops the old scene's ratchets at the switch frame
 //                 (our choice; a pattern switch inside the scene keeps them).
 //   gate          (v2) with the sequencer given, a step of a gated track arms its repeats with the step's gate
