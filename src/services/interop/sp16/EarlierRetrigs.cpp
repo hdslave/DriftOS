@@ -23,7 +23,7 @@ namespace services::interop::sp16
 namespace fs = std::filesystem;
 namespace
 {
-constexpr auto kSpeed = model::LockSlot::RetriggerSpeed;
+constexpr auto kSpeed = model::LockSlot::RetriggerSpeed, kCount = model::LockSlot::RetriggerCount;
 using Tracks = std::bitset<base::kTracks>;
 using StepBits = std::array<std::uint64_t, base::kTracks>; // the steps of a stock pattern that hold something, by track
 
@@ -43,7 +43,11 @@ struct StockTrack
 struct StockPattern
 {
     StepBits steps {};
-    std::map<std::pair<std::size_t, int>, Speed> speeds; // the locks, by track and step
+    struct Lock : Speed
+    {
+        int count = 0; // the RETRIGGER CNT of its step, if that is locked
+    };
+    std::map<std::pair<std::size_t, int>, Lock> speeds; // by track and step
 };
 
 struct StockScene
@@ -108,9 +112,10 @@ std::unique_ptr<StockScenes> retrigsOf(const ir::Project& file, int importer)
                         continue;
                     if (const auto& word = record.slots[kCountSlot]; ! word.empty && word.value22 > 1)
                         to.tracks[t].retriggers = true;
-                    if (const auto& word = record.slots[kSpeedSlot]; ! word.empty)
-                        to.patterns[p].speeds[{t, step}] = {std::clamp(readRetrigSpeed(word.value22, earlier), 0, lastRate),
-                                                            readRetrigSpeed(word.value22, {})};
+                    if (const auto &word = record.slots[kSpeedSlot], &count = record.slots[kCountSlot]; ! word.empty)
+                        to.patterns[p].speeds[{t, step}] = {{std::clamp(readRetrigSpeed(word.value22, earlier), 0, lastRate),
+                                                             readRetrigSpeed(word.value22, {})},
+                                                            count.empty ? 0 : count.value22};
                 }
         }
     }
@@ -126,7 +131,7 @@ Tracks retriggering(const model::Scene& scene) noexcept
                  });
     for (const auto& pattern : scene.patterns)
         for (const auto& lock : pattern.locks)
-            if (lock.slot == model::LockSlot::RetriggerCount && lock.value > 1 && lock.track < base::kTracks)
+            if (lock.slot == kCount && lock.value > 1 && lock.track < base::kTracks)
                 out.set(lock.track);
     return out;
 }
@@ -151,12 +156,12 @@ struct Likeness // of steps here to steps of the file
         used += there != 0 ? both : 0;
         all += both;
     }
-    bool half() const noexcept { return shared > 0 && 2 * shared >= (shared > 1 ? used : all); } // one step says little
+    bool half() const noexcept { return shared > 0 && 2 * shared >= used; }
     bool above(const Likeness& o) const noexcept { return shared * std::max(o.all, 1) > o.shared * std::max(all, 1); }
 };
 
 // Which of the `count` parts of the file a part of the project came from: `home`, unless the steps of another are more
-// alike. Of parts that are as alike it is the one with the most speeds that are still here, as read then or as right.
+// alike. Of parts that are as alike it is the one with the most speeds that are still here.
 template <typename Steps, typename Speeds>
 std::size_t originOf(std::size_t count, std::size_t home, Steps steps, Speeds speeds)
 {
@@ -194,18 +199,19 @@ int correct(model::Scene& scene, std::size_t s, const StockScenes& file)
     for (std::size_t t = 0; t < kTracks; ++t)
         if (const std::string_view sample = scene.tracks[t].playback.sample; sample.empty() || sample.starts_with("sp16:"))
             samples[t] = sample.substr(sample.empty() ? 0 : 5);
-    // The file's speed for a lock, and whether a speed is that one, as it was read then or put right since by hand.
-    const auto ofLock = [](const Lock& lock, const StockPattern& there, std::size_t track) -> const Speed* {
+    // The file's speed for a lock, and whether a speed is that one: as it was read then, or at its own place (`home`) also
+    // as it is right, since someone may have put it right by hand.
+    const auto ofLock = [](const Lock& lock, const StockPattern& there, std::size_t track) -> const StockPattern::Lock* {
         const auto it = there.speeds.find({track, lock.lock->step});
         return it != there.speeds.end() ? &it->second : nullptr;
     };
-    const auto isLock = [&](const Lock& lock, const StockPattern& there, std::size_t track) {
+    const auto isLock = [&](const Lock& lock, const StockPattern& there, std::size_t track, bool home) {
         const auto* speed = ofLock(lock, there, track);
-        return speed != nullptr && (lock.lock->value == speed->was || lock.lock->value == speed->is);
+        return speed != nullptr && (lock.lock->value == speed->was || (home && lock.lock->value == speed->is));
     };
-    const auto isTrack = [&](std::size_t t, const StockTrack& there) {
+    const auto isTrack = [&](std::size_t t, const StockTrack& there, bool home) {
         const int speed = scene.tracks[t].seq.retriggerSpeed;
-        return speed == there.speed.was || speed == there.speed.is;
+        return speed == there.speed.was || (home && speed == there.speed.is);
     };
 
     const auto from = originOf(
@@ -229,7 +235,7 @@ int correct(model::Scene& scene, std::size_t s, const StockScenes& file)
         [&](std::size_t other) {
             int n = 0;
             for (std::size_t t = 0; t < kTracks; ++t)
-                n += isTrack(t, file[other].tracks[t]);
+                n += isTrack(t, file[other].tracks[t], other == s);
             return n;
         });
     const auto here = retriggering(scene);
@@ -256,10 +262,11 @@ int correct(model::Scene& scene, std::size_t s, const StockScenes& file)
                     return l;
                 },
                 [&](std::size_t other) {
+                    const bool home = other == s * kTracks + t;
                     return std::ranges::count_if(locks, [&](const Lock& lock) {
                                return lock.track == t &&
-                                      isLock(lock, file[other / kTracks].patterns[lock.pattern], other % kTracks);
-                           }) + isTrack(t, trackAt(other));
+                                      isLock(lock, file[other / kTracks].patterns[lock.pattern], other % kTracks, home);
+                           }) + isTrack(t, trackAt(other), home);
                 });
         for (const auto place : {origins[t], s * kTracks + t})
             if (const auto& speed = trackAt(place).speed;
@@ -281,11 +288,17 @@ int correct(model::Scene& scene, std::size_t s, const StockScenes& file)
                     Likeness l;
                     for (std::size_t t = 0; t < kTracks; ++t)
                         l.add(steps[p][t], patternAt(other).steps[t]);
-                    return l;
+                    // One step says little, unless it has the file's RETRIGGER CNT too.
+                    const bool same = l.shared != 1 || std::ranges::any_of(locks, [&](const Lock& lock) {
+                        const auto* there = lock.pattern == p ? ofLock(lock, patternAt(other), lock.track) : nullptr;
+                        const auto* count = scene.patterns[p].lock(lock.lock->step, lock.lock->track, kCount);
+                        return there != nullptr && there->count == (count != nullptr ? count->value : 0);
+                    });
+                    return same ? l : Likeness {0, l.used, l.all};
                 },
                 [&](std::size_t other) {
                     return std::ranges::count_if(locks, [&](const Lock& lock) {
-                        return lock.pattern == p && isLock(lock, patternAt(other), lock.track);
+                        return lock.pattern == p && isLock(lock, patternAt(other), lock.track, other == s * kPatterns + p);
                     });
                 });
     for (const auto& lock : locks)
