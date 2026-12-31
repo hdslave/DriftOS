@@ -3,23 +3,26 @@
 
     python3 -m venv venv && venv/bin/pip install fonttools==4.55.0
     venv/bin/python resources/fonts/subset.py <Inter-4.1.zip> <JetBrainsMono-2.304.zip> <DejaVuSans.ttf>
+    venv/bin/python resources/fonts/subset.py --nunito <Nunito[wght].ttf>
 
 Inputs (checked by SHA-256; download them yourself from the projects' GitHub release pages):
+  Nunito[wght].ttf         https://raw.githubusercontent.com/google/fonts/main/ofl/nunito/Nunito%5Bwght%5D.ttf
   Inter-4.1.zip            https://github.com/rsms/inter/releases/tag/v4.1
   JetBrainsMono-2.304.zip  https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304
   DejaVuSans.ttf           DejaVu Sans 2.37 (dejavu-fonts-ttf-2.37, ttf/DejaVuSans.ttf), for the symbols Inter
                            does not draw; only its subset is committed.
 
 Outputs (committed):
+  resources/fonts/Nunito-{SemiBold,Bold}.subset.ttf                 CLOUD POP text and figures
   resources/fonts/Inter-{Light,Regular,Medium,SemiBold}.subset.ttf   weights 300/400/500/600 of the token styles;
       Light and Medium use the open digit shapes from ss01. Numeric styles become tabular in the atlas, so
       the same face can still use proportional figures in a name or label.
   resources/fonts/JetBrainsMono-Regular.subset.ttf                   debug readouts (02-tokens.md font.family.mono)
   resources/fonts/DejaVuSans-Symbols.subset.ttf                      fallback for the UI symbols Inter lacks
 Subsets keep the code points of src/gui/render/Charset.h (printable ASCII, Latin-1, Latin Extended-A and the UI's
-symbols). Inter keeps Latin kerning for the offline atlas builder. Other layout features and hinting are dropped.
+symbols). Inter and Nunito keep Latin kerning for the offline atlas builder. Other layout features and hinting are dropped.
 After a font change the glyph atlases (resources/atlas/README.md) must be rebuilt.
-OFL 1.1 (Inter, JetBrains Mono: no Reserved Font Name) and the Bitstream Vera terms (DejaVu: the name contains neither
+OFL 1.1 (Inter, Nunito, JetBrains Mono: no Reserved Font Name) and the Bitstream Vera terms (DejaVu: the name contains neither
 "Bitstream" nor "Vera") allow these modified versions; the licences are next to the files.
 """
 import hashlib
@@ -35,6 +38,7 @@ from fontTools.ttLib import TTFont
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FONTS = ROOT / "resources" / "fonts"
 PINS = {
+    "Nunito[wght].ttf": "bb55a5ca5c2042335b3991af27c4d0705d0ef41cac6164ac737fd8f2a1e85207",
     "Inter-4.1.zip": "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
     "JetBrainsMono-2.304.zip": "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf",
     "DejaVuSans.ttf": "abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322",
@@ -101,7 +105,24 @@ def make_subset(raw, cps, out, frozen=(), kerning=False):
     return set(keep)
 
 
+def nunito(path):
+    from fontTools.varLib.instancer import instantiateVariableFont
+
+    raw = pathlib.Path(path).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != PINS["Nunito[wght].ttf"]:
+        raise SystemExit(f"{path}: not the pinned Nunito 3.602")
+    cps = charset()
+    for name, weight in (("SemiBold", 600), ("Bold", 700)):
+        font = TTFont(io.BytesIO(raw), recalcTimestamp=False)
+        instantiateVariableFont(font, {"wght": weight}, inplace=True)
+        data = io.BytesIO()
+        font.save(data)
+        make_subset(data.getvalue(), cps, FONTS / f"Nunito-{name}.subset.ttf", kerning=True)
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--nunito":
+        return nunito(sys.argv[2])
     if len(sys.argv) != 4:
         raise SystemExit(__doc__)
     inter_zip, jbm_zip, dejavu = sys.argv[1:4]

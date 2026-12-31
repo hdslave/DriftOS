@@ -22,7 +22,9 @@
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
+#include "gui/widgets/ListRow.h"
 #include "gui/widgets/StripPreview.h"
 #include "gui/widgets/TrackTile.h"
 #include "params/Params.h"
@@ -90,10 +92,28 @@ public:
             count += specs[i] != nullptr ? 1 : 0;
         }
         // PanelTitle (project.md): USER1, right "n of 8 assigned".
-        dl.fill({kListX, 152, kListW, 48}, p.surface1, tk::radiusM);
-        dl.fill({kListX, 192, kListW, 8}, p.surface1);
-        draw::hline(dl, kListX, kListX + kListW, 200, p.border);
-        dl.text(kListX + 24, CapMid{176}, Align::Left, p.driftos ? TextStyleId::Value : TextStyleId::Title, p.text1,
+        const auto boundsOf = [](int i) {
+            return RectF{kListX, kRowsY + kRowH * static_cast<float>(i), kListW, kRowH};
+        };
+        constexpr RectF headings{kListX, 200, kListW, 36};
+        if (p.cloudPop)
+        {
+            theme::cloud::Panels glass;
+            glass.add({kListX, 152, kListW, 44}, 16);
+            glass.add(theme::cloud::listFace(headings), 14);
+            for (int i = 0; i < kPlaces; ++i)
+                glass.add(theme::cloud::listFace(boundsOf(i)), 14);
+            glass.add(StripPreview::kPanel, 20);
+            glass.draw(dl, p.onAccent);
+        }
+        else
+        {
+            dl.fill({kListX, 152, kListW, 48}, p.surface1, tk::radiusM);
+            dl.fill({kListX, 192, kListW, 8}, p.surface1);
+            draw::hline(dl, kListX, kListX + kListW, 200, p.border);
+        }
+        const CapMid titleMid{p.cloudPop ? 174.0f : 176.0f};
+        dl.text(kListX + 24, titleMid, Align::Left, p.driftos ? TextStyleId::Value : TextStyleId::Title, p.text1,
                 set_ == kAftertouchMappingBank ? "AFTERTOUCH" : (set_ == 0 ? "USER1" : "USER2"));
         if (v != nullptr && v->scratchMode && set_ != kAftertouchMappingBank)
         {
@@ -108,8 +128,11 @@ public:
         }
         char buf[32];
         std::snprintf(buf, sizeof buf, "%d of %d assigned", count, kPlaces);
-        dl.text(kListX + kListW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, buf);
-        dl.fill({kListX, 200, kListW, 36}, p.surface3);
+        dl.text(kListX + kListW - 24, titleMid, Align::Right, TextStyleId::Body, p.text2, buf);
+        if (p.cloudPop)
+            dl.fill(theme::cloud::listFace(headings), theme::withOpacity(p.surface3, 0.52f), 14);
+        else
+            dl.fill(headings, p.surface3);
         const bool at = set_ == kAftertouchMappingBank;
         const Columns& cols = at ? kAtColumns : kUserColumns;
         // One size for the row of headings: DRIFTOS's is a size up where the widest of them clears the next column
@@ -126,11 +149,20 @@ public:
         const bool bodyFocus = ctx.focus.focused < 0;
         for (int i = 0; i < kPlaces; ++i)
         {
-            const RectF row {kListX, kRowsY + kRowH * static_cast<float>(i), kListW, kRowH};
+            const auto row = boundsOf(i);
             const float cy = row.y + kRowH / 2;
-            dl.fill(row, i % 2 == 0 ? p.surface2 : p.surface1);
             const bool focused = bodyFocus && i == place_;
-            if (focused)
+            if (p.cloudPop)
+            {
+                ListRowModel m;
+                m.glassBacking = true;
+                m.zebra = i;
+                m.focused = focused;
+                ListRow::draw(dl, ctx, row, m);
+            }
+            else
+                dl.fill(row, i % 2 == 0 ? p.surface2 : p.surface1);
+            if (focused && ! p.cloudPop)
             {
                 draw::selectedRow(dl, p, row);
                 dl.fill({row.x, row.y, 3, kRowH}, p.accent);

@@ -39,7 +39,7 @@ int badgeTaps(const snapshot::ShellFixture& fx, int lane)
 TEST_CASE("snapshot.strip: a tap at the right edge of a motion badge opens its own lane", "[snapshot][strip]")
 {
     using gui::theme::Skin;
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop})
     {
         CAPTURE(static_cast<int>(skin));
         snapshot::ShellFixture fx;
@@ -70,7 +70,7 @@ TEST_CASE("snapshot.strip: six readouts share the centred touch grid in every sk
 {
     using gui::theme::Skin;
     gui::KnobStrip strip;
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop})
         for (int n = 0; n < base::kKnobs; ++n)
         {
             CAPTURE(static_cast<int>(skin), n);
