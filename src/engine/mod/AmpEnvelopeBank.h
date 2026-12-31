@@ -27,12 +27,13 @@
 // measured with generated tones: ATTACK 250 ms with HOLD 125 ms releases at 250 ms from the peak; HOLD 0 notes in a row
 // each return to the peak).
 //
-// Gain curves (ENV-004): LINEAR = straight ramps; CURVE = attack g = P − (P − g0)·ρ^n reaching −60 dB residual at the
-// attack time then landing on P, release g = L·ρ^n reaching −80 dB at the release time then cut. Each segment's last
-// sample lands exactly on its target. Per block a track costs one gain fill per segment run (vector: 4 lanes seeded
-// {g0ρ, g0ρ², g0ρ³, g0ρ⁴}, stepped by ρ⁴; linear runs are index-based, a + d·k) and one stereo multiply; a constant
-// segment (hold, sustain, idle, bypass) costs one scalar multiply or nothing at unity. Geometric state is carried in
-// double between runs (ρ^m by binary powering, no libm), so 32 s curves keep their closed form within 1e-5.
+// Gain curves (ENV-004): LINEAR = straight ramps; CURVE = attack g = P − (P − g0)·(1 − n/N)³, the curve stock 1.60
+// plays (measured with a steady tone), release g = L·ρ^n reaching −80 dB at the release time then cut (the SP16 profile:
+// L·(1 − n/N)³, as stock). Each segment's last sample lands exactly on its target. Per block a track costs one gain fill
+// per segment run (vector: 4 lanes; a release is seeded {g0ρ, g0ρ², g0ρ³, g0ρ⁴} and stepped by ρ⁴, linear and cubic runs
+// are index-based) and one stereo multiply; a constant segment (hold, sustain, idle, bypass) costs one scalar multiply
+// or nothing at unity. Geometric state is carried in double between runs (ρ^m by binary powering, no libm), so 32 s
+// curves keep their closed form within 1e-5.
 //
 // Details of our own: a running segment keeps its coefficients when a parameter changes (the change
 // applies from the next segment or trigger), except BYPASS, which a sounding note follows at once (setParams: on → the
@@ -173,7 +174,8 @@ private:
         Const,
         Linear,
         LinearRelease,
-        Cubic,
+        Cubic,       // the SP16 profile's CURVE attack and release
+        CubicAttack, // DRIFT's CURVE attack: the same curve through the kernel; Lane::d = 1 / its length
         Geo,
         M2k // 2000 MODE: Lane::m2k renders every frame, scaled by Lane::a
     };
@@ -212,7 +214,7 @@ private:
     void setLinear(int lane, AmpEnvStage, float from, float to, std::int32_t frames) noexcept;
     void setGeo(int lane, AmpEnvStage, float asymptote, double term, double rho, float target, std::int32_t frames,
                 bool snap) noexcept;
-    void startAttack(int lane, float peak, AmpEnvTables::Segment attack, std::int32_t holdEnd) noexcept;
+    void startAttack(int lane, float peak, std::int32_t attack, std::int32_t holdEnd) noexcept; // lengths in frames
     void startRelease(int lane) noexcept;
     void bypassChanged(int lane) noexcept;
     float configureMode2000(int lane, const Event&, int velIndex) noexcept; // the note's 2000 envelope; its knob gain
@@ -246,7 +248,7 @@ private:
         std::int16_t lockedRelease = 0, lockedDecay = 0, lockedSustain = 0;
         double term = 0.0;
         std::array<double, 7> rhoPow {}; // ρ^(2^b), b = 0…6 (runs are ≤ 64 = 2^6 frames)
-        AmpEnvTables::Segment nextAttack {};
+        std::int32_t nextAttack = 0; // frames
         // Parameters and the queued events of this block.
         AmpEnvParams base {};
         std::array<ModValue, kModFields> mod {}; // Velocity, Attack, Hold, Release, Decay, Sustain

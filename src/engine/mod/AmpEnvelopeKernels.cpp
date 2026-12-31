@@ -42,6 +42,17 @@ void fillGeometric(float* g, int n, float a, const GeoSeed& s) noexcept
         g[i] = a + tail[k];
 }
 
+void fillCubic(float* g, int n, float to, float span, float left, float step) noexcept
+{
+    // The same operations as the vector body, in its order; whole numbers below 2^24, so the index is exact.
+    for (int i = 0; i < n; ++i)
+    {
+        const float rest = (left - static_cast<float>(i)) * step;
+        const float part = span * (rest * rest * rest);
+        g[i] = to + part;
+    }
+}
+
 void applyGain(float* l, float* r, const float* g, int n) noexcept
 {
     for (int i = 0; i < n; ++i)
@@ -111,6 +122,26 @@ void fillGeometric(float* g, int n, float a, const GeoSeed& s) noexcept
     }
 }
 
+void fillCubic(float* g, int n, float to, float span, float left, float step) noexcept
+{
+    const F32x4 vto = F32x4::splat(to), vspan = F32x4::splat(span), vstep = F32x4::splat(step);
+    const F32x4 four = F32x4::splat(4.0f);
+    F32x4 idx = F32x4::set(left, left - 1.0f, left - 2.0f, left - 3.0f);
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+        const F32x4 rest = idx * vstep;
+        (vto + vspan * (rest * rest * rest)).store(g + i);
+        idx = idx - four;
+    }
+    for (; i < n; ++i)
+    {
+        const float rest = (left - static_cast<float>(i)) * step;
+        const float part = span * (rest * rest * rest);
+        g[i] = to + part;
+    }
+}
+
 void applyGain(float* l, float* r, const float* g, int n) noexcept
 {
     int i = 0;
@@ -146,10 +177,10 @@ void applyConstant(float* l, float* r, float v, int n) noexcept
 
 namespace
 {
-constexpr KernelSet kScalar {&scalar::fillConstant, &scalar::fillLinear, &scalar::fillGeometric, &scalar::applyGain,
-                             &scalar::applyConstant};
-constexpr KernelSet kVector {&vector::fillConstant, &vector::fillLinear, &vector::fillGeometric, &vector::applyGain,
-                             &vector::applyConstant};
+constexpr KernelSet kScalar {&scalar::fillConstant, &scalar::fillLinear, &scalar::fillGeometric, &scalar::fillCubic,
+                             &scalar::applyGain, &scalar::applyConstant};
+constexpr KernelSet kVector {&vector::fillConstant, &vector::fillLinear, &vector::fillGeometric, &vector::fillCubic,
+                             &vector::applyGain, &vector::applyConstant};
 } // namespace
 
 const KernelSet& scalarKernels() noexcept { return kScalar; }

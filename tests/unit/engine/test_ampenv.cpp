@@ -65,10 +65,10 @@ TEST_CASE("ampenv: stock-format Attack, Hold and Release round half samples to e
     verify(93, 90956);
     verify(119, 275625);
     verify(126, 352800);
-    CHECK(tables.attack(20, false, true).frames == 5512);
-    CHECK(tables.attack(60, false, true).frames == 44100);
-    CHECK(tables.attack(105, false, true).frames == 143325);
-    CHECK(tables.attack(119, false, true).frames == 264600);
+    CHECK(tables.attack(20, false, true) == 5512);
+    CHECK(tables.attack(60, false, true) == 44100);
+    CHECK(tables.attack(105, false, true) == 143325);
+    CHECK(tables.attack(119, false, true) == 264600);
     CHECK(tables.hold(128, false, true) == engine::mod::AmpEnvTables::kInfinite);
     CHECK(tables.release(128, false, true).frames == engine::mod::AmpEnvTables::kInfinite);
     tables.setTempo(60.0);
@@ -196,14 +196,16 @@ TEST_CASE("ampenv.shape: LINEAR and CURVE match their closed forms within 1e-5",
         env.trigger(hit(0), false);
         std::vector<float> g;
         render(env, g, static_cast<int>((Nh + Nr) / kBlock) + 3);
-        const double ra = std::pow(1e-3, 1.0 / static_cast<double>(Na));
         const double rr = std::pow(1e-4, 1.0 / static_cast<double>(Nr));
         double worst = 0;
         for (std::int64_t k = 0; k < static_cast<std::int64_t>(g.size()); ++k)
         {
             double ref;
             if (k < Na - 1)
-                ref = ca ? P - P * std::pow(ra, static_cast<double>(k + 1)) : P * static_cast<double>(k + 1) / Na;
+            {
+                const double x = static_cast<double>(k + 1) / static_cast<double>(Na);
+                ref = ca ? P - P * (1 - x) * (1 - x) * (1 - x) : P * x;
+            }
             else if (k < Nh)
                 ref = P;
             else if (k < Nh + Nr - 1)
@@ -221,7 +223,7 @@ TEST_CASE("ampenv.shape: LINEAR and CURVE match their closed forms within 1e-5",
     }
 }
 
-TEST_CASE("ampenv.shape: a 32 s CURVE attack keeps its closed form (double state, no drift)", "[ampenv]")
+TEST_CASE("ampenv.shape: a 32 s CURVE attack keeps its closed form (no drift)", "[ampenv]")
 {
     const double P = static_cast<double>(model::ampenv::velocityGain(100));
     auto p = envParams(127, 128, 0, true);
@@ -231,12 +233,16 @@ TEST_CASE("ampenv.shape: a 32 s CURVE attack keeps its closed form (double state
     std::vector<float> g;
     render(env, g, static_cast<int>(32.0 * kRate / kBlock) + 2);
     const auto Na = framesOf(32.0);
-    const double ra = std::pow(1e-3, 1.0 / static_cast<double>(Na));
     double worst = 0;
-    for (std::int64_t k = 0; k < Na - 1; k += 97)
-        worst = std::max(worst, std::fabs(static_cast<double>(g[static_cast<std::size_t>(k)]) -
-                                          (P - P * std::pow(ra, double(k + 1)))));
+    bool rises = true;
+    for (std::int64_t k = 0; k < Na - 1; ++k)
+    {
+        const double rest = 1.0 - static_cast<double>(k + 1) / static_cast<double>(Na);
+        worst = std::max(worst, std::fabs(static_cast<double>(g[static_cast<std::size_t>(k)]) - P * (1 - rest * rest * rest)));
+        rises = rises && g[static_cast<std::size_t>(k)] <= g[static_cast<std::size_t>(k + 1)];
+    }
     CHECK(worst <= 1e-5);
+    CHECK(rises);
     CHECK(g[static_cast<std::size_t>(Na - 1)] == static_cast<float>(P));
 }
 
