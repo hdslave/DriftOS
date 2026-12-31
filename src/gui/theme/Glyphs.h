@@ -43,6 +43,7 @@ enum class Kind : std::uint8_t
     Display,
     Score, // the Classic header's ARRANGER and UTILITY keys: a note on a staff (the staff runs past the grid), a gear
     Gear,
+    History, // UNDO / REDO: a clock whose rim is an arrow back
     Edit, // pencil: an editable name (TRACK MENU's name row)
     XyPad, // XY FX (freesp16): a pad with its crosshair and the finger
     Dice   // a die face: GENERATE's HITS CAN CHANGE indicator

@@ -56,6 +56,7 @@ bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs, cons
                     return true;
                 }
                 top.lastMs = nowMs;
+                ++top.id.joined;
                 state_ = nextState_++; // the model changed: a checkpoint taken before this edit is left behind
                 enforceCap(true);
                 return true;
@@ -163,13 +164,13 @@ void UndoStack::pushEntry(std::deque<Entry>& stack, std::unique_ptr<Command> cmd
     if (! files.empty())
         std::ranges::sort(held_, std::less<> {}, &Held::key);
     bytes_ += bytes;
-    stack.push_back(Entry {std::move(cmd), bytes, restores, nowMs, sealed, number});
+    stack.push_back(Entry {std::move(cmd), bytes, restores, nowMs, sealed, {.number = number}});
 }
 
 void UndoStack::forget(const Entry& e) noexcept
 {
     if (! held_.empty())
-        std::erase_if(held_, [&](const Held& h) { return h.entry == e.number; });
+        std::erase_if(held_, [&](const Held& h) { return h.entry == e.id.number; });
 }
 
 // Each file once, while every holder of it is an entry's value (the project, the clipboard, a take's copy of the

@@ -417,7 +417,9 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         {
             const auto r = L::menuButton(i);
             const bool sel = m.menuSelected == i;
-            const auto icon = sel && icons[i] == glyph::Kind::Tracks ? glyph::Kind::TrackSetting : icons[i];
+            const auto icon = sel && icons[i] == glyph::Kind::Tracks          ? glyph::Kind::TrackSetting
+                              : m.history && icons[i] == glyph::Kind::Gear ? glyph::Kind::History
+                                                                             : icons[i];
             if (p.noir)
             {
                 noirSymbol(dl, p, r, icon, sel, m.pressed == Menu0 + i);

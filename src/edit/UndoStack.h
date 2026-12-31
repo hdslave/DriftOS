@@ -60,6 +60,18 @@ public:
     // The entry undo() / redo() would run next (null: none).
     const Command* nextUndo() const noexcept { return undo_.empty() ? nullptr : undo_.back().cmd.get(); }
     const Command* nextRedo() const noexcept { return redo_.empty() ? nullptr : redo_.back().cmd.get(); }
+    // Any of them, 0 = the next one (UNDO / REDO's list).
+    const Command& undoAt(std::size_t i) const noexcept { return *undo_[undo_.size() - 1 - i].cmd; }
+    const Command& redoAt(std::size_t i) const noexcept { return *redo_[redo_.size() - 1 - i].cmd; }
+    // Which entry that is, as long as no other edit joins it. One that is undone or redone comes back as another.
+    struct Id
+    {
+        std::uint64_t number = 0; // mark() when it was recorded
+        std::uint32_t joined = 0; // the later edits it took in
+        friend bool operator== (const Id&, const Id&) = default;
+    };
+    Id undoId(std::size_t i) const noexcept { return undo_[undo_.size() - 1 - i].id; }
+    Id redoId(std::size_t i) const noexcept { return redo_[redo_.size() - 1 - i].id; }
     std::string_view undoLabel() const noexcept; // "" when empty
     std::string_view redoLabel() const noexcept;
     std::size_t undoDepth() const noexcept { return undo_.size(); }
@@ -67,7 +79,7 @@ public:
     // Entries are numbered as either stack records them: mark() is the next number. redoSince(mark): the entry redo()
     // would run next was recorded since then (an undo made since `mark`, which a new edit would drop).
     std::uint64_t mark() const noexcept { return nextEntry_; }
-    bool redoSince(std::uint64_t mark) const noexcept { return ! redo_.empty() && redo_.back().number >= mark; }
+    bool redoSince(std::uint64_t mark) const noexcept { return ! redo_.empty() && redo_.back().id.number >= mark; }
 
     void clear();     // both stacks (project open); dirty() unchanged
     void clearRedo(); // a new edit that bypasses push() (an open group)
@@ -113,13 +125,13 @@ private:
         std::uint64_t restores = 0; // the state id the model is in after running cmd
         double lastMs = 0;          // recorded or last merged
         bool sealed = false;        // never coalesces again (undo/redo/checkpoint boundary)
-        std::uint64_t number = 0;   // mark() when it was recorded
+        Id id {};
     };
 
     // A working file an entry holds (edit::HeldFile, collected when the entry is recorded).
     struct Held
     {
-        std::uint64_t entry = 0; // Entry::number
+        std::uint64_t entry = 0; // Entry::id's number
         const void* key = nullptr;
         std::weak_ptr<const std::string> file;
         std::uint64_t bytes = 0;

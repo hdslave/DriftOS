@@ -788,7 +788,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **MUTE MODE.** Per track, a mute either stops the sound or stops the steps.
 - **MUTE / SOLO MEMORY.** Mutes and solos stay with each pattern, or with the whole scene.
 - **Copy a scene.** Choose PROJECT › COPY CURRENT SCENE TO. Pick the destination and confirm which scene to replace. Undo restores it in one step. The clipboard stays available.
-- **Undo and redo.** Hold SHIFT and tap BACK to undo, or tap HOME to redo. You can step through 16 edits. Close any popup first. A two-second SHIFT + BACK hold returns to the menu when available.
+- **Undo and redo.** Hold SHIFT and tap BACK to undo, or tap HOME to redo. You can step through 16 edits. Hold SHIFT and touch the UTILITY key to see them listed. Pick one and push the selector to go straight there. Close any popup first. A two-second SHIFT + BACK hold returns to the menu when available.
 - **Find a project.** In PROJECT › OPEN, tap NAME, TIME, SIZE, SCENES or LOCATION to sort. Tap the same heading to reverse it. TIME puts the newest first. Tap REFRESH after changing sticks. A moving waveform shows loading progress.
 - **Sort your samples.** In BROWSE and FILES, use SORT for A to Z, Z to A, smallest first, largest first or TIME (newest first). Folders stay at the top.
 - **Undo a track swap.** Stock swaps tracks too. In DriftOS, TRACK SETTING moves their pattern columns and plug-ins with them, in one undo step.
