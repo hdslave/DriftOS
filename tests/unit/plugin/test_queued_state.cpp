@@ -175,6 +175,34 @@ TEST_CASE("queued state: a save right after the plug-in changed a value itself h
     CHECK_FALSE(h.inst->stateDirty()); // saved with it: nothing left for the autosave
 }
 
+TEST_CASE("queued state: a value a plug-in with clap.state changed itself is there to save, without its mark_dirty",
+          "[plugin][state][queued]")
+{
+    // CLAP (ext/state.h): a parameter value that changes says by itself that the state is dirty.
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    auto& fx = plugintest::introspect(*h.inst);
+    plugintest::Block b;
+    h.block({plugintest::note(engine::notes::NoteKind::On, 0, 60, 127, 1)}, b);
+    h.inst->idle(0);
+    h.inst->clearDirty();
+    h.block();
+    h.inst->idle(1);
+    REQUIRE_FALSE(h.inst->stateDirty()); // it plays, and changes nothing
+    fx.selfGain = 0.25;                  // its own screen moves Gain: a value among the next block's events
+    h.block();
+    h.inst->idle(2);
+    REQUIRE(h.inst->value(kGain) == 0.25);
+    CHECK(h.inst->stateDirty());
+    auto state = h.inst->saveState();
+    REQUIRE(state);
+    CHECK(gainIn(state.value()) == 0.25);
+    CHECK_FALSE(h.inst->stateDirty());
+    fx.selfGain = 0.25; // where it is already
+    h.block();
+    h.inst->idle(3);
+    CHECK_FALSE(h.inst->stateDirty());
+}
+
 namespace
 {
 // What a plug-in does when the texts or values of its parameters are others: params.rescan on the main thread, which

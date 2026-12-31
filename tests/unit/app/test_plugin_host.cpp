@@ -926,6 +926,104 @@ TEST_CASE("PluginHost: SAVE reports a rejected LV2 snapshot and retains the prev
     CHECK(ref() != previous);
 }
 
+TEST_CASE("PluginHost: a value a plug-in changed itself leaves unsaved changes, and is autosaved", "[plugin][state][save]")
+{
+    // A plug-in with clap.state that reports the value its own screen moved, and does not call mark_dirty.
+    const bool effect = GENERATE(false, true);
+    CAPTURE(effect);
+    constexpr clap_id kGain = 1;
+    const auto* id = effect ? "test.live.clap" : "test.synth.clap";
+    const auto with = [&](const model::Project& from, std::string state)
+    {
+        return effect ? withFxPlugin(from, 0, 0, kTrack, id, std::move(state))
+                      : withPlugin(from, 0, kTrack, id, std::move(state));
+    };
+    FxRig rig;
+    rig.bus.replaceProject(with(rig.bus.project(), {}));
+    auto options = rig.options();
+    options.autosaveMs = 2000;
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    std::uint32_t now = 1;
+    host.frame(now, 0, -1);
+    const auto live = [&]() -> plugin::clap::Instance&
+    {
+        auto* fx = host.fx().node(0, engine::fxbank::insertSlot(kTrack, 0));
+        auto* track = host.tracks().node(0, kTrack);
+        REQUIRE((effect ? fx != nullptr : track != nullptr));
+        return effect ? fx->instance() : track->instance();
+    };
+    const auto stateId = [&] { return effect ? rig.fx(0, 0).plugin.state : rig.slot(0, kTrack).state; };
+    rig.block();
+    host.frame(now += 3000, 0, -1);
+    REQUIRE_FALSE(rig.bus.dirty()); // it plays, untouched: nothing to save
+    REQUIRE(stateId().empty());
+    REQUIRE(live().setValue(kGain, 1.5)); // a knob turned in DriftOS, and saved
+    rig.block();
+    REQUIRE(host.saveFor(rig.bundle));
+    rig.bus.checkpoint();
+    const auto knob = stateId();
+    REQUIRE(knob.rfind("sha256:", 0) == 0);
+
+    auto& introspect = plugintest::introspect(live());
+    struct Restore
+    {
+        FixtureIntrospect& fx;
+        ~Restore() { fx.reset(); }
+    } restore {introspect};
+    introspect.selfGain = 0.25;
+    live().host()->request_process(live().host());
+    rig.block();
+    host.frame(now += 16, 0, -1);
+    REQUIRE(live().value(kGain) == 0.25);
+
+    SECTION("the autosave writes it and the project has unsaved changes")
+    {
+        CHECK_FALSE(rig.bus.dirty()); // not due yet
+        host.frame(now += 3000, 0, -1);
+        CHECK(rig.bus.dirty());
+        CHECK_FALSE(rig.bus.canUndo());
+        const auto first = stateId();
+        CHECK(first != knob);
+        rig.bus.checkpoint(); // the project was saved
+        host.frame(now += 3000, 0, -1);
+        rig.block();
+        host.frame(now += 3000, 0, -1);
+        CHECK_FALSE(rig.bus.dirty()); // once: nothing changed since
+        CHECK(stateId() == first);
+        rig.bus.replaceProject(with(model::Project {}, first)); // opened again
+        host.frame(now += 16, 0, -1);
+        CHECK(live().value(kGain) == 0.25);
+    }
+    SECTION("SAVE has it before an autosave is due")
+    {
+        REQUIRE(host.saveFor(rig.bundle));
+        CHECK(stateId() != knob);
+        CHECK(rig.bus.dirty());
+    }
+    SECTION("it is there again after another scene has played")
+    {
+        const auto there = [&]
+        {
+            return effect ? host.fx().node(0, engine::fxbank::insertSlot(kTrack, 0)) != nullptr
+                          : host.tracks().hasInstance(0, kTrack);
+        };
+        const auto play = [&](int scene)
+        {
+            for (int k = 0; k < 8; ++k) // long enough for a track's plug-in to ring out and go
+            {
+                rig.block();
+                host.frame(now += 1000, scene, -1);
+            }
+        };
+        play(5);
+        REQUIRE_FALSE(there());
+        play(0);
+        REQUIRE(there());
+        CHECK(live().value(kGain) == 0.25);
+    }
+}
+
 TEST_CASE("PluginHost: PLUGIN FX slots are mounted from the project; their states autosave without an undo step")
 {
     FxRig rig;
