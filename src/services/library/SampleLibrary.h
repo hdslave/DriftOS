@@ -51,6 +51,18 @@ struct Location
     std::vector<std::string_view> notSearched {}; // folders of the root with none of the user's audio (literals)
 };
 
+// Ordinary BROWSE lists audio. A plug-in picker can also ask for instrument
+// definitions, which only the plug-in can validate and load.
+struct BrowseFiles
+{
+    bool audio = true;
+    bool sf2 = false;
+    bool sfz = false;
+
+    bool instrument(std::string_view name) const noexcept;
+    bool includes(std::string_view name) const noexcept;
+};
+
 struct Entry
 {
     std::string name;
@@ -63,6 +75,7 @@ struct Entry
     std::string aliasPath; // "$Lib/Samples/kick.wav" — what a load stores as SampleRef::path
     std::filesystem::path file;
     std::vector<std::filesystem::path> older {}; // a library folder's other places (Location::olderRoots)
+    bool instrument = false;
     bool readable = true; // false: an audio name whose header does not parse (shown, never loaded)
 };
 
@@ -114,11 +127,12 @@ public:
 
     // Count exactly the visible direct children without probing audio headers or sorting. `older`: Entry::older.
     static std::optional<std::size_t> countChildren(const std::filesystem::path&, bool libraryRoot,
-                                                    std::span<const std::filesystem::path> older = {});
+                                                    std::span<const std::filesystem::path> older = {},
+                                                    BrowseFiles files = {});
     static std::vector<Entry> listIn(const std::vector<Location>&, std::string_view aliasPath, SortOrder,
-                                     std::stop_token stop = {});
+                                     std::stop_token stop = {}, BrowseFiles files = {});
     static std::vector<Entry> searchIn(const std::vector<Location>&, std::string_view text, std::size_t maxResults,
-                                       std::stop_token stop = {});
+                                       std::stop_token stop = {}, BrowseFiles files = {});
 
 private:
     Workers& workers_;

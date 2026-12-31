@@ -9,6 +9,7 @@
 #include "dsp/kernels/dynamics_math.h"
 #include "dsp/kernels/filter_fdlibm.h"
 
+#include <array>
 #include <cmath>
 
 namespace fx::effects
@@ -75,6 +76,15 @@ int MultiModeFilter::kindOf(int t, int db) noexcept
 void MultiModeFilter::prepare(double sampleRate, int maxBlock)
 {
     (void) maxBlock; // FX-561: the engine block (64) is the only size process() handles
+    // Share the 101 GLIDE settings. Initialize on the prepare thread so
+    // neither a knob edit nor a clear can start table construction.
+    static const auto glides = [] {
+        std::array<Glide, 101> table{};
+        for (std::size_t i = 0; i < table.size(); ++i)
+            table[i] = glideFor(glideOf(static_cast<float>(i) / 100.0f));
+        return table;
+    }();
+    glides_ = glides.data();
     fs_ = sampleRate;
     clear();
 }
@@ -190,14 +200,31 @@ void MultiModeFilter::reset() noexcept
 
 // ------------------------------------------------------------------------------------------------ parameters
 
-void MultiModeFilter::setGlide(float g) noexcept // container set_glide_steps
+MultiModeFilter::Glide MultiModeFilter::glideFor(float g) noexcept
 {
     APP_FX_NOFUSE
-    g44_ = g;
     const float e = dsp::fdlibm::log10f(1000.0f) / g;
-    up48_ = static_cast<float>(std::pow(10.0, static_cast<double>(e)));
-    dn4c_ = 1.0f / up48_;
-    invLogF_ = 1.0f / dsp::fdlibm::log10f(up48_);
+    const float up = static_cast<float>(std::pow(10.0, static_cast<double>(e)));
+    return {g, up, 1.0f / up, 1.0f / dsp::fdlibm::log10f(up)};
+}
+
+void MultiModeFilter::setGlide(float g) noexcept
+{
+    APP_FX_NOFUSE
+    // G = 64 + 512v. The rounded index only selects a candidate. Continuous
+    // automation between grid points still gets the original calculation.
+    const Glide* hit = nullptr;
+    if (glides_ && g >= 64.0f && g <= 576.0f)
+    {
+        const int i = static_cast<int>((g - 64.0f) * (100.0f / 512.0f) + 0.5f);
+        if (glides_[i].steps == g)
+            hit = glides_ + i;
+    }
+    const Glide value = hit ? *hit : glideFor(g);
+    g44_ = g;
+    up48_ = value.up;
+    dn4c_ = value.down;
+    invLogF_ = value.invLog;
 }
 
 void MultiModeFilter::setKind(int k) noexcept // tail of 0x107c24

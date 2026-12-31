@@ -215,6 +215,34 @@ TEST_CASE("fx.filter: glide step counts equal the research model exactly (FX-521
     }
 }
 
+TEST_CASE("fx.filter: GLIDE keeps exact increments on and between grid points", "[fx][filter]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    for (int step = 0; step <= 200; ++step)
+        for (const bool rising : {false, true})
+        {
+            INFO("GLIDE half-step " << step << " rising " << rising);
+            MultiModeFilter f;
+            f.prepare(44100.0, N);
+            defaults(f);
+            f.setParam(0, 0.5f);
+            f.reset();
+            float l[N]{}, r[N]{};
+            for (int b = 0; b < 4; ++b)
+                block(f, l, r);
+            const float start = f.cutoffHz();
+            const float glide = static_cast<float>(step) / 200.0f;
+            const float e = 3.0f / MultiModeFilter::glideOf(glide);
+            const float up = static_cast<float>(std::pow(10.0, static_cast<double>(e)));
+            f.setParam(3, glide);
+            // Several steps, below the gated jump threshold at zero GLIDE.
+            f.setParam(0, rising ? 0.57f : 0.43f);
+            block(f, l, r);
+            CHECK(f.cutoffSteps() > 0);
+            CHECK(f.cutoffHz() == start * (rising ? up : 1.0f / up));
+        }
+}
+
 TEST_CASE("fx.filter: quirk_filter start-up gate (FX-580) and change-detection trap (FX-581)", "[fx][filter][quirk]")
 {
     // FX-580: at the defaults on a 1 kHz sine the reference's first four blocks are 0.183, 0.491, 0.700, 0.714 RMS gain;

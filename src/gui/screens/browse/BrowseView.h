@@ -17,6 +17,7 @@ struct BrowseRowInfo // per row, beside the drawn TreeRowModel
     bool loadable = false;  // a file that can be loaded (not a folder, not "Empty" / a message)
     float seconds = 0;      // the file's length (INFO), 0 = none
     bool otherType = false; // choosing for a plug-in: a file of a type it does not read
+    bool instrument = false; // no audio preview or sample editing
 };
 
 struct BrowseView
@@ -27,6 +28,7 @@ struct BrowseView
     std::string_view onlyTypes {};          // choosing for a plug-in: what a file of another type answers
     std::string_view freeSpace {};          // "1.0 GB FREE" of the focused row's location (LIB-004)
     std::function<std::string_view(int)> folderCount {};
+    bool instrumentsOnly = false;
     bool canTrash = false;
     bool canRename = false;
     bool assignedEmpty = true;              // the selected track has no sample (ASSIGNED SAMPLE, UNLOAD disabled)
