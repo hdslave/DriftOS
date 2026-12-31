@@ -53,7 +53,7 @@ Older builds can drop unfamiliar settings when saving.
 | Write and edit chords | [Chord Mode](docs/chords.md) builds up to eight notes with an optional strum. Edit individual pitches in the [piano roll](#sequencing-and-automation). |
 | Perform a rhythm | [GENERATE](docs/quest/README.md#generate-in-depth) adds linked kit parts, Funky Rolls and live timing controls. Try the [listening lab](docs/quest/generator.html) in the extracted source folder. |
 | Record and slice a loop | [Live sampling](#live-sampling) can capture the two sides of one input on separate tracks. [SAMPLING/EDIT, SLICE and CHOP](#sample-editing-and-files) add touch editing, tempo correction and offline PAUL STRETCH. |
-| Save and undo edits | [Project shortcuts](#projects-and-shortcuts) cover saving to USB, copying a scene and undoing or redoing up to four edits. |
+| Save and undo edits | [Project shortcuts](#projects-and-shortcuts) cover saving to USB, copying a scene and undoing or redoing the last 16 edits. |
 | Free up an instrument slot | The [stick bundle](#install-clap-plug-ins) grows from six plug-ins to fourteen. [FREEZE](#freeze-a-plug-in-track) renders patterns to audio and unloads the instrument until you unfreeze the track. |
 | Shape and check the mix | Try [DYNAMIC EQ](docs/dynamic-eq.md), TRANCE GATE and XY FX throws. Open [MASTER METER](#meters-and-device-racks) to tune a note, inspect the spectrum or compare waveforms. |
 | Play and connect | Try [Touch Arp](#touch-strip-and-pads), choose a [Sound Mode](#sample-playback), switch to [NOIR](#themes) or send stereo tracks to a Mac over [DriftNet or VBAN](#driftnet-network-audio-to-a-mac). |
@@ -167,8 +167,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   stick.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
   Undo restores the previous scene in one step. The clipboard stays intact.
-- **Undo and redo** up to four recent edits. Hold SHIFT and tap BACK to undo or HOME to redo.
+- **Undo and redo** the last 16 edits. Hold SHIFT and tap BACK to undo or HOME to redo.
   Release BACK promptly. Holding SHIFT + BACK for two seconds returns to the menu when available.
+  Hold SHIFT and touch the UTILITY key (the gear) for **UNDO / REDO**, on any screen that shows the key. It lists the
+  steps: what each one changed, where, and the value before and after it if it has one. NOW marks where you are.
+  Pick a step and push the selector to go straight there. SHIFT + UTILITY again closes the page.
 - **Touch shortcuts**. On NOTE, drag the overview to change octaves. Tap a key to set and hear the root.
   Lift your finger or leave the screen to release it. In SET SCALE, drag the map to move AREA and tap a pad
   to hear its pitch. Hold SHIFT and tap an editable knob or readout to restore its displayed default.

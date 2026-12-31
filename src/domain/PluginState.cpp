@@ -18,16 +18,16 @@ namespace
 class SetFrozenLoop final : public edit::Command
 {
 public:
-    SetFrozenLoop(int scene, int track, std::optional<model::FrozenLoop> clip, bool detach)
-        : Command(edit::CommandKind::Other), scene_(scene), track_(track), clip_(std::move(clip)), detach_(detach)
+    // `label`: the edit's, for its inverse, which holds the opposite.
+    SetFrozenLoop(int scene, int track, std::optional<model::FrozenLoop> clip, bool detach, std::string_view label = {})
+        : Command(edit::CommandKind::Other), scene_(scene), track_(track), clip_(std::move(clip)), detach_(detach),
+          label_(! label.empty() ? label
+                 : detach        ? "DETACH MISSING RECORDING"
+                 : clip_         ? "FREEZE PLUGIN"
+                                 : "UNFREEZE PLUGIN")
     {
     }
-    std::string_view label() const override
-    {
-        if (detach_)
-            return "DETACH MISSING RECORDING";
-        return clip_ ? "FREEZE PLUGIN" : "UNFREEZE PLUGIN";
-    }
+    std::string_view label() const override { return label_; }
     void requiredInstruments(edit::InstrumentTracks& slots) const override
     {
         if (! clip_ && ! detach_)
@@ -36,7 +36,8 @@ public:
     void apply(model::Project& p) override { p.scenes[scene_].tracks[track_].plugin.frozen = clip_; }
     std::unique_ptr<edit::Command> inverse(const model::Project& p) const override
     {
-        return std::make_unique<SetFrozenLoop>(scene_, track_, p.scenes[scene_].tracks[track_].plugin.frozen, detach_);
+        return std::make_unique<SetFrozenLoop>(scene_, track_, p.scenes[scene_].tracks[track_].plugin.frozen, detach_,
+                                               label_);
     }
     void collectChanges(edit::ChangeSet& changes) const override
     {
@@ -48,6 +49,7 @@ private:
     int scene_, track_;
     std::optional<model::FrozenLoop> clip_;
     bool detach_;
+    std::string_view label_; // a literal
 };
 
 class RelinkLoop final : public edit::Command

@@ -4,6 +4,7 @@
 #include "gui/core/Timing.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/history/HistoryView.h"
 #include "gui/screens/motion/ClipEditor.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/ampenvelope/Mode2000View.h"
@@ -61,7 +62,7 @@ constexpr auto kClassicHomeHeader = [] {
 constexpr std::string_view kMenuTargets[] = {"trackSetting", "mixer", "xyfx", "arranger", "utility"};
 constexpr int kArrangerMenu = 3; // XY FX (freesp16) sits between MIXER and ARRANGER
 constexpr std::string_view kProject = "project", kSceneManager = "sceneManager", kBpmQuantize = "bpmQuantize",
-                           kTrackType = "track.type", kUtility = "utility";
+                           kTrackType = "track.type", kUtility = "utility", kHistory = screens::kHistoryScreen;
 constexpr int kMaxPopupDepth = 2; // UID-914 (a Message may stack above, errors only)
 constexpr double kDspIntervalMs = 1000; // DSP USAGE: one readout per second, the average load over it
 constexpr float kDspHigh = 0.8f;        // the readout turns `warn` at or above 80 % (a lasting 100 % cracks)
@@ -961,6 +962,7 @@ void Shell::updateFrameModels(double nowMs)
     // ON RELEASE: a held button shows pressed while the finger is on it, its screen is shown and no popup covers it
     // (a screen change cancels the button; a popup takes the lift).
     const bool held = heldButton_.changes == nav_.changes() && ! popupOpen();
+    cb.history = (state_.shift || (held && heldButton_.shift)) && ! popupOpen();
     cb.showSources = (state_.shift || state_.quickSource || (held && heldButton_.shift)) && ! popupOpen() &&
                      ! (midiMap && midiMap->active()) &&
                      (state_.quickSource || ! state_.stepHeld) && cb.kind != ContextBarKind::None &&
@@ -1428,7 +1430,14 @@ void Shell::contextAction(ContextBar::Item item)
     case ContextBar::Menu4:
     {
         const auto target = kMenuTargets[item - ContextBar::Menu0];
-        if (item == ContextBar::Menu0 && current != Navigator::kRoot) // TRACKS: HOME from everywhere but HOME
+        if (item == ContextBar::Menu4 && state_.shift) // UNDO / REDO, and back to where it was opened
+        {
+            if (current == kHistory)
+                closeCurrent();
+            else
+                open(kHistory);
+        }
+        else if (item == ContextBar::Menu0 && current != Navigator::kRoot) // TRACKS: HOME from everywhere but HOME
             home();
         else if (target != current)
             open(target);

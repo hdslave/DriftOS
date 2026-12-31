@@ -81,6 +81,8 @@ public:
         : Command(CommandKind::SetStepCell), at_(at), cell_(cell), coalesce_(coalesce)
     {
     }
+    const StepAt& at() const noexcept { return at_; }
+    const model::StepCell& cell() const noexcept { return cell_; }
     std::string_view label() const override { return "STEP"; }
     void apply(model::Project&) override;
     std::unique_ptr<Command> inverse(const model::Project& before) const override;
@@ -130,6 +132,10 @@ public:
         : Command(CommandKind::SetStepLock), at_(at), slot_(slot), lock_(lock), coalesce_(coalesce)
     {
     }
+    const StepAt& at() const noexcept { return at_; }
+    model::LockSlot slot() const noexcept { return slot_; }
+    const std::optional<Lock>& lock() const noexcept { return lock_; }
+    bool setsTrigger() const noexcept { return trigger_.has_value(); } // playOnRest()'s, or its inverse
     // AUTOMATION only. Keep a new PARAM trigger with its point through stroke coalescing, undo and redo.
     void playOnRest(const model::Project&) noexcept;
     std::string_view label() const override;

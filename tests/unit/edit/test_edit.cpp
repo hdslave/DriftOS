@@ -682,6 +682,114 @@ TEST_CASE("edit: UndoStack setMaxEntries(4) bounds undo and redo depth and keeps
     CHECK(f.bus.project().scenes[0].tracks[0].volume == 40);
 }
 
+TEST_CASE("edit: the app undoes and redoes 16 steps, fewer only when they fill their memory", "[edit]")
+{
+    Fixture f;
+    auto& history = f.bus.history();
+    history.setAppLimits();
+    for (int i = 1; i <= 18; ++i)
+    {
+        f.now += 2000;
+        f.set(ParamId::TrackVolume, at(0, 0), i);
+    }
+    REQUIRE(history.undoDepth() == 16);
+    for (int i = 0; i < 16; ++i)
+        REQUIRE(f.bus.undo());
+    CHECK_FALSE(f.bus.undo());
+    CHECK(f.track(0, 0).volume == 2);
+    for (int i = 0; i < 16; ++i)
+        REQUIRE(f.bus.redo());
+    CHECK_FALSE(f.bus.redo());
+    CHECK(f.track(0, 0).volume == 18);
+
+    // Sixteen scenes with every track on every step fit.
+    CHECK(16 * edit::deepSize(f.bus.project().scenes[0]) < edit::UndoStack::kAppMaxMemory / 8);
+    const auto load = [&](int number)
+    {
+        auto track = std::make_unique<model::Track>();
+        track->name = std::string(100'000, static_cast<char>('a' + number));
+        REQUIRE(f.bus.execute(edit::makeExchange(
+            "LOAD TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {0}), std::move(track))));
+    };
+    history.setMaxMemory(1'000'000);
+    for (int i = 0; i < 14; ++i)
+        load(i);
+    CHECK(history.bytes() <= 1'000'000);
+    CHECK(history.undoDepth() == 9);
+    while (f.bus.undo())
+        CHECK(history.bytes() <= 1'000'000);
+    CHECK(f.track(0, 0).name.front() == 'a' + 4); // the oldest ones went
+    CHECK(history.redoDepth() == 9);
+    history.setMaxMemory(1); // the step just taken stays
+    CHECK(history.redoDepth() == 1);
+    CHECK(f.bus.redo());
+    CHECK(f.track(0, 0).name.front() == 'a' + 5);
+
+    // Steps that grow as they are undone: what can still be undone stays, and the farthest redo goes.
+    history.clear();
+    const auto small = [&](int number)
+    {
+        auto track = std::make_unique<model::Track>();
+        track->name = std::to_string(number);
+        REQUIRE(f.bus.execute(edit::makeExchange(
+            "LOAD TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {number}), std::move(track))));
+        auto big = std::make_unique<model::Track>(f.track(0, number));
+        big->name = std::string(300'000, 'x');
+        REQUIRE(f.bus.execute(edit::makeExchange(
+            "PASTE TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {number}), std::move(big))));
+    };
+    history.setMaxMemory(1'000'000);
+    for (int i = 1; i <= 8; ++i)
+        small(i);
+    REQUIRE(history.undoDepth() == 16);
+    for (int i = 0; i < 16; ++i)
+    {
+        CAPTURE(i);
+        REQUIRE(f.bus.undo());
+        CHECK(history.bytes() <= 1'000'000);
+    }
+    CHECK(f.track(0, 1).name.size() < 100);
+    CHECK(history.redoDepth() < 16);
+    CHECK(history.redoDepth() >= 5);
+}
+
+TEST_CASE("edit: the history counts a recording's file once, and only while nothing else holds it", "[edit]")
+{
+    Fixture f;
+    constexpr std::size_t kUnit = 1'000'000; // far more than what the steps themselves take
+    const auto files = [&] { return f.bus.history().bytes() / kUnit; };
+    const auto recording = [](std::size_t size)
+    { return model::FreezeAudio {std::to_string(size), std::make_shared<const std::string>("take.wav"), size * kUnit}; };
+    const auto load = [&](const model::FreezeAudio* audio)
+    {
+        auto track = std::make_unique<model::Track>();
+        if (audio != nullptr)
+            track->plugin.frozen.emplace().audio = *audio;
+        REQUIRE(f.bus.execute(edit::makeExchange(
+            "LOAD TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {0}), std::move(track))));
+    };
+    auto a = recording(1), b = recording(2), c = recording(4);
+    load(&a);
+    load(&b);
+    load(&a);
+    a = b = {};
+    CHECK(files() == 2); // b; the track itself has a
+    load(&c);
+    CHECK(files() == 3); // two steps have a, one has b between them
+    load(nullptr);
+    CHECK(files() == 3); // c is held here too
+    c = {};
+    CHECK(files() == 7);
+    REQUIRE(f.bus.undo());
+    CHECK(files() == 3);
+    while (f.bus.undo())
+    {
+    }
+    CHECK(files() == 7);
+    f.bus.history().clear();
+    CHECK(files() == 0);
+}
+
 TEST_CASE("edit: markModified keeps dirty() true across undo of earlier edits", "[edit]")
 {
     Fixture f;
