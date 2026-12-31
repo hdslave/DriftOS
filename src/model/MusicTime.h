@@ -38,8 +38,8 @@ constexpr double offsetFrom24ths(double v) noexcept
 constexpr int kSwingPerStep = 300;
 constexpr int kStockMaxSwing = 100;
 constexpr int kMaxSwing = 225;
-// How long a LENGTH sounds from a start that is `late`, all in one unit. In a stock project's MIDI notes SWING delays the
-// start, and the end stays where LENGTH puts it on the straight grid. A LENGTH over by then counts from the late start.
+// How long a LENGTH sounds from a start that is `late`, all in one unit. In a stock project's MIDI notes SWING delays
+// the start, and the end stays where LENGTH puts it on the straight grid. A LENGTH over by then counts from the start.
 constexpr double soundingLength(double length, double late) noexcept
 {
     return length > late ? length - late : length;
