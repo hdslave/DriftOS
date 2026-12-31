@@ -246,8 +246,8 @@ void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bool gate, const Mo
                 e.m2k = true;
                 e.note = *m2k;
                 e.pitch = pitch;
-                e.fromLevel = t.loopRestart && t.kind == notes::NoteKind::On;
             }
+            e.fromLevel = t.loopRestart && t.kind == notes::NoteKind::On;
             break;
     }
     enqueue(lane, e);
@@ -271,6 +271,23 @@ template <int N> void AmpEnvelopeLanes<N>::kill(int lane, int frame) noexcept
     e.type = EvKill;
     e.frame = static_cast<std::uint8_t>(frame < 0 ? 0 : (frame < kFrames ? frame : kFrames - 1));
     enqueue(lane, e);
+}
+
+template <int N> void AmpEnvelopeLanes<N>::dropHits(int lane, int frame) noexcept
+{
+    if (lane < 0 || lane >= N)
+        return;
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    std::uint8_t kept = 0;
+    for (std::size_t i = 0; i < l.events; ++i)
+        if (const Event& e = l.queue[i];
+            e.type != EvTrigger || e.kind != notes::NoteKind::On || e.m2k || static_cast<int>(e.frame) > frame)
+        {
+            if (kept != i)
+                l.queue[kept] = e;
+            ++kept;
+        }
+    l.events = kept;
 }
 
 template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) noexcept
@@ -311,8 +328,8 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
     bool restarts = false;
     switch (e.kind)
     {
-        case notes::NoteKind::On: // ENV-007: FULL always restarts; sequencer retrigger repeats only with Retrigger
-            restarts = e.source != notes::NoteSource::Retrigger || p.retrigger || ! active;
+        case notes::NoteKind::On: // ENV-007: every FULL and each of its repeats; a 2000 repeat only with Retrigger
+            restarts = ! (mode2000_ && e.m2k) || e.source != notes::NoteSource::Retrigger || p.retrigger || ! active;
             break;
         case notes::NoteKind::Half:
             restarts = active && p.retrigger;
@@ -320,7 +337,7 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
         default:
             break;
     }
-    if (! restarts && e.kind == notes::NoteKind::On && mode2000_ && e.m2k)
+    if (! restarts && e.kind == notes::NoteKind::On)
     {
         // 2000 MODE, a ratchet's repeat with RETRIGGER off: the sample starts again, so the 2000 envelope starts over
         // from the level it has reached, without a new attack, and its END timers follow the repeat.
@@ -356,9 +373,11 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     l.lockedRelease = e.lockRelease; // locks apply at this trigger and revert at the next (ENV-010)
     l.m2kNote = mode2000_ && e.m2k;
     l.m2kFade = 0;
-    const bool silentStep = ! l.m2kNote && e.source == notes::NoteSource::Sequencer && e.kind == notes::NoteKind::On &&
-                            e.lockVelocity == 0 && stockZeroLock(lane);
-    l.level = silentStep || (stockProfile() && e.kind == notes::NoteKind::On) ? 0.0f : currentGain(lane);
+    // A hit plays its own envelope from silence, as on stock: the old note fades out on the voice's tail. BYPASS stays
+    // at full level. A live loop's pass is the same take going on, so it keeps its level (except in the SP16 profile).
+    const bool fromSilence =
+        e.kind == notes::NoteKind::On && ! l.m2kNote && ! p.bypass && (stockProfile() || ! e.fromLevel);
+    l.level = fromSilence ? 0.0f : currentGain(lane);
     l.decayGain = 1.0f;
     l.lockedDecay = e.lockDecay;
     l.lockedSustain = e.lockSustain;
@@ -386,7 +405,11 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     auto attack = tables_.attack(
         static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Attack, e.lockAttack >= 0 ? e.lockAttack : p.attack)),
         p.sync, stockTiming(lane));
-    if (l.level > 0.0f && attack.frames < AmpEnvTables::kDeclickFrames) // restart from a level: never a step
+    // HALF goes on with the sounding sample. As on stock, its ATTACK starts from silence, so the sample closes first;
+    // without an ATTACK it goes straight to the new peak. Its repeats (stock has none) climb from the level they find.
+    const bool closes = e.kind == notes::NoteKind::Half && e.source != notes::NoteSource::Retrigger && l.level > 0.0f &&
+                        attack.frames > 0 && ! p.bypass;
+    if (! closes && l.level > 0.0f && attack.frames < AmpEnvTables::kDeclickFrames) // from a level: never a step
         attack = tables_.declickAttack();
     // HOLD counts from the trigger and includes the attack, but never cuts it short (ENV-002, as stock 1.60 plays
     // it): the release starts at whichever ends later, so HOLD 0 releases from the peak once the attack is done.
@@ -395,6 +418,17 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     {
         l.peak = peak;
         setLinear(lane, AmpEnvStage::BypassIn, l.level, 1.0f, tables_.bypassRampFrames());
+        return;
+    }
+    if (closes)
+    {
+        const std::int32_t close = tables_.halfCloseFrames();
+        if (l.holdEnd != AmpEnvTables::kInfinite)
+            l.holdEnd += close; // ATTACK and HOLD count from the end of the close
+        l.peak = peak;
+        l.nextAttack = attack;
+        setLinear(lane, AmpEnvStage::Attack, l.level, 0.0f, close);
+        l.closing = true;
         return;
     }
     startAttack(lane, peak, attack, l.holdEnd);
@@ -526,6 +560,7 @@ template <int N> void AmpEnvelopeLanes<N>::setConst(int lane, AmpEnvStage st, fl
     l.a = l.target = value;
     l.d = 0.0f;
     l.snap = true;
+    l.closing = false;
     l.pos = 0;
     l.len = frames;
 }
@@ -540,6 +575,7 @@ void AmpEnvelopeLanes<N>::setLinear(int lane, AmpEnvStage st, float from, float 
     l.target = to;
     l.d = frames > 0 ? (to - from) / static_cast<float>(frames) : 0.0f;
     l.snap = true;
+    l.closing = false;
     l.pos = 0;
     l.len = frames;
 }
@@ -555,6 +591,7 @@ void AmpEnvelopeLanes<N>::setGeo(int lane, AmpEnvStage st, float asymptote, doub
     l.term = term;
     l.target = target;
     l.snap = snap;
+    l.closing = false;
     l.pos = 0;
     l.len = frames;
     double r = rho; // ρ^(2^b) by squaring: per-run powers without libm
@@ -618,7 +655,14 @@ template <int N> void AmpEnvelopeLanes<N>::enterNext(int lane) noexcept
     switch (static_cast<AmpEnvStage>(l.stage))
     {
         case AmpEnvStage::Attack:
-            if (l.holdAfter == 0)
+            if (l.closing) // a HALF restart's sample is silent now: its attack
+            {
+                l.decayGain = 1.0f;
+                startAttack(lane, l.peak, l.nextAttack,
+                            l.holdEnd == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite
+                                                                 : l.holdEnd - tables_.halfCloseFrames());
+            }
+            else if (l.holdAfter == 0)
                 startRelease(lane);
             else
                 setConst(lane, AmpEnvStage::Hold, l.peak, l.holdAfter);
