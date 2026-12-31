@@ -138,7 +138,7 @@ Count “one e and a, two e and a” through four beats. Each syllable takes one
 
 @beat
 
-1. On HOME select track 1. Leave REC, SCENE and PATTERN off. Press step keys **1, 5, 9 and 13**. Each lit key marks a hit. Press it again to remove that hit.
+1. On HOME select track 1. Leave REC, SCENE and PATTERN off. Press step keys **1, 5, 9 and 13**. Each lit key marks a hit. Tap it again to remove that hit. Hold it to edit the hit and it stays.
 2. Press **PLAY**. At 120 beats per minute each kick should land half a second after the last. One full trip through the row takes two seconds.
 3. Tap track 2 on the screen. Its row is empty. Add steps **5 and 13**. The snare shares two kicks. Select track 3 and add **3, 7, 11, 15**. The hat now answers every kick halfway to the next one.
 4. Press **STOP**. Use **PROJECT > SAVE**. Save a second version with **SAVE AS** before the next experiment.
@@ -1037,7 +1037,7 @@ MIDI carries messages for playing an instrument. Connect an audio cable from tha
 
 1. Connect a MIDI output to the receiver's MIDI input. Check **UTILITY > MIDI > MIDI PORTS**. Enable the intended port. In the project's MIDI OUT settings enable **NOTE/CC**.
 2. Set TRACK TYPE to **EXTERNAL MIDI** and use **SELECT CH** to match the receiver. Press its pad. Check the receiving instrument before adding a second port or a second track on the same channel.
-3. Open **NOTE** for root pitch, velocity, gate length and chord intervals. Use NOTE touch keys to audition. Drag the overview through octaves. Hold a step to set individual notes, or use [[roll]].
+3. Open **NOTE** for root pitch, velocity, gate length and chord intervals. Use NOTE touch keys to audition. Drag the overview through octaves. Hold a step and use the knobs or touch keys for its own notes, or use [[roll]].
 4. Use **BANK SELECT** and **PROG CHANGE** for patches. Under MIDI OUT, PROGRAM CHANGE selects SCENE or PATTERN scope. In PATTERN, untouched settings inherit the scene. Choose **USE SCENE** to return a picker to inheritance. Hold a step and turn the knobs of either one to lock a patch to that step. It goes out just before the step's notes and stays until another step locks a patch. PLAY and a change of pattern or scene bring the track's own patch back. A lock passed while the track is muted goes out before its next note that sounds. With MUTE MODE on STOP STEPS, a muted track's locks do nothing. Many synths need a moment to load a patch, so try it on a step with space before it.
 
 ### Move a control on the receiving synth
@@ -1715,6 +1715,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 | Held step, then SHIFT + tap a locked readout | Take that lock off. |
 | SLICE: held step then pad | Put that slice on the step. |
 | SCALE: held step then pad | Put that pitch on the step. |
+| NOTE: held step then touch key | Put that note on the step. |
 | SHIFT + turn the selector in a list | Jump to the next folder, preset group or section. Without them, go a screenful at a time. In ARRANGER, move the row. |
 | SHIFT + selector push on Sample HOME | BROWSE. |
 | SHIFT + lit SCALE / SLICE | Set Scale / SLICE screen. |

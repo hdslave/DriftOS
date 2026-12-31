@@ -607,12 +607,13 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   open **PLAYBACK › SET SCALE › CHORDS**. Strum up or down over 5–200 ms in 5 ms increments.
   Choose from the built-in sets, Reverie’s bundled pad sets, or your own. Hold a chord pad to sustain a plug-in preview.
   Save a native project to keep all eight notes and their timing.
-- **Notes on PLUGIN tracks.** Set NOTE, LENGTH and the first three intervals (NOTE2–4) on the **NOTE** card in
-  TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. LENGTH there moves every note of
-  the step's chord. The piano roll sets one note's length. NOTE defaults to 60 and sets the
-  root for steps, pads and keys. Pads play the chord and MIDI IN keys play individually. REC saves the chord you
-  play on each step, each note with its own velocity and the length you held it. SCALE pads record their pitch too.
-  Steps imported from a MIDI file play the same way, a chord at its lowest note's velocity and length.
+- **Notes on PLUGIN tracks.** Set NOTE, LENGTH and the first three intervals (NOTE2–4) on the **NOTE** card in TRACK
+  MENU. Hold a step and turn a knob to edit that step's notes or length. LENGTH there moves every note of the step's
+  chord. The piano roll sets one note's length. On the NOTE page a held step takes the key you tap, and SHIFT + tap
+  adds a chord note to it. NOTE defaults to 60 and sets the root for steps, pads and keys. Pads play the chord and MIDI
+  IN keys play individually. REC saves the chord you play on each step, each note with its own velocity and the length
+  you held it. SCALE pads record their pitch too. Steps imported from a MIDI file play the same way, a chord at its
+  lowest note's velocity and length.
 - **Pitches on steps from the SCALE pads.** With SCALE lit, hit a pad and press a step key to put that pitch on the
   step, or hold a step key and hit the pad. Pads held together write a chord on a PLUGIN or EXTERNAL MIDI track. It works on
   SAMPLE, PLUGIN and EXTERNAL MIDI tracks, and the step holds the notes REC would store for the same pads. Each track
