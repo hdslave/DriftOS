@@ -630,7 +630,7 @@ BENCH(fx_dynamiceq_fallback, 31000)
 }
 
 // Full-wet sends have a fixed -3 dB wet gain once the activation ramp ends.
-void wetReverb(bench::State& state, std::string_view id)
+void wetReverb(bench::State& state, std::string_view id, bool clear = false)
 {
     const auto* d = ::fx::EffectRegistry::builtin().find(id);
     auto effect = d->create();
@@ -646,12 +646,15 @@ void wetReverb(bench::State& state, std::string_view id)
     state.run([&] {
         std::memcpy(buf.l, input.l, sizeof buf.l);
         std::memcpy(buf.r, input.r, sizeof buf.r);
+        if (clear)
+            effect->setOption(::fx::kClearState, 1);
         slot.process(buf.l, buf.r, ctx);
         bench::doNotOptimize(buf.l[0]);
     });
 }
 
 BENCH(fx_reverb_wet_send, 40000) { wetReverb(state, "reverb"); }
+BENCH(fx_reverb_after_clear, 40000) { wetReverb(state, "reverb", true); }
 BENCH(fx_platereverb_wet_send, 19000) { wetReverb(state, "platereverb"); }
 BENCH(fx_reversereverb_wet_send, 12000) { wetReverb(state, "reversereverb"); }
 
