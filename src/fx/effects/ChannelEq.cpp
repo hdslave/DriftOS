@@ -6,9 +6,11 @@
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
+#include "fx/effects/EqGain.h"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace fx
 {
@@ -59,7 +61,20 @@ void ChannelEq::prepare(double sampleRate, int)
     fs_ = sampleRate;
     for (auto& cache : design_)
         cache = {};
+    fixedMidQ_ = 0;
     clearState();
+}
+
+void ChannelEq::prepareFixedBands(double sampleRate, int maxBlock)
+{
+    prepare(sampleRate, maxBlock);
+    // Match Svf::design, including the log-frequency rounding in clearState().
+    for (int i = 0; i < 3; ++i)
+    {
+        const double hz = std::exp2(static_cast<double>(frequency_[i + 1].cur));
+        warped_[i] = std::tan(std::numbers::pi * std::min(std::max(hz, 10.0), 0.45 * fs_) / fs_);
+    }
+    fixedMidQ_ = std::exp2(static_cast<double>(midQ_.cur));
 }
 
 void ChannelEq::clearState() noexcept
@@ -72,6 +87,12 @@ void ChannelEq::clearState() noexcept
     gain_[0].snap(gainDb(v_[1]));
     gain_[1].snap(gainDb(v_[3]));
     gain_[2].snap(gainDb(v_[4]));
+    if (fixedMidQ_ > 0)
+    {
+        design(0x1fu, true);
+        filtersSettled_ = true;
+        return;
+    }
     frequency_[0].snap(logValue(std::max(20.0, loCutHz(v_[0]))));
     frequency_[1].snap(logValue(lowShelfHz(v_[7])));
     frequency_[2].snap(logValue(midHz(v_[2])));
@@ -96,6 +117,8 @@ void ChannelEq::setParam(int index, float value01) noexcept
         return;
     using dsp::strip::EqDesign;
     v_[index] = value01;
+    if (index != 1 && index != 3 && index != 4)
+        fixedMidQ_ = 0; // a change of tuning, cuts or output resumes the normal variable path
     if (index == 5) // OUTPUT has its own gain ramp
     {
         const float out = gainDb(value01);
@@ -181,7 +204,9 @@ void ChannelEq::design(unsigned mask, bool snap) noexcept
             continue;
         auto& f = band_[b + 1];
         const bool on = gain_[b].cur != 0.0f; // exactly 0 dB = skipped (bit-exact)
-        if (on)
+        if (on && fixedMidQ_ > 0 && std::abs(gain_[b].cur) <= 15.0f)
+            f.designWarped(kShape[b], warped_[b], b == 1 ? fixedMidQ_ : 0.7071, eq::designGain(gain_[b].cur));
+        else if (on)
             design_[b].apply(f, kShape[b], fs_, frequency_[b + 1],
                              b == 1 ? std::exp2(static_cast<double>(midQ_.cur)) : 0.7071, gain_[b]);
         if (on != f.on)
