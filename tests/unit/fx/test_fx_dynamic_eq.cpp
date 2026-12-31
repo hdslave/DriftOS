@@ -261,6 +261,46 @@ TEST_CASE("dynamic EQ: regrouping shelf keys preserves each channel across block
     }
 }
 
+TEST_CASE("dynamic EQ: four bell keys match mixed pairs through independent stereo retunes",
+          "[fx][dynamiceq][automation]")
+{
+    for (int band = 0; band < d::kBands; ++band)
+    {
+        Tone bells, mixed;
+        // Only the selected band changes audio. A silent shelf in the other
+        // pair keeps the reference on the two-key detector throughout.
+        mixed.eq.setParam(d::index(band ^ 2, d::Shape), 0);
+        for (auto* t : {&bells, &mixed})
+        {
+            t->eq.setParam(band, 0.2f);
+            t->eq.setParam(d::index(band, d::Threshold), 0.7f);
+            t->eq.reset();
+        }
+        int frame = 0;
+        for (int block = 0; block < 80; ++block)
+        {
+            if (block == 8 || block == 45)
+                for (auto* t : {&bells, &mixed})
+                {
+                    t->eq.setParam(d::index(band, d::Frequency), block == 8 ? 0.85f : 0.14f);
+                    t->eq.setParam(d::index(band, d::Q), block == 8 ? 0.1f : 0.94f);
+                }
+            for (int j = 0; j < Tone::n; ++j, ++frame)
+            {
+                bells.left[j] = mixed.left[j] = frame % 31 == 0 ? 0.5f : -0.03f;
+                bells.right[j] = mixed.right[j] = frame % 43 == 0 ? -0.7f : 0.1f;
+            }
+            for (auto* t : {&bells, &mixed})
+                t->eq.process(t->left.data(), t->right.data(), t->ctx);
+            CAPTURE(band, block);
+            REQUIRE(bells.eq.telemetry(d::kBands + band) == mixed.eq.telemetry(d::kBands + band));
+            REQUIRE(bells.eq.telemetry(band) == mixed.eq.telemetry(band));
+            REQUIRE(bells.left == mixed.left);
+            REQUIRE(bells.right == mixed.right);
+        }
+    }
+}
+
 TEST_CASE("dynamic EQ: extreme retunes stay finite and reset is repeatable", "[fx][dynamiceq]")
 {
     Tone t;
