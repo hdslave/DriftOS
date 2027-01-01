@@ -949,6 +949,8 @@ void Engine::publishFeed() noexcept
     feedAcc_.xyOutputs = outputs_.xyOutputs(outputs_.router().pendingMode());
     feedAcc_.xyActive = xyFx_.routedOutput() == xyFx_.output() && (xyFx_.engaged() || xyFx_.rolling());
     feedAcc_.xyMarbleSteps = xyFx_.marbleSteps();
+    for (int t = 0; t < base::kTracks; ++t)
+        feedAcc_.captureModes[static_cast<unsigned>(t)] = static_cast<std::uint8_t>(midi_.captureMode(t));
     feedAcc_.xyX = xyFx_.x();
     feedAcc_.xyY = xyFx_.y();
     fx_.publish(feedAcc_.fx);

@@ -4,6 +4,7 @@
 #include "model/FollowRule.h"
 #include "model/LockEnds.h"
 #include "services/interop/sp16/Importer.h"
+#include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/universal/sp16app/TristanSidecar.h"
 
@@ -516,7 +517,7 @@ TEST_CASE("EMBER16 edits survive a package round trip", "[universal][sp16app]")
     REQUIRE(output.xyChannel == 3);
     CHECK(output.xyX == 70);
     CHECK(output.xyTouch == 72);
-    CHECK(output.pluginThru[0] == 5);
+    CHECK(p.scenes[0].tracks[0].midi.pluginThru == 5);
     auto& first = p.scenes[0].tracks[0];
     CHECK(first.midiFx[0].type == 9);
     CHECK(first.midiFx[0].values[0] == -3);
@@ -524,7 +525,7 @@ TEST_CASE("EMBER16 edits survive a package round trip", "[universal][sp16app]")
     p.scenes[0].patterns[0].trackMutes[15] = false;
     p.scenes[0].patterns[0].trackSolos[2] = true;
     output.xyChannel = 16;
-    output.pluginThru[0] = 18;
+    first.midi.pluginThru = 18;
     REQUIRE(first.motion.size() == 1);
     first.motion[0].points[0].value = 70;
     MigrationReport report;
@@ -537,9 +538,99 @@ TEST_CASE("EMBER16 edits survive a package round trip", "[universal][sp16app]")
     auto reloaded = model::newProject();
     restoreTristanInline(tree, *reloaded);
     CHECK(reloaded->midi.output.xyChannel == 16);
-    CHECK(reloaded->midi.output.pluginThru[0] == 18);
+    CHECK(reloaded->scenes[0].tracks[0].midi.pluginThru == 18);
     CHECK_FALSE(reloaded->scenes[0].patterns[0].trackMutes[15]);
     CHECK(reloaded->scenes[0].patterns[0].trackSolos[2]);
     REQUIRE(reloaded->scenes[0].tracks[0].motion.size() == 1);
     CHECK(reloaded->scenes[0].tracks[0].motion[0].points[0].value == 70);
+}
+
+TEST_CASE("EMBER16 routes are independent per scene and new, changed and cleared routes survive saves", "[universal][sp16app]")
+{
+    auto tree = project({{"TrackData0", {{"sp16xPluginThru", Var::ofString("M16")}}, {}},
+                         {"TrackData1", {{"sp16xNoteRoute", Var::ofString("T1C16")}}, {}}});
+    tree.children.push_back({"SceneData1", {}, {{"TrackData0", {{"sp16xPluginThru", Var::ofString("T6")}}, {}},
+                                                 {"TrackData1", {}, {}}}});
+    auto loaded = importTree(tree);
+    REQUIRE(loaded);
+    auto& p = *loaded->project;
+    MigrationReport report;
+    restoreTristanInline(tree, p, &report);
+    CHECK_FALSE(reported(report, Severity::Lost, "sp16xPluginThru"));
+    CHECK(p.scenes[0].tracks[0].midi.pluginThru == 32);
+    CHECK(p.scenes[0].tracks[1].midi.notesTo == 16);
+    CHECK(p.scenes[1].tracks[0].midi.pluginThru == 6);
+    CHECK(p.scenes[1].tracks[1].midi.notesTo == 0);
+    p.scenes[0].tracks[1].midi.notesTo = 0;
+    p.scenes[1].tracks[1].midi.notesTo = 256;
+    p.scenes[1].tracks[0].midi.pluginThru = 0;
+    REQUIRE(updateTristanExtras(tree, p, report));
+    auto back = model::newProject();
+    restoreTristanInline(tree, *back);
+    CHECK(back->scenes[0].tracks[0].midi.pluginThru == 32);
+    CHECK(back->scenes[0].tracks[1].midi.notesTo == 0);
+    CHECK(back->scenes[1].tracks[0].midi.pluginThru == 0);
+    CHECK(back->scenes[1].tracks[1].midi.notesTo == 256);
+}
+
+TEST_CASE("Stock sidecars restore MIDI extensions without replacing stock channel mappings", "[universal][sp16app]")
+{
+    auto tree = project({{"TrackData0", {}, {}}});
+    auto source = importTree(tree);
+    REQUIRE(source);
+    auto& p = *source->project;
+    p.midi.output.padX[0] = 73;
+    p.midi.output.xyChannel = 4;
+    p.midi.output.xyInvert = 3;
+    p.midi.output.pluginCapture[3] = 12;
+    p.scenes[0].tracks[0].midi.notesTo = 256;
+    p.scenes[1].tracks[0].midi.pluginThru = 4;
+    p.scenes[1].tracks[0].midi.captureTo = 18;
+    auto saved = makeProjectSidecar(p, tree);
+    REQUIRE(saved);
+    auto copy = importTree(tree);
+    REQUIRE(copy);
+    auto& q = *copy->project;
+    REQUIRE(restoreProjectSidecar(saved.value(), tree, q));
+    CHECK(q.midi.output == p.midi.output);
+    CHECK(q.scenes[0].tracks[0].midi.notesTo == 256);
+    CHECK(q.scenes[1].tracks[0].midi.pluginThru == 4);
+    CHECK(q.scenes[1].tracks[0].midi.captureTo == 18);
+    auto scene = makeProjectSidecar(p, tree, 1);
+    REQUIRE(scene);
+    auto single = importTree(tree);
+    REQUIRE(single);
+    REQUIRE(restoreProjectSidecar(scene.value(), tree, *single->project));
+    CHECK(single->project->scenes[0].tracks[0].midi.captureTo == 18);
+    CHECK(single->project->midi.output.xyChannel == 0);
+    CHECK(single->project->scenes[0].tracks[3].midi.captureTo == 12);
+}
+
+TEST_CASE("A new package includes the part and instrument without needing an original EMBER16 tree",
+          "[universal][sp16app][parts]")
+{
+    auto p = model::newProject();
+    auto& t = p->scenes[0].tracks;
+    t[0].type = model::TrackType::Midi;
+    t[0].midi.notesTo = 35; // track 3, channel 3
+    t[2].type = model::TrackType::Plugin;
+    t[2].midi.pluginThru = 20; // external channel 4
+    t[2].plugin.id = "org.test.keys";
+    t[2].plugin.name = "Keys";
+    t[2].plugin.bypass = true;
+    auto saved = exportTree(*p, nullptr);
+    REQUIRE(saved);
+    REQUIRE(writeTristanRoutes(saved->tree, *p));
+    MigrationReport report;
+    updateTristanPlugins(saved->tree, *p, {}, report);
+    auto copy = importTree(saved->tree);
+    REQUIRE(copy);
+    auto& q = *copy->project;
+    restoreTristanInline(saved->tree, q, &report);
+    CHECK(restoreTristanPlugins(saved->tree, q, &report) == 1);
+    CHECK(q.scenes[0].tracks[0].midi.notesTo == 35);
+    CHECK(q.scenes[0].tracks[2].midi.pluginThru == 20);
+    CHECK(q.scenes[0].tracks[2].plugin.id == t[2].plugin.id);
+    CHECK(q.scenes[0].tracks[2].plugin.bypass);
+    CHECK(q.scenes[0].tracks[2].type == model::TrackType::Plugin);
 }

@@ -412,6 +412,12 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
     // Bind both copies to the final stock tree, after scene selection and sample URL rewrites.
     auto& tree = plan->project;
     std::erase_if(tree.props, [](const auto& prop) { return prop.first == sp::kInlineExtras; });
+    if (!repacked && sp::writeTristanRoutes(tree, project, scene))
+    {
+        sp::MigrationReport routes;
+        sp::updateTristanPlugins(tree, project, sourceBundle / sp::kPluginStateFolder, routes, scene);
+        out.foreignLost += routes.count(sp::Severity::Lost);
+    }
     auto sidecar = sp::makeProjectSidecar(project, tree, scene, {}, repacked);
     if (! sidecar)
         return sidecar.error();

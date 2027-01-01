@@ -11,6 +11,10 @@
 - `midiFx.toggleBypass` — a = MIDI FX slot 0–2: flips the slot's bypass on the selected track in the current scene (BYPASS mode tap on a MIDI FX tile; nothing for an empty slot).
 - `midiFx.select` — a = MIDI FX slot 0–2: the slot the MIDI FX page edits; sent by the second tap (or a push) on a MIDI FX tile before it opens `track.midiFx`.
 
-## Plug-in note destinations
+## MIDI routing and capture
 
-On PLUGIN tracks the two buttons to the right of AUTOMATION open the same Note Thru and Capture pickers as Utility. They write the selected source's project settings at its zero-based track index. Note Thru stores zero for off, 1–16 for tracks and 17–32 for output channels. Capture stores zero for off, 1–16 for tracks and 17 for By Channel. A capture destination records notes without forwarding them, so the loop check applies only to Note Thru.
+**NOTES TO** and **PART CH** set `midi.out.notesTo` as a single undoable change. Zero sends notes to hardware. The other values encode (destination track − 1) × 16 + part channel, both 1-based. The port channel remains separate.
+
+**NOTE THRU** and **CAPTURE TO** share destination pickers and settings keys with Utility. The scope for all three keys is `UiState::trackScope`. Note Thru uses zero for off, 1–16 for tracks and 17–32 for hardware channels. Capture To uses zero for the source, 1–16 for fixed tracks, 17 for By Channel and 18 for Split Parts. Only Notes To and Note Thru forward notes and participate in feedback checks.
+
+**CAPTURE** sends `plugin.captureMode` with the packed scope in a and the mode in b. The values 0–4 select off, continuous, one, two and four bars. The `plugin.captureModes` view reads the engine’s current modes for the active scene, including automatic stops. These modes never enter the project.

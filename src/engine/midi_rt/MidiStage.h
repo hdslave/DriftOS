@@ -120,6 +120,12 @@ public:
     void setInChannel(int track, int channel) noexcept;  // 0 = OFF, 1–16
     void setTrackPad(TrackPad pad) noexcept { trackPad_ = pad; }
     void setXyMidi(int index, int value) noexcept;
+    void armCapture(int scene, int track, int mode) noexcept
+    {
+        if (track >= 0 && track < base::kTracks && scene >= 0 && scene < base::kScenes)
+            pluginRoutes_.windows[static_cast<unsigned>(track)].arm(scene, mode);
+    }
+    int captureMode(int track) const noexcept { return pluginRoutes_.windows[static_cast<unsigned>(track)].mode; }
     void setPluginMidi(int source, int route, int capture) noexcept;
     void collectPluginNotes(const BlockContext& ctx) noexcept;
     void setOutChannel(int track, int channel) noexcept; // 1–16
@@ -139,7 +145,7 @@ public:
     void setAs1SceneProgram(As1SceneProgram policy) noexcept { as1SceneProgram_ = policy; }
     void requestBankProgram() noexcept { bankPending_ = true; }
     void setProgramPerPattern(bool on) noexcept;
-    void beginProjectPrograms() noexcept { loadingPrograms_ = true; }
+    void beginProjectPrograms() noexcept { loadingPrograms_ = true; pluginRoutes_.windows = {}; }
     void finishProjectPrograms(bool perPattern) noexcept;
     void setBeatGrid(const BeatGrid& g) noexcept { grid_ = g; } // tests; the listener publishes through the hub
     void setAudioGrid(const BeatGrid& g) noexcept { audioGrid_ = g; } // tests; AudioBeatSync publishes through the hub
@@ -290,6 +296,8 @@ private:
     XyMidi padMidi_;
     XyMidi xyMidi_;
     PluginRouting pluginRoutes_;
+    PartNotes partNotes_;
+    void internalOut(const BlockContext& ctx) noexcept;
     void performanceOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
     Engine* engine_ = nullptr;
     MidiHub hub_;

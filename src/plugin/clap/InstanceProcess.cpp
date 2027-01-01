@@ -1031,6 +1031,11 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     if (taken != 0)
         delivered_.fetch_add(taken, std::memory_order_release); // the plug-in has them now (Instance.h "State")
     steadyTime_ = proc.steady_time + frames;
+    generated_.reset = out_.notes().reset || st == CLAP_PROCESS_ERROR;
+    if (!generated_.reset)
+        noteEcho_.collect(events_, out_.notes(), generated_);
+    else
+        noteEcho_.paired = {};
     events_.clear();
     // The releases the full list had no room for open the next block, for which sleepCheck() keeps it awake.
     static_assert(kOwed + kMidiChannels <= InputEvents::kCapacity);
@@ -1046,13 +1051,6 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
             continue; // do not learn an echo of the temporary value as the preset
         report(out_.param(k));
         pluginEdited_.store(true, std::memory_order_relaxed);
-    }
-    const auto& notes = out_.notes();
-    generated_.reset = notes.reset || st == CLAP_PROCESS_ERROR;
-    if (!generated_.reset)
-    {
-        generated_.count = notes.count;
-        std::copy_n(notes.events.begin(), notes.count, generated_.events.begin());
     }
     if (const auto ended = out_.noteEnds(); ended > 0)
     {

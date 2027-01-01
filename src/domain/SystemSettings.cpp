@@ -3,6 +3,8 @@
 #include "domain/ModelSlots.h"
 
 #include "base/Limits.h"
+#include "base/NoteRouting.h"
+#include "edit/SetValue.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "model/AftertouchLaw.h"
@@ -275,13 +277,14 @@ constexpr KeyRow kMidiKeys[] = {
     {"midi.out.padY", true, MidiField::PadY},
     {"midi.out.padTouch", true, MidiField::PadTouch},
     {"midi.out.padInvert", true, MidiField::PadInvert},
-    {"midi.out.pluginThru", true, MidiField::PluginThru},
-    {"midi.out.pluginCapture", true, MidiField::PluginCapture},
     {"midi.out.programScope", true, MidiField::ProgramPerPattern},
 };
 constexpr std::string_view kRibbonBottom = "ribbon.userBottom", kRibbonTop = "ribbon.userTop";
 constexpr std::string_view kAtRelease = "ribbon.atRelease", kAtPlaceRelease = "ribbon.atPlaceRelease";
 
+constexpr std::string_view kNotesTo = "midi.out.notesTo", kThru = "midi.out.pluginThru",
+                           kCapture = "midi.out.pluginCapture";
+bool sceneRoute(std::string_view key) noexcept { return key == kNotesTo || key == kThru || key == kCapture; }
 const KeyRow* midiKey(std::string_view key) noexcept
 {
     for (const auto& r : kMidiKeys)
@@ -556,12 +559,23 @@ bool setAftertouchRelease(edit::CommandBus& bus, int place, int choice)
 
 bool isProjectSetting(std::string_view key) noexcept
 {
-    return midiKey(key) != nullptr || key == kRibbonBottom || key == kRibbonTop || key == kAtRelease ||
+    return sceneRoute(key) || midiKey(key) != nullptr || key == kRibbonBottom || key == kRibbonTop || key == kAtRelease ||
            key == kAtPlaceRelease;
 }
 
 std::optional<float> projectSetting(const model::Project& p, std::string_view key, unsigned scope) noexcept
 {
+    if (sceneRoute(key))
+    {
+        const auto t = scope % base::kTracks;
+        const auto& m = p.scenes[scope / base::kTracks % base::kScenes].tracks[t].midi;
+        const auto& out = p.midi.output;
+        if (key == kNotesTo)
+            return static_cast<float>(m.notesTo);
+        const int dest = key == kThru ? (m.pluginThru < 0 ? out.pluginThru[t] : m.pluginThru)
+                                      : (m.captureTo < 0 ? out.pluginCapture[t] : m.captureTo);
+        return static_cast<float>(dest);
+    }
     if (const auto* k = midiKey(key))
         return static_cast<float>(midiValue(p, {k->output, k->field, static_cast<int>(scope & (base::kTracks - 1))}));
     if (key == kRibbonBottom || key == kRibbonTop)
@@ -578,6 +592,21 @@ std::optional<float> projectSetting(const model::Project& p, std::string_view ke
 
 bool setProjectSetting(edit::CommandBus& bus, std::string_view key, unsigned scope, float value)
 {
+    if (sceneRoute(key))
+    {
+        const auto s = scope / base::kTracks % base::kScenes, t = scope % base::kTracks;
+        auto next = bus.project().scenes[s].tracks[t].midi;
+        const int maxDest = key == kNotesTo ? base::kLastPart :
+                            key == kThru ? base::kTracks + base::kMidiChannels : base::kSplitParts;
+        const int dest = static_cast<int>(std::lround(std::clamp(value, 0.0f, static_cast<float>(maxDest))));
+        if (projectSetting(bus.project(), key, scope) != static_cast<float>(dest))
+        {
+            (key == kNotesTo ? next.notesTo : key == kThru ? next.pluginThru : next.captureTo) = dest;
+            bus.execute(edit::makeSetValue("MIDI ROUTE", midiControlsValue(static_cast<int>(s), static_cast<int>(t)),
+                                           std::move(next), edit::Coalesce::No));
+        }
+        return true;
+    }
     if (const auto* k = midiKey(key))
     {
         setMidiValue(bus, {k->output, k->field, static_cast<int>(scope & (base::kTracks - 1))},

@@ -36,6 +36,9 @@ void MidiStage::prepare(double sampleRate) noexcept
     queue_.prepare();
     follower_.prepare(sampleRate_);
     outSched_.reset();
+    partNotes_.count = 0;
+    partNotes_.previews = {};
+    pluginRoutes_.windows = {};
     activeAudition_ = 0;
     auditionTrack_ = -1;
     clockOut_.prepare(sampleRate_);

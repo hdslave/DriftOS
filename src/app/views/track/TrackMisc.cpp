@@ -97,6 +97,7 @@ struct MiscPart
     gui::popups::MidiChannelsView channels;
     gui::screens::TrackNameView trackName;
     TrackUiKeys keys;
+    std::array<std::uint8_t, base::kTracks> captureModes {};
 
     // MIDI XY is independent of the shared audio FX pad. Re-read mappings while held, including undo.
     int padScope = -1, padX = 0, padY = 0;
@@ -222,6 +223,17 @@ void registerTrackMisc(UiRouter& r, Shared& sh)
     auto part = std::make_shared<MiscPart>(sh);
     r.addValues(&part->keys);
     r.addCommand("note.audition", [part](const gui::UiCommand& c) { return part->playAudition(c); });
+    r.addView("plugin.captureModes", [part] {
+        if (part->sh.ctx.engine)
+            part->captureModes = part->sh.ctx.engine->feed().captureModes;
+        return static_cast<const void*>(&part->captureModes);
+    });
+    r.addCommand("plugin.captureMode", [part](const gui::UiCommand& c) {
+        const auto* state = part->sh.ctx.state();
+        return state && part->sh.ctx.engine && state->trackScope() == c.a &&
+               part->sh.ctx.engine->bridge().control(engine::bridge::ControlId::PluginCaptureMode,
+                    static_cast<float>(c.b), false, c.a % base::kTracks, c.a / base::kTracks);
+    });
     r.addCommand("midi.xy", [part](const gui::UiCommand& c) {
         if (!part->sh.ctx.engine)
             return false;

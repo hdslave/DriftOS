@@ -252,8 +252,25 @@ struct Parts
 {
     bool envelopeAndPressure = true, midiMixer = true;
     bool midiFx = true;    // MIDI FX1–FX3 and every pattern's MIDI FX OFF
+    bool midiRouting = true;
     bool grainWave = true; // the GRAIN and WAVE knobs
 };
+
+// Only the host extensions. Never replace the port's stock switches or hardware channels.
+void copyMidiExtras(const model::MidiPortSettings& from, model::MidiPortSettings& to)
+{
+    to.xyChannel = from.xyChannel;
+    to.xyX = from.xyX;
+    to.xyY = from.xyY;
+    to.xyTouch = from.xyTouch;
+    to.xyInvert = from.xyInvert;
+    to.padX = from.padX;
+    to.padY = from.padY;
+    to.padTouch = from.padTouch;
+    to.padInvert = from.padInvert;
+    to.pluginThru = from.pluginThru;
+    to.pluginCapture = from.pluginCapture;
+}
 
 void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& parts)
 {
@@ -315,6 +332,12 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     std::copy(from.midi.notes.begin() + 4, from.midi.notes.end(), to.midi.notes.begin() + 4);
     to.midi.strum = from.midi.strum;
     to.midi.sampleChord = from.midi.sampleChord;
+    if (parts.midiRouting)
+    {
+        to.midi.notesTo = from.midi.notesTo;
+        to.midi.pluginThru = from.midi.pluginThru;
+        to.midi.captureTo = from.midi.captureTo;
+    }
     to.midi.guideLabels = from.midi.guideLabels;
     to.midi.padAftertouchMode = from.midi.padAftertouchMode;
     if (parts.midiMixer)
@@ -880,6 +903,15 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     if (oneScene)
     {
         copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front(), Parts {});
+        // A standalone scene cannot inherit destinations from the project it left.
+        for (std::size_t i = 0; i < base::kTracks; ++i)
+        {
+            auto& midi = extras->scenes.front().tracks[i].midi;
+            if (midi.pluginThru == -1 && project.midi.output.pluginThru[i] != 0)
+                midi.pluginThru = project.midi.output.pluginThru[i];
+            if (midi.captureTo == -1 && project.midi.output.pluginCapture[i] != 0)
+                midi.captureTo = project.midi.output.pluginCapture[i];
+        }
         copyPatternLoops(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front());
         copyFollow(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front());
     }
@@ -898,6 +930,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         extras->settings.mode2000 = project.settings.mode2000;
         extras->settings.stockPlayback = project.settings.stockPlayback;
         extras->settings.retriggerSwing = project.settings.retriggerSwing;
+        copyMidiExtras(project.midi.output, extras->midi.output);
         extras->midi.output.programPerPattern = project.midi.output.programPerPattern;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
@@ -965,6 +998,9 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("extras", std::move(data));
     if (repacked)
         value.set("repacked", cbor::Value(true)); // stock may later strip the inline copy
+    value.set("midiRouting", cbor::Value(true));
+    if (! oneScene)
+        value.set("midiPads", cbor::Value(true));
     value.set("midiMixer", cbor::Value(true));
     value.set("envelopeAndPressure", cbor::Value(true));
     value.set("stockEnvelopeTiming", cbor::Value(stockTiming));
@@ -1269,7 +1305,10 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         project.ribbon.arpRoot = extras->ribbon.arpRoot;
         project.ribbon.arpLinkPads = extras->ribbon.arpLinkPads;
     }
-    const Parts parts {flag("envelopeAndPressure"), flag("midiMixer"), flag("midiFx"), flag("grainWave")};
+    if (flag("midiPads"))
+        copyMidiExtras(extras->midi.output, project.midi.output);
+    const Parts parts {flag("envelopeAndPressure"), flag("midiMixer"), flag("midiFx"), flag("midiRouting"),
+                       flag("grainWave")};
     if (parts.envelopeAndPressure)
     {
         project.ribbon.aftertouch = extras->ribbon.aftertouch;

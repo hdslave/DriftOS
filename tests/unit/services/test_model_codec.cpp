@@ -1390,6 +1390,9 @@ TEST_CASE("Project saves a grid groove, XY mapping and per-track plug-in routing
 {
     auto p = model::newProject();
     auto& m = p->midi.output;
+    p->scenes[0].tracks[5].midi.pluginThru = 0;
+    p->scenes[1].tracks[5].midi.notesTo = 256;
+    p->scenes[1].tracks[2].midi.captureTo = 18;
     m.pluginThru[5] = 24;
     m.pluginCapture[5] = 17;
     m.padX[5] = 74;
@@ -1409,5 +1412,8 @@ TEST_CASE("Project saves a grid groove, XY mapping and per-track plug-in routing
     REQUIRE(back);
     CHECK(report.warnings.empty());
     CHECK(back->midi.output == m);
+    CHECK(back->scenes[0].tracks[5].midi.pluginThru == 0);
+    CHECK(back->scenes[1].tracks[5].midi.notesTo == 256);
+    CHECK(back->scenes[1].tracks[2].midi.captureTo == 18);
     CHECK(back->scenes[0].tracks[5].midiFx[2] == slot);
 }

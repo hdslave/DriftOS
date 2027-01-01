@@ -6,6 +6,7 @@
 #include "model/LockEnds.h"
 #include "model/AftertouchLaw.h"
 #include "model/Scales.h"
+#include "base/NoteRouting.h"
 #include "params/MidiFx.h"
 #include "params/Params.h"
 #include "services/interop/sp16/Importer.h"
@@ -348,8 +349,8 @@ std::optional<Unread> unread(std::string_view name)
     static constexpr std::string_view kRead[] = {
         "sp16BusFx", "Sp16BusFx", "sp16Params", "sp16SendMode", "sp16DrumOn", "sp16DrumMap", "sp16DrumGuide", "Sp16MidiMix",
         "Sp16MidiFx", "Sp16MidiCc3Data", "Sp16MidiCc4Data", "sp16appLength", "sp16appStart", "sp16appRate", "sp16appReset",
-        "sp16appXyOut", "sp16xPluginThru", "sp16appMutes", "sp16appSolos", "sp16appMfxOff", "sp16appLockModes", "sp16appMotion", "sp16xFollow", "sp16xFollowTracks", "sp16appPatternLength",
-        "sp16appSteps", "sp16xPlugin", "sp16xPluginFile", "sp16xPluginName", "sp16xPluginState"};
+        "sp16appXyOut", "sp16xPluginThru", "sp16xNoteRoute", "sp16appMutes", "sp16appSolos", "sp16appMfxOff", "sp16appLockModes", "sp16appMotion", "sp16xFollow", "sp16xFollowTracks", "sp16appPatternLength",
+        "sp16appSteps", "sp16xPlugin", "sp16xPluginFile", "sp16xPluginName", "sp16xPluginState", "sp16xPluginBypass"};
     if (! ownName(name) || std::ranges::find(kRead, name) != std::end(kRead))
         return std::nullopt;
     static constexpr Unread kUnread[] = {
@@ -1093,7 +1094,6 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
         output.xyTouch = touch >= -1 && touch <= 119 ? touch : -1;
         ++applied;
     }
-    std::array<bool, base::kTracks> seenRoute {};
     const bool bothBuses = string(&stock, "sp16BusFx") == "BOTH";
     if (bothBuses)
     {
@@ -1218,15 +1218,31 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
                 const int n = dest.empty() ? 0 : decimal(dest.substr(1), 0);
                 const bool valid = dest.empty() || ((dest.front() == 'M' || dest.front() == 'T') && n >= 1 && n <= base::kTracks);
                 const int route = valid && n ? n + (dest.front() == 'M' ? base::kTracks : 0) : 0;
-                const auto i = static_cast<std::size_t>(trackIndex);
-                if (!valid || (seenRoute[i] && output.pluginThru[i] != route))
-                    note(report, Severity::Lost, sceneWhere + " › Track " + std::to_string(trackIndex + 1),
-                         "sp16xPluginThru", std::string(dest), "one project-wide Note Thru destination per track");
-                if (valid && (!seenRoute[i] || sceneIndex == p.settings.currentScene))
+                if (valid)
                 {
-                    output.pluginThru[i] = route;
-                    seenRoute[i] = true;
+                    track.midi.pluginThru = route;
                     ++applied;
+                }
+                else
+                    note(report, Severity::Lost, sceneWhere + " › Track " + std::to_string(trackIndex + 1),
+                         "sp16xPluginThru", std::string(dest), "invalid Note Thru destination");
+            }
+            if (property(&t, "sp16xNoteRoute"))
+            {
+                const auto dest = string(&t, "sp16xNoteRoute");
+                const auto split = dest.find('C');
+                const int part = dest.starts_with("T") && split != dest.npos ? decimal(dest.substr(1, split - 1), 0) : 0;
+                const int ch = split != dest.npos ? decimal(dest.substr(split + 1), 0) : 0;
+                if (dest.empty() || (part >= 1 && part <= base::kTracks && ch >= 1 && ch <= base::kMidiChannels))
+                {
+                    track.midi.notesTo = dest.empty() ? 0 : base::part(part, ch);
+                    ++applied;
+                }
+                else
+                {
+                    track.midi.notesTo = base::kLastPart + 1; // disconnected, never send malformed routes to MIDI OUT
+                    note(report, Severity::Lost, sceneWhere + " › Track " + std::to_string(trackIndex + 1),
+                         "sp16xNoteRoute", std::string(dest), "invalid part destination, silenced");
                 }
             }
             if (const auto tap = string(child(&t, "SendData"), "sp16SendMode"); tap == "PRE" || tap == "POST")

@@ -1,10 +1,11 @@
 // EMBER16's own settings in a package that DriftOS writes. The stock tree of an imported project keeps them, but the
 // stock exporter does not know them: after an edit they would still say what the project was like before, and EMBER16
 // would play that. updateTristanExtras reads the tree back as it stands and writes every setting that differs from the
-// project. One that cannot be written is removed, so nothing old is left. Settings that are not in the tree are not added.
+// project. One that cannot be written is removed, so nothing old is left. New MIDI destinations also get a property when none existed before.
 #include "services/universal/sp16app/TristanSidecar.h"
 #include "services/universal/sp16app/TristanFields.h"
 
+#include "base/NoteRouting.h"
 #include "model/AftertouchLaw.h"
 #include "model/FollowRule.h"
 #include "model/LockEnds.h"
@@ -603,16 +604,6 @@ void Update::scene(Node& node, int index)
         if (indexed(c, "TrackData", base::kTracks))
         {
             const int t = *splitSuffix(c.type).second;
-            if (has(&c, "sp16xPluginThru"))
-            {
-                const auto i = static_cast<std::size_t>(t);
-                const int dest = now.midi.output.pluginThru[i];
-                group(dest == read.midi.output.pluginThru[i], "Note Thru", trackPath(index, t), [&] {
-                    set(c, "sp16xPluginThru", Var::ofString(dest == 0 ? "" :
-                        dest <= base::kTracks ? "T" + std::to_string(dest) : "M" + std::to_string(dest - base::kTracks)));
-                    return true;
-                }, [&] { erase(c, "sp16xPluginThru"); });
-            }
             track(c, to.tracks[static_cast<std::size_t>(t)], from.tracks[static_cast<std::size_t>(t)], trackPath(index, t));
         }
         else if (indexed(c, "PatternData", base::kPatterns))
@@ -910,9 +901,50 @@ void Update::pattern(Node& node, std::string_view scene, const model::Scene& toS
 }
 } // namespace
 
+bool writeTristanRoutes(Node& tree, const model::Project& project, int sourceScene)
+{
+    bool routed = false;
+    for (auto& scene : tree.children)
+    {
+        if (!indexed(scene, "SceneData", base::kScenes))
+            continue;
+        const int s = sourceScene < 0 ? *splitSuffix(scene.type).second : sourceScene;
+        if (s >= base::kScenes || (sourceScene >= 0 && scene.type != "SceneData0"))
+            continue;
+        const auto& tracks = project.scenes[static_cast<unsigned>(s)].tracks;
+        for (auto& node : scene.children)
+        {
+            if (!indexed(node, "TrackData", base::kTracks))
+                continue;
+            const auto t = static_cast<unsigned>(*splitSuffix(node.type).second);
+            const auto& track = tracks[t];
+            const auto& m = track.midi;
+            const int thru = m.pluginThru < 0 ? project.midi.output.pluginThru[t] : m.pluginThru;
+            // A legacy project may still have the original, more precise route in its foreign tree.
+            if (m.pluginThru >= 0 || (track.type == model::TrackType::Plugin && thru && !has(&node, "sp16xPluginThru")))
+            {
+                if (thru > 0 && thru <= base::kTracks + base::kMidiChannels)
+                    set(node, "sp16xPluginThru", Var::ofString(thru <= base::kTracks ?
+                        "T" + std::to_string(thru) : "M" + std::to_string(thru - base::kTracks)));
+                else if (has(&node, "sp16xPluginThru"))
+                    set(node, "sp16xPluginThru", Var::ofString(""));
+            }
+            if (const int dest = base::partTrack(m.notesTo))
+                set(node, "sp16xNoteRoute", Var::ofString("T" + std::to_string(dest) +
+                    "C" + std::to_string(base::partChannel(m.notesTo))));
+            else if (!m.notesTo && has(&node, "sp16xNoteRoute"))
+                set(node, "sp16xNoteRoute", Var::ofString(""));
+            routed |= (model::isExternalMidi(track.type) && m.notesTo) ||
+                      (track.type == model::TrackType::Plugin && (thru || m.captureTo > 0));
+        }
+    }
+    return routed;
+}
+
 Result<void> updateTristanExtras(Node& tree, const model::Project& project, MigrationReport& report)
 {
     // Earlier importers did not read all of these settings: what they left out would look like an edit.
+    writeTristanRoutes(tree, project);
     if (! holdsTristanSettings(tree) || project.origin.format != "sp16-prj" ||
         project.origin.importer < kStockCompressorOptionsImporterVersion)
         return {};

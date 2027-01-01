@@ -1,4 +1,5 @@
 #include "gui/screens/utility/SettingsColumns.h"
+#include "base/NoteRouting.h"
 
 #include "base/BarSelection.h"
 #include "base/Compiler.h"
@@ -119,7 +120,7 @@ constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10"
 constexpr std::string_view kMuteMemory[] = {"PATTERN", "SCENE"}; // model::mutes::Memory
 constexpr std::string_view kXyInvert[] = {"OFF", "X", "Y", "BOTH"};
 constexpr std::string_view kPluginThru[] = {"OFF", "TRACK 1", "TRACK 2", "TRACK 3", "TRACK 4", "TRACK 5", "TRACK 6", "TRACK 7", "TRACK 8", "TRACK 9", "TRACK 10", "TRACK 11", "TRACK 12", "TRACK 13", "TRACK 14", "TRACK 15", "TRACK 16", "MIDI 1", "MIDI 2", "MIDI 3", "MIDI 4", "MIDI 5", "MIDI 6", "MIDI 7", "MIDI 8", "MIDI 9", "MIDI 10", "MIDI 11", "MIDI 12", "MIDI 13", "MIDI 14", "MIDI 15", "MIDI 16"};
-constexpr std::string_view kPluginCapture[] = {"OFF", "TRACK 1", "TRACK 2", "TRACK 3", "TRACK 4", "TRACK 5", "TRACK 6", "TRACK 7", "TRACK 8", "TRACK 9", "TRACK 10", "TRACK 11", "TRACK 12", "TRACK 13", "TRACK 14", "TRACK 15", "TRACK 16", "BY CHANNEL"};
+constexpr std::string_view kPluginCapture[] = {"THIS TRACK", "TRACK 1", "TRACK 2", "TRACK 3", "TRACK 4", "TRACK 5", "TRACK 6", "TRACK 7", "TRACK 8", "TRACK 9", "TRACK 10", "TRACK 11", "TRACK 12", "TRACK 13", "TRACK 14", "TRACK 15", "TRACK 16", "BY CHANNEL", "SPLIT PARTS"};
 constexpr std::string_view kProgramScopes[] = {"SCENE", "PATTERN"};
 constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
 constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
@@ -284,7 +285,8 @@ constexpr Setting kSettings[] = {
     integer("midi.out.padTouch", "TOUCH CC", -1, 119, -1, &formatXyCc),
     choice("midi.out.padInvert", "REVERSE", lXyInvert, 0),
     choice("midi.out.pluginThru", "NOTE THRU", lPluginThru, 0),
-    choice("midi.out.pluginCapture", "CAPTURE", lPluginCapture, 0),
+    integer("midi.out.notesTo", "NOTES TO", 0, base::kLastPart, 0),
+    choice("midi.out.pluginCapture", "CAPTURE TO", lPluginCapture, 0),
     choice("midi.out.programScope", "PROGRAM CHANGE", lProgramScope, 0),
     channelMap("midi.in.channel", "RECEIVE CH"),
     channelMap("midi.out.channel", "SEND CH"),

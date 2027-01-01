@@ -214,6 +214,7 @@ struct UiFeed
     std::uint8_t xyOutput = 0;
     bool xyActive = false;
     std::uint32_t xyMarbleSteps = 0; // the last roll also publishes the resting position
+    std::array<std::uint8_t, base::kTracks> captureModes {};
     float xyX = 0.5f, xyY = 0.5f;
     std::array<base::MidiActivity, kTracks> midiActivity {};
     // Each track's NoteRouter::hits (On / Half from every source, wrapping): PAD TRIG FLASH lights a pad when it moves.

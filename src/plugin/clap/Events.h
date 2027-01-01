@@ -66,6 +66,14 @@ private:
     clap_input_events_t iface_ {};
 };
 
+// Some instruments copy their input to the output note port. Keep those copies out of
+// Note Thru and Capture, including their later releases. A different channel is a different part.
+struct NoteEcho
+{
+    std::array<std::uint16_t, 128> paired {};
+    void collect(const InputEvents&, const engine::notes::PluginNotes& output, engine::notes::PluginNotes& generated) noexcept;
+};
+
 class OutputEvents
 {
 public:

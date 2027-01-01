@@ -1,6 +1,7 @@
 #include "domain/SceneOps.h"
 
 #include "base/PluginClips.h"
+#include "base/NoteRouting.h"
 #include "base/Sha256.h"
 #include "domain/FxEdits.h"
 #include "domain/ModelSlots.h"
@@ -1540,12 +1541,32 @@ std::unique_ptr<edit::Command> exchangeTracks(const Project& p, int scene, int a
         return nullptr;
     const auto& sc = p.scenes[at(scene)];
     auto g = std::make_unique<edit::CommandGroup>("SWAP TRACK");
-    // The tracks with their motion lanes (they belong to the track), then each pattern's two columns.
+    // Move the destination as well as its source. Fixed capture follows its track; channel splits do not.
+    const auto move = [a, b](int t) { return t == a + 1 ? b + 1 : t == b + 1 ? a + 1 : t; };
+    const auto routed = [&](int t) {
+        auto m = sc.tracks[at(t)].midi;
+        if (const int target = base::partTrack(m.notesTo))
+            m.notesTo = base::part(move(target), base::partChannel(m.notesTo));
+        m.pluginThru = move(m.pluginThru);
+        m.captureTo = move(m.captureTo);
+        return m;
+    };
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto source = move(t + 1) - 1;
+        auto next = routed(source);
+        if (source != t && sc.tracks[at(a)] != sc.tracks[at(b)])
+        {
+            auto track = std::make_unique<Track>(sc.tracks[at(source)]);
+            track->midi = std::move(next);
+            g->add(edit::makeExchange("SWAP TRACK", edit::trackSlot(sceneIx(scene), base::TrackIndex {t}), std::move(track)));
+        }
+        else if (next != sc.tracks[at(t)].midi)
+            g->add(edit::makeSetValue("SWAP TRACK", midiControlsValue(scene, t), std::move(next), edit::Coalesce::No));
+    }
     if (sc.tracks[at(a)] != sc.tracks[at(b)])
     {
         const auto ta = base::TrackIndex {a}, tb = base::TrackIndex {b};
-        g->add(edit::makeExchange("SWAP TRACK", edit::trackSlot(sceneIx(scene), ta), std::make_unique<Track>(sc.tracks[at(b)])));
-        g->add(edit::makeExchange("SWAP TRACK", edit::trackSlot(sceneIx(scene), tb), std::make_unique<Track>(sc.tracks[at(a)])));
         if (! sameLanes(sc.tracks[at(a)].motion, sc.tracks[at(b)].motion))
             for (const auto t : {ta, tb})
                 g->add(std::make_unique<Touch>(

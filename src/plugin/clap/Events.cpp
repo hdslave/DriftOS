@@ -20,6 +20,50 @@ clap_event_header_t header(std::uint32_t size, std::uint16_t type, std::uint32_t
 }
 } // namespace
 
+void NoteEcho::collect(const InputEvents& input, const engine::notes::PluginNotes& output,
+                       engine::notes::PluginNotes& generated) noexcept
+{
+    generated.count = 0;
+    if (output.reset)
+    {
+        paired = {};
+        return;
+    }
+    if (!output.count)
+        return;
+    std::array<std::uint16_t, 128> sent {};
+    for (std::uint32_t i = 0; i < input.size(); ++i)
+    {
+        const auto* h = input.at(i);
+        if (h->type == CLAP_EVENT_NOTE_ON)
+        {
+            clap_event_note_t n {};
+            std::memcpy(&n, h, sizeof n);
+            if (n.key >= 0 && n.key < 128 && n.channel >= 0 && n.channel < 16) // lint-ok: CLAP channels
+                sent[static_cast<unsigned>(n.key)] |= static_cast<std::uint16_t>(1u << n.channel);
+        }
+        else if (h->type == CLAP_EVENT_MIDI)
+        {
+            clap_event_midi_t m {};
+            std::memcpy(&m, h, sizeof m);
+            if ((m.data[0] & 0xf0) == 0x90 && m.data[1] < 128 && m.data[2])
+                sent[m.data[1]] |= static_cast<std::uint16_t>(1u << (m.data[0] & 0x0f)); // lint-ok: MIDI channel nibble
+        }
+    }
+    for (unsigned i = 0; i < output.count; ++i)
+    {
+        const auto& n = output.events[i];
+        const auto bit = static_cast<std::uint16_t>(1u << n.channel);
+        const bool copy = ((n.velocity ? sent : paired)[n.key] & bit) != 0;
+        if (copy && n.velocity)
+            paired[n.key] |= bit;
+        else
+            paired[n.key] &= static_cast<std::uint16_t>(~bit);
+        if (!copy)
+            generated.add(n);
+    }
+}
+
 InputEvents::InputEvents() noexcept
 {
     iface_.ctx = this;

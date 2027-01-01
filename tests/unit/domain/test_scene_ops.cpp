@@ -1102,3 +1102,27 @@ TEST_CASE("scenes: copied steps carry their notes' own starts to another track, 
     REQUIRE(run(bus, clearSteps(bus.project(), 0, 0, 5, 0, base::kStepsPerPattern)));
     CHECK(pattern(bus, 0, 0) == before);
 }
+
+TEST_CASE("Track exchange moves incoming part and plug-in routes in one scene and undo restores them", "[scene][midi]")
+{
+    auto p = model::newProject();
+    auto& tracks = p->scenes[0].tracks;
+    tracks[1].type = model::TrackType::Plugin;
+    tracks[1].midi.pluginThru = 4;
+    tracks[2].type = model::TrackType::Midi;
+    tracks[2].midi.notesTo = 22; // track 2 channel 6
+    tracks[3].type = model::TrackType::Plugin;
+    tracks[3].midi.captureTo = 2;
+    p->scenes[1] = p->scenes[0];
+    edit::CommandBus bus(std::move(p));
+    REQUIRE(run(bus, exchangeTracks(bus.project(), 0, 1, 3)));
+    const auto& a = bus.project().scenes[0].tracks;
+    CHECK(a[3].midi.pluginThru == 2);
+    CHECK(a[1].midi.captureTo == 4);
+    CHECK(a[2].midi.notesTo == 54);
+    CHECK(bus.project().scenes[1].tracks[2].midi.notesTo == 22);
+    REQUIRE(bus.undo());
+    CHECK(a[2].midi.notesTo == 22);
+    CHECK(a[1].midi.pluginThru == 4);
+    CHECK(a[3].midi.captureTo == 2);
+}

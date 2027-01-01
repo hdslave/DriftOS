@@ -631,12 +631,15 @@ TEST_CASE("EMBER16 exchange: a PLUGIN track keeps its plug-in, sound and notes b
     CHECK(at(there, "SceneData0/TrackData2").prop("sp16xPluginState")->s == blockText({7, 7, 7, 7}));
 
     // Another plug-in: EMBER16 must not play the old one.
+    track.plugin = {};
     track.plugin.id = "org.test.other";
+    track.plugin.name = "Other";
     saved = domain::packages::savePackage(project, "Set", disk, {}, bundle);
     REQUIRE(saved);
-    CHECK(saved->foreignLost == 1);
+    CHECK(saved->foreignLost == 0);
     there = emberView(saved->file).tree;
-    CHECK(at(there, "SceneData0/TrackData2").prop("sp16xPlugin")->s.empty());
+    CHECK(at(there, "SceneData0/TrackData2").prop("sp16xPlugin")->s == "org.test.other");
+    CHECK(at(there, "SceneData0/TrackData2").prop("sp16xPluginFile") == nullptr);
     CHECK(at(there, "SceneData0/TrackData2").prop("sp16xPluginState") == nullptr);
     track.type = model::TrackType::Sample;
     saved = domain::packages::savePackage(project, "Set", disk, {}, bundle);

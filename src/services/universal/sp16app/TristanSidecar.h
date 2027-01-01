@@ -40,8 +40,10 @@ Result<Node> withTristanExtras(std::span<const std::byte> bytes, const Node& sto
 // Stock firmware saved `saved` from `package`. It removes SP-16 APP's settings, and that app cannot give them back to a
 // track or pattern that was edited: they are taken out of such parts of `package` too, so they do not look switched off.
 void dropMissingExtras(Node& package, const Node& saved);
+// Materialize scene destinations in a fresh package as well as on an EMBER16 re-save.
+bool writeTristanRoutes(Node& tree, const model::Project&, int sourceScene = -1);
 // Before DriftOS writes a package: SP-16 APP's settings in `tree` (the project just exported over its original) that
-// differ from `project` get its values, or are removed when they cannot hold them (reported). It adds none.
+// differ from `project` get its values, or are removed when they cannot hold them (reported). New routes are included.
 Result<void> updateTristanExtras(Node& tree, const model::Project&, MigrationReport& report);
 
 // Whether any part of a project has a setting of SP-16 APP's.
@@ -54,6 +56,7 @@ std::vector<std::pair<std::string, std::vector<std::byte>>> tristanPluginStates(
                                                                                 std::span<const std::byte> sidecar,
                                                                                 const model::Project&);
 // For a package, as updateTristanExtras. `states`: the folder of the project's plug-in states.
-void updateTristanPlugins(Node& tree, const model::Project&, const std::filesystem::path& states, MigrationReport& report);
+void updateTristanPlugins(Node& tree, const model::Project&, const std::filesystem::path& states, MigrationReport& report,
+                          int sourceScene = -1);
 inline constexpr std::string_view kPluginStateFolder = "plugins"; // in a bundle (app/PluginHost)
 }

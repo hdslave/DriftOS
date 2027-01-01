@@ -3620,3 +3620,108 @@ TEST_CASE("Chords, strums and repeats of a stock project's swung step keep to th
         CHECK(notes[2].off - notes[2].on == Catch::Approx(1.0 - late).margin(kFrame));
     }
 }
+
+TEST_CASE("Notes To plays two parts on one instrument and releases only the changed route", "[midifx][midi][parts]")
+{
+    Fx f;
+    Recorder rec(*f.r.e);
+    f.track(1).type = model::TrackType::Plugin;
+    f.track(2).type = model::TrackType::Midi;
+    f.track().midi.notesTo = base::part(2, 6);
+    f.track(2).midi.notesTo = base::part(2, 16);
+    f.track(2).midi.notes[0] = 64;
+    f.install();
+    f.r.e->setInstrument(0, 1, &rec);
+    f.r.press(0, 3);
+    f.r.press(2, 7);
+    f.r.blocks(1);
+    const auto on = rec.of(NoteKind::On);
+    REQUIRE(on.size() == 2);
+    CHECK(on[0].e.channel == 5);
+    CHECK(on[0].e.frame == 3);
+    CHECK(on[1].e.channel == 15);
+    CHECK(on[1].e.semitones == 4);
+    CHECK(on[0].e.noteId != on[1].e.noteId);
+    CHECK(f.ons().empty());
+    f.track().midi.notesTo = 0;
+    f.r.e->setMidiControls(0, 0, engine::scene::trackImageOf(f.track()));
+    f.r.blocks(1);
+    REQUIRE(rec.of(NoteKind::Off).size() == 1);
+    CHECK(rec.of(NoteKind::Off)[0].e.noteId == on[0].e.noteId);
+    f.r.press(0);
+    f.r.blocks(100);
+    const auto off = rec.of(NoteKind::Off);
+    REQUIRE(off.size() == 2);
+    CHECK(off[1].e.channel == 15);
+    CHECK(off[1].e.noteId == on[1].e.noteId);
+    CHECK(f.ons().size() == 1);
+    f.r.e->setInstrument(0, 1, nullptr);
+}
+
+TEST_CASE("Notes To follows the source effects without a connected port and silences missing or cyclic parts",
+          "[midifx][midi][parts]")
+{
+    Fx f;
+    Recorder rec(*f.r.e);
+    f.track(1).type = model::TrackType::Plugin;
+    f.track().midi.notesTo = base::part(2, 8);
+    f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    f.step(0);
+    f.install();
+    f.r.press(0);
+    f.r.blocks(1);
+    CHECK(f.ons().empty());
+    f.r.e->setInstrument(0, 1, &rec);
+    f.track(1).midi.pluginThru = 1;
+    f.r.e->setMidiControls(0, 1, engine::scene::trackImageOf(f.track(1)));
+    f.r.press(0);
+    f.r.blocks(1);
+    CHECK(rec.of(NoteKind::On).empty());
+    CHECK(f.ons().empty());
+    f.r.midi().hub().setOutputMask(0);
+    f.track(1).midi.pluginThru = 0;
+    f.r.e->setMidiControls(0, 1, engine::scene::trackImageOf(f.track(1)));
+    f.play();
+    f.r.blocks(100);
+    const auto on = rec.of(NoteKind::On);
+    REQUIRE(on.size() == 1);
+    CHECK(on[0].e.channel == 7);
+    CHECK(on[0].e.semitones == 12);
+    CHECK(rec.of(NoteKind::Off).size() == 1);
+    f.r.e->setInstrument(0, 1, nullptr);
+}
+
+TEST_CASE("Scene switches replace the active part without carrying the capture arm or leaking hardware notes",
+          "[midi][parts]")
+{
+    Fx f;
+    Recorder first(*f.r.e), second(*f.r.e);
+    f.track(1).type = model::TrackType::Plugin;
+    f.track().midi.notesTo = base::part(2, 4);
+    f.install();
+    f.r.e->setInstrument(0, 1, &first);
+    auto& next = f.p->scenes[1].tracks;
+    next[0].type = model::TrackType::Midi;
+    next[0].midi.notesTo = base::part(3, 13);
+    next[2].type = model::TrackType::Plugin;
+    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 1, f.r.e->fx()));
+    f.r.e->setInstrument(1, 2, &second);
+    f.r.midi().armCapture(0, 1, 3);
+    f.r.press(0);
+    f.r.blocks(1);
+    REQUIRE(first.of(NoteKind::On).size() == 1);
+    CHECK(first.of(NoteKind::On)[0].e.channel == 3);
+    CHECK(f.r.midi().captureMode(1) == 3);
+    f.r.e->switcher().request(1, 0);
+    f.r.blocks(2);
+    REQUIRE(f.r.e->switcher().state().scene == 1);
+    CHECK(f.r.midi().captureMode(1) == 0);
+    f.r.press(0);
+    f.r.blocks(1);
+    REQUIRE(second.of(NoteKind::On).size() == 1);
+    CHECK(second.of(NoteKind::On)[0].e.channel == 12);
+    CHECK(first.of(NoteKind::On).size() == 1);
+    CHECK(f.ons().empty());
+    f.r.e->setInstrument(0, 1, nullptr);
+    f.r.e->setInstrument(1, 2, nullptr);
+}

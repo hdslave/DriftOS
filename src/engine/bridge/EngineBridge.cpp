@@ -890,6 +890,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             break;
         case ControlId::MidiInChannel: e.midi().setInChannel(m.a, v); break;
         case ControlId::XyMidi: e.midi().setXyMidi(m.a, v); break;
+        case ControlId::PluginCaptureMode: e.midi().armCapture(m.b, m.a, v); break;
         case ControlId::PluginMidi: e.midi().setPluginMidi(m.a, v, m.b); break;
         case ControlId::MidiOutChannel: e.midi().setOutChannel(m.a, v); break;
         case ControlId::MidiSyncSource:

@@ -765,6 +765,7 @@ private:
     InputEvents events_;
     OutputEvents out_;
     engine::notes::PluginNotes generated_;
+    NoteEcho noteEcho_;
     std::array<std::int32_t, 64> heldIds_ {};
     int held_ = 0, heldMore_ = 0; // ids in heldIds_, and the notes held beyond them
     static constexpr std::uint32_t kOwed = 32, kMidiChannels = 16;

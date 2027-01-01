@@ -57,3 +57,24 @@ TEST_CASE("CLAP output separates generated notes, MIDI note-offs and voice compl
     CHECK(out.notes().reset);
     CHECK(out.dropped() == 1);
 }
+
+TEST_CASE("Capture drops echoed CLAP and MIDI input without losing a different part", "[clap][routing]")
+{
+    plugin::clap::InputEvents in;
+    plugin::clap::NoteEcho filter;
+    engine::notes::PluginNotes raw, generated;
+    REQUIRE(in.note(CLAP_EVENT_NOTE_ON, 0, 22, 0, 3, 74, 1.0));
+    REQUIRE(in.midi(1, 0, 0x9f, 52, 70));
+    REQUIRE(raw.add({0, 3, 74, 127, true, 22}));
+    REQUIRE(raw.add({1, 15, 52, 70, true}));
+    REQUIRE(raw.add({2, 4, 74, 90, true, 23}));
+    filter.collect(in, raw, generated);
+    REQUIRE(generated.count == 1);
+    CHECK(generated.events[0].channel == 4);
+    in.clear();
+    for (auto& e : raw.events)
+        e.velocity = 0;
+    filter.collect(in, raw, generated);
+    REQUIRE(generated.count == 1);
+    CHECK(generated.events[0].id == 23);
+}

@@ -76,6 +76,7 @@ TEST_CASE("Plugin output plays a different track while REC captures notes and du
     engine::midi_rt::PluginRouting routing;
     routing.thru[0] = 3;
     routing.capture[0] = 17;
+    routing.windows[0].arm(0, 1);
     engine::notes::PluginNotes notes;
     const auto block = [&] {
         auto ctx = r.clock.next();
@@ -170,4 +171,72 @@ TEST_CASE("Note Thru follows only plug-in sources in the active scene", "[midi]"
     routing.thru[1] = base::kTracks + 1;
     CHECK(routing.route(0) == 2);
     CHECK(routing.route(1) == base::kTracks + 1);
+}
+
+TEST_CASE("Split Parts picks the first connected part by channel and never follows a feedback path", "[midi][parts]")
+{
+    engine::midi_rt::PluginRouting routes;
+    routes.capture[0] = base::kSplitParts;
+    routes.pluginMask = routes.loaded = 1;
+    routes.partMask = (1u << 3) | (1u << 8);
+    routes.parts[3] = routes.parts[8] = base::part(1, 6);
+    routes.thru[3] = routes.thru[8] = 1;
+    CHECK(routes.destination(0, 5) == 3);
+    CHECK(routes.destination(0, 6) == 0);
+    routes.thru[0] = 4;
+    CHECK(routes.route(0) == 0);
+    CHECK(routes.partDestination(3) == -1);
+    CHECK(routes.destination(0, 5) == 0);
+    routes.thru[0] = 0;
+    routes.loaded = 0;
+    CHECK(routes.partDestination(8) == -1);
+    CHECK(routes.destination(0, 5) == 0);
+}
+
+TEST_CASE("Timed plug-in capture counts bars from the first note, releases a silent tail and keeps monitoring",
+          "[midi][seq][parts]")
+{
+    const int mode = GENERATE(2, 3, 4);
+    seqtest::Rig r;
+    r.setPattern(0, 0, seqtest::pattern(16, 0, {})); // lint-ok: one bar
+    r.seq.setRecordArmed(true);
+    r.seq.setGateSteps(0, 3, 1.0f);
+    r.clock.play();
+    r.step();
+    engine::midi_rt::PluginRouting routes;
+    routes.thru[0] = 3;
+    routes.capture[0] = 4;
+    auto& take = routes.windows[0];
+    take.arm(0, mode);
+    engine::notes::PluginNotes notes;
+    const auto tick = [&] {
+        auto ctx = r.clock.next();
+        notes.block = ctx.blockIndex - 1;
+        r.sw.process(ctx, r.timing, r.transport, r.mixer, r.switchEvents);
+        r.seq.collect(ctx, r.timing, r.router);
+        routes.collect(0, &notes, &notes, ctx, r.router, r.seq);
+        r.router.process();
+        notes.count = 0;
+    };
+    while (r.clock.ppqAt(r.clock.block) < 5.0)
+        tick();
+    CHECK(take.mode == mode);
+    CHECK_FALSE(take.running);
+    REQUIRE(notes.add({2, 5, 63, 84, true, 41}));
+    tick();
+    REQUIRE(take.running);
+    const double end = 4.0 * (1 + (1 << (mode - 2)));
+    CHECK(take.end == end);
+    while (r.clock.ppqAt(r.clock.block) < end - 0.01)
+        tick();
+    CHECK(take.mode == mode);
+    while (r.clock.ppqAt(r.clock.block) < end + 0.02)
+        tick();
+    CHECK(take.mode == 0);
+    CHECK(r.seq.armed());
+    REQUIRE(notes.add({2, 5, 65, 98, true, 42}));
+    tick();
+    CHECK(routes.generated_[0].route == 3);
+    CHECK(r.events.of(engine::EngineEvent::Kind::RecordedHit).size() == 1);
+    CHECK(r.events.of(engine::EngineEvent::Kind::RecordedLength).size() == 1);
 }

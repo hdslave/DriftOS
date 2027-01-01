@@ -75,12 +75,12 @@ bool pluginTrack(const Node& track)
 
 // Calls `use` for each PLUGIN track of the sixteen scenes.
 template <typename Tree, typename Use>
-void eachTrack(Tree& root, Use&& use)
+void eachTrack(Tree& root, Use&& use, bool includeNew = false)
 {
     for (auto& scene : root.children)
         if (indexed(scene, "SceneData", base::kScenes))
             for (auto& track : scene.children)
-                if (indexed(track, "TrackData", base::kTracks) && pluginTrack(track))
+                if (indexed(track, "TrackData", base::kTracks) && (includeNew || pluginTrack(track)))
                     use(track, *splitSuffix(scene.type).second, *splitSuffix(track.type).second);
 }
 
@@ -89,6 +89,7 @@ model::PluginInstrument instrumentOf(const Node& track, bool& unreadable)
     model::PluginInstrument out;
     out.id = string(&track, kId);
     out.name = string(&track, kName);
+    out.bypass = integer(&track, "sp16xPluginBypass") != 0;
     store::codec::migrateProjectPlugin(out);
     if (const auto text = string(&track, kState); ! text.empty() && ! out.id.empty())
     {
@@ -190,30 +191,41 @@ std::vector<std::pair<std::string, Bytes>> tristanPluginStates(const Node& stock
     return out;
 }
 
-void updateTristanPlugins(Node& tree, const model::Project& project, const std::filesystem::path& states, MigrationReport& report)
+void updateTristanPlugins(Node& tree, const model::Project& project, const std::filesystem::path& states, MigrationReport& report, int sourceScene)
 {
     eachTrack(tree, [&](Node& node, int s, int t) {
-        const auto& to = project.scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)];
+        if (sourceScene >= 0 && (s != 0 || sourceScene >= base::kScenes))
+            return;
+        const auto& to = project.scenes[static_cast<std::size_t>(sourceScene < 0 ? s : sourceScene)].tracks[static_cast<std::size_t>(t)];
         const auto where = trackPath(s, t);
         if (to.type != model::TrackType::Plugin)
         {
+            if (!property(&node, kId))
+                return;
+            erase(node, "sp16xPluginBypass");
             for (const auto key : {kId, kFile, kName, kState})
                 erase(node, key);
             return;
         }
         bool unreadable = false;
         const auto from = instrumentOf(node, unreadable);
-        if (to.plugin.id != from.id)
+        const bool changed = to.plugin.id != from.id;
+        if (changed || !property(&node, kId))
         {
-            // It finds a plug-in by its file, whose name this app does not keep: a PLUGIN track without a plug-in is left.
-            set(node, kId, {});
-            for (const auto key : {kFile, kName, kState})
-                erase(node, key);
-            if (! to.plugin.id.empty())
-                report.add(Severity::Lost, where + "." + std::string(kId), to.plugin.name, "", "EMBER16 needs the plug-in chosen again",
-                           Evidence::Documented);
-            return;
+            // EMBER16's CLAP registry resolves a missing filename by descriptor ID. Never
+            // associate the previous plug-in's file or state with a replacement.
+            set(node, kId, to.plugin.id);
+            set(node, kName, to.plugin.name);
+            erase(node, kFile);
+            erase(node, kState);
         }
+        if (to.plugin.bypass)
+        {
+            erase(node, "sp16xPluginBypass");
+            node.props.emplace_back("sp16xPluginBypass", Var::ofBool(true));
+        }
+        else
+            erase(node, "sp16xPluginBypass");
         // The original sidecar can still name the file and descriptor used before this project was imported.
         if (const auto* entry = store::codec::projectPluginRename(string(&node, kId)))
         {
@@ -223,16 +235,28 @@ void updateTristanPlugins(Node& tree, const model::Project& project, const std::
                 set(node, kFile, std::string(entry->file));
         }
         if (to.plugin.state == from.state)
+        {
+            if (changed && !to.plugin.state.empty())
+                report.add(Severity::Lost, where + "." + std::string(kState), "previous instrument state", "",
+                           "state belongs to another plug-in", Evidence::Observed);
             return;
+        }
         if (to.plugin.state.empty())
             return erase(node, kState);
-        const auto file = states / (to.plugin.state.substr(std::min(kContent.size(), to.plugin.state.size())) + ".clapstate");
+        if (!to.plugin.state.starts_with(kContent) || to.plugin.state.size() != kContent.size() + 64 ||
+            to.plugin.state.find_first_not_of("0123456789abcdef", kContent.size()) != std::string::npos)
+        {
+            report.add(Severity::Lost, where + "." + std::string(kState), "invalid instrument state reference", "",
+                       "state not exported", Evidence::Observed);
+            return;
+        }
+        const auto file = states / (to.plugin.state.substr(kContent.size()) + ".clapstate");
         const auto bytes = base::os::readFile(file.string(), kMostState);
         if (bytes && base::Sha256::contentId(bytes.value()) == to.plugin.state)
             set(node, kState, writeBlock(bytes.value()));
         else
             report.add(Severity::Lost, where + "." + std::string(kState), "the plug-in's sound", "as it was in EMBER16",
                        "DriftOS's own state of the plug-in was not found", Evidence::Observed);
-    });
+    }, true);
 }
 } // namespace services::interop::sp16

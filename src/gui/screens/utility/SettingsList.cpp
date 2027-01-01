@@ -663,7 +663,7 @@ std::vector<SettingsRow> buildRows(std::string_view page, ParamSource& values, c
         for (int t = 0; t < base::kTracks; ++t)
             for (bool capture : {false, true})
             {
-                auto r = valueRow("T" + std::to_string(t + 1) + (capture ? " CAPTURE" : " NOTE THRU"),
+                auto r = valueRow("T" + std::to_string(t + 1) + (capture ? " CAPTURE TO" : " NOTE THRU"),
                                   capture ? kCaptureKey : kThruKey, values);
                 r.bind.scope = static_cast<std::uint16_t>(t);
                 out.push_back(std::move(r));
@@ -810,6 +810,7 @@ public:
         if (host_ == nullptr)
             return;
         rows_ = buildRows(page_, host_->values(), view());
+        scopeRoutes();
         numberRows();
         makeSyncOptions();
         if (isCategory(page_))
@@ -829,8 +830,16 @@ public:
     }
 
     RectF bounds() const noexcept override { return {kX, L::contentTop, kTitleW, L::contentH}; }
+    void scopeRoutes() const
+    {
+        if (page_ == "utility.pluginMidi")
+            for (std::size_t i = 0; i < rows_.size(); ++i)
+                rows_[i].bind.scope = host_->state().trackScope(static_cast<int>(i / 2 + 1));
+    }
     bool dirty(double nowMs) const override
     {
+        if (page_ == "utility.pluginMidi" && !rows_.empty() && rows_[0].bind.scope != host_->state().trackScope(1))
+            return true;
         const auto* v = view();
         // DISK SPACE arrives from a worker; the interface's LATENCY / DRIFT / DROPS change while it runs.
         return v != nullptr &&
@@ -855,6 +864,7 @@ public:
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         const auto& p = ctx.palette;
+        scopeRoutes();
         waitShown_ = false;
         const auto* live = view();
         if (const auto* v = live)
@@ -1704,7 +1714,7 @@ private:
         }
         if (page_ == "utility.pluginMidi")
         {
-            pickPluginRoute(*host_, row.bind.scope, row.bind.key == kCaptureKey);
+            pickPluginRoute(*host_, row.bind.scope % base::kTracks, row.bind.key == kCaptureKey);
             return;
         }
         // UID-878: a list of more than kInlineMax values is a ListPopup. PITCH RANGE's is the popup layer's
@@ -1769,7 +1779,7 @@ private:
 
     ScreenHost* host_;
     std::string page_, title_;
-    std::vector<SettingsRow> rows_;
+    mutable std::vector<SettingsRow> rows_;
     std::vector<int> zebra_; // the zebra index of each row within its section
     std::vector<std::string> syncOptions_; // SYNC SOURCE values, read on entry
     std::vector<int> syncPorts_;           // the SYNC PORT of each SYNC SOURCE value (0 = INTERNAL)

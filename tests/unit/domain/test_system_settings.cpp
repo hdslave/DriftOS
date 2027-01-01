@@ -222,3 +222,24 @@ TEST_CASE("External MIDI XY mappings follow track numbers across scenes and undo
     CHECK(out.padTouch[2] == -1);
     CHECK(out.padX[2] == 74);
 }
+
+TEST_CASE("Scene MIDI routes override legacy defaults and undo independently", "[midi]")
+{
+    edit::CommandBus bus;
+    const auto& p = bus.project();
+    REQUIRE(sys::setMidiValue(bus, {true, sys::MidiField::PluginThru, 2}, 7));
+    CHECK(sys::projectSetting(p, "midi.out.pluginThru", 18) == 7);
+    REQUIRE(sys::setProjectSetting(bus, "midi.out.pluginThru", 18, 0));
+    CHECK(sys::projectSetting(p, "midi.out.pluginThru", 2) == 7);
+    CHECK(sys::projectSetting(p, "midi.out.pluginThru", 18) == 0);
+    REQUIRE(sys::setProjectSetting(bus, "midi.out.notesTo", 18, 256));
+    CHECK(p.scenes[1].tracks[2].midi.notesTo == 256);
+    CHECK(p.scenes[0].tracks[2].midi.notesTo == 0);
+    REQUIRE(sys::setProjectSetting(bus, "midi.out.pluginCapture", 18, 18));
+    CHECK(p.scenes[1].tracks[2].midi.captureTo == 18);
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+    CHECK(p.scenes[1].tracks[2].midi.pluginThru == -1);
+    CHECK(sys::projectSetting(p, "midi.out.pluginThru", 18) == 7);
+}

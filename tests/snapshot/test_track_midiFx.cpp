@@ -142,7 +142,7 @@ struct MidiFxFixture
 
 constexpr gui::RectF tile(int slot) noexcept
 {
-    return {704 + 184 * static_cast<float>(slot), 448, 176, 88};
+    return slot == 0 ? gui::RectF {720, 448, 192, 88} : gui::RectF {slot == 1 ? 920.0f : 1088.0f, 448, 160, 88};
 }
 gui::RectF rail(int i)
 {
@@ -391,7 +391,7 @@ TEST_CASE("Plugin track routing and Utility share the same named destinations an
     fx.settle();
     REQUIRE(fx.drew("NOTE THRU"));
     REQUIRE(fx.drew("CAPTURE"));
-    fx.tap({848, 544, 196, 64});
+    fx.tap({648, 544, 192, 64});
     REQUIRE(fx.list());
     CHECK(fx.drew("LOOP"));
     // Self and the return path from track two are disabled.
@@ -399,7 +399,7 @@ TEST_CASE("Plugin track routing and Utility share the same named destinations an
     CHECK(fx.list()->focusedItem() == 3);
     fx.send(hal::Control::SelectorPush, Kind::Press);
     CHECK(fx.values.get("midi.out.pluginThru", 0) == 3);
-    fx.tap({1052, 544, 196, 64});
+    fx.tap({848, 544, 192, 64});
     REQUIRE(fx.list());
     fx.send(hal::Control::Selector, Kind::Turn, 1);
     fx.send(hal::Control::SelectorPush, Kind::Press);
@@ -429,4 +429,50 @@ TEST_CASE("External MIDI mixer and effects retain independent touch areas", "[sn
     CHECK(fx.shell->strip().model().tab == "MIDI FX3 : ECHO");
     fx.tap({1025, 388, 12, 14});
     CHECK(fx.shell->current().id == "track.midiXy");
+}
+
+TEST_CASE("External MIDI picks a part without touching the port and guards combined cycles", "[snapshot][midi-routing]")
+{
+    MidiFxFixture fx;
+    fx.values.set("track.type", 1, 4);
+    fx.values.set("track.type", 2, 4);
+    fx.values.set("midi.out.pluginThru", 1, 1);
+    fx.values.set("midi.out.channel", 0, 11);
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    CHECK(fx.drew("NOTES TO"));
+    fx.tap({920, 544, 160, 64});
+    REQUIRE(fx.list());
+    CHECK(fx.drew("LOOP"));
+    fx.send(hal::Control::Selector, Kind::Turn, 1);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    REQUIRE(fx.values.get("midi.out.notesTo", 0) == 33);
+    CHECK(fx.drew("PART CH"));
+    fx.tap({1088, 544, 160, 64});
+    REQUIRE(fx.list());
+    fx.send(hal::Control::Selector, Kind::Turn, 15);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    CHECK(fx.values.get("midi.out.notesTo", 0) == 48);
+    CHECK(fx.values.get("midi.out.channel", 0) == 11);
+    CHECK(fx.values.get("midi.out.notesTo", 16) == 0);
+}
+
+TEST_CASE("Capture destination and live length are independent", "[snapshot][midi-routing]")
+{
+    MidiFxFixture fx;
+    fx.values.set("track.type", 0, 4);
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    fx.tap({848, 544, 192, 64});
+    REQUIRE(fx.list());
+    fx.send(hal::Control::Selector, Kind::Turn, 2);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    REQUIRE(fx.values.get("midi.out.pluginCapture", 0) == 18);
+    fx.tap({1048, 544, 200, 64});
+    REQUIRE(fx.list());
+    CHECK(fx.drew("4 BARS"));
+    fx.send(hal::Control::Selector, Kind::Turn, 3);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    CHECK(std::ranges::find(fx.sent, "plugin.captureMode 0 3 0") != fx.sent.end());
+    CHECK(fx.values.get("midi.out.pluginCapture", 0) == 18);
 }

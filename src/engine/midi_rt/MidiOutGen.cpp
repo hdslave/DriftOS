@@ -401,7 +401,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     const auto& fx = engine_->midiFx();
     std::uint16_t mask = 0;
     for (int t = 0; t < base::kTracks; ++t)
-        if (isNoteOut(router.settings(scene, t).type))
+        if (isNoteOut(router.settings(scene, t).type) && !(pluginRoutes_.partMask & (1u << t)))
             mask = static_cast<std::uint16_t>(mask | (1u << t));
     // STOP SOUND and solo exclusions gate external instruments just as they gate the audio strips.
     // STOP STEPS is handled by the note router and still allows live pads.
@@ -545,7 +545,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                 lockPatch(e, from, pattern, heard, at, recalls))
                 patchedAt = at;
         }
-        if (e.stripKey || ! (audible >> t & 1u))
+        if (e.stripKey || ! (audible >> t & 1u) || track(engine_->midiSceneAt(e.frame), t).notesTo != 0)
             continue;
         if (e.kind == notes::NoteKind::AllOff || e.kind == notes::NoteKind::Choke)
         {
@@ -1237,6 +1237,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         clockCtx.bpm = follower_.tempo();
     clockOut_.process(clockCtx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
     performanceOut(ctx, ports & hub_.outputMask());
+    internalOut(ctx); // independent of OUT NOTE/CC, DIN and USB availability
     trackOut(ctx, ports);
     if (arp.fired() && ! arp.plugin() && ! loadingPrograms_ && out_[static_cast<std::size_t>(Enable::NoteCc)])
     {
