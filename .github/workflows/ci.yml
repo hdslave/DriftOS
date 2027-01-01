@@ -370,7 +370,19 @@ jobs:
           cd release-assets
           sha256sum "${files[@]}" > "$stem.sha256"
           test "$(find . -type f | wc -l)" -eq "$((${#files[@]} + 1))"
+      - name: Is this version out already
+        # A release that was made by hand before this run ended stays as it is.
+        id: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "::notice::$GITHUB_REF_NAME has a release. This run's files are in its artifact stick-package."
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Create draft with matching source
+        if: steps.out.outputs.already != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
