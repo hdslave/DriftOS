@@ -3174,3 +3174,52 @@ TEST_CASE("deck: with SYNC a kept hot cue held in SLIP starts once, on the beat"
         CHECK(std::abs(off(player, grid, player.ctx.ppqStart)) < 0.02);
     }
 }
+
+TEST_CASE("deck: a loop far ahead of the song starts as soon as the stick has it", "[engine][deck][loop]")
+{
+    Song song(8000000, 44100, [](std::int64_t) { return 0.25; }, 18);
+    song.grid->publish({22050, 0});
+    Player player(song);
+    auto& d = *song.deck;
+    const bool sync = GENERATE(false, true);
+    d.setSync(sync);
+    player.ctx.bpm = 120;
+    d.seek(22050 * 200);
+    d.setPlaying(true);
+    (void) player.run(300);
+    d.loop(base::LoopAction::Auto, 32);
+    (void) player.run(50);
+    d.loop(base::LoopAction::Reloop);
+    (void) player.run(1);
+    d.seek(0);
+    (void) player.run(300);
+    d.loop(base::LoopAction::Reloop);
+    (void) player.run(7, false);
+    (void) slowly(player, 500, 20 * kBlockFrames); // 0.7 s
+    CHECK(d.state().loop.active);
+    CHECK_FALSE(d.state().waiting);
+    CHECK(peak(slowly(player, 10, 20 * kBlockFrames)) > 0.24f);
+}
+
+TEST_CASE("deck: a loop at the end of a file that is cut to length keeps its beats when the grid is refined",
+          "[engine][deck][loop][sync]")
+{
+    Song song(static_cast<std::int64_t>(64 * 22050.4), 44100, tone(200), 19);
+    song.grid->publish({22050, 0});
+    Player player(song);
+    auto& d = *song.deck;
+    d.seek(22050 * 60);
+    d.setPlaying(true);
+    (void) player.run(10);
+    d.loop(base::LoopAction::Auto, 32);
+    (void) player.run(10);
+    REQUIRE(d.state().loop.active);
+    const auto first = d.state().loop.in;
+    song.grid->publish({(static_cast<double>(song.frames - first) + 0.6) / 4, static_cast<double>(first)});
+    (void) player.run(10);
+    CHECK(d.state().loop.error == base::LoopError::None);
+    CHECK(d.state().loop.out == song.frames);
+    d.loop(base::LoopAction::Half); // still so many beats
+    (void) player.run(10);
+    CHECK(std::abs(d.state().loop.out - d.state().loop.in - (song.frames - first) / 2) <= 1);
+}
