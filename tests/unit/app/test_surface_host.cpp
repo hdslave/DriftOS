@@ -1915,6 +1915,11 @@ TEST_CASE("surface in the app: SCENE MANAGER confirms occupied scenes and patter
     source.name = "Original";
     source.patterns[0].cells[3][4].trig = model::Trig::Full;
     source.patterns[0].length = 32;
+    source.patterns[0].cells[1][2].trig = model::Trig::Half;
+    source.patterns[0].setLock({4, 3, model::LockSlot::Volume, 40.0});
+    source.patterns[4].length = 32;
+    source.patterns[4].cells[1][1].trig = model::Trig::Half;
+    source.patterns[4].setLock({1, 1, model::LockSlot::Volume, 50.0});
     source.patterns[1].cells[5][90].trig = model::Trig::Param; // hidden beyond the current length
     source.tracks[4].motion.push_back({.param = "pitch", .pattern = 2});
     p->scenes[1].bpm = 103.5; // no hits or sample on this scene
@@ -2004,6 +2009,68 @@ TEST_CASE("surface in the app: SCENE MANAGER confirms occupied scenes and patter
         CHECK(scenes[3].patterns[5].cells[2][2].trig == model::Trig::Half);
         CHECK(pat[0].cells[3][4].trig == model::Trig::Full);
     }
+    SECTION("touch overwrite on two lit keys replaces the steps and locks even at the same length")
+    {
+        // Paste from pattern 1 to another visible, populated pattern of equal length.
+        r.touch(264, 364);
+        r.touch(320, 568);
+        r.touch(520, 364); // pattern 5
+        r.touch(520, 568);
+        REQUIRE(shell.popupOpen());
+        shell.frame(dl, ++r.now);
+        r.touch(864, 442); // OVERWRITE
+        REQUIRE_FALSE(shell.popupOpen());
+        const auto& pat = scenes[0].patterns;
+        CHECK(pat[4] == pat[0]);
+        CHECK(pat[4].cells[1][1].trig == model::Trig::Off);
+        CHECK(pat[4].cells[3][4].trig == model::Trig::Full);
+        CHECK(pat[4].lock(4, 3, model::LockSlot::Volume) != nullptr);
+        REQUIRE(r.bus.undo());
+        CHECK(pat[4].cells[1][1].trig == model::Trig::Half);
+        CHECK(pat[4].lock(1, 1, model::LockSlot::Volume) != nullptr);
+        CHECK(pat[4].cells[3][4].trig == model::Trig::Off);
+        CHECK_FALSE(r.bus.canUndo());
+        r.touch(520, 568);
+        REQUIRE(shell.popupOpen());
+        REQUIRE(shell.command({"pattern.delete", 0, 4}));
+        accept(); // a changed destination must not be replaced
+        CHECK(pat[4] == model::Pattern {});
+        REQUIRE(r.bus.undo());
+        CHECK(pat[4].cells[1][1].trig == model::Trig::Half);
+    }
+    SECTION("SEQ. and TRACK retain their own paste and delete controls")
+    {
+        const auto tab = [&](int n) {
+            const auto b = gui::layout::railItem(n);
+            r.touch(b.x + b.w / 2, b.y + b.h / 2);
+            shell.frame(dl, ++r.now);
+        };
+        const auto& cells = scenes[0].patterns[0].cells;
+        tab(1); // SEQ.
+        r.touch(320, 275); // bar 1, track 4
+        r.touch(320, 568);
+        r.touch(320, 239); // bar 1, track 2
+        r.touch(520, 568);
+        REQUIRE_FALSE(shell.popupOpen());
+        CHECK(cells[1][4].trig == model::Trig::Full);
+        CHECK(cells[1][2].trig == model::Trig::Off);
+        r.touch(720, 568); // DELETE just the range
+        CHECK(cells[1][4].trig == model::Trig::Off);
+        CHECK(cells[3][4].trig == model::Trig::Full);
+        REQUIRE(r.bus.undo());
+        REQUIRE(r.bus.undo());
+        CHECK(cells[1][2].trig == model::Trig::Half);
+        tab(2); // TRACK
+        r.touch(1192, 460); // track 4
+        r.touch(320, 568);
+        r.touch(936, 460); // track 2
+        r.touch(520, 568);
+        accept(); // REPLACE
+        CHECK(scenes[0].tracks[1].colour == scenes[0].tracks[3].colour);
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[0].tracks[1].colour == 1);
+        tab(0);
+    }
     SECTION("a stale question never applies another copy")
     {
         r.tap(Control::ExtCopy);
@@ -2067,8 +2134,7 @@ TEST_CASE("surface in the app: ARRANGER paste asks before replacing a row and ap
     REQUIRE(shell.popupOpen());
     SECTION("overwrite in place and restore the complete row")
     {
-        r.ev(Kind::Turn, Control::Selector, 2);
-        r.tap(Control::SelectorPush);
+        r.touch(864, 450); // OVERWRITE
         REQUIRE_FALSE(shell.popupOpen());
         REQUIRE(rows.size() == 2);
         CHECK(rows[0] == before[0]);
