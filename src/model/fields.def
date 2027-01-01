@@ -337,6 +337,7 @@ APP_FIELD(DeckTrack, cue,      5, "")
 APP_FIELD(DeckTrack, hotCues,  6, "")
 APP_FIELD(DeckTrack, pad,      7, "")
 APP_FIELD(DeckTrack, nudge,    8, "deck.nudge")
+APP_FIELD(DeckTrack, followStop, 9, "deck.followStop")
 APP_MODEL_END(DeckTrack)
 
 APP_MODEL_STRUCT(MotionPoint)

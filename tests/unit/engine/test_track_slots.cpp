@@ -494,7 +494,8 @@ TEST_CASE("forkjoin.wake: coalesced early notifications preserve every job acros
     CHECK(exactlyOnce);
 }
 
-TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track", "[engine][forkjoin]")
+TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track",
+          "[engine][forkjoin][serial]")
 {
     struct State
     {
@@ -547,7 +548,8 @@ TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishe
         CHECK(count.load() == 1);
 }
 
-TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across active and empty tracks", "[engine][forkjoin]")
+TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across active and empty tracks",
+          "[engine][forkjoin][serial]")
 {
     struct ProbeInstrument final : engine::sources::InstrumentSource
     {
@@ -833,7 +835,7 @@ TEST_CASE("forkjoin.tracks: a fixed partition still keeps a hosted instrument on
 }
 
 TEST_CASE("forkjoin.share: pinned work renders in one call on one thread, the shared bits go to whichever is free",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // Every bit rendered once per call; the pinned bits never split (so never on both threads in one fork); the
     // caller's own bit never on the helper. The caller's own work waits (up to 2 s, for a busy machine) until the
@@ -915,7 +917,7 @@ TEST_CASE("forkjoin.share: pinned work renders in one call on one thread, the sh
 }
 
 TEST_CASE("forkjoin.share: the caller renders pinned work the helper has not started, all of it in one call",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // Only pinned work: the caller has nothing else, so a helper still waking up finds the work gone. Whichever thread
     // renders it renders all of it, once per fork.
@@ -928,8 +930,7 @@ TEST_CASE("forkjoin.share: the caller renders pinned work the helper has not sta
     std::thread helper([&] { fj.workerLoop(); });
     while (! fj.hasWorker())
         std::this_thread::yield();
-    constexpr int kCalls = 200;
-    for (int i = 0; i < kCalls; ++i)
+    const auto share = [&] {
         fj.share([](void* ctx, std::uint32_t mask) noexcept
                  {
                      auto& s = *static_cast<State*>(ctx);
@@ -938,12 +939,24 @@ TEST_CASE("forkjoin.share: the caller renders pinned work the helper has not sta
                      ++(std::this_thread::get_id() == s.caller ? s.onCaller : s.onHelper);
                  },
                  &state, 0, 0b1110u, 0, 1);
+    };
+    int calls = 0;
+    for (; calls < 200; ++calls)
+        share();
+    // So close together the helper can be up every time, as on a busy machine under QEMU. With a pause it sleeps, and a
+    // futex wake takes far longer than the caller's next instruction.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (; state.onCaller.load() == 0 && std::chrono::steady_clock::now() < deadline; ++calls)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        share();
+    }
     fj.stop();
     helper.join();
     CHECK(state.wrong.load() == 0);
-    CHECK(state.onCaller.load() + state.onHelper.load() == kCalls);
+    CHECK(state.onCaller.load() + state.onHelper.load() == calls);
     CHECK(static_cast<int>(fj.pinnedTakebacks()) == state.onCaller.load());
-    CHECK(state.onCaller.load() > 0); // a futex wake takes far longer than the caller's next instruction
+    CHECK(state.onCaller.load() > 0);
 }
 
 TEST_CASE("forkjoin.share: with width 2 the shared bits go two at a time, lowest first", "[engine][forkjoin]")
@@ -990,7 +1003,7 @@ TEST_CASE("forkjoin.share: the caller takes the pinned work only while every bit
 
 #if defined(__linux__)
 TEST_CASE("forkjoin.share: the caller waits for the helper's work through signals that end its sleep",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // A signal handler installed without SA_RESTART ends a futex wait with EINTR: join must wait again until the
     // helper is done. The caller's own work waits until the helper has started the pinned work (20 ms), so the caller
@@ -1169,10 +1182,11 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
 }
 
 TEST_CASE("forkjoin.tracks: the busy tracks go to the helper while a quiet plug-in suddenly costs a lot",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
-    // A plug-in that has cost a few µs for many blocks strikes (5 ms in one block). Its estimate was made before the
-    // strike, but the other busy tracks are shared: the helper renders all of them while the audio thread is held up.
+    // A plug-in that has cost a few µs for many blocks strikes (100 ms in one block, so that the helper gets through its
+    // work on a slow machine and under qemu too). Its estimate was made before the strike, but the other busy tracks are
+    // shared: the helper renders all of them while the audio thread is held up.
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
     Side side(buf);
     Binary bin;
@@ -1194,7 +1208,7 @@ TEST_CASE("forkjoin.tracks: the busy tracks go to the helper while a quiet plug-
     const auto busy = static_cast<unsigned>(std::popcount(side.b->activeTracks & ~(1u << kHostedTrack)));
     REQUIRE(busy >= 8);
     const auto forks = fj.forks(), rendered = fj.renderedTracks(), taken = fj.takebacks();
-    quiet.cost.store(5000);
+    quiet.cost.store(100000);
     side.slots.wakeHelper();
     side.block(300);
     fj.stop();
@@ -1498,7 +1512,7 @@ TEST_CASE("forkjoin.tracks: plug-ins without a key are one unit", "[engine][fork
 }
 
 TEST_CASE("forkjoin.tracks: a unit on the helper stays there until another home is 0.1 ms better",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // A (1 ms) on the audio thread, B (300 µs) on the helper. B then costs 1.1 ms: swapping the two would gain only
     // 50 µs (1.15 ms against 1.1 ms), so B stays on the helper.

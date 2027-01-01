@@ -97,6 +97,7 @@ struct NoteEvent
     bool scalePad = false;           // physical pad pressed in SCALE mode
     bool pluginScalePad = false;    // a physical SCALE press routed to a plug-in, even at zero transpose
     DeckPad deck = DeckPad::Play; // a DECK track's live pads and MIDI keys
+    bool cueHeld = false;         // its hot cue is held down: the release comes as an Off with the same pad or key
     bool chordMember = false; // a delayed attack owned by noteId, already resolved
     bool notesLater = false; // all of the trigger's notes come later, as chord members: this event starts none
     int memberLength = 0; // MIDI duration at the original attack; on a PLUGIN track the note's own (OwnNotes), or 0
@@ -107,6 +108,7 @@ struct NoteEvent
     bool toStep = false;            // a pad press that a held step took, or a repeat of it: not recorded
     std::uint8_t restNotes = 0;     // bit i: the step's NOTE i + 1 is left out (DRUM MACHINE: the kit dropped it)
     std::int32_t gateFrames = 0;    // a sequenced note's scheduled duration, also used by retriggers and MIDI FX
+    std::uint8_t swung = 0;         // SWING, 1/300 step, that delays the start and not the end (a stock project's MIDI)
     std::int8_t transposed = 0;     // of `semitones`, the TRANSPOSE the router added (a step's)
     bool ownTranspose = false;      // the track's plug-in adds TRANSPOSE itself, live notes included: none is in here
 

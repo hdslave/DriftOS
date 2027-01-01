@@ -101,13 +101,64 @@ TEST_CASE("sfz: only what is below the instrument's folder or in the same Sample
     const Rig rig;
     CHECK(rig.of("<region> sample=../Shared/a.wav <region> sample=../../a.wav <region> sample=/etc/a.wav "
                  "<region> sample=C:/a.wav <region> sample=x/../b.wav <region> sample=.. <region> sample=../Kit") ==
-          Names {"../Shared/a.wav", "x/../b.wav", "../Kit"});
+          Names {"../Shared/a.wav", "a.wav", "x/../b.wav", "../Kit"});
     CHECK(rig.of("<region> sample=./a.wav <region> sample=b/./c.wav <region> sample=a.wav <region> sample=b/. "
                  "<region> sample=b/ <region> sample=x/../../../a.wav") == Names {"a.wav", "b/c.wav", "b"});
     const auto alone = rig.tmp.dir() / "Instruments" / "Piano";
     fs::create_directories(alone);
     std::ofstream(alone / "p.sfz") << "<region> sample=../a.wav <region> sample=deep/b.wav";
-    CHECK(sfzFiles(alone / "p.sfz") == Names {"deep/b.wav"});
+    CHECK(sfzFiles(alone / "p.sfz") == Names {"a.wav", "deep/b.wav"});
+    std::ofstream(alone.parent_path() / "a.wav") << "a"; // not a folder of samples: another instrument's, maybe
+    CHECK(sfzFiles(alone / "p.sfz") == Names {"a.wav", "deep/b.wav"});
+}
+
+TEST_CASE("sfz: a file that is not where the instrument says is found by the last parts of its path", "[sfz]")
+{
+    const Rig rig;
+    for (const auto* name : {"wav/a.wav", "../Drums/Old/b.wav", "c.wav", "../d.wav", "Old/e.wav", "../Drums/Old/e.wav", "f/g.wav",
+                             "../../far.wav", "../../x/far.wav", "../lost/c.wav", "../c.wav"})
+        rig.write(name, name);
+    const auto one = [&rig](const std::string& name) { return rig.of("<region> sample=" + name); };
+    CHECK(one("C:\\Kits\\wav\\a.wav") == Names {"wav/a.wav"});
+    CHECK(one("/home/me/Drums/Old/b.wav") == Names {"../Drums/Old/b.wav"});
+    CHECK(one("gone/c.wav") == Names {"c.wav"});
+    CHECK(one("gone/d.wav") == Names {"gone/d.wav"});             // a name alone only counts in the instrument's folder
+    CHECK(one("D:/Drums/Old/e.wav") == Names {"../Drums/Old/e.wav"}); // the longest end of the path first
+    CHECK(one("D:/New/Old/e.wav") == Names {"Old/e.wav"});        // then the nearest folder
+    // Through a folder that is not there, too. The last parts of the path would lead to another file, or to none.
+    CHECK(one("gone/../wav/a.wav") == Names {"wav/a.wav"});
+    CHECK(one("lost/.././c.wav") == Names {"c.wav", "../lost/c.wav"}); // the other one is what Palette 0.1.0 plays
+    CHECK(rig.of("<control> default_path=gone\\ <region> sample=..\\..\\d.wav") == Names {"../d.wav"});
+    CHECK(one("wav/../c.wav") == Names {"wav/../c.wav"});         // as the instrument says, where that is enough
+    CHECK(rig.of("<control> default_path=wav <region> sample=../../c.wav") == Names {"wav/../../c.wav"});
+    CHECK(rig.of("<control> default_path=gone <region> sample=../../c.wav") == Names {"../c.wav", "c.wav"});
+    CHECK(one("C:/x/far.wav") == Names {"far.wav"});              // it may not have that one
+    CHECK(rig.of("<control> default_path=wav <region> sample=a.wav") == Names {"wav/a.wav"}); // without its last stroke
+    CHECK(rig.of("<control> default_path=C:\\f <region> sample=g.wav") == Names {"f/g.wav"});
+    CHECK(one("1/2/3/4/5/f/g.wav") == Names {"f/g.wav"});
+    rig.write("4/5/6/7/8/9/h.wav", "seven parts are one too many");
+    CHECK(one("C:/4/5/6/7/8/9/h.wav") == Names {"h.wav"});
+
+    // An included part too, but never one that is still being read.
+    rig.write("Parts/low.sfz", "<region> sample=low.wav\n#include \"C:/Parts/low.sfz\"\n#include \"C:/Kit/test.sfz\"\n");
+    CHECK(rig.of("#include \"D:/Parts/low.sfz\"\n<region> sample=c.wav") ==
+          Names {"Parts/low.sfz", "low.sfz", "test.sfz", "low.wav", "c.wav"});
+}
+
+TEST_CASE("sfz: a copy of an instrument has its own files first, then those of the other one", "[sfz]")
+{
+    const Rig rig;
+    const auto copy = rig.tmp.dir() / "Song.sixteen/plugin-files/shared/Samples/Kit";
+    const std::string text = "<region> sample=C:/Kits/wav/a.wav <region> sample=b.wav <region> sample=C:/Drums/c.wav <region> sample=d.wav";
+    rig.write("k.sfz", text);
+    for (const auto* name : {"Kits/wav/a.wav", "b.wav", "../Drums/c.wav"})
+        rig.write(name, "of the library");
+    fs::create_directories(copy / "wav");
+    std::ofstream(copy / "k.sfz") << text;
+    std::ofstream(copy / "wav/a.wav") << "of the project";
+    CHECK(sfzFiles(copy / "k.sfz") == Names {"wav/a.wav", "b.wav", "c.wav", "d.wav"});
+    CHECK(sfzFiles(copy / "k.sfz", rig.folder / "k.sfz") == Names {"wav/a.wav", "b.wav", "../Drums/c.wav", "d.wav"});
+    CHECK(sfzFiles(copy / "k.sfz", rig.folder / "gone.sfz").size() == 4);
 }
 
 TEST_CASE("sfz: the search ends where every player gives up", "[sfz]")
@@ -120,6 +171,11 @@ TEST_CASE("sfz: the search ends where every player gives up", "[sfz]")
     const std::string half = "#include \"half.sfz\"\n";
     CHECK(rig.of(half + "<region> sample=b.wav") == Names {"half.sfz", "h.wav", "b.wav"});
     CHECK(rig.of(half + half + "<region> sample=b.wav") == Names {"half.sfz", "h.wav"});
+
+    std::string many;
+    for (int i = 0; i < 100'000; ++i)
+        many += "<a>";
+    CHECK(rig.of("<region> sample=a.wav " + many + "<region> sample=b.wav") == Names {"a.wav"});
 
     const auto part = [](int n) { return "part" + std::to_string(n) + ".sfz"; };
     for (int n = 1; n < 9; ++n)

@@ -31,6 +31,7 @@ SongData made()
     d.analysed = true;
     d.grid = {21000.0 / 3.0, 123.4567890123};
     d.framesPerColumn = 367;
+    d.beatOne = 22222;
     d.cue = 4000;
     d.hotCues[0] = 0;
     d.hotCues[15] = 441000;
@@ -103,6 +104,11 @@ TEST_CASE("song store: only a song's id names a file, and a damaged one reads as
     CHECK(old->cue == 50);
     CHECK(old->hotCues[2] == 60);
     CHECK(old->hotCues[3] == SongData::kNoCue);
+    CHECK(old->beatOne == -1);
+    put("driftos-song 1\nframes 100\nrate 44100\nbeat-one 99\n");
+    CHECK(store.read(kSong)->beatOne == 99);
+    put("driftos-song 1\nframes 100\nrate 44100\nbeat-one 100\n");
+    CHECK(store.read(kSong)->beatOne == -1);
 }
 
 TEST_CASE("song store: the latest data stays, and the list names and removes songs", "[services][deck][store]")

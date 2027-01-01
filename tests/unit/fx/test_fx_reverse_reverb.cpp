@@ -254,7 +254,7 @@ TEST_CASE("Reverse Reverb keeps a clear wet spectrum across TIME and SHAPE", "[f
             const auto mean = [&](double low, double high)
             { return std::accumulate(bin(low), bin(high), 0.0) / static_cast<double>(bin(high) - bin(low)); };
             const auto mid = mean(500, 3000);
-            const double peak = *std::max_element(bin(120), bin(8000));
+            const auto peak = static_cast<double>(*std::max_element(bin(120), bin(8000)));
             CHECK(mid > 0.50);                    // preserve useful wet level
             CHECK(peak < 4.0 * mid);              // within 6 dB of the midband
             CHECK(mean(30, 120) < 0.18 * mid);    // leave space for bass and kick

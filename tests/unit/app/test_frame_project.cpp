@@ -1694,6 +1694,13 @@ TEST_CASE("Frame area: on a read-only DriftOS stick, messages name that stick an
     rig.save("Hardcore House");
     CHECK_FALSE(rig.ok);
     CHECK(rig.message == "Could not save Hardcore House: the DriftOS stick is read-only");
+    const auto done = [&](bool k, std::string why) { rig.ok = k, rig.message = std::move(why); };
+    rig.src->exportScene("Intro", done);
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.message == "Could not export Intro: the DriftOS stick is read-only");
+    rig.src->savePackage("Intro", done);
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.message == "Could not save Intro: the DriftOS stick is read-only");
 
     const auto theirs = rig.dir / "freesp16-data" / "freesp16" / "Projects" / "Theirs.sixteen";
     REQUIRE(services::store::saveBundle(*model::newProject(), theirs));

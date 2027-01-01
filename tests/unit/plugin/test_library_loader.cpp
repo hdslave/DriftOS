@@ -61,7 +61,7 @@ TEST_CASE("library loader: a read is paced by its size and never paced longer th
 }
 
 TEST_CASE("library loader: a binary is read at its pace, then opened; the registry then holds it",
-          "[plugin][clap][loader]")
+          "[plugin][clap][loader][serial]")
 {
     const std::string path = fixturePath();
     const auto size = std::filesystem::file_size(path);
@@ -115,7 +115,7 @@ TEST_CASE("library loader: a binary the registry holds is ready at once; a missi
     CHECK(loader.state("never.asked") == State::Unknown);
 }
 
-TEST_CASE("library loader: closing stops a long paced read at its next piece", "[plugin][clap][loader]")
+TEST_CASE("library loader: closing stops a long paced read at its next piece", "[plugin][clap][loader][serial]")
 {
     const std::string path = fixturePath();
     DsoRegistry reg;
@@ -191,7 +191,7 @@ TEST_CASE("plugin registry: a binary opened to be locked later is locked by the 
     CHECK(now.lockedKiB == now.rssKiB);
 }
 
-TEST_CASE("library loader: an urgent binary loads before the others waiting", "[plugin][clap][loader]")
+TEST_CASE("library loader: an urgent binary loads before the others waiting", "[plugin][clap][loader][serial]")
 {
     const std::string first = fixturePath();
     const std::string other = canonical(plugintest::effectFixture());

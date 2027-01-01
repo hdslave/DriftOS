@@ -21,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <random>
 #include <set>
 #include <span>
@@ -299,6 +300,42 @@ TEST_CASE("store: a FAT save of a project over itself moves its samples, without
     CHECK(readText(bundle / "samples" / "kick.wav.dat") == "newer");
     CHECK_FALSE(fs::exists(bundle / "samples" / "snare.wav"));
     CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+}
+
+TEST_CASE("store: whoever opens a project's files is told while a save has them away", "[services][store]")
+{
+    const auto mode = GENERATE(Mode::Posix, Mode::Fat);
+    const auto fault = GENERATE(Fault::None, Fault::Fail);
+    const auto dir = scratch("while-away");
+    const auto bundle = bundleWithSamples(dir);
+    int held = 0, calls = 0;
+    const auto hold = [&]() -> std::shared_ptr<void> {
+        checkWhole(bundle, 1); // up to then
+        ++held;
+        ++calls;
+        return {&held, [&](void*) {
+                    checkWhole(bundle, fault == Fault::None ? 2 : 1); // from then on
+                    --held;
+                }};
+    };
+    AtomicWriter w(bundle, mode);
+    w.whileAway(hold);
+    stage(w, 2);
+    REQUIRE(w.carryOver(bundle, isChunk).ok());
+    w.setFaultHook([&](Step step) {
+        if (step == Step::Install || step == Step::Move)
+            CHECK(held == 1);
+        return step == Step::Install ? fault : Fault::None;
+    });
+    CHECK(w.commit().ok() == (fault == Fault::None));
+    CHECK(held == 0);
+    CHECK(calls == 1);
+
+    AtomicWriter first(dir / "New.sixteen", mode); // nothing is there yet
+    first.whileAway(hold);
+    stage(first, 1);
+    REQUIRE(first.commit().ok());
+    CHECK(calls == 1);
 }
 
 TEST_CASE("store: a fault at any step of a FAT save over itself loses no sample", "[services][store]")
@@ -1162,7 +1199,8 @@ TEST_CASE("store: the file system type picks the FAT variant", "[services][store
     CHECK(w.mode() == Mode::Posix);
 }
 
-TEST_CASE("store: SIGKILL at any moment of a save loop keeps a complete bundle, old or new", "[services][store]")
+TEST_CASE("store: SIGKILL at any moment of a save loop keeps a complete bundle, old or new",
+          "[services][store][serial]")
 {
     const char* env = std::getenv("RELIABILITY_KILLS");
     const int kills = env != nullptr ? std::max(1, std::atoi(env)) : 40;

@@ -119,6 +119,8 @@ std::optional<SongData> SongStore::read(std::string_view song) const
             d.grid = {reals[0], reals[1]};
         else if (key == "column" && numbers(value, one))
             d.framesPerColumn = one[0];
+        else if (key == "beat-one" && numbers(value, one))
+            d.beatOne = one[0];
         else if (key == "cue" && numbers(value, one))
             d.cue = one[0];
         else if (key == "hotcue" && numbers(value, two) && two[0] >= 0 && two[0] < base::kPads)
@@ -127,6 +129,8 @@ std::optional<SongData> SongStore::read(std::string_view song) const
     const auto inSong = [&d](std::int64_t frame) { return frame >= 0 && frame <= d.frames; };
     if (d.frames <= 0 || ! std::isfinite(d.sampleRate) || d.sampleRate <= 0 || d.sampleRate > SongReader::kMaxRate)
         return std::nullopt;
+    if (d.beatOne < 0 || d.beatOne >= d.frames)
+        d.beatOne = -1;
     if (! inSong(d.cue))
         d.cue = 0;
     for (auto& c : d.hotCues)
@@ -214,6 +218,8 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
                   data.grid.downbeat, static_cast<long long>(data.framesPerColumn), static_cast<long long>(data.cue));
     std::string text = std::string(kFirstLine) + "\nname " + oneLine(data.name) + "\npath " + oneLine(data.path) +
                        "\n" + numbers;
+    if (data.beatOne >= 0)
+        text += "beat-one " + std::to_string(data.beatOne) + "\n";
     for (std::size_t i = 0; i < data.hotCues.size(); ++i)
         if (data.hotCues[i] != SongData::kNoCue)
             text += "hotcue " + std::to_string(i) + " " + std::to_string(data.hotCues[i]) + "\n";

@@ -17,6 +17,7 @@ namespace
 {
 constexpr std::string_view kBundleEnd = ".sixteen/", kShared = "shared/", kOther = "other/";
 constexpr std::size_t kLongestName = 1023; // in both formats
+constexpr std::uint32_t kMostNames = 256;   // Foundry has far fewer drums
 
 class Reader
 {
@@ -63,7 +64,7 @@ bool readFoundry(Reader r, std::vector<Name>& out)
         return false;
     if (! r.is("WAVE"))
         return true;
-    if (! r.number(version, 4) || version != 1 || ! r.number(count, 4))
+    if (! r.number(version, 4) || version != 1 || ! r.number(count, 4) || count > kMostNames)
         return false;
     for (std::uint32_t i = 0; i < count; ++i)
     {
@@ -223,7 +224,7 @@ void ProjectFiles::setBundle(fs::path bundle, bool same)
     {
         away_.clear();
         picked_.clear();
-        replaced_ = false;
+        pickedOne_ = false;
     }
 }
 
@@ -249,14 +250,56 @@ void ProjectFiles::saved(const AllPicked& taken, const std::set<std::string>& do
     });
 }
 
-bool ProjectFiles::missedCopyOf(const Files& files) const
+ProjectFiles::Opening::Opening(ProjectFiles* files, bool wait) : files_(files)
+{
+    if (files_ == nullptr)
+        return;
+    std::unique_lock lock(files_->gate_);
+    if (wait)
+        files_->gateMoved_.wait(lock, [this] { return ! files_->takenAway_; });
+    missed_ = files_->takenAway_;
+    if (! missed_)
+        ++files_->opening_;
+}
+
+ProjectFiles::Opening::~Opening()
+{
+    if (files_ == nullptr || missed_)
+        return;
+    {
+        const std::lock_guard lock(files_->gate_);
+        --files_->opening_;
+    }
+    files_->gateMoved_.notify_all();
+}
+
+std::shared_ptr<void> ProjectFiles::takeAway()
+{
+    std::unique_lock lock(gate_);
+    gateMoved_.wait(lock, [this] { return opening_ == 0 && ! takenAway_; });
+    takenAway_ = true;
+    return {this, [this](void*) {
+                {
+                    const std::lock_guard back(gate_);
+                    takenAway_ = false;
+                }
+                back_ = true;
+                gateMoved_.notify_all();
+            }};
+}
+
+bool ProjectFiles::missedCopyOf(const Files& files, bool missed) const
 {
     const std::lock_guard lock(mutex_);
-    return std::ranges::any_of(files, [this](const auto& given) {
+    return std::ranges::any_of(files, [&](const auto& given) {
         const auto& [file, name] = given;
+        const auto path = bundle_ / projectCopyOf(name);
+        const auto copy = NamedFileStamp::of(path);
+        if (file == path)
+            return missed && copy;
         if (! away_.contains(name) || picked_.contains(name))
             return false;
-        const auto copy = NamedFileStamp::of(bundle_ / projectCopyOf(name)), now = NamedFileStamp::of(file);
+        const auto now = NamedFileStamp::of(file);
         return copy && ! (now && now->same(*copy));
     });
 }
@@ -297,8 +340,7 @@ std::vector<std::byte> ProjectFiles::fromPlugin(const Plugin& plugin, std::span<
         else if (const auto stamp = NamedFileStamp::of(file))
         {
             picked_.insert_or_assign(name, Picked {file, *stamp, ++picks_});
-            if (has(name))
-                replaced_ = true;
+            pickedOne_ = true;
         }
         return name;
     });

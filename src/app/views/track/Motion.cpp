@@ -623,14 +623,28 @@ void registerMotion(UiRouter& r, Shared& sh)
         std::snprintf(line, sizeof line, "Clear the motion of %d parameter%s on track %d, this pattern?", c.b,
                       c.b == 1 ? "" : "s", track + 1);
         m.lines.emplace_back(line);
+        const auto target = part->at(track);
+        const auto& lanes = part->lanesOf(track);
+        const auto takes = std::count_if(lanes.begin(), lanes.end(), [&](const auto& lane) {
+            return lane.pattern == target.pattern && ! noteData(lockSlotOfParam(lane.param)); // those are kept
+        });
+        if (takes > 0) // they are not among the parameters counted above
+        {
+            std::snprintf(line, sizeof line, "This also clears %d recorded take%s.", static_cast<int>(takes),
+                          takes == 1 ? "" : "s");
+            m.lines.emplace_back(line);
+        }
         m.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"CLEAR", gui::ButtonStyle::Destructive}};
         m.defaultButton = 0;
         const auto generation = part->sh.bus().generation();
-        const auto target = part->at(track);
         m.onResult = [part, generation, target](int button) {
-            if (button == 1 && part->sh.bus().generation() == generation && part->sh.scene() == target.scene &&
+            if (button != 1)
+                return;
+            if (part->sh.bus().generation() == generation && part->sh.scene() == target.scene &&
                 part->sh.pattern() == target.pattern)
                 part->clearAll(target.track);
+            else if (part->sh.ctx.host != nullptr) // the song went on behind the dialog
+                part->sh.ctx.host->showToast("Another pattern is on now. Nothing was cleared");
         };
         part->sh.ctx.host->showMessage(std::move(m));
         return true;

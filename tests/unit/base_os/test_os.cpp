@@ -80,7 +80,7 @@ TEST_CASE("Time: raw media clock advances independently or reports unavailable")
     CHECK(((a == -1 && b == -1) || (a >= 0 && b > a)));
 }
 
-TEST_CASE("Timer + Poller: periodic expirations wake the poller")
+TEST_CASE("Timer + Poller: periodic expirations wake the poller", "[serial]")
 {
     Timer t;
     REQUIRE(t.valid());
@@ -125,7 +125,7 @@ TEST_CASE("Event + Poller: a signal from another thread wakes the poller; consum
     REQUIRE(p.remove(e.nativeHandle()));
 }
 
-TEST_CASE("WaitWord: times out while equal, wakes when changed")
+TEST_CASE("WaitWord: times out while equal, wakes when changed", "[serial]")
 {
     std::atomic<std::uint32_t> word {5};
     const auto t0 = monotonicNs();
@@ -350,7 +350,7 @@ TEST_CASE("Cpu: counts and features")
     REQUIRE(stampNs() >= a);
 }
 
-TEST_CASE("Process: spawn, exit status, output capture, kill")
+TEST_CASE("Process: spawn, exit status, output capture, kill", "[serial]")
 {
     auto ok = Child::spawn("/bin/sh", {"-c", "echo hello; exit 3"}, scratch("child.txt").string());
     REQUIRE(ok.ok());
@@ -396,7 +396,8 @@ struct Ended
 // Runs `body` in a child that reports to a pipe and has a receipt to leave.
 template <typename Body> Ended endOf(Body&& body)
 {
-    const auto receipt = scratch("receipt").string();
+    // Several cases use this, side by side.
+    const auto receipt = scratch(("receipt-" + std::to_string(processId())).c_str()).string();
     std::filesystem::remove(receipt);
     std::filesystem::remove(receipt + ".power");
     Ended ended;
@@ -427,6 +428,8 @@ template <typename Body> Ended endOf(Body&& body)
     ended.left = std::filesystem::is_regular_file(receipt);
     ended.receipt = content(receipt);
     ended.why = content(receipt + ".power");
+    std::filesystem::remove(receipt);
+    std::filesystem::remove(receipt + ".power");
     return ended;
 }
 [[noreturn]] void hang()

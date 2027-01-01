@@ -569,6 +569,45 @@ TEST_CASE("fx.compressor: live SC HPF sweeps and OFF/ON toggles stay finite and 
     }
 }
 
+TEST_CASE("fx.compressor: it compresses again after a NaN from the effect before it", "[fx][compressor][schpf]")
+{
+    constexpr int kBad = 40, kBlocks = 400;
+    for (const float hpf : {0.0f, 0.5f})
+        for (const int detect : {0, 1})
+            for (const bool vector : {true, false})
+            {
+                CAPTURE(hpf, detect, vector);
+                Compressor hit, clean;
+                for (auto* c : {&hit, &clean})
+                {
+                    c->prepare(44100.0, N);
+                    compressing(*c);
+                    c->setParam(Compressor::kParamScHpf, hpf);
+                    c->setOption(Compressor::kOptDetect, detect);
+                    c->reset();
+                }
+                const auto ctx = fxtest::context();
+                const auto in = noise(kBlocks * N, 7, 0.7f);
+                float worst = 0.0f;
+                for (int b = 0; b < kBlocks; ++b)
+                {
+                    alignas(16) float l[N], r[N], cl[N], cr[N];
+                    for (auto* x : {l, r, cl, cr})
+                        std::copy_n(in.data() + b * N, N, x);
+                    if (b == kBad)
+                        l[5] = r[5] = std::numeric_limits<float>::quiet_NaN();
+                    if (vector)
+                        hit.process(l, r, ctx), clean.process(cl, cr, ctx);
+                    else
+                        hit.processScalar(l, r), clean.processScalar(cl, cr);
+                    for (int i = 0; i < N && b > kBlocks - 40; ++i)
+                        worst = std::max(worst, std::isfinite(l[i]) ? std::fabs(l[i] - cl[i]) : 1.0f);
+                }
+                CHECK(clean.telemetry(Compressor::kTelMinGain) < 0.5f);
+                CHECK(worst < 1e-3f);
+            }
+}
+
 TEST_CASE("fx.compressor: Sixteen profile is bit-exact transparent below threshold and at 1:1",
           "[fx][compressor][quality]")
 {

@@ -687,7 +687,7 @@ struct Editor
                     undoSteps.clear();
                 undoStep = a == Action::Write ? d.step : -2;
                 undoSteps.push_back(undoStep);
-                if (undoSteps.size() > 4)
+                if (undoSteps.size() > edit::UndoStack::kAppMaxEntries)
                     undoSteps.erase(undoSteps.begin());
                 undoRevision = currentRevision();
             }

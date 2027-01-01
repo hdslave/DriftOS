@@ -103,7 +103,7 @@ public:
     bool snapshotPending() const noexcept { return saving() || autosave_.busy(); }
     // Finishes a save in flight here (its completion runs).
     // `leaving`: the player turns the unit off or exits. The project is saved, but no further samples are copied into it:
-    // the next SAVE does that.
+    // the next SAVE does that. (Not those that replace one of its own: domain/PluginFiles.h.)
     void waitForSave(bool leaving = false);
     std::uint64_t savesEnded() const noexcept { return savesEnded_; } // well or not
     base::Result<void> open(const std::filesystem::path& bundle);
@@ -187,6 +187,7 @@ public:
         std::function<domain::pluginFiles::Sources(bool all)> sources {};
         // The project at bundle() has them now, as far as `collected` says.
         std::function<void(const domain::pluginFiles::Sources&, const domain::pluginFiles::Collected&)> saved {};
+        std::function<std::shared_ptr<void>()> away {}; // store::AtomicWriter::whileAway. On the thread that saves
     };
     void setPluginFiles(PluginFiles hooks) { pluginFiles_ = std::move(hooks); }
 

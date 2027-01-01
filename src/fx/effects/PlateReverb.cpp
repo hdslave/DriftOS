@@ -10,6 +10,7 @@
 #include "fx/effects/Effects.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace fx
 {
@@ -908,6 +909,8 @@ template <bool Vector> void PlateReverb::run(float* left, float* right) noexcept
     else
         pwet = primed_ ? runBlock<false, false>(left, right, left, right, fb0, dfb, s0, ds)
                        : runBlock<true, false>(left, right, left, right, fb0, dfb, s0, ds);
+    if (std::isnan(pwet)) // the tank is cleared of it as of a tail that has died, which is not to be put off
+        pwet = 0.0f;
     preCur_ = preLen_;
     if (! primed_ && w_ >= guardUntil_)
     {

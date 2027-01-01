@@ -245,7 +245,7 @@ base::Result<int> PluginFxSlots::saveDirty(const clap::StateStore& store, bool s
             {
                 auto& inst = s.node->instance();
                 const bool capture = settle && (inst.snapshotStateOnDemand() || s.controls->hasPendingPad());
-                if ((inst.stateDirty() || capture) && inst.canSaveState())
+                if ((inst.stateDirtyNow() || capture) && inst.canSaveState())
                 {
                     auto st = settle ? s.controls->saveSettledState() : inst.saveState();
                     if (! st)
@@ -422,7 +422,7 @@ void PluginFxSlots::beginDown(int scene, int slot)
     // running it: they would never be delivered). An unmount drops the slot: no state kept.
     auto& inst = s.node->instance();
     if (! s.unmountWhenDown &&
-        (inst.stateDirty() || inst.snapshotStateOnDemand() || s.controls->hasPendingPad() || s.state.empty()))
+        (inst.stateDirtyNow() || inst.snapshotStateOnDemand() || s.controls->hasPendingPad() || s.state.empty()))
         if (auto st = s.controls->saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
         {
             s.state = std::move(st.value());
@@ -479,7 +479,7 @@ base::Result<std::vector<std::byte>> PluginFxSlots::stateNow(int scene, int slot
     if (s.node != nullptr && s.phase == Phase::Live)
     {
         auto& inst = s.node->instance();
-        if (inst.stateDirty() || inst.snapshotStateOnDemand() || s.controls->hasPendingPad())
+        if (inst.stateDirtyNow() || inst.snapshotStateOnDemand() || s.controls->hasPendingPad())
             if (auto st = s.controls->saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
             {
                 s.state = std::move(st.value());

@@ -3396,27 +3396,40 @@ void sayRouteOff(Node& node, int shownScene = -1)
             sayRouteOff(child, shownScene);
 }
 
-// `project` as a package, opened in stock firmware, changed with `edit` there, saved, and opened here with the package's
-// settings. What stock shows must be what stock saved.
-std::unique_ptr<model::Project> editedInStock(const model::Project& project, const std::function<void(model::Project&)>& edit,
-                                              bool shownInStock = true, bool earlierExport = false)
+// `project` as a package with its settings, opened in stock firmware. Several edits can start from it.
+struct StockCopy
 {
-    auto package = packaged(project);
-    if (earlierExport)
-        sayRouteOff(package);
-    const auto settings = makeProjectSidecar(project, package, -1, {}, true);
-    REQUIRE(settings);
-    auto stock = package;
-    saveAsStock(stock, 0);
-    const auto changed = importOf(stock);
+    explicit StockCopy(const model::Project& project, bool earlier = false) : package(packaged(project)), earlierExport(earlier)
+    {
+        if (earlierExport)
+            sayRouteOff(package);
+        auto made = makeProjectSidecar(project, package, -1, {}, true);
+        REQUIRE(made);
+        settings = std::move(made.value());
+        auto stock = package;
+        saveAsStock(stock, 0);
+        opened = importOf(stock);
+    }
+    Node package;
+    std::vector<std::byte> settings;
+    std::unique_ptr<const model::Project> opened;
+    bool earlierExport;
+};
+
+// `copy` changed with `edit` in stock firmware, saved, and opened here with the package's settings. What stock shows must
+// be what stock saved.
+std::unique_ptr<model::Project> editedInStock(const StockCopy& copy, const std::function<void(model::Project&)>& edit,
+                                              bool shownInStock = true)
+{
+    const auto changed = std::make_unique<model::Project>(*copy.opened);
     edit(*changed);
     ExportOptions options;
     options.sampleUrl = [](const model::SampleRef& ref) -> std::optional<std::string> { return ref.path; };
     auto saved = exportTree(*changed, nullptr, options);
     REQUIRE(saved);
-    if (earlierExport)
+    if (copy.earlierExport)
         sayRouteOff(saved->tree, 0);
-    const auto merged = editedSidecar(settings.value(), package, saved->tree, {16, 0.5});
+    const auto merged = editedSidecar(copy.settings, copy.package, saved->tree, {16, 0.5});
     REQUIRE(merged);
     auto back = importOf(saved->tree);
     REQUIRE(restoreProjectSidecar(merged.value(), saved->tree, *back));
@@ -3431,6 +3444,10 @@ std::unique_ptr<model::Project> editedInStock(const model::Project& project, con
     if (shownInStock)
         sameProject(*shown(*back), *shown(*importOf(saved->tree)));
     return back;
+}
+std::unique_ptr<model::Project> editedInStock(const model::Project& project, const std::function<void(model::Project&)>& edit)
+{
+    return editedInStock(StockCopy(project), edit);
 }
 
 // Settings of DriftOS in the places that edits touch.
@@ -3470,31 +3487,58 @@ std::unique_ptr<model::Project> projectToEdit()
     scene.tracks[4].motion = {{.param = "volume", .pattern = 2, .points = {{.position = 3.0, .value = 7.0}}}};
     return project;
 }
-} // namespace
 
-TEST_CASE("stock project edits: what stock firmware did not touch keeps its DriftOS settings",
-          "[services][interop][sp16x][stock-save][stock-edits]")
+// projectToEdit() edited in stock firmware. An export and an import take seconds with the sanitizers, and every SECTION
+// starts from the top of its test case: what no edit changes is therefore made once a process.
+struct StockEdits
 {
-    using namespace model;
-    const auto project = projectToEdit();
-    const auto& ours = project->scenes[0];
-    const auto open = [&](const auto& edit) { return editedInStock(*project, edit); };
-    const auto fifth = [](const Project& p, int step, int track) {
+    static const model::Project& project()
+    {
+        static const std::unique_ptr<const model::Project> made = projectToEdit();
+        return *made;
+    }
+    static const StockCopy& copy()
+    {
+        static const StockCopy made(project());
+        return made;
+    }
+    static std::unique_ptr<model::Project> open(const std::function<void(model::Project&)>& edit)
+    {
+        return editedInStock(copy(), edit);
+    }
+    static const model::Project& unedited()
+    {
+        static const std::unique_ptr<const model::Project> made = open([](model::Project&) {});
+        return *made;
+    }
+    static bool fifth(const model::Project& p, int step, int track)
+    {
         return p.scenes[0].patterns[0].lock(step, track, LockSlot::Note5) != nullptr;
-    };
-    const auto none = open([](Project&) {});
-    CHECK(none->scenes[0].tracks[4].name == "T4");
-    CHECK(none->scenes[0].tracks[0].slices.sounds == ours.tracks[0].slices.sounds);
-    CHECK(none->scenes[0].patterns[0] == ours.patterns[0]);
-    const auto sameElsewhere = [&](const Project& p, std::size_t track) { // settings of the other tracks
+    }
+    void sameElsewhere(const model::Project& p, std::size_t track) const // settings of the other tracks
+    {
         for (std::size_t t = 0; t < ours.tracks.size(); ++t)
             if (t != track)
             {
                 INFO("track " << t + 1);
                 CHECK(p.scenes[0].tracks[t] == none->scenes[0].tracks[t]);
             }
-    };
+    }
+    const model::Scene& ours = project().scenes[0];
+    const model::Project* none = &unedited();
+};
+} // namespace
 
+TEST_CASE_METHOD(StockEdits, "stock project edits: what stock firmware did not touch keeps its DriftOS settings",
+                 "[services][interop][sp16x][stock-save][stock-edits]")
+{
+    using namespace model;
+    SECTION("nothing")
+    {
+        CHECK(none->scenes[0].tracks[4].name == "T4");
+        CHECK(none->scenes[0].tracks[0].slices.sounds == ours.tracks[0].slices.sounds);
+        CHECK(none->scenes[0].patterns[0] == ours.patterns[0]);
+    }
     SECTION("a knob")
     {
         const auto p = open([](Project& q) { q.scenes[0].tracks[4].volume = 7; });
@@ -3512,12 +3556,60 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         CHECK(p->scenes[0].tracks[4].lfo.triggerOn == ours.tracks[4].lfo.triggerOn);
         CHECK(p->scenes[0].tracks[9].lfo == ours.tracks[9].lfo);
     }
+    SECTION("another kind of track")
+    {
+        const auto p = open([](Project& q) { q.scenes[0].tracks[1].type = TrackType::Sample; });
+        CHECK(p->scenes[0].tracks[1].type == TrackType::Sample);
+        CHECK(p->scenes[0].tracks[1].name.empty());
+        CHECK(p->scenes[0].patterns[0].cells[1][70].empty());
+        CHECK_FALSE(p->scenes[0].patterns[0].cells[3][70].empty());
+        sameElsewhere(*p, 1);
+    }
+    SECTION("another effect")
+    {
+        REQUIRE(none->scenes[0].sendFx.shiftParams);
+        const auto knob = open([](Project& q) { q.scenes[0].sendFx.params[1] = 0.6; });
+        CHECK(knob->scenes[0].sendFx.shiftParams == ours.sendFx.shiftParams);
+        const auto p = open([](Project& q) { q.scenes[0].sendFx.type = EffectType::Flanger; });
+        CHECK(p->scenes[0].sendFx.type == EffectType::Flanger);
+        CHECK_FALSE(p->scenes[0].sendFx.shiftParams);
+        CHECK(p->scenes[0].masterFx.lookAhead);
+        const auto hidden = editedInStock(copy(), [](Project& q) { q.scenes[0].tracks[6].insertFx[0].params[1] = 0.9; }, false);
+        CHECK(hidden->scenes[0].tracks[6].insertFx[0] == ours.tracks[6].insertFx[0]);
+        const auto copied = open([](Project& q) { q.scenes[0].tracks[6].insertFx[0].params = {0.1, 0.2, 0.3}; }); // a track copied over it
+        CHECK(copied->scenes[0].tracks[6].insertFx[0].type == EffectType::Off);
+        const auto replaced = open([](Project& q) { q.scenes[0].tracks[6].insertFx[0].type = EffectType::Flanger; });
+        CHECK(replaced->scenes[0].tracks[6].insertFx[0].type == EffectType::Flanger);
+    }
+    SECTION("slices and another sample")
+    {
+        const auto scrolled = open([](Project& q) { q.scenes[0].tracks[0].slices.padOffset = 2; });
+        CHECK(scrolled->scenes[0].tracks[0].slices.padOffset == 2);
+        CHECK(scrolled->scenes[0].tracks[0].slices.sounds == ours.tracks[0].slices.sounds);
+        const auto cut = open([](Project& q) { q.scenes[0].tracks[0].slices.gridCount = 16; });
+        CHECK(cut->scenes[0].tracks[0].slices.sounds.empty());
+        CHECK(cut->scenes[0].tracks[0].playback.sourceBpm == 93);
+        const auto other = open([](Project& q) {
+            q.samples.push_back({"other", "$Ext0/%Smp/snare.wav", "snare.wav"});
+            q.scenes[0].tracks[0].playback.sample = "other";
+        });
+        CHECK(other->scenes[0].tracks[0].slices.sounds.empty());
+        CHECK(other->scenes[0].tracks[0].playback.sourceBpm == 0);
+        CHECK(other->scenes[0].tracks[0].name == "T0");
+    }
+}
+
+TEST_CASE_METHOD(StockEdits, "stock project edits: the analog filter's route comes back",
+                 "[services][interop][sp16x][stock-save][stock-edits]")
+{
+    using namespace model;
     SECTION("the analog filter")
     {
         for (const bool earlier : {false, true})
         {
             INFO(earlier);
-            const auto opened = [&](const auto& edit) { return editedInStock(*project, edit, true, earlier); };
+            const StockCopy saved(project(), earlier);
+            const auto opened = [&](const auto& edit) { return editedInStock(saved, edit); };
             const auto on = opened([](Project& q) {
                 q.scenes[0].afs->enabled = true;
                 q.scenes[0].afs->routeMode = AfsRouteMode::Pre;
@@ -3543,14 +3635,15 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         SECTION("PRE") { filtered->settings.afs.routeMode = AfsRouteMode::Pre; }
         auto expected = filtered->settings.afs;
         expected.routeMode = expected.route();
-        const auto unedited = editedInStock(*filtered, [](Project&) {});
-        const auto edited = editedInStock(*filtered, [](Project& q) { q.scenes[0].tracks[4].volume = 7; });
+        const StockCopy inStock(*filtered);
+        const auto unchanged = editedInStock(inStock, [](Project&) {});
+        const auto edited = editedInStock(inStock, [](Project& q) { q.scenes[0].tracks[4].volume = 7; });
         const auto package = packaged(*filtered);
         const auto settings = makeProjectSidecar(*filtered, package, -1, {}, true);
         REQUIRE(settings);
         const auto opened = importOf(package);
         REQUIRE(restoreProjectSidecar(settings.value(), package, *opened));
-        for (const auto* p : {unedited.get(), edited.get(), opened.get()})
+        for (const auto* p : {unchanged.get(), edited.get(), opened.get()})
             for (const auto& each : p->scenes)
                 CHECK(each.afs == expected);
         const auto scene = makeProjectSidecar(*filtered, package, 0);
@@ -3559,6 +3652,12 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         REQUIRE(restoreProjectSidecar(scene.value(), package, *alone));
         CHECK(alone->scenes[0].afs == expected);
     }
+}
+
+TEST_CASE_METHOD(StockEdits, "stock project edits: steps and chords",
+                 "[services][interop][sp16x][stock-save][stock-edits]")
+{
+    using namespace model;
     SECTION("a step")
     {
         const auto more = open([](Project& q) { q.scenes[0].patterns[0].cells[1][9].trig = Trig::Half; });
@@ -3587,13 +3686,14 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         CHECK(locked(*both, 12));
         const auto hidden = projectToEdit(); // the steps after LENGTH: stock keeps them once a track is muted
         hidden->scenes[0].patterns[7].setLock({20, 2, LockSlot::Fx3P1, 0.5});
-        const auto muted = editedInStock(*hidden, [&](Project& q) {
+        const StockCopy hiddenInStock(*hidden);
+        const auto muted = editedInStock(hiddenInStock, [&](Project& q) {
             q.scenes[0].patterns[7].cells = hidden->scenes[0].patterns[7].cells;
             q.scenes[0].patterns[7].setLock({20, 2, LockSlot::Volume, 55});
             q.scenes[0].patterns[7].trackMutes[5] = true;
         });
         CHECK(muted->scenes[0].patterns[7].lock(20, 2, LockSlot::Fx3P1) != nullptr);
-        const auto elsewhere = editedInStock(*hidden, [](Project& q) { q.scenes[0].tracks[4].volume = 7; });
+        const auto elsewhere = editedInStock(hiddenInStock, [](Project& q) { q.scenes[0].tracks[4].volume = 7; });
         CHECK(elsewhere->scenes[0].patterns[7] == hidden->scenes[0].patterns[7]);
     }
     SECTION("a chord")
@@ -3615,8 +3715,11 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         const std::vector<std::pair<LockSlot, double>> values {
             {LockSlot::NoteVel2, 0.5}, {LockSlot::NoteLen2, 0.3},     {LockSlot::NoteDelay2, 0.5},
             {LockSlot::NoteLen6, 0.2}, {LockSlot::MidiProgram, 40.0}, {LockSlot::MidiLength, 0.4}}; // 0.5 in stock
+        const auto chord = projectToEdit();
         for (const auto& [slot, value] : values)
-            project->scenes[0].patterns[0].setLock({4, 1, slot, value});
+            chord->scenes[0].patterns[0].setLock({4, 1, slot, value});
+        const StockCopy chordInStock(*chord);
+        const auto openChord = [&](const auto& edit) { return editedInStock(chordInStock, edit); };
         const auto kept = [&](const Project& p) {
             std::vector<LockSlot> slots;
             for (const auto& [slot, value] : values)
@@ -3626,8 +3729,8 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
             return slots;
         };
         const std::vector withoutLengths {LockSlot::NoteVel2, LockSlot::NoteDelay2, LockSlot::MidiProgram};
-        CHECK(kept(*open([](Project&) {})).size() == values.size());
-        const auto longer = open([](Project& q) {
+        CHECK(kept(*openChord([](Project&) {})).size() == values.size());
+        const auto longer = openChord([](Project& q) {
             REQUIRE(q.scenes[0].patterns[0].lock(4, 1, LockSlot::MidiLength)->value == 0.5);
             q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiLength, 2});
         });
@@ -3635,18 +3738,18 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         CHECK(kept(*longer) == withoutLengths);
         CHECK(longer->scenes[0].patterns[0].lock(4, 1, LockSlot::NoteLen2) == nullptr);
         CHECK(fifth(*longer, 4, 1));
-        const auto unlocked = open([](Project& q) { q.scenes[0].patterns[0].clearLock(4, 1, LockSlot::MidiLength); });
+        const auto unlocked = openChord([](Project& q) { q.scenes[0].patterns[0].clearLock(4, 1, LockSlot::MidiLength); });
         CHECK(unlocked->scenes[0].patterns[0].lock(4, 1, LockSlot::MidiLength) == nullptr);
         CHECK(kept(*unlocked) == withoutLengths);
         const auto louder =
-            open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiVelocity, 33}); });
+            openChord([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiVelocity, 33}); });
         CHECK(louder->scenes[0].patterns[0].lock(4, 1, LockSlot::MidiVelocity)->value == 33);
         CHECK(kept(*louder).size() == values.size());
-        const auto moved = open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiNote, 50}); });
+        const auto moved = openChord([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::MidiNote, 50}); });
         CHECK(kept(*moved).size() == values.size());
-        const auto other = open([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::Note3, 5}); });
+        const auto other = openChord([](Project& q) { q.scenes[0].patterns[0].setLock({4, 1, LockSlot::Note3, 5}); });
         CHECK(kept(*other) == std::vector {LockSlot::MidiProgram, LockSlot::MidiLength}); // the step's, not a note's
-        const auto cleared = open([](Project& q) {
+        const auto cleared = openChord([](Project& q) {
             q.scenes[0].patterns[0].cells[1][4] = {};
             std::erase_if(q.scenes[0].patterns[0].locks, [](const auto& l) { return l.step == 4 && l.track == 1; });
         });
@@ -3666,6 +3769,12 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         CHECK_FALSE(pattern.cells[3][70].empty());
         CHECK(fifth(*p, 70, 3));
     }
+}
+
+TEST_CASE_METHOD(StockEdits, "stock project edits: copied and moved patterns and scenes",
+                 "[services][interop][sp16x][stock-save][stock-edits]")
+{
+    using namespace model;
     SECTION("copied and moved patterns")
     {
         const auto copied = open([](Project& q) {
@@ -3730,7 +3839,8 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
             patterns[p].cells[3][20 + p].trig = Trig::Full;
             patterns[p].loops.length[3] = static_cast<int>(p);
         }
-        const auto p = editedInStock(*variants, [](Project& q) {
+        const StockCopy variantsInStock(*variants);
+        const auto p = editedInStock(variantsInStock, [](Project& q) {
             auto& all = q.scenes[0].patterns;
             all[14] = all[10];
             for (const std::size_t each : {0, 10, 11, 14})
@@ -3741,7 +3851,7 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         CHECK(loop(10) == 10);
         CHECK(loop(11) == 11);
         CHECK(loop(14) == 10);
-        const auto same = editedInStock(*variants, [](Project& q) { // edited until it is the same as another
+        const auto same = editedInStock(variantsInStock, [](Project& q) { // edited until it is the same as another
             q.scenes[0].patterns[0].cells[3][30].trig = Trig::Full;
         });
         CHECK(same->scenes[0].patterns[0].loops.length[3] == 9);
@@ -3778,47 +3888,6 @@ TEST_CASE("stock project edits: what stock firmware did not touch keeps its Drif
         named->scenes[3].tracks[2].name = "LEAD";
         const auto started = editedInStock(*named, [](Project& q) { q.scenes[3].patterns[0].cells[2][0].trig = Trig::Full; });
         CHECK(started->scenes[3].tracks[2].name == "LEAD");
-    }
-    SECTION("another kind of track")
-    {
-        const auto p = open([](Project& q) { q.scenes[0].tracks[1].type = TrackType::Sample; });
-        CHECK(p->scenes[0].tracks[1].type == TrackType::Sample);
-        CHECK(p->scenes[0].tracks[1].name.empty());
-        CHECK(p->scenes[0].patterns[0].cells[1][70].empty());
-        CHECK_FALSE(p->scenes[0].patterns[0].cells[3][70].empty());
-        sameElsewhere(*p, 1);
-    }
-    SECTION("another effect")
-    {
-        REQUIRE(none->scenes[0].sendFx.shiftParams);
-        const auto knob = open([](Project& q) { q.scenes[0].sendFx.params[1] = 0.6; });
-        CHECK(knob->scenes[0].sendFx.shiftParams == ours.sendFx.shiftParams);
-        const auto p = open([](Project& q) { q.scenes[0].sendFx.type = EffectType::Flanger; });
-        CHECK(p->scenes[0].sendFx.type == EffectType::Flanger);
-        CHECK_FALSE(p->scenes[0].sendFx.shiftParams);
-        CHECK(p->scenes[0].masterFx.lookAhead);
-        const auto hidden = editedInStock(*project, [](Project& q) { q.scenes[0].tracks[6].insertFx[0].params[1] = 0.9; }, false);
-        CHECK(hidden->scenes[0].tracks[6].insertFx[0] == ours.tracks[6].insertFx[0]);
-        const auto copied = open([](Project& q) { q.scenes[0].tracks[6].insertFx[0].params = {0.1, 0.2, 0.3}; }); // a track copied over it
-        CHECK(copied->scenes[0].tracks[6].insertFx[0].type == EffectType::Off);
-        const auto replaced = open([](Project& q) { q.scenes[0].tracks[6].insertFx[0].type = EffectType::Flanger; });
-        CHECK(replaced->scenes[0].tracks[6].insertFx[0].type == EffectType::Flanger);
-    }
-    SECTION("slices and another sample")
-    {
-        const auto scrolled = open([](Project& q) { q.scenes[0].tracks[0].slices.padOffset = 2; });
-        CHECK(scrolled->scenes[0].tracks[0].slices.padOffset == 2);
-        CHECK(scrolled->scenes[0].tracks[0].slices.sounds == ours.tracks[0].slices.sounds);
-        const auto cut = open([](Project& q) { q.scenes[0].tracks[0].slices.gridCount = 16; });
-        CHECK(cut->scenes[0].tracks[0].slices.sounds.empty());
-        CHECK(cut->scenes[0].tracks[0].playback.sourceBpm == 93);
-        const auto other = open([](Project& q) {
-            q.samples.push_back({"other", "$Ext0/%Smp/snare.wav", "snare.wav"});
-            q.scenes[0].tracks[0].playback.sample = "other";
-        });
-        CHECK(other->scenes[0].tracks[0].slices.sounds.empty());
-        CHECK(other->scenes[0].tracks[0].playback.sourceBpm == 0);
-        CHECK(other->scenes[0].tracks[0].name == "T0");
     }
 }
 

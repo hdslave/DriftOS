@@ -580,26 +580,11 @@ void AmpEnvelopeLanes<N>::setLinear(int lane, AmpEnvStage st, float from, float 
     l.len = frames;
 }
 
-template <int N>
-void AmpEnvelopeLanes<N>::setGeo(int lane, AmpEnvStage st, float asymptote, double term, double rho, float target,
-                                 std::int32_t frames, bool snap) noexcept
+template <int N> void AmpEnvelopeLanes<N>::curve(int lane) noexcept
 {
     auto& l = lanes_[static_cast<std::size_t>(lane)];
-    l.stage = static_cast<std::uint8_t>(st);
-    l.shape = Geo;
-    l.a = asymptote;
-    l.term = term;
-    l.target = target;
-    l.snap = snap;
-    l.closing = false;
-    l.pos = 0;
-    l.len = frames;
-    double r = rho; // ρ^(2^b) by squaring: per-run powers without libm
-    for (double& p : l.rhoPow)
-    {
-        p = r;
-        r *= r;
-    }
+    l.shape = stockProfile() ? StockCubic : Cubic;
+    l.d = 1.0f / static_cast<float>(l.len);
 }
 
 template <int N>
@@ -611,10 +596,8 @@ void AmpEnvelopeLanes<N>::startAttack(int lane, float peak, std::int32_t attack,
     // holdEnd ≥ the attack (restart()): the attack runs to the peak, the rest of HOLD follows it.
     l.holdAfter = holdEnd == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : holdEnd - attack;
     setLinear(lane, AmpEnvStage::Attack, from, peak, attack);
-    if (l.base.attackCurve == EnvCurve::Linear || attack == 0)
-        return;
-    l.shape = stockProfile() ? Cubic : CubicAttack;
-    l.d = 1.0f / static_cast<float>(attack);
+    if (l.base.attackCurve == EnvCurve::Curve && attack != 0)
+        curve(lane);
 }
 
 template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
@@ -624,24 +607,19 @@ template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
     const float from = l.level;
     const auto idx = static_cast<std::uint8_t>(
         modulated(lane, AmpEnvField::Release, l.lockedRelease >= 0 ? l.lockedRelease : p.release));
-    const auto seg = tables_.release(idx, p.sync, stockTiming(lane));
-    if (seg.frames == AmpEnvTables::kInfinite) // RELEASE = INFINITY: never completes (the voice ends with the sample)
+    const auto frames = tables_.release(idx, p.sync, stockTiming(lane));
+    if (frames == AmpEnvTables::kInfinite) // RELEASE = INFINITY: never completes (the voice ends with the sample)
         setConst(lane, AmpEnvStage::Release, from, AmpEnvTables::kInfinite);
     else if (! (from > 0.0f))
         setConst(lane, AmpEnvStage::Idle, 0.0f, AmpEnvTables::kInfinite);
-    else if (p.releaseCurve == EnvCurve::Linear)
+    else
     {
-        setLinear(lane, AmpEnvStage::Release, from, 0.0f, seg.frames);
-        if (stockTiming(lane))
+        setLinear(lane, AmpEnvStage::Release, from, 0.0f, frames);
+        if (p.releaseCurve == EnvCurve::Curve)
+            curve(lane);
+        else if (stockTiming(lane))
             l.shape = LinearRelease;
     }
-    else if (stockProfile())
-    {
-        setLinear(lane, AmpEnvStage::Release, from, 0.0f, seg.frames);
-        l.shape = Cubic;
-    }
-    else
-        setGeo(lane, AmpEnvStage::Release, 0.0f, static_cast<double>(from), seg.rho, 0.0f, seg.frames, true);
 }
 
 template <int N> void AmpEnvelopeLanes<N>::enterNext(int lane) noexcept
@@ -713,7 +691,7 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                     // Count down the remaining frames so the gain stays positive through frame N - 1.
                     k_->fillLinear(g, m, 0.0f, l.d, static_cast<float>(l.pos + 1 - l.len));
                     break;
-                case Cubic:
+                case StockCubic:
                 {
                     const double target = static_cast<double>(l.target);
                     const double span = static_cast<double>(l.a) - target;
@@ -725,7 +703,7 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                     }
                     break;
                 }
-                case CubicAttack: // the same curve in single precision, four frames at a time
+                case Cubic: // the same curve in single precision, four frames at a time
                     k_->fillCubic(g, m, l.target, l.a - l.target, static_cast<float>(l.len - l.pos - 1), l.d);
                     break;
                 case M2k:
@@ -741,20 +719,7 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                     break;
                 }
                 default:
-                {
-                    // Lanes t·ρ^1…4 from the double state; step ρ^4. Then advance the state by ρ^m (binary powering).
-                    const double t = l.term, r1 = l.rhoPow[0], r2 = l.rhoPow[1], r4 = l.rhoPow[2];
-                    const envk::GeoSeed seed {{static_cast<float>(t * r1), static_cast<float>(t * r2),
-                                              static_cast<float>(t * r2 * r1), static_cast<float>(t * r4)},
-                                             static_cast<float>(r4)};
-                    k_->fillGeometric(g, m, l.a, seed);
-                    double f = 1.0;
-                    for (int b = 0, mm = m; mm != 0; ++b, mm >>= 1)
-                        if (mm & 1)
-                            f *= l.rhoPow[static_cast<std::size_t>(b)];
-                    l.term = t * f;
                     break;
-                }
             }
             keepMode2000Time(lane, m);
             if (l.shape != M2k) // a 2000 note has no length: pos would only count up

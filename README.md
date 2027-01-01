@@ -1,6 +1,6 @@
 # DriftOS
 
-> **[DriftOS 0.0.7](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7)** is available for the SP-16.
+> **[DriftOS 0.0.8](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8)** is available for the SP-16.
 > Check **UTILITY › INFORMATION › Version No.** on your sampler.
 > For [0.0.6-alpha](https://github.com/hdslave/DriftOS/releases/tag/v0.0.6-alpha),
 > see the [Quest guide for that version](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
@@ -13,13 +13,14 @@ hdslaveOS-16 and [freesp16](https://github.com/freesp16/freesp16).
 LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 
 [Releases](https://github.com/hdslave/DriftOS/releases) ·
-[USB stick setup](#run-on-the-sp-16) · [New in 0.0.7](#new-in-007) ·
+[USB stick setup](#run-on-the-sp-16) · [New in 0.0.8](#new-in-008) ·
 [Plug-in downloads](#install-clap-plug-ins) · [Build](#build) ·
 [Issues](https://github.com/hdslave/DriftOS/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md) · [DriftOS Quest](docs/quest/README.md) · [User Manual (PDF)](docs/manual/DriftOS%20User%20Manual.pdf)
 
-The i.MX6 build also has an experimental DJS-1000 profile. The bundled launcher is for the SP-16 only, so the DJS-1000 needs
-the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which selects the profile. It uses stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
+The i.MX6 build also has an experimental DJS-1000 profile, and the bundled launcher starts it there. This launcher
+[has not been tried on a DJS-1000 yet](https://github.com/hdslave/sp16-bootloader#the-djs-1000). The
+[freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) has, and starts DriftOS too. The profile uses stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
 
 ![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP](.github/screenshots/home-themes.gif)
 
@@ -30,11 +31,12 @@ the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases), which s
 In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and a pale outline marks the other unmuted tracks.
 
 - Sixteen tracks: Sample, Thru (the audio input through the track's effects), External MIDI, PLUGIN and DECK
-  tracks. A DECK plays a whole song from the stick, two at once, with scratching, hot cues, beat sync, key and an XY pad.
+  tracks. A DECK plays a whole song from the stick, two at once, with scratching, hot cues, loops, beat sync, key and an
+  XY pad.
   In SLICE mode hold a step and press a lit pad to sequence its hot cue. Use step 1 to launch on the downbeat.
   Arm REC and tap lit SLICE pads or on-screen hot cues to record a performance. SEQUENCE shows each cue as a
   MIDI note in the piano roll. Notes 36–51 recall cues 1–16 on the deck's input channel and record the same way.
-  Plain steps and empty cues leave playback alone.
+  Plain steps and empty cues leave playback alone. STOP stops a deck as well, unless STOP in its TRACK MENU says OFF.
 - Up to 128 steps per pattern, with a piano roll, parameter locks, retriggers, micro-offsets, swing and live recording.
 - 16 scenes of 16 patterns, pattern chains and an arranger.
 - A mixer with sends, separate outputs, headphone cue and the analog-filter loop.
@@ -42,21 +44,42 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   delay, reverb, lo-fi, compressor, distortion, ducker), an LFO per track, sampling and time-stretch.
 - Opens the projects and samples made with the instrument's own software.
 
-## New in 0.0.7
+## New in 0.0.8
 
-Coming from **0.0.6-alpha**? Back up the stick before updating. Keep a native `.sixteen` copy of your
-project and use **SAVE AS** to try changes. A stock package has room for four notes per MIDI step.
-Older builds can drop unfamiliar settings when saving.
+Coming from **0.0.7**? The stick has a new launcher, so this update needs [one extra step](#update-a-stick): copy the new
+`autoexec.bin` too. Back up the stick first. 0.0.8 opens projects from 0.0.7. 0.0.7 does not know what is new here, such as
+a DECK track, so keep a copy of a project that you may open there again. The list of 0.0.7 is in
+[its own README](https://github.com/hdslave/DriftOS/blob/v0.0.7/README.md#new-in-007).
 
 | What to try | Where to start |
 | --- | --- |
-| Write and edit chords | [Chord Mode](docs/chords.md) builds up to eight notes with an optional strum. Edit individual pitches in the [piano roll](#sequencing-and-automation). |
-| Perform a rhythm | [GENERATE](docs/quest/README.md#generate-in-depth) adds linked kit parts, Funky Rolls and live timing controls. Try the [listening lab](docs/quest/generator.html) in the extracted source folder. |
-| Record and slice a loop | [Live sampling](#live-sampling) can capture the two sides of one input on separate tracks. [SAMPLING/EDIT, SLICE and CHOP](#sample-editing-and-files) add touch editing, tempo correction and offline PAUL STRETCH. |
-| Save and undo edits | [Project shortcuts](#projects-and-shortcuts) cover saving to USB, copying a scene and undoing or redoing up to four edits. |
-| Free up an instrument slot | The [stick bundle](#install-clap-plug-ins) grows from six plug-ins to fourteen. [FREEZE](#freeze-a-plug-in-track) renders patterns to audio and unloads the instrument until you unfreeze the track. |
-| Shape and check the mix | Try [DYNAMIC EQ](docs/dynamic-eq.md), TRANCE GATE and XY FX throws. Open [MASTER METER](#meters-and-device-racks) to tune a note, inspect the spectrum or compare waveforms. |
-| Play and connect | Try [Touch Arp](#touch-strip-and-pads), choose a [Sound Mode](#sample-playback), switch to [NOIR](#themes) or send stereo tracks to a Mac over [DriftNet or VBAN](#driftnet-network-audio-to-a-mac). |
+| Update without a computer program | Drop a ZIP into `updates` on the stick: a new DriftOS, a plug-in, EMBER16 or a folder of sounds. [The launcher](#programs-plug-ins-and-samples) installs it at the next start and finishes the job if the stick is pulled out halfway. |
+| Play whole songs | A **DECK** track plays a song from the stick, two at once, with scratching, hot cues, loops, slip, beat jumps, beat sync and key. Hot cues can be sequenced and recorded. |
+| Build beats | [GENERATE](docs/quest/README.md#generate-in-depth) is new: kits, beats, MORPH and MY PARTS. NOTES adds a bass, a lead and chords in one key. DRUM MACHINE puts the whole kit on one track. |
+| Cut up a sample | [SLICE](#sample-editing-and-files) is rebuilt for touch, and each slice can have its own REVERSE, PITCH and LEVEL. |
+| Draw and edit movement | CLIPS shows recorded motion and plug-in automation in one place, and [MOTION RECORD](#motion-record-with-plug-ins) records plug-in controls. |
+| Play patterns in new ways | Hold several pattern keys to chain them. A track can run forwards, backwards or in other [directions](#sequencing-and-automation). |
+| Record while the song plays | [LIVE SAMPLING](#live-sampling) records one track to a pad and keeps the take going when you leave the page. |
+| Move a project | SAVE copies a project's samples into its folder. **SAVE AS PACKAGE › DRIFTOS** also packs the plug-ins and the files they play. [SAVE TO](#save-on-the-stick-or-inside-the-sp-16) chooses the stick or the internal storage. |
+| Add sounds | Eight more [plug-ins](#install-clap-plug-ins) come with DriftOS, twenty-two in all, and SELECT PLUGIN sorts them into categories. |
+| Change the look | The [CLOUD POP](#themes) theme, and pads in the stock colors with [PAD PALETTE](#playback-and-panel-controls). |
+
+**What sounds or works differently**
+
+- Notes start and end as on the stock software: a hit fades in from silence, and CURVE for ATTACK and RELEASE has the
+  stock shape. A CURVE release therefore rings longer than in 0.0.7.
+- RETRIGGER in imported stock projects runs at the stock speed. Older imports are corrected when they open.
+- In imported stock projects with SWING, a MIDI note at MIDI OUT ends where it does on the stock software. A note that you
+  recorded there with an older DriftOS can end a little earlier on a swung step. More LENGTH on that step brings it back.
+- MIDI and EXTERNAL SYNTH are one track type, **EXTERNAL MIDI**. Projects with either open as they were.
+- In the MIXER a tap on a track number mutes it at once and no longer selects the track.
+- In SCENE MANAGER one tap on a pattern switches to it, as on the stock software.
+- GENERATE no longer has SLIDE.
+- **SHIFT + BACK** undoes the last 16 edits, and SHIFT + HOME brings them back. It was 4. SHIFT + the UTILITY key
+  lists them with what each one changed, and goes straight to the one you pick.
+- **POWER** switches the unit off without a question. What you had not saved is in the recovery copy.
+- Web Display connects without a code. Use it only on a network that you trust.
+- The desktop installer is gone, and the one from 0.0.7 can't install 0.0.8.
 
 For the interactive manual, extract the [source ZIP](https://github.com/hdslave/DriftOS/archive/refs/heads/main.zip)
 and open `docs/quest/index.html` in a browser. Keep the folder together for the pictures and rhythm controls.
@@ -167,8 +190,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   stick.
 - **PROJECT › COPY CURRENT SCENE TO** copies the current scene into the destination you confirm.
   Undo restores the previous scene in one step. The clipboard stays intact.
-- **Undo and redo** up to four recent edits. Hold SHIFT and tap BACK to undo or HOME to redo.
+- **Undo and redo** the last 16 edits. Hold SHIFT and tap BACK to undo or HOME to redo.
   Release BACK promptly. Holding SHIFT + BACK for two seconds returns to the menu when available.
+  Hold SHIFT and touch the UTILITY key (the gear) for **UNDO / REDO**, on any screen that shows the key. It lists the
+  steps: what each one changed, where, and the value before and after it if it has one. NOW marks where you are.
+  Pick a step and push the selector to go straight there. SHIFT + UTILITY again closes the page.
 - **Touch shortcuts**. On NOTE, drag the overview to change octaves. Tap a key to set and hear the root.
   Lift your finger or leave the screen to release it. In SET SCALE, drag the map to move AREA and tap a pad
   to hear its pitch. Hold SHIFT and tap an editable knob or readout to restore its displayed default.
@@ -918,9 +944,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   as before. A stock project imported by an earlier build keeps its number, which is the stock file's, so it now
   plays as the unit does; a SWING you changed after such an import keeps its number too and plays a third as late as
   it did. Opening the stock `.prj` again imports it afresh.
-- **Stock MIDI note length with swing** follows the unit on imported MIDI and AS-1 tracks. Swing delays the
-  onset and the release uses the note's length and offset on the straight grid. When the swing delay reaches
-  the end of a very short note, DriftOS plays its programmed length from the delayed start.
+- **Stock MIDI note length with swing** follows the unit on imported MIDI and AS-1 tracks, MIDI OUT included. Swing
+  delays the onset and the release uses the note's length and offset on the straight grid. When the swing delay
+  reaches the end of a very short note, DriftOS plays its programmed length from the delayed start. Recording, WRITE
+  STEPS and FREEZE TO PATTERN add the swing to the LENGTH they store on such a step, so it lasts as long as it did.
 - **Stock QUANTIZE** comes across as the unit has it: OFF, 1/32, 1/16T, 1/16, 1/8T and 1/8, and live recording on a
   track without its own POLYMETER loop follows that grid. PATTERN QUANTIZE keeps STEP, BAR and PATTERN. A stock
   project imported by an earlier build keeps the QUANTIZE that build gave it; open the stock `.prj` again for these.
@@ -1190,14 +1217,15 @@ There is one download for everything. The same ZIP sets up a new stick and updat
 `driftos-<version>.zip`. In 0.0.7 its name ends in `-stick.zip`. The one that ends in `-docs.zip` has the manuals, for
 reading on the computer. **Source code** and **source.tar.gz** are for developers and don't run on the SP-16.
 
-**2. Format the stick as FAT32.** Formatting **erases everything on the drive**. Copy off anything you need first, and
-check that you selected the right drive. If the stick is already FAT32 and has no `autoexec.bin` and no `Plugins` folder,
-you can skip this step.
+**2. Format the stick as FAT32, with one partition.** Formatting **erases everything on the drive**. Copy off anything you
+need first, and check that you selected the right drive. You can skip this step if the stick is already FAT32
+[with one partition](#check-that-the-stick-has-one-partition) and has no `autoexec.bin` and no `Plugins` folder.
 
 - **Windows:** In File Explorer open **This PC**, right-click the stick and choose **Format**. Set **File system** to
   **FAT32** (not exFAT or NTFS), leave **Quick Format** on and press **Start**.
 - **Mac:** Open **Disk Utility** and choose **View › Show All Devices**. Select the stick's top line in the sidebar and
-  click **Erase**. Set **Scheme** to **Master Boot Record** and **Format** to **MS-DOS (FAT)**, then click **Erase**.
+  click **Erase**. Set **Scheme** to **Master Boot Record**, not GUID Partition Map, and **Format** to **MS-DOS (FAT)**.
+  Then click **Erase**.
 - **Linux:** Right-click the stick in the file manager or open **Disks**, choose to format it and pick the type **FAT**
   (for use with all systems). In a terminal, `sudo mkfs.vfat -F 32 /dev/sdX1` does the same. Check the device name with
   `lsblk` first.
@@ -1227,14 +1255,17 @@ click the eject symbol beside the stick in Finder. On Linux choose **Eject** or 
 1. Turn your speakers down. Switch the SP-16 on **without the stick** and wait for the stock home screen.
 2. Insert the stick into the SP-16's USB-A port. The first start after an install or update takes a little longer, because
    the launcher checks every file and puts it in its place. Leave the stick in.
-3. DriftOS starts. If the stick has other programs too, a menu opens. Turn the **SELECT** knob to **DriftOS** and press it,
-   or touch its row.
+3. The launcher's menu opens. Turn the **SELECT** knob to **DriftOS** and press it, or touch its row. Without that it
+   starts by itself after 8 seconds. With several programs on the stick, the menu waits for your first choice.
 4. The launcher's VHS static fades directly into **HOME** when DriftOS is ready.
 5. Open **UTILITY › INFORMATION** and check that **Version No.** matches your download.
 
-With one program on the stick there is no menu. Hold **MODE** while the stick starts to see it. With more programs the menu
-remembers the last one you started and starts it by itself after 8 seconds. Turn or press any control to stop the
-countdown. **Keep the stick in for as long as DriftOS runs.**
+**From then on the stick can stay in when you switch the SP-16 on**, and the menu comes up by itself. The launcher prepares
+the stick for that the first time its menu opens. A stick that you erase as a whole, as Disk Utility or Rufus do, needs one
+start as above again.
+
+The menu remembers the last program you started and starts it after 8 seconds. Turn or press any control to stop the
+countdown. **Settings** in the menu changes what starts and when. **Keep the stick in for as long as DriftOS runs.**
 
 ### Shut down, or go back to the stock software
 
@@ -1293,14 +1324,31 @@ What can't be installed stays in `updates`, and the menu says why.
 
 *Pictures of the launcher running on a PC.*
 
+### Check that the stick has one partition
+
+A stick can have two partitions although your computer shows only one drive. The SP-16 can then open the wrong one, and
+DriftOS starts at some times and not at others. A Mac makes such a stick with **GUID Partition Map**: it adds a small,
+hidden partition. **Format** in Windows leaves that one where it is.
+
+| | One partition looks like this | If there are more |
+| --- | --- | --- |
+| **Windows** | Right-click the Start button and open **Disk Management**. The stick's row has one block. | Use a program that formats the whole stick, such as the free [Rufus](https://rufus.ie): **Non bootable**, **MBR** and **FAT32**. |
+| **Mac** | In **Disk Utility** choose **View › Show All Devices** and select the stick's top line. **Partition Map** says **Master Boot Record**. | Format it as in step 2 of [Set up a new stick](#set-up-a-new-stick). |
+| **Linux** | `lsblk` shows one line under the stick. | In **Disks** choose **Format Disk** with **MBR / DOS**, then add one partition of the type **FAT**. |
+
+This erases the whole stick too. Copy everything off it first, and back onto it afterwards.
+
 ### If DriftOS doesn't start
 
 | What you see | What to check |
 | --- | --- |
 | The stock software stays on the screen | `autoexec.bin` must be at the top level of the stick with exactly that name, and the stick must be FAT32. Windows shows the format under **Properties**, a Mac under **Get Info**. Take the stick out, wait for the stock home screen and insert it again. |
+| The stock software comes up with the stick in at power-on | Pull the stick, wait three seconds and insert it again. Once the menu has opened, the stick can stay in from the next start on. |
+| The menu says that at some starts no menu comes up | The launcher could not prepare this stick for power-on, for example because it has two partitions or none. DriftOS works all the same. [Format the stick](#check-that-the-stick-has-one-partition) to fix it, or always insert it at the stock home screen. |
+| It starts at some times, and at others the stock software stays | [Check that the stick has one partition](#check-that-the-stick-has-one-partition). |
 | The menu opens without a DriftOS row | The bottom line says why. Put the ZIP in `updates` and start again. |
 | The ZIP is still in `updates` | The menu says why. Download it again, or make room on the stick. If the menu says nothing about it, the stick still has an older `autoexec.bin`: copy the one from the ZIP. |
-| **Version No.** shows the old version | The same: look at the line in the menu. Hold **MODE** while the stick starts to see it. |
+| **Version No.** shows the old version | The same: look at the line in the menu. |
 | DriftOS returns to the menu | The bottom line says why. |
 | The stick became read-only | Copy your files off it, then check or reformat it on the computer. |
 
@@ -1382,6 +1430,9 @@ and the internal storage can be written.
 The launcher is EMBER16's, extended with DriftOS's loading screens and safe power-off. Each program chooses its start
 animation. A program that says nothing gets its icon with a loading bar. DriftOS chose the VHS tape. To make it the plain
 one, delete the line `animation=vhs` in `apps/driftos/app.ini` on the computer. The next update brings the VHS tape back.
+
+The menu can have your own pictures, colors and words, from a folder on the stick, `data/bootmenu/theme/`
+([how to make one](https://github.com/hdslave/sp16-bootloader#how-the-menu-looks)). No update touches it.
 
 A program's folder name is its ID, so programs can sit side by side with their own projects and settings. The launcher reads
 `driftos.conf` as `key=value` lines and passes those settings as `DRIFTOS_<KEY>` environment variables. The
@@ -1813,7 +1864,7 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-All plug-ins are in `Plugins/` at the root of the stick. On main, the launcher installs twenty-two plug-ins.
+All plug-ins are in `Plugins/` at the root of the stick. The launcher installs twenty-two plug-ins.
 Cirrus works as a granular effect and as an instrument you can play from the pads.
 re:encode cuts the last bars into eight steps and repeats, swaps or reverses them, with clear or rough echoes.
 Projects saved with re:encode 0.2.0 do not open in 0.1.0.
@@ -2096,6 +2147,10 @@ ctest --preset linux-gcc -j8
 deliverables/linux-gcc/driftos
 ```
 
+`ctest -j` runs the test cases side by side. A case that needs the machine to itself, because it watches the clock or
+uses a fixed network port, has the tag `[serial]` and runs alone. Each test program gets a temporary folder of its own.
+Give every other case that writes files in the build folder a name that no other case uses.
+
 For an existing checkout, run `git remote set-url origin https://github.com/hdslave/DriftOS.git` to update
 its GitHub remote.
 
@@ -2118,8 +2173,9 @@ debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, a Linux Release
-build, an SDK build, and the unit package. A matching version tag creates a draft release with four files: the DriftOS
-ZIP, the manuals' ZIP, the exact tagged source archive and their SHA-256 checksums. Keep both versions of the
+build, an SDK build, and the unit package. On a version tag or a manual run it runs every test, and all of them again as
+ARM programs under QEMU (`scripts/armel-check.sh`). A matching version tag creates a draft release with four files: the
+DriftOS ZIP, the manuals' ZIP, the exact tagged source archive and their SHA-256 checksums. Keep both versions of the
 [Quest manual](docs/quest/README.md) current.
 Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
 the tag's version. To reproduce an alpha package locally, check out its tag and export

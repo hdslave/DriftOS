@@ -28,6 +28,8 @@ TEST_CASE("plug-in motion: a lane sends one value a block at most and gives the 
     PadRig h;
     REQUIRE(h.inst->setValue(kX, 0.3));
     h.run();
+    h.inst->idle(0);
+    h.inst->clearDirty();
     h.pad.forget();
     const auto edits = h.inst->stateEdits();
 
@@ -49,6 +51,8 @@ TEST_CASE("plug-in motion: a lane sends one value a block at most and gives the 
     CHECK(h.own(X) == 0.3);
     CHECK(h.inst->effectiveValue(kX) == 0.9);
     CHECK(h.inst->stateEdits() == edits);
+    h.inst->idle(1);
+    CHECK_FALSE(h.inst->stateDirty());
     auto saved = h.inst->saveSettledState(0);
     REQUIRE(saved);
     PadRig copy;
@@ -273,6 +277,10 @@ TEST_CASE("plug-in motion: nothing moves a control the player holds on the plug-
     REQUIRE(screen.touch(SIXTEEN_TOUCH_UP, 30, 50));
     h.lane(X, 0.7);
     h.run(); // the END is on its way to the UI
+    CHECK(h.held(X) == at(30));
+    for (int k = 0; k < 3; ++k) // saves between two UI frames take in the reports, and leave the touch to the UI
+        REQUIRE(h.inst->saveState());
+    h.run();
     CHECK(h.held(X) == at(30));
     h.frames(2);
     CHECK(h.held(X) == 0.7); // the lane again

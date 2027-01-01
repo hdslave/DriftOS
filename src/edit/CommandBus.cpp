@@ -26,6 +26,7 @@ CommandBus::~CommandBus() = default;
 std::unique_ptr<model::Project> CommandBus::replaceProject(std::unique_ptr<model::Project> project)
 {
     group_.reset();
+    tempoMoved_ = std::min(tempoMoved_, history_.mark());
     adopted_.clear();
     elsewhere_.clear();
     auto old = std::exchange(project_, project ? std::move(project) : model::newProject());
@@ -189,7 +190,11 @@ bool CommandBus::execute(std::unique_ptr<Command> cmd)
 {
     if (! cmd || refused(*cmd, false))
         return false;
-    record(run(*cmd));
+    const double tempo = project_->settings.tempo;
+    auto inverse = run(*cmd);
+    if (! inverse && project_->settings.tempo != tempo)
+        tempoMoved_ = history_.mark() + (group_ ? 1 : 0); // an open pass gets the next number when it ends
+    record(std::move(inverse));
     return true;
 }
 
@@ -238,7 +243,10 @@ void CommandBus::closeGroup()
         return;
     auto done = std::move(group_);
     if (done->empty())
+    {
+        tempoMoved_ = std::min(tempoMoved_, history_.mark()); // it took no number
         return;
+    }
     done->reverse(); // recorded in execution order; the newest edit is undone first
     history_.closeGroup(std::move(done), groupStart_);
 }

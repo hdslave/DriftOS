@@ -893,3 +893,7 @@ APP_PARAM(SeqGenSampleKey, APP_ON(Track, GenerativeSettings, sampleKey, seq.gen.
     .key = "seq.gen.sampleKey", .label = "SAMPLE NOTE", .shortLabel = "SAMPLE", .group = "GENERATE",
     .type = ParamType::Enum, .minValue = 0, .maxValue = static_cast<double>(model::kGenKeys.size()) - 1,
     .enumLabels = model::kGenKeys, .scope = ParamScope::Track)
+// ---- DECK again
+APP_PARAM(DeckFollowStop, APP_ON(Track, DeckTrack, followStop, deck.followStop),
+    .key = "deck.followStop", .label = "FOLLOW STOP", .shortLabel = "STOP", .group = "DECK", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .defaultValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)

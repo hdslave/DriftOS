@@ -54,7 +54,7 @@ contents = [[]]
 used = 0
 for chapter, entries in chapters.items():
     size = len(entries) + 2
-    if used + size > 36:
+    if used + size > 37:
         contents.append([])
         used = 0
     contents[-1].append(chapter)
@@ -461,7 +461,7 @@ if __name__ == "__main__":
     pdf.setTitle("DriftOS User Manual")
     pdf.setCreator("DriftOS manual layout")
     pdf.setAuthor("DriftOS documentation")
-    pdf.setSubject("DriftOS 0.0.7 release " + REVISION)
+    pdf.setSubject("DriftOS 0.0.8 release " + REVISION)
     render(pdf)
     pdf.save()
     print(f"{len(pages)} topics, {toc_pages} contents pages")

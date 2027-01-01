@@ -15,12 +15,14 @@
     {
       "name": "linux-gcc",
       "inherits": "base",
-      "displayName": "Linux desktop, GCC, Debug + ASan/UBSan + real-time allocation hook",
+      "displayName": "Linux desktop, GCC, Debug at -O1 + ASan/UBSan + real-time allocation hook",
       "cacheVariables": {
         "APP_PLATFORM": "linux",
         "CMAKE_C_COMPILER": "gcc",
         "CMAKE_CXX_COMPILER": "g++",
         "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS_DEBUG": "-g -O1",
+        "CMAKE_CXX_FLAGS_DEBUG": "-g -O1",
         "APP_SANITIZERS": "ON",
         "APP_RT_CHECKS": "ON"
       }

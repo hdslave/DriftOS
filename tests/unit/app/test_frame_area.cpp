@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <vector>
 
 namespace
@@ -436,7 +437,7 @@ TEST_CASE("master key retunes following tracks and undoes the project-wide chang
     CHECK(free.padScale.keyShift == -3);
 }
 
-TEST_CASE("Analog filter CV writer follows FX and panel changes between display frames", "[app][afs-control]")
+TEST_CASE("Analog filter CV writer follows FX and panel changes between display frames", "[app][afs-control][serial]")
 {
     struct Board final : hal::AnalogLoop
     {
@@ -684,6 +685,69 @@ TEST_CASE("Frame area: SCENE MANAGER's FOLLOW knobs (SHIFT on the PATTERN tab, t
     CHECK(columns[2].valueText == "RANDOM");
     CHECK(columns[4].valueText == "40%");
     CHECK(columns[5].disabled); // GOTO only for GOTO
+}
+
+TEST_CASE("Frame area: SCENE MANAGER switches with one tap on a pattern, and a tap on a scene only shows its patterns")
+{
+    Rig r;
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    std::vector<std::pair<int, int>> switches;
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &r.router.values(),
+                      .commands = [&](const gui::UiCommand& c) {
+                          if (c.id == "scene.queue")
+                              switches.emplace_back(c.a, c.b);
+                          return r.router.command(c);
+                      },
+                      .views = [&](std::string_view key) { return r.router.view(key); }});
+    REQUIRE(shell.open("sceneManager"));
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    using Switches = std::vector<std::pair<int, int>>;
+    double now = 1000;
+    gui::DrawList draw;
+    const auto tapKey = [&](int row, int n) { // row 0 scenes, 1 patterns
+        const float x = 236 + 64 * static_cast<float>(n - 1) + 28, y = (row == 0 ? 184.0f : 320.0f) + 44;
+        const auto tx = static_cast<std::int16_t>(x / gui::touch::kToCanvas);
+        const auto ty = static_cast<std::int16_t>(y / gui::touch::kToCanvas);
+        shell.dispatch({Touch, Screen, gui::touch::kDown, 0, 0, tx, ty}, ++now);
+        shell.dispatch({Touch, Screen, gui::touch::kUp, 0, 0, tx, ty}, ++now);
+        draw.clear();
+        shell.frame(draw, now += 20);
+    };
+    const auto& at = r.p().settings;
+
+    // The page opens on the tab that was used last, here by another test of this program.
+    shell.dispatch({Touch, Screen, gui::touch::kDown, 0, 0, 70, 125}, ++now); // PATTERN
+    shell.dispatch({Touch, Screen, gui::touch::kUp, 0, 0, 70, 125}, ++now);
+
+    tapKey(1, 2);
+    CHECK(switches == Switches {{0, 1}});
+    CHECK(at.currentScene == 0);
+    CHECK(at.currentPattern == 1);
+    CHECK(shell.state().pattern == 2);
+
+    tapKey(0, 3); // the scene is shown, nothing switches
+    CHECK(switches.size() == 1);
+    CHECK(at.currentScene == 0);
+    CHECK(at.currentPattern == 1);
+    tapKey(1, 5);
+    CHECK(switches == Switches {{0, 1}, {2, 4}});
+    CHECK(at.currentScene == 2);
+    CHECK(at.currentPattern == 4);
+
+    tapKey(0, 3); // a second tap on a scene goes to its patterns, as the push does
+    tapKey(0, 3);
+    CHECK(switches.size() == 2);
+
+    // The selector still moves over the patterns freely and switches with the push.
+    shell.dispatch({Turn, Selector, 2}, ++now);
+    CHECK(switches.size() == 2);
+    CHECK(at.currentPattern == 4);
+    shell.dispatch({Press, SelectorPush}, ++now);
+    CHECK(switches == Switches {{0, 1}, {2, 4}, {2, 6}});
+    CHECK(at.currentPattern == 6);
 }
 
 TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")

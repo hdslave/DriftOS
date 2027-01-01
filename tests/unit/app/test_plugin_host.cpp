@@ -834,7 +834,7 @@ TEST_CASE("PluginHost: remembered track and FX plug-ins need DSP admission when 
     }
 }
 
-TEST_CASE("PluginHost: SAVE and RENDER capture a Worker response before the next UI frame")
+TEST_CASE("PluginHost: SAVE and RENDER capture a Worker response before the next UI frame", "[serial]")
 {
     FxRig rig;
     constexpr auto kGain = "lv2:urn:hdslave:test:gain";
@@ -924,6 +924,118 @@ TEST_CASE("PluginHost: SAVE reports a rejected LV2 snapshot and retains the prev
     rig.block();
     REQUIRE(host.saveFor(rig.bundle));
     CHECK(ref() != previous);
+}
+
+TEST_CASE("PluginHost: a value a plug-in changed itself leaves unsaved changes, and is autosaved", "[plugin][state][save]")
+{
+    // A plug-in with clap.state that reports the value its own screen moved, and does not call mark_dirty.
+    const bool effect = GENERATE(false, true);
+    const bool seen = GENERATE(true, false); // a UI frame came between its report and what follows
+    CAPTURE(effect, seen);
+    constexpr clap_id kGain = 1;
+    const auto* id = effect ? "test.live.clap" : "test.synth.clap";
+    const auto with = [&](const model::Project& from, std::string state)
+    {
+        return effect ? withFxPlugin(from, 0, 0, kTrack, id, std::move(state))
+                      : withPlugin(from, 0, kTrack, id, std::move(state));
+    };
+    FxRig rig;
+    rig.bus.replaceProject(with(rig.bus.project(), {}));
+    auto options = rig.options();
+    options.autosaveMs = 2000;
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    std::uint32_t now = 1;
+    host.frame(now, 0, -1);
+    const auto live = [&]() -> plugin::clap::Instance&
+    {
+        auto* fx = host.fx().node(0, engine::fxbank::insertSlot(kTrack, 0));
+        auto* track = host.tracks().node(0, kTrack);
+        REQUIRE((effect ? fx != nullptr : track != nullptr));
+        return effect ? fx->instance() : track->instance();
+    };
+    const auto stateId = [&] { return effect ? rig.fx(0, 0).plugin.state : rig.slot(0, kTrack).state; };
+    rig.block();
+    host.frame(now += 3000, 0, -1);
+    REQUIRE_FALSE(rig.bus.dirty()); // it plays, untouched: nothing to save
+    REQUIRE(stateId().empty());
+    REQUIRE(live().setValue(kGain, 1.5)); // a knob turned in DriftOS, and saved
+    rig.block();
+    REQUIRE(host.saveFor(rig.bundle));
+    rig.bus.checkpoint();
+    const auto knob = stateId();
+    REQUIRE(knob.rfind("sha256:", 0) == 0);
+
+    auto& introspect = plugintest::introspect(live());
+    struct Restore
+    {
+        FixtureIntrospect& fx;
+        ~Restore() { fx.reset(); }
+    } restore {introspect};
+    introspect.selfGain = 0.25;
+    live().host()->request_process(live().host());
+    rig.block();
+    if (seen)
+    {
+        host.frame(now += 16, 0, -1);
+        REQUIRE(live().value(kGain) == 0.25);
+    }
+
+    SECTION("the autosave writes it and the project has unsaved changes")
+    {
+        CHECK_FALSE(rig.bus.dirty()); // not due yet
+        host.frame(now += 3000, 0, -1);
+        CHECK(rig.bus.dirty());
+        CHECK_FALSE(rig.bus.canUndo());
+        const auto first = stateId();
+        CHECK(first != knob);
+        rig.bus.checkpoint(); // the project was saved
+        host.frame(now += 3000, 0, -1);
+        rig.block();
+        host.frame(now += 3000, 0, -1);
+        CHECK_FALSE(rig.bus.dirty()); // once: nothing changed since
+        CHECK(stateId() == first);
+        rig.bus.replaceProject(with(model::Project {}, first)); // opened again
+        host.frame(now += 16, 0, -1);
+        CHECK(live().value(kGain) == 0.25);
+    }
+    SECTION("SAVE has it before an autosave is due")
+    {
+        introspect.stampState = true; // every save gives other bytes: a needless one shows
+        REQUIRE(host.saveFor(rig.bundle));
+        const auto saved = stateId();
+        CHECK(saved != knob);
+        CHECK(rig.bus.dirty());
+        rig.bus.checkpoint();
+        for (int k = 0; k < 3; ++k)
+        {
+            rig.block();
+            host.frame(now += 3000, 0, -1);
+        }
+        CHECK(stateId() == saved); // the autosaves after it find nothing left to write
+        CHECK_FALSE(rig.bus.dirty());
+    }
+    SECTION("it is there again after another scene has played")
+    {
+        const auto there = [&]
+        {
+            return effect ? host.fx().node(0, engine::fxbank::insertSlot(kTrack, 0)) != nullptr
+                          : host.tracks().hasInstance(0, kTrack);
+        };
+        const auto play = [&](int scene)
+        {
+            for (int k = 0; k < 8; ++k) // long enough for a track's plug-in to ring out and go
+            {
+                rig.block();
+                host.frame(now += 1000, scene, -1);
+            }
+        };
+        play(5);
+        REQUIRE_FALSE(there());
+        play(0);
+        REQUIRE(there());
+        CHECK(live().value(kGain) == 0.25);
+    }
 }
 
 TEST_CASE("PluginHost: PLUGIN FX slots are mounted from the project; their states autosave without an undo step")
@@ -1797,6 +1909,37 @@ TEST_CASE("reordered copies of a plug-in keep separate XY mappings and sounds on
         CHECK(order[1] == 0);
         host.detach(document);
     }
+}
+
+TEST_CASE("PluginHost: an undo step that would lose a sound it cannot keep is refused and says why", "[device-rack][undo]")
+{
+    FxRig rig;
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.stereo"));
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                         [&] { return rig.bundle; }, rig.options());
+    std::vector<std::string> said;
+    host.setNotice([&](const std::string& text) { said.push_back(text); });
+    auto other = std::make_unique<model::Track>(rig.bus.project().scenes[0].tracks[0]);
+    other->volume = 11;
+    REQUIRE(rig.bus.execute(edit::makeExchange(
+        "PASTE TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {0}), std::move(other))));
+    host.frame(0, 0, -1);
+    auto* controls = host.fx().controls(0, 0);
+    REQUIRE(controls);
+    controls->movePad({42, CLAP_INVALID_ID}, {91, 0});
+    controls->releasePad();
+
+    const fs::path session = rig.options().sessionFolder;
+    fs::remove_all(session);
+    REQUIRE(plugin::clap::writeFileAtomically(session.string(), {})); // a file: no sound can be kept there
+    CHECK_FALSE(rig.bus.undo());
+    CHECK(rig.bus.project().scenes[0].tracks[0].volume == 11);
+    REQUIRE(said.size() == 1);
+    CHECK_FALSE(said[0].empty());
+    fs::remove(session);
+    CHECK(rig.bus.undo());
+    CHECK(rig.bus.project().scenes[0].tracks[0].volume != 11);
+    CHECK(said.size() == 1);
 }
 
 TEST_CASE("Plugin XY: saving immediately after a preset undo keeps the restored sound", "[device-rack][plugin-xy]")

@@ -18,7 +18,7 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 **Tap** the display. **Press** a physical button. **SHIFT + BACK** means hold SHIFT, press and release BACK, then release SHIFT. In a menu path like **PROJECT > SAVE**, choose the items in order. Number the six knobs below the screen from left to right.
 
-> **About this edition.** This guide covers DriftOS 0.0.7. The GENERATE chapter describes main, which is newer. The screenshots show SP-16 CLASSIC on main at revision 0c5ecb8e, so they can show details that 0.0.7 does not have. Check **UTILITY > INFORMATION > Version No.** on your sampler.
+> **About this edition.** This guide covers DriftOS 0.0.8. The screenshots show SP-16 CLASSIC shortly before that release, at revision 0c5ecb8e, so a detail can look different on your sampler. Check **UTILITY > INFORMATION > Version No.** on your sampler.
 
 ## Prepare the stick {install}
 
@@ -27,7 +27,7 @@ DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 ### Format and fill a new stick
 
 1. On your computer, open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and download **driftos-** followed by the version, without **docs** or **source** in its name. In 0.0.7 it ends in **-stick.zip**.
-2. Format the stick as **FAT32**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick, then **Erase** with **Master Boot Record** and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest.
+2. Format the stick as **FAT32** with **one partition**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick's top line, then **Erase** with **Master Boot Record**, not GUID, and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest. With a second, hidden partition DriftOS starts only at some times: the [project guide](https://github.com/hdslave/DriftOS#check-that-the-stick-has-one-partition) shows how to look.
 3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin**, **package.txt** and the folders **app** and **plugins** side by side at the top level (**autoexec.bin**, **driftos**, **driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names. The first start puts everything in its place.
 4. Make a folder called **updates** on the stick, and in it a folder called **First Beat** with your three sounds. The launcher asks at the first start whether to add them to your samples: choose **Add**. Eject the stick from the computer.
 
@@ -74,7 +74,7 @@ Start with the volume down. You’ll create a project called **First Beat** and 
 @booticon
 
 1. Connect headphones to **PHONES** or connect the main left and right outputs to a stereo monitor system. Keep the monitor level low.
-2. Start the SP-16 with the USB stick out. Wait for the original home screen. Insert the stick. DriftOS starts. If the stick has other programs too, turn the large rotary selector to **DriftOS** in the menu and press it.
+2. Start the SP-16 with the USB stick out. Wait for the original home screen. Insert the stick. In the menu, turn the large rotary selector to **DriftOS** and press it, or wait 8 seconds. From then on the stick can stay in when you switch the SP-16 on.
 3. Wait for HOME. If a previous project opens, save any changes you want to keep. The RESUME setting can reopen the last session.
 4. Tap the paper icon at the far left of HOME to open **PROJECT**. Choose **CREATE NEW**. An empty project opens on HOME. Keep the internal clock and the default tempo.
 
@@ -262,7 +262,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 A sequencer can be stopped while a cymbal decays. The second STOP is the quickest way to establish silence before your next test.
 
 | PLAY in motion | Pauses and fades ordinary loops. On resume they wait for a new trigger. A LOOP AFTER REC take follows the phrase. One-shots, tails and strip REPEAT can continue. |
-| First STOP | Ends the run. By default loops fade and strip REPEAT stops. A fresh pad hit restarts repeat. One-shots and effect tails can finish naturally. |
+| First STOP | Ends the run. By default loops fade, strip REPEAT stops and DECK tracks stop. A fresh pad hit restarts repeat. One-shots and effect tails can finish naturally. |
 | Second STOP | Cuts voices and tails. Use this after testing a long delay or a latched effect. |
 | GATE PLAY | From stop, hold STOP and press PLAY on the same device. Hear step 1 immediately, without count-in. Release PLAY to cut and return to the start. Release STOP first instead and the song plays on. |
 
@@ -457,7 +457,7 @@ With no note selected, knob 1 moves the pads' AREA through the scale and knob 4 
 Use SCENE MANAGER when you need to move a larger piece of music. Make a second pattern now, before building a song.
 
 1. Press **SHIFT + SCENE** or tap the scene and pattern display. Open **PATTERN**. Turn to the current scene and push to enter its patterns. Focus pattern 1. Choose **COPY**.
-2. Focus an unused pattern 2 and choose **PASTE**. Check the destination first. Push to select it for playback. With touch, tap once for focus and again to enter or commit. A blinking choice is waiting for its boundary.
+2. Focus an unused pattern 2 and choose **PASTE**. Check the destination first. Push to select it for playback. With touch, tap a scene to see its patterns, then tap a pattern once to switch to it. A blinking choice is waiting for its boundary.
 3. Return HOME and change the last beat of pattern 2. Switch back to pattern 1 to check the original. The two beats share the scene's sounds.
 
 ### What the clipboard carries
@@ -1042,7 +1042,7 @@ Create **Chords/User.tsv** in the active library before launch. Save it as UTF-8
 | 9 | The pitch class of the root, A. Use -1 to detect it automatically. |
 | 57,60,64 | The MIDI note numbers for A, C and E. Use each note once. |
 
-Up to 512 sets fit within a 1 MiB file. See the [format example at this revision](https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/chords.md).
+Up to 512 sets fit within a 1 MiB file. See the [format example at this revision](https://github.com/hdslave/DriftOS/blob/v0.0.8/docs/chords.md).
 
 ### Voice limits
 
@@ -1140,7 +1140,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-On main, **Plugins/** has twenty-two plug-ins. See **-docs.zip** for guides. Updated 0.0.7 has fourteen, without Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals. Its guides are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+**Plugins/** has twenty-two plug-ins. Their guides are in the ZIP that ends in **-docs.zip**. Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals are new in 0.0.8.
 
 @bundle
 
@@ -1253,29 +1253,31 @@ A DECK plays a song from the stick. The pattern can trigger hot cues. Plain step
 
 1. Choose **DECK** in TRACK TYPE, then tap **BROWSE** and load a WAV, AIFF, FLAC or MP3 file. The song waits at its start.
 2. Tap **PLAY** in TRACK MENU or strike the track's pad. The same action pauses it.
-3. Put a finger on the large waveform and move it to scratch, or to nudge the song with JOG on NUDGE. On the small waveform of the whole song, slide to the place you want and lift to jump there. **SEEK** moves one second at a time, or a twentieth with SHIFT.
+3. Put a finger on the large waveform and move it to scratch, or to nudge the song with JOG on NUDGE. A short tap leaves the song alone. On the small waveform of the whole song, tap a place to jump there, or slide to it and lift. **SEEK** moves one second at a time, or a twentieth with SHIFT.
 4. Turn **TEMPO** for up to 50% slower or faster. Pitch follows the speed. **KEY** changes the pitch alone, up to 12 semitones either way.
 5. Tap the large waveform to select it. Tap it again to open the full **DECK** page.
 
 The line in the middle shows what you hear now. The next beats are on the right. Dark shades show bass and light shades show highs. You can play while the waveform, BPM and downbeats load over roughly a quarter of the song's length.
 
-**Sequence a hot cue.** Set a cue in **SLICE** mode. Hold **step 1** and hit the lit pad to start there on the first beat of the bar. On the full DECK page you can also hold a step and tap a cue. Tap **SEQUENCE** to see the cue numbers. Each pass jumps back to the cue.
+**Sequence a hot cue.** Set a cue in **SLICE** mode. Hold **step 1** and hit the lit pad to start there on the first beat of the bar. On the full DECK page you can also hold a step and tap a cue. **SEQUENCE** in TRACK MENU shows the cue numbers. Each pass jumps back to the cue.
 
 Arm **REC** and tap lit SLICE pads or on-screen cues. The piano roll records cues **1–16** as MIDI notes **36–51**. The same notes on the deck’s MIDI IN channel play and record those cues.
 
 The song goes through the track's effects, sends, mute and fader like any other track. A deck's DEVICE CHAIN takes three devices. Two decks can be open in a scene. A third one says so and stays silent. The song plays on into a scene that has the same song on the same track, and pauses in one that does not.
 
+**STOP and a deck.** STOP stops the song where it is. PLAY does not start it again: a hot cue in the sequence does, or you do. To let a deck play on over STOP, tap **STOP** under MUTE in its TRACK MENU, twice the first time, until it says OFF. Each deck has its own setting, saved with the project.
+
 > RENDER leaves DECK tracks out. To print a song with the mix, record it with RESAMPLE.
 
 ## Cue, sync, nudge and scratch a deck {deckplay}
 
-The full DECK page has the same song with more keys. The tab at the top right shows the scene's other deck and switches to it.
+The full DECK page adds more keys. The key with the other deck's number and song switches to it. For loops, see [[deckloop]].
 
 | CUE | While the song plays: back to the cue point and pause. Paused somewhere else: the cue point moves here. Paused on it: plays for as long as you hold the key. Tap PLAY meanwhile to keep it playing. |
 | RESTART | Back to the start, playing on or paused as it was. |
 | SYNC | The song follows DriftOS's tempo and beats. It needs the song's BPM first. Switched off, the song keeps the speed it has. |
 | QUANTIZE | Cues and jumps land on the beat. |
-| JOG | What a finger on the large waveform does. SCRATCH: the song follows it like a record under a hand. NUDGE: the song plays on, a little faster while the finger moves the song forward, a little slower while it holds it back. |
+| JOG | What a finger on the large waveform does. SCRATCH: the song follows it like a record under a hand, and stops while the finger rests on it. NUDGE: the song plays on, a little faster while the finger moves the song forward, a little slower while it holds it back. |
 | STRIP | Hands the touch strip to this deck. SEARCH moves through the whole song, SCRATCH or NUDGE does what JOG says, RIBBON gives the strip back. |
 
 1. Turn SLICE mode on: the sixteen pads are the song's **hot cues**. Strike an empty pad to set one where the song is, a lit one to play from it. The same cues are on the DECK page. Hold SHIFT with the pad, or tap it there with SHIFT, to remove one.
@@ -1286,6 +1288,26 @@ The full DECK page has the same song with more keys. The tab at the top right sh
 Cues are saved with the project. DriftOS also keeps them for the song itself, with its waveform and BPM, so another project that loads the song has them at once.
 
 **Clean up.** UTILITY > SYSTEM > **SONG DATA** lists kept songs. Tap rows or SELECT NOT FOUND, then DELETE; song files and project cues stay (unplugged sticks count as not found).
+
+## Loop a song and jump by beats {deckloop}
+
+On the full DECK page, tap **LOOPS**. The sixteen hot-cue keys turn into loop keys, and the key now says HOT CUES to bring the cues back. The SLICE pads stay hot cues all the time.
+
+| 1/4 BEAT to 32 BEATS | Auto loop. It starts on the beat nearest to what you hear, or right there with QUANTIZE off, and repeats that many beats. Tap another length to change a running loop. |
+| LOOP IN, LOOP OUT | Set the start, then the end, by ear. With QUANTIZE on, both land on the beat. |
+| HALVE, DOUBLE | Make the running loop half or twice as long. Its start stays. |
+| EXIT, RELOOP | Leave the loop and play on. The same key then starts the last loop again. |
+| SLIP | The song keeps running silently while you loop, scratch, pause or hold a hot cue. Then it goes on where it would have been by now. After a long loop or a distant cue it can take a moment to load, and still comes back on time. |
+| -4, +4 | On the large waveform, with the hot cues too: jump four beats back or ahead. With SHIFT, sixteen. |
+
+1. Play the song and tap **4 BEATS**. The key lights up, the loop shows as a band on both waveforms, and LOOP 4 stands above the time left.
+2. Tap **HALVE** a few times for a build-up, then **EXIT** on the one.
+3. Turn **SLIP** on and do the same again. A second line on the waveform shows where the song will return. Turn SLIP off before you leave the loop to stay where you are.
+4. With SLIP on, hold a lit hot cue on a pad or on the page. It plays for as long as you hold it. With SLIP off, a tap plays on from the cue.
+
+Auto loops and beat jumps need the song's BPM. Until it is found, those keys are dim, and LOOP IN, LOOP OUT and SLIP work. Jumping, cueing or scratching ends a loop. A loop can last about 23 seconds in a 44.1 kHz file and 10 in a 96 kHz file. The page says TOO LONG or TOO SHORT when a loop cannot be made.
+
+**Correct the bar.** When the four lamps count the bar from the wrong beat, tap **SET 1** above them as the first beat plays. DriftOS keeps that with the song. SHIFT + tap goes back to the beat it found.
 
 ## Build a device chain {rack}
 
@@ -1559,7 +1581,7 @@ DriftNet carries audio over Ethernet. It can record many of the sampler's parts 
 
 **Manual routing.** With CONNECTION on OFF, set PROTOCOL and the four MAC IP fields, then choose MAC IP or MULTICAST. Changing an address later turns CONNECTION off until you choose MAC IP again. DriftNet's **STEREO TRACKS** and **STEREO BUSES** are independent. Full stereo provides 32 track channels and four bus pairs. **NETWORK MASTER** selects the side of the analog filter. Global mute leaves dry input live.
 
-VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and the others carry master and buses. Local peers can request unencrypted audio. Use a trusted LAN. See the [network reference for repair and older layouts](https://github.com/hdslave/DriftOS/blob/v0.0.7/README.md#driftnet-network-audio-to-a-mac).
+VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and the others carry master and buses. Local peers can request unencrypted audio. Use a trusted LAN. See the [network reference for repair and older layouts](https://github.com/hdslave/DriftOS/blob/v0.0.8/README.md#driftnet-network-audio-to-a-mac).
 
 # Save, transfer and finish
 
@@ -1580,7 +1602,7 @@ RESUME can reopen the working session. With RESUME OFF, each start is a new proj
 
 Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it, but they drop the project's unsaved changes, including which pad plays it. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back from its recovery copy too. SAVE AS PACKAGE and EXPORT SCENE write that copy before they finish, so you can take the stick out then. If you pull it at any other time, you lose the changes since the last recovery copy. If DriftOS stops twice within a minute of starting, it opens a new project and says so. One you had never saved is then in the project list as **Recovered**.
 
-**SHIFT + BACK** undoes up to four recent edits. SHIFT + HOME redoes. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
+**SHIFT + BACK** undoes the last 16 edits, SHIFT + HOME redoes them, SHIFT + UTILITY lists them. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
 
 ## Library and USB storage {storage}
 
@@ -1717,7 +1739,7 @@ In the [DriftOS issue tracker](https://github.com/hdslave/DriftOS/issues), inclu
 | Navigation | Home, Esc, Enter. Comma and period turn selector. |
 | Encoders | Left and right or Ctrl + 1-6 chooses. Up and down turns. Alt gives fine adjustments. |
 
-**DJS-1000.** The bundled launcher is for the SP-16 only. With the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) there is an experimental deck profile with stereo MAIN, PHONES and LINE IN and its own DJ controls. [Deck hardware integration](https://github.com/hdslave/DriftOS/blob/v0.0.7/UPSTREAM.md#deck-hardware-integration)
+**DJS-1000.** The bundled launcher starts an experimental deck profile there. It has not been tried on a DJS-1000 yet, but the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) has. The profile has stereo MAIN, PHONES and LINE IN and its own DJ controls. [Deck hardware integration](https://github.com/hdslave/DriftOS/blob/v0.0.8/UPSTREAM.md#deck-hardware-integration)
 
 ## Panel shortcuts {keys}
 
@@ -1725,6 +1747,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 
 | Gesture | Action |
 | SHIFT + tap BACK / HOME | Undo or redo. |
+| SHIFT + touch the UTILITY key | UNDO / REDO: list the steps. Pick one and push the selector to go there. |
 | SHIFT + REC | Undo last recording pass outside the samplers. |
 | SHIFT + SCENE / TRACK | Scene Manager / Live Sampling. |
 | SHIFT + PATTERN once / twice | Pattern length / track loop length. BACK leaves. |
@@ -1776,7 +1799,7 @@ A row marked CONFIG is set at launch. Review **driftos.conf** before changing a 
 
 ## Edition and credits {edition}
 
-This edition describes the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). The GENERATE chapter describes main, which is newer.
+This edition describes the [DriftOS 0.0.8 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8).
 
 ### The instrument
 
@@ -1784,7 +1807,7 @@ hdslave and the [DriftOS contributors](https://github.com/hdslave/DriftOS#contri
 
 ### How the examples were checked
 
-The screenshots use the SP-16 CLASSIC software renderer on main at revision 0c5ecb8e with generated sounds. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
+The screenshots use the SP-16 CLASSIC software renderer at revision 0c5ecb8e with generated sounds. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
 
 ### More listening practice
 
@@ -1829,7 +1852,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Count-in | [[record]], [[tempo]] |
 | Crossfader | [[xfader]] |
 | Cue and headphones | [[output]] |
-| Decks | [[deck]], [[deckplay]] |
+| Decks | [[deck]], [[deckplay]], [[deckloop]] |
 | Delay | [[timefx]] |
 | Display | [[lan]], [[display]] |
 | DriftNet | [[network]] |

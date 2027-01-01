@@ -24,9 +24,10 @@
 //     PLUGIN, opens the plug-in's presets, gui/screens/plugin/PluginPresets.h).
 //   - THRU's SOURCE names the side (INT / USB tag), the device (LINE IN or the USB interface's name) and the channel;
 //     knob 1 steps it, a tap or push opens THRU SOURCE (gui/popups/SourcePopup.cpp: device, then channel).
-//   - DECK: PLAY / PAUSE, CUE (as long as it is held), SYNC and BROWSE; the page is the song's (DeckDisplay.h), running
+//   - DECK: PLAY / PAUSE, CUE (as long as it is held), SYNC and BROWSE; STOP under MUTE (deck.followStop: whether
+//     DriftOS's STOP stops the song too); the page is the song's (DeckDisplay.h), running
 //     through a playhead, beside the deck's own XY pad (DeckPadCard.h); the DEVICE CHAIN (three devices), MIXER and LFO
-//     are a slim row under it. A finger that moves the song scratches, one on the whole song jumps; a tap on the song
+//     are a slim row under it, SEQUENCE a key under the pad. A finger that moves the song scratches, one on the whole song jumps; a tap on the song
 //     binds its strip (DeckKnobs.h), a second one or a push opens the deck's page (DeckScreen.cpp). A tap on the pad's
 //     name binds X, Y, DRY / WET and RELEASE, a second one opens DECK XY. A deck without a song opens BROWSE.
 //   - While a step is held, cards whose strip holds a lock on that step get the mod corner badge (UID-658).
@@ -135,9 +136,10 @@ constexpr RectF kMuteModeHit {448, 160, 128, 48};
 // The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
 // the hit area reaches down to the separator (the MUTE MODE button's hit area, checked first, keeps its overlap).
 constexpr RectF kNameRow {28, 208, 544, 32}, kNameHit {24, 206, 552, 48};
-// EXTERNAL MIDI: AUDIO IN (track.synthInput) under MUTE MODE at the name row's right end; the row ends before it.
-constexpr RectF kAudioIn {456, 210, 112, 28}, kAudioInHit {448, 208, 128, 44};
-constexpr RectF kNameRowMidi {28, 208, 412, 32}, kNameHitMidi {24, 206, 420, 48};
+// EXTERNAL MIDI: AUDIO IN (track.synthInput), and DECK: STOP (deck.followStop), under MUTE MODE at the name row's right
+// end; the row ends before it.
+constexpr RectF kLowChip {456, 210, 112, 28}, kLowChipHit {448, 208, 128, 44};
+constexpr RectF kNameRowShort {28, 208, 412, 32}, kNameHitShort {24, 206, 420, 48};
 constexpr RectF actionRect(int slot) noexcept
 {
     return {kActionX[slot], 168, 160, 72};
@@ -174,6 +176,7 @@ constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}
     // The plug-in's encoders' page (PluginKnobs::strip, bound in its place).
     kPluginStrip {"PLUGIN", {}}, kSelectPluginStrip {"SELECT PLUGIN", {}}, kPresetsStrip {"PRESETS", {}},
     kMuteModeStrip {"MUTE MODE", {"track.muteMode", "", "", "", "", ""}}, kNameStrip {"TRACK NAME", {}},
+    kDeckStopStrip {"STOP BUTTON", {kDeckFollowStopKey, "", "", "", "", ""}},
     // EXTERNAL MIDI's AUDIO IN: OFF, IN 1-2 (stereo), IN 1 or IN 2 (mono) played through the track, and that audio's
     // level, pan, send and output (while it is OFF the MIXER screen has the MIDI MIXER, CC7 / CC10 / CC91, instead).
     kAudioInStrip {"AUDIO IN", {"track.synthInput", "track.volume", "track.pan", "send.amount", "track.output", ""}},
@@ -273,17 +276,20 @@ constexpr RectF kDeckLfo {DeckDisplay::kArea.x + DeckDisplay::kArea.w - kDeckLfo
 constexpr RectF kDeckMixer {kDeckLfo.x - kDeckGap - kMixerW, kDeckRowY, kMixerW, kDeckRowH};
 constexpr RectF kDeckChain {32, kDeckRowY, kDeckMixer.x - kDeckGap - 32, kDeckRowH};
 static_assert(kDeckChain.w - kDeckChainText - ModuleCard::kInset >= kChipPitch * kDeckDevices - kChipGap);
-constexpr RectF kDeckPad {908, DeckDisplay::kArea.y, 340, kDeckRowY + kDeckRowH - DeckDisplay::kArea.y};
+constexpr RectF kDeckPad {908, DeckDisplay::kArea.y, 340, DeckDisplay::kArea.h};
+constexpr RectF kDeckSequence {kDeckPad.x, kDeckRowY, kDeckPad.w, kDeckRowH}; // a key: a tap opens it
 
 // The rotary visits the available header controls, actions, cards and sequence controls in screen order.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
               kNameItem = kMuteItem + 1, kSynthItem = kNameItem + 1, kFreezeItem = kSynthItem + 1,
               kAudioInItem = kFreezeItem + 1, kGenerateItem = kAudioInItem + 1, kDeckItem = kGenerateItem + 1,
-              kDeckPadItem = kDeckItem + 1, kMidiFx0 = kDeckPadItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
+              kDeckPadItem = kDeckItem + 1, kDeckStopItem = kDeckPadItem + 1, kMidiFx0 = kDeckStopItem + 1,
+              kLastItem = kMidiFx0 + kMidiFxSlots - 1;
 constexpr int kFocusOrder[] = {
-    kFreezeItem, kMuteItem, kNameItem, kAudioInItem, kSynthItem, 0, 1, 2, 3, kDeckItem, kDeckPadItem, // over the cards
+    kFreezeItem, kMuteItem, kNameItem, kAudioInItem, kDeckStopItem, kSynthItem, 0, 1, 2, 3,
+    kDeckItem, kDeckPadItem, // over the cards
     4, 5, 6, 7, 8, 9, 10, 11, kSeqItem, kGenerateItem, kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
-constexpr int kActionsAt = 5; // the header controls before the actions in kFocusOrder
+constexpr int kActionsAt = 6; // the header controls before the actions in kFocusOrder
 static_assert(kFocusOrder[kActionsAt] == 0);
 
 // By v1's track mode (TrackInfo trackMode: Sample 0, External MIDI 1, Thru 2, Plugin 4, Deck 5). An EXTERNAL MIDI track has
@@ -457,6 +463,7 @@ public:
         {
             deckDisplay_.draw(dl, ctx, deck(), colour, focus_ == kDeckItem);
             deckPad_.draw(dl, ctx, deck(), focus_ == kDeckPadItem);
+            Button::draw(dl, ctx, kDeckSequence, {.label = "SEQUENCE", .focused = focus_ == kSeqItem});
             return;
         }
         sequence(dl, ctx, c.sequence);
@@ -644,7 +651,7 @@ public:
             {
                 // GENERATE, the AUTOMATION bar and the name row (its dialog) open on the first tap.
                 const bool card = i >= kCard0 && i != kGenerateItem && i != kMotionItem && i != kNameItem &&
-                                  i != kSynthItem && i != kFreezeItem;
+                                  i != kSynthItem && i != kFreezeItem && ! (i == kSeqItem && mode_ == kDeckMode);
                 if (toggleBypass(i, state().shift))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
@@ -721,7 +728,9 @@ private:
             if (hit == DeckPadCard::Hit::Nothing && ! song)
                 return false;
             if (song && v != nullptr)
-                wave.press(*v, x, v->ready() && contains(wave.wholeHit(), x, y) ? DeckWave::Grip::Aim : DeckWave::Grip::Rest);
+                wave.press(*v, x, y,
+                           v->ready() && contains(wave.wholeHit(), x, y) ? DeckWave::Grip::Aim : DeckWave::Grip::Rest,
+                           nowMs);
             focusedDown_ = focus_ == kDeckItem;
             focus_ = song ? kDeckItem : kDeckPadItem;
             bindFocused();
@@ -739,7 +748,7 @@ private:
         if (wave.grip() == DeckWave::Grip::None)
             return false;
         if (! lifted && v != nullptr)
-            wave.drag(*v, x, y);
+            wave.drag(*v, x, y, nowMs);
         else if (lifted && wave.lift() && (focusedDown_ || v == nullptr || v->state == DeckView::State::Empty))
             activate(kDeckItem); // a tap on the song that was selected already; without one it chooses the first
         return true;
@@ -836,9 +845,10 @@ private:
                r.x >= rack.right();
     }
 
+    bool hasLowChip() const noexcept { return mode_ == kExternalMidi || mode_ == kDeckMode; }
     RectF namePanel() const noexcept
     {
-        const auto row = mode_ == kExternalMidi ? kNameRowMidi : kNameRow;
+        const auto row = hasLowChip() ? kNameRowShort : kNameRow;
         return {row.x + 4, row.y, row.w - 8, row.h};
     }
 
@@ -851,10 +861,9 @@ private:
             glass.add(namePanel(), 14);
         glass.add(kMuteMode, 12);
         if (mode_ == kExternalMidi)
-        {
             glass.add(kSynthPreset, 12);
-            glass.add(kAudioIn, 12);
-        }
+        if (hasLowChip())
+            glass.add(kLowChip, 12);
         if (mode_ == kPluginMode)
             add(kFreeze);
         for (int slot = 0; slot < static_cast<int>(c.actions.size()); ++slot)
@@ -865,7 +874,9 @@ private:
                 add(cardRect(slot));
         if (hasRack())
             add(rackRect());
-        if (mode_ != kDeckMode && c.sequence)
+        if (mode_ == kDeckMode)
+            add(kDeckSequence);
+        else if (c.sequence)
         {
             add(sequenceRect());
             add(generateRect());
@@ -874,7 +885,7 @@ private:
                     add(midiFxTile(slot));
             add(kMotion);
         }
-        else if (mode_ != kDeckMode)
+        else
         {
             add(kSequenceRow);
             add(kMotion);
@@ -902,8 +913,8 @@ private:
                : i == kMotionItem   ? kMotion
                : i == kMuteItem     ? kMuteModeHit
                : i == kFreezeItem   ? kFreeze
-               : i == kNameItem     ? (mode_ == kExternalMidi ? kNameHitMidi : kNameHit)
-               : i == kAudioInItem  ? kAudioInHit
+               : i == kNameItem     ? (hasLowChip() ? kNameHitShort : kNameHit)
+               : i == kAudioInItem || i == kDeckStopItem ? kLowChipHit
                : i == kSynthItem    ? kSynthPreset
                                     : cardRect(i - kCard0);
     }
@@ -918,12 +929,14 @@ private:
             return true;
         if (i == kSynthItem || i == kAudioInItem)
             return mode_ == kExternalMidi;
-        if (i == kDeckItem || i == kDeckPadItem)
+        if (i == kDeckItem || i == kDeckPadItem || i == kDeckStopItem)
             return mode_ == kDeckMode;
         if (i >= kMidiFx0)
             return midiFx() != nullptr;
         if (i < kCard0)
             return c.actions[static_cast<std::size_t>(i)].kind != AK::None;
+        if (i == kSeqItem && mode_ == kDeckMode)
+            return true;
         if (i == kSeqItem || i == kGenerateItem || i == kMotionItem)
             return c.sequence;
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
@@ -1016,7 +1029,7 @@ private:
             return s == &kPluginStrip ? knobs_.strip() : s;
         }
         if (i == kSeqItem)
-            return &kSeqStrip;
+            return mode_ == kDeckMode ? &kDeckStrip : &kSeqStrip;
         if (i == kGenerateItem)
             return &kGenerateStrip;
         if (i == kMotionItem)
@@ -1031,6 +1044,8 @@ private:
             return nullptr;
         if (i == kAudioInItem)
             return &kAudioInStrip;
+        if (i == kDeckStopItem)
+            return &kDeckStopStrip;
         if (i == kDeckItem)
             return &kDeckStrip;
         if (i == kDeckPadItem)
@@ -1155,6 +1170,13 @@ private:
         if (i == kAudioInItem) // AUDIO IN: OFF → IN 1-2 → IN 1 → IN 2 → OFF
         {
             setTrackParam(*host_, "track.synthInput", t, static_cast<float>((audioIn(t) + 1) % (kAudioInMax + 1)));
+            return;
+        }
+        if (i == kDeckStopItem)
+        {
+            const bool follows = ! followsStop(t);
+            setTrackParam(*host_, kDeckFollowStopKey, t, follows ? 1.0f : 0.0f);
+            host_->showToast(follows ? "STOP stops this deck too" : "This deck plays on when you press STOP");
             return;
         }
         const DeckView* const song = deck();
@@ -1542,7 +1564,10 @@ private:
         const auto* v = host_->viewAs<MidiFxSlotsView>(kMidiFxView);
         return v != nullptr && v->takes ? v : nullptr;
     }
-    RectF sequenceRect() const { return midiFx() != nullptr ? kSequenceMidiFx : kSequence; }
+    RectF sequenceRect() const
+    {
+        return mode_ == kDeckMode ? kDeckSequence : midiFx() != nullptr ? kSequenceMidiFx : kSequence;
+    }
     RectF generateRect() const { return midiFx() != nullptr ? kGenerateMidiFx : kGenerate; }
 
     // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in
@@ -1854,6 +1879,8 @@ private:
         muteModeButton(dl, ctx, t);
         if (mode_ == kExternalMidi)
             audioInButton(dl, ctx, t);
+        else if (mode_ == kDeckMode)
+            headerChip(dl, ctx, kLowChip, kDeckStopItem, "STOP", followsStop(t) ? "ON" : "OFF", ! followsStop(t));
         if (s.loading >= 0) // UI-410: keep the measured progress below the wave
         {
             sampleWave_.draw(dl, p, ctx.nowMs, state().reduceMotion, {32, 198, 92, 24});
@@ -1878,7 +1905,7 @@ private:
         constexpr float kPencil = 24, kGap = 12;
         const auto panel = namePanel();
         const float left = p.cloudPop ? panel.x + 14 : 32;
-        const float kPencilX = p.cloudPop ? panel.right() - 34 : mode_ == kExternalMidi ? kNameRowMidi.right() - 32 : 540;
+        const float kPencilX = p.cloudPop ? panel.right() - 34 : hasLowChip() ? kNameRowShort.right() - 32 : 540;
         if (p.cloudPop)
             draw::panelFace(dl, p, panel, p.surface2, 14, focused);
         const float room = kPencilX - kGap - left; // the name and the sample's name end before the pencil
@@ -1901,42 +1928,50 @@ private:
         }
         glyph::draw(dl, glyph::Kind::Edit, kPencilX, 224 - kPencil / 2, kPencil, focused ? p.accent : p.text2);
         if (focused)
-            draw::focusRing(dl, p, p.cloudPop ? panel : (mode_ == kExternalMidi ? kNameRowMidi : kNameRow),
+            draw::focusRing(dl, p, p.cloudPop ? panel : (hasLowChip() ? kNameRowShort : kNameRow),
                             p.cloudPop ? 14 : tk::radiusS);
     }
 
-    // MUTE MODE: "MUTE" and the mode, SOUND (default) in text-1, STEPS in accent (the MIXER's MUTE colour); the focus
-    // ring while the rotary is on it.
-    void muteModeButton(DrawList& dl, const UiContext& ctx, int t) const
+    // A small key of the header: what it is and its value, in text-1 as it comes and in accent when it is `changed`; the
+    // value alone (centred) when both do not fit it in Caption. The focus ring while the rotary is on it.
+    void headerChip(DrawList& dl, const UiContext& ctx, const RectF& r, int item, std::string_view label,
+                    std::string_view value, bool changed) const
     {
         const auto& p = ctx.palette;
-        const bool steps = trackFlag(*host_, "track.muteMode", t);
-        const auto& r = kMuteMode;
+        const bool focused = focus_ == item;
         if (p.cloudPop)
-            draw::panelFace(dl, p, r, p.surface2, 12, focus_ == kMuteItem);
+            draw::panelFace(dl, p, r, p.surface2, 12, focused);
         else
             dl.fill(r, p.surface2, tk::radiusS);
-        if (p.driftos && focus_ == kMuteItem)
+        if (p.driftos && focused)
             theme::drawSelectionInk(dl, r, p.bg);
-        if (steps)
+        if (changed)
             dl.stroke(r, p.accent, 1, p.cloudPop ? 12 : tk::radiusS);
         const float cy = r.y + r.h / 2;
-        // Both in Caption while they fit the button with a 4 lpx gap; the mode alone (centred) when not.
-        const auto mode = steps ? std::string_view("STEPS") : std::string_view("SOUND");
         const auto w = [&ctx](std::string_view s) { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 0.0f; };
-        if (w("MUTE") + w(mode) + 20 <= r.w)
+        const auto ink = changed ? p.accent : p.text1;
+        if (w(label) + w(value) + 20 <= r.w)
         {
-            dl.text(r.x + 8, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text3, "MUTE");
-            dl.text(r.x + r.w - 8, CapMid{cy}, Align::Right, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
+            dl.text(r.x + 8, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text3, label);
+            dl.text(r.x + r.w - 8, CapMid{cy}, Align::Right, TextStyleId::Caption, ink, value);
         }
         else
-            dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
-        if (focus_ == kMuteItem)
+            dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, value);
+        if (focused)
             draw::focusRing(dl, p, r, p.cloudPop ? 12 : tk::radiusS);
     }
 
-    // AUDIO IN (EXTERNAL MIDI): the unit's INPUT 1-2 played through the track. "AUDIO" and the choice, OFF in text-1,
-    // an input in accent (it sounds); drawn like MUTE MODE above it.
+    // MUTE MODE: SOUND (default) or STEPS (the accent is the MIXER's MUTE colour).
+    void muteModeButton(DrawList& dl, const UiContext& ctx, int t) const
+    {
+        const bool steps = trackFlag(*host_, "track.muteMode", t);
+        headerChip(dl, ctx, kMuteMode, kMuteItem, "MUTE", steps ? "STEPS" : "SOUND", steps);
+    }
+
+    // DECK: whether DriftOS's STOP stops the song too.
+    bool followsStop(int t) const noexcept { return trackFlag(*host_, kDeckFollowStopKey, t, true); }
+
+    // AUDIO IN (EXTERNAL MIDI): the unit's INPUT 1-2 played through the track; an input in accent (it sounds).
     static constexpr int kAudioInMax = 3; // params catalogue track.synthInput (model/InputCodes.h kSynthInputMax)
     int audioIn(int t) const noexcept
     {
@@ -1945,30 +1980,8 @@ private:
     void audioInButton(DrawList& dl, const UiContext& ctx, int t) const
     {
         static constexpr std::string_view kChoices[] = {"OFF", "IN 1-2", "IN 1", "IN 2"};
-        const auto& p = ctx.palette;
         const int mode = audioIn(t);
-        const auto& r = kAudioIn;
-        if (p.cloudPop)
-            draw::panelFace(dl, p, r, p.surface2, 12, focus_ == kAudioInItem);
-        else
-            dl.fill(r, p.surface2, tk::radiusS);
-        if (p.driftos && focus_ == kAudioInItem)
-            theme::drawSelectionInk(dl, r, p.bg);
-        if (mode != 0)
-            dl.stroke(r, p.accent, 1, p.cloudPop ? 12 : tk::radiusS);
-        const float cy = r.y + r.h / 2;
-        const auto value = kChoices[static_cast<std::size_t>(mode)];
-        const auto w = [&ctx](std::string_view s) { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 0.0f; };
-        const auto ink = mode != 0 ? p.accent : p.text1;
-        if (w("AUDIO") + w(value) + 20 <= r.w)
-        {
-            dl.text(r.x + 8, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text3, "AUDIO");
-            dl.text(r.x + r.w - 8, CapMid{cy}, Align::Right, TextStyleId::Caption, ink, value);
-        }
-        else
-            dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, value);
-        if (focus_ == kAudioInItem)
-            draw::focusRing(dl, p, r, p.cloudPop ? 12 : tk::radiusS);
+        headerChip(dl, ctx, kLowChip, kAudioInItem, "AUDIO", kChoices[static_cast<std::size_t>(mode)], mode != 0);
     }
 
     void action(DrawList& dl, const UiContext& ctx, int slot, const Action& a, bool focused) const

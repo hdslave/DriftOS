@@ -87,8 +87,12 @@ PluginHost::PluginHost(plugin::clap::DsoRegistry& registry, engine::bridge::Engi
             plugin::host::StatePlace place {.scene = change.scope.scene.value()};
             if (change.kind == edit::Structure::Track)
                 place.track = change.scope.track.value();
-            if (! saveForEdit(place))
+            if (const auto saved = saveForEdit(place); ! saved)
+            {
+                if (notice_)
+                    notice_(saved.error().message);
                 return false;
+            }
         }
         return true;
     });
@@ -302,8 +306,8 @@ void PluginHost::attach(Document& document)
                              {
                                  registry_.files().setBundle(bundle(), true);
                                  registry_.files().saved(sources.picked, collected.done);
-                                 saved_ = true;
-                             }});
+                             },
+                             .away = [this] { return registry_.files().takeAway(); }});
 }
 
 void PluginHost::detach(Document& document)
@@ -937,7 +941,7 @@ base::Result<int> PluginHost::saveInto(bool settle, plugin::host::StatePlace pla
             m.state = ref->stateFile; // before the project changes: not a reason to mount again
             domain::plugins::recordPluginState(bus_, s, t, ref->stateFile);
         }
-    if (registry_.files().replacedOne())
+    if (registry_.files().pickedOne())
         bus_.markModified({}); // the states can be the same as before
     if (failed) // (the ones written are recorded)
         return *failed;
@@ -1247,20 +1251,20 @@ domain::render::Plugins PluginHost::forRender(model::Project& copy)
 
 void PluginHost::followBundle(bool same)
 {
-    const bool saved = std::exchange(saved_, false);
+    const bool back = registry_.files().cameBack();
     auto now = bundle();
     const bool elsewhere = ! same || now.native() != filesIn_.native();
-    if (! elsewhere && ! saved)
+    if (! elsewhere && ! back)
         return;
     const auto before = std::exchange(filesIn_, std::move(now));
     if (elsewhere)
         registry_.files().setBundle(filesIn_, same);
     std::error_code ec;
     const bool renamed = elsewhere && ! before.empty() && ! std::filesystem::exists(before, ec);
-    if (! same || (! renamed && ! saved))
+    if (! same || (! renamed && ! back))
         return;
     const auto hasOthers = [&](const plugin::clap::Instance& instance)
-    { return (renamed && instance.hasFilesIn(before)) || (saved && instance.missedCopies()); };
+    { return (renamed && instance.hasFilesIn(before)) || (back && instance.missedCopies()); };
     for (int s = 0; s < base::kScenes; ++s)
         for (int t = 0; t < base::kTracks; ++t)
         {

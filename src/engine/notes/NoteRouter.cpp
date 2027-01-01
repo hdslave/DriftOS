@@ -186,12 +186,16 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
     e.port = t.port;
     if (t.deckCueScene >= 0)
     {
-        if (scene_ != t.deckCueScene || t.track >= kTracks || settings_[scene_][t.track].type != TrackType::Deck ||
-            ! model::isDeckCueKey(t.key) || ! t.velocity)
+        const bool elsewhere = scene_ != t.deckCueScene && t.velocity > 0; // (its lift follows a song that plays on)
+        if (elsewhere || t.track >= kTracks || settings_[scene_][t.track].type != TrackType::Deck ||
+            ! model::isDeckCueKey(t.key))
             return true; // a queued touch cannot play into a different scene or instrument
         e.source = NoteSource::Midi;
         e.track = t.track;
         e.deck = DeckPad::HotCue;
+        e.cueHeld = true;
+        if (e.kind == NoteKind::Off)
+            e.noteId = newNoteId(); // it ends no note
         return push(e);
     }
     if (t.pad >= 0 && t.pad < base::kPads)
@@ -203,7 +207,7 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
         if (t.pressure)
         {
             const auto pressure = std::min<std::uint8_t>(t.velocity, 127); // lint-ok: MIDI pressure range
-            if (held.track < 0 || held.pressure == pressure)
+            if (held.track < 0 || held.deckCue || held.pressure == pressure)
                 return true;
             held.pressure = pressure;
             e.velocity = pressure;
@@ -221,6 +225,12 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             e.track = static_cast<std::uint8_t>(held.track);
             e.semitones = held.semitones;
             e.noteId = held.noteId;
+            if (held.deckCue)
+            {
+                e.deck = DeckPad::HotCue;
+                e.cueHeld = true;
+                e.noteId = newNoteId(); // it ends no note
+            }
             if (held.toggle)
             {
                 e.kind = NoteKind::Pressure;
@@ -262,7 +272,11 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
                     if (padsToStep_)
                         return true; // assigning a cue must not start or jump the song
                     e.deck = DeckPad::HotCue;
-                    return push(e);
+                    e.cueHeld = true;
+                    if (! push(e))
+                        return false;
+                    held = {.track = static_cast<std::int8_t>(e.track), .deckCue = true};
+                    return true;
                 }
                 if (isNoteTrack(settings_[scene_][pads_.selected].type))
                     return true; // SLICE mode cannot be used on MIDI / AS-1 tracks (the manual): silent

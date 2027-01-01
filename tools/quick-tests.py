@@ -7,7 +7,7 @@
   tools/quick-tests.py PATH...          as if PATH... had changed
   tools/quick-tests.py --list           print what would run, build nothing
   options: --preset P (a configure preset of CMakePresets.json that builds and runs the tests on this machine: headless,
-           the default, linux-gcc, linux-clang, linux-release), --jobs N, --limit SECONDS (per test file, 300),
+           the default, linux-gcc, linux-clang, linux-release), --jobs N, --limit SECONDS (per part of a test file, 300),
            --wide (no cap on how many test files one change selects)
 
 Which tests: a changed test file (tests/unit/<module>/*.cpp, tests/snapshot/*.cpp) selects itself. A changed source or
@@ -35,18 +35,22 @@ Each test file belongs to the executable tests/CMakeLists.txt builds from its fo
 a module the preset does not build (platform_linux on headless, platform_headless on the desktop) is reported and left
 out.
 
-How they run: each selected C++ test executable is built (only those targets), then each selected test file runs in a
-process of its own in build/<preset>/tests (as ctest runs them), filtered by Catch2's file tag (`--filenames-as-tags`),
-so only its test cases run and none sees state another file left behind; [long], [soak], [fuzz] and hidden tests are
-left out. A module's ENV from tests/CMakeLists.txt is added to the environment. Python and ctest tests run through
-ctest. The run stops a test file after --limit seconds. Exit status 1 on a build failure, a test failure or a timeout;
-2 on bad arguments (an unknown preset or one that builds no tests here, a --base git does not know).
+How they run: each selected C++ test executable is built (only those targets), then each selected test file runs in
+processes of its own in build/<preset>/tests (as ctest runs them), filtered by Catch2's file tag
+(`--filenames-as-tags`), so only its test cases run and none sees state another file left behind; [long], [soak],
+[fuzz] and hidden tests are left out. A file with many test cases runs in several parts (Catch2's shards). --jobs of
+these processes run side by side, the longest files first. The cases tagged [serial] (tests/CMakeLists.txt) come after
+them, one file at a time. A module's ENV from tests/CMakeLists.txt is added to the environment. Python and ctest tests
+run through ctest. The run stops a part after --limit seconds. Exit status 1 on a build failure, a test failure or a
+timeout; 2 on bad arguments (an unknown preset or one that builds no tests here, a --base git does not know).
 
 This is the quick check for day-to-day work. The full suite stays `ctest --preset <preset>` (every test).
 """
 from __future__ import annotations
 
 import argparse
+import collections
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -54,6 +58,7 @@ import re
 import subprocess
 import sys
 import time
+import typing
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HEADER_EXT = {".h", ".hpp", ".inc", ".def"}
@@ -66,6 +71,8 @@ REGISTERED_ID = re.compile(r'(?:\.id\s*=\s*|\badd(?:View|Command)\(\s*)"([^"]+)"
 TEST_CASE = re.compile(r"\b(TEST_CASE|TEST_CASE_METHOD|TEMPLATE_TEST_CASE|TEMPLATE_LIST_TEST_CASE|SCENARIO|"
                        r"METHOD_AS_TEST_CASE)\b")
 EXCLUDED_TAGS = "~[long]~[soak]~[fuzz]~[.]"
+SERIAL_TAG = "[serial]"  # a case that needs the machine to itself (tests/CMakeLists.txt)
+CASES_A_PART = 8  # test cases of one file in one process: a long file does not hold up the others then
 ACCESSOR = re.compile(r"\s*(?:static\s+)?inline\s+[\w:<>,*&\s]+?\b(\w+)\s*\([^)]*\)\s*(?:const\s*)?\{.*\}\s*$")
 CAP = 24  # more test files than this for one change: keep those named after it, including it or of its module
 GENERIC = {"test", "tests", "screen", "engine", "model", "util", "core", "app", "impl", "common", "base", "types",
@@ -218,7 +225,8 @@ def changed_files(base: str | None) -> tuple[str, list[str]]:
                         capture_output=True).returncode != 0:
         usage_error(f'--base {base}: git knows no such commit')
     # Committed since base, staged and unstaged, and new files.
-    names = set(git("diff", "--name-only", base).splitlines())
+    # A submodule counts when its pin moved. Its checkout is not read: in a worktree's container it can lead nowhere.
+    names = set(git("diff", "--name-only", "--ignore-submodules=dirty", base).splitlines())
     names |= set(git("ls-files", "--others", "--exclude-standard").splitlines())
     return base, sorted(n for n in names if (ROOT / n).exists() or n.startswith(("src/", "tests/")))
 
@@ -489,6 +497,74 @@ def reserve_local_worktree() -> None:
                              sys.executable, "-B", __file__, *sys.argv[1:]])
 
 
+# ---- the test programs -------------------------------------------------------------------------------------------
+
+class Run(typing.NamedTuple):
+    """One process: the cases of one test file with `tags`, or part `part` (from 0) of `parts` of them."""
+    target: str
+    test: str
+    env: dict[str, str]
+    tags: str
+    part: int
+    parts: int
+
+
+class Result(typing.NamedTuple):
+    seconds: float
+    cases: int
+    passed: int
+    expected: int  # failed as expected
+    problem: str | None  # the output of a run that failed
+
+
+def run_part(build: pathlib.Path, run: Run, limit: int) -> Result:
+    cmd = [str(build / "tests" / run.target), "--filenames-as-tags", "--allow-running-no-tests",
+           f"[#{pathlib.PurePosixPath(run.test).stem}]{EXCLUDED_TAGS}{run.tags}"]
+    if run.parts > 1:
+        cmd += ["--shard-count", str(run.parts), "--shard-index", str(run.part)]
+    t0 = time.monotonic()
+    try:
+        done = subprocess.run(cmd, cwd=build / "tests", env=run.env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, errors="replace", timeout=limit)
+        text, rc = done.stdout + done.stderr, done.returncode
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        text, rc = out + f"\nTIMEOUT after {limit} s", -1
+    cases = passed = expected = 0
+    m = re.findall(r"^All tests passed \(\d+ assertions? in (\d+) test cases?\)", text, re.M)
+    if m:  # the last such line: a test's child process can print one of its own
+        cases = passed = int(m[-1])
+    m = re.findall(r"^test cases:\s*(\d+)(.*)", text, re.M)
+    if m:
+        def count(what: str) -> int:
+            n = re.search(rf"(\d+) {what}", m[-1][1])
+            return int(n[1]) if n else 0
+        cases, passed, expected = int(m[-1][0]), count("passed"), count("failed as expected")
+        if rc == 4 and count("skipped") == cases:  # Catch2's exit status when every case of the part skipped itself
+            rc = 0
+    return Result(time.monotonic() - t0, cases, passed, expected, text if rc != 0 else None)
+
+
+def report(target: str, results: list[tuple[Run, Result]]) -> bool:
+    """Print one test executable's results; True if any of them failed."""
+    expected = sum(r.expected for _, r in results)
+    more = f", {expected} expected to fail" if expected else ""
+    print(f"  {target}: {len({run.test for run, _ in results})} file(s), {sum(r.passed for _, r in results)} of"
+          f" {sum(r.cases for _, r in results)} test cases passed{more}"
+          f" ({sum(r.seconds for _, r in results):.1f} s, all parts together)")
+    problems = sorted((run.test, run.part, r.problem) for run, r in results if r.problem is not None)
+    for test, _, text in problems:
+        lines = text.splitlines()
+        hits = [i for i, l in enumerate(lines)
+                if l.endswith("FAILED:") or "TIMEOUT" in l or "runtime error" in l or "AddressSanitizer" in l]
+        print(f"    {pathlib.PurePosixPath(test).stem} FAILED ({len(hits)} failed check(s); the first ones:)")
+        for i in hits[:3]:
+            print("      " + "\n      ".join(lines[max(0, i - 1):i + 4]))
+        if not hits:
+            print("      " + "\n      ".join(lines[-15:]))
+    return bool(problems)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", help="treat these paths as the change")
@@ -549,45 +625,37 @@ def main() -> int:
         print(f"quick-tests: built {len(targets)} target(s) in {time.monotonic() - start:.0f} s")
 
     failed = False
+    side_by_side, alone = [], []
     for target in sorted(by_target):
         env = with_env(os.environ, module_env.get(target[len("tests_"):], {}))
-        t0, cases, ok, expected, problems = time.monotonic(), 0, 0, 0, []
-        for test in sorted(by_target[target]):  # one process per test file: no test sees another file's leftovers
-            stem = pathlib.PurePosixPath(test).stem
-            cmd = [str(build / "tests" / target), "--filenames-as-tags", "--allow-running-no-tests",
-                   f"[#{stem}]{EXCLUDED_TAGS}"]
-            try:
-                run = subprocess.run(cmd, cwd=build / "tests", env=env, capture_output=True, text=True,
-                                     timeout=args.limit)
-                text, rc = run.stdout + run.stderr, run.returncode
-            except subprocess.TimeoutExpired as e:
-                out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-                text, rc = out + f"\nTIMEOUT after {args.limit} s", -1
-            m = re.search(r"All tests passed \(\d+ assertions? in (\d+) test cases?\)", text)
-            if m:
-                cases += int(m.group(1))
-                ok += int(m.group(1))
-            m = re.search(r"test cases:\s*(\d+)\s*\|\s*(\d+) passed(?:\s*\|\s*\d+ failed(?! as))?"
-                          r"(?:\s*\|\s*(\d+) failed as expected)?", text)
-            if m:
-                cases += int(m.group(1))
-                ok += int(m.group(2))
-                expected += int(m.group(3) or 0)
-            if rc != 0:
-                problems.append((stem, text))
-        more = f", {expected} expected to fail" if expected else ""
-        print(f"  {target}: {len(by_target[target])} file(s), {ok} of {cases} test cases passed{more}"
-              f" ({time.monotonic() - t0:.1f} s)")
-        for stem, text in problems:
-            failed = True
-            lines = text.splitlines()
-            hits = [i for i, l in enumerate(lines)
-                    if l.endswith("FAILED:") or "TIMEOUT" in l or "runtime error" in l or "AddressSanitizer" in l]
-            print(f"    {stem} FAILED ({len(hits)} failed check(s); the first ones:)")
-            for i in hits[:3]:
-                print("      " + "\n      ".join(lines[max(0, i - 1):i + 4]))
-            if not hits:
-                print("      " + "\n      ".join(lines[-15:]))
+        for test in sorted(by_target[target]):
+            text = (ROOT / test).read_text(errors="replace")
+            parts = -(-max(1, len(TEST_CASE.findall(text))) // CASES_A_PART)
+            for part in range(parts):
+                side_by_side.append((len(text), Run(target, test, env, f"~{SERIAL_TAG}", part, parts)))
+            if SERIAL_TAG in text:
+                alone.append(Run(target, test, env, SERIAL_TAG, 0, 1))
+    side_by_side = [run for _, run in sorted(side_by_side, key=lambda each: -each[0])]
+    left = collections.Counter(run.target for run in side_by_side + alone)
+    results = collections.defaultdict(list)
+
+    def finished(run: Run, result: Result) -> None:
+        nonlocal failed
+        results[run.target].append((run, result))
+        left[run.target] -= 1
+        if left[run.target] == 0:
+            failed |= report(run.target, results[run.target])
+
+    t0 = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        started = {pool.submit(run_part, build, run, args.limit): run for run in side_by_side}
+        for future in concurrent.futures.as_completed(started):
+            finished(started[future], future.result())
+    for run in alone:
+        finished(run, run_part(build, run, args.limit))
+    if by_target:
+        print(f"quick-tests: ran {len(side_by_side)} part(s), {max(1, args.jobs)} at a time, and {len(alone)} alone in "
+              f"{time.monotonic() - t0:.0f} s")
     names = [python_test_name(t) for t in sorted(python)] + sorted(ctest)
     if names:
         t0 = time.monotonic()

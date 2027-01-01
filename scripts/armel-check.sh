@@ -6,6 +6,10 @@
 #   scripts/armel-check.sh [toolchain image]      default: sp16-toolchain:v2-gcc13
 #   scripts/armel-check.sh [toolchain image] --smoke    after scripts/unit-build.sh
 # Smoke mode checks the packaged executable's command-line entry point and runs selected OS tests and the i.MX6 suite.
+#
+# The test programs run in parts, side by side: as many as CMAKE_BUILD_PARALLEL_LEVEL says, else one a processor. For
+# several machines, ARM_PART=1/3 (2/3, 3/3) runs every third part here. The first of them also runs what is no test
+# program. ARM_BUILD_ONLY=1 stops after the build, and ARM_CCACHE=<folder in the checkout> keeps compiled files there.
 set -euo pipefail
 job_slots=exclusive
 if [ "${2:-}" = --smoke ]; then job_slots=shared; fi
@@ -20,9 +24,23 @@ if [[ -n "$mode" && "$mode" != --smoke ]] || [[ $# -gt 2 ]]; then
   echo "usage: $0 [toolchain image] [--smoke]" >&2
   exit 2
 fi
+part=${ARM_PART:-1/1}
+[[ "$part" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ] ||
+  { echo "$0: ARM_PART=$part is not a part like 1/3" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
-docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e CMAKE_BUILD_PARALLEL_LEVEL -e CHECK_MODE="$mode" "$image" sh -ec '
-  trap "chown -R \$HOST_UID:\$HOST_GID build/armel-headless" EXIT
+settings=(-e CMAKE_BUILD_PARALLEL_LEVEL -e CHECK_MODE="$mode" -e PART="${part%/*}" -e PARTS="${part#*/}"
+  -e BUILD_ONLY="${ARM_BUILD_ONLY:-}")
+if [ -n "${ARM_CCACHE:-}" ]; then
+  # Every source is preprocessed for the look-up (CCACHE_NODIRECT): by its list of headers alone, ccache misses a new
+  # header that hides another one of its name.
+  settings+=(-e CMAKE_C_COMPILER_LAUNCHER=ccache -e CMAKE_CXX_COMPILER_LAUNCHER=ccache -e CCACHE_DIR="/w/$ARM_CCACHE"
+    -e CCACHE_COMPILERCHECK=content -e CCACHE_NODIRECT=1 -e CCACHE_MAXSIZE)
+fi
+docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "${settings[@]}" "$image" sh -ec '
+  trap "chown -R \$HOST_UID:\$HOST_GID build/armel-headless \${CCACHE_DIR:-}" EXIT
+  if [ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" = ccache ] && ! command -v ccache >/dev/null; then
+    { apt-get update && apt-get install -y --no-install-recommends ccache; } >/dev/null
+  fi
   cmake --preset armel-headless >/dev/null
   command -v qemu-arm >/dev/null || { apt-get update >/dev/null && apt-get install -y --no-install-recommends qemu-user >/dev/null; } # images before v2
   export FREESP16_QEMU=$(command -v qemu-arm) FREESP16_QEMU_SYSROOT=/opt/sp16/sysroot
@@ -53,19 +71,43 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
   fi
   cmake --build --preset armel-headless
   sh toolchain/check-glibc.sh build/armel-headless/src/app/driftos
+  [ -z "$BUILD_ONLY" ] || exit 0
   status=0
   ulimit -c 0 # the crash-isolation tests crash a probe on purpose: no qemu core files in the tree
-  # tests_golden runs every committed golden case bit-exact (parity) on the NEON build. The programs run side by side,
-  # the longest first: one after another they took up to two hours on a GitHub runner. One processor stays free, because
-  # some tests watch the clock.
-  jobs=$(($(nproc) - 1))
-  [ "$jobs" -le 3 ] || jobs=3
-  [ "$jobs" -ge 1 ] || jobs=1
+  # tests_golden runs every committed golden case bit-exact (parity) on the NEON build. Every program runs in parts of a
+  # few test cases, side by side: one after another they took two hours on a GitHub runner. The programs with the longest
+  # cases come first, in the smallest parts. The cases tagged [serial] (tests/CMakeLists.txt) watch the clock, so they
+  # run after the others, one program at a time.
   tests=build/armel-headless/tests
-  for t in "$tests"/tests_audio "$tests"/tests_app "$tests"/tests_engine "$tests"/tests_domain "$tests"/tests_* "$tests"/golden/tests_golden; do
+  parts=/tmp/arm-parts
+  mkdir -p /tmp/arm-results
+  for t in "$tests"/tests_audio "$tests"/tests_services "$tests"/tests_app "$tests"/tests_domain "$tests"/tests_* "$tests"/golden/tests_golden; do
     case "$t" in *.cmake) continue;; esac
     echo "$t"
-  done | awk "!seen[\$0]++" | xargs -P "$jobs" -n 1 sh toolchain/run-arm-test.sh || status=1
+  done | awk "!seen[\$0]++" >/tmp/arm-programs
+  while read -r t; do
+    case "$t" in */tests_audio|*/tests_services) cases=1;; */tests_domain) cases=6;; *) cases=10;; esac
+    sh toolchain/check-glibc.sh "$t" >/tmp/out.txt 2>&1 || { cat /tmp/out.txt; status=1; }
+    all=$(qemu-arm -L /opt/sp16/sysroot "$t" --list-tests --verbosity quiet | wc -l)
+    alone=$(qemu-arm -L /opt/sp16/sysroot "$t" "[serial]" --list-tests --verbosity quiet | wc -l)
+    [ "$all" -gt 0 ] || { echo "$t lists no test"; status=1; }
+    count=$(((all - alone + cases - 1) / cases))
+    i=0
+    while [ "$i" -lt "$count" ]; do echo "$t ~[serial] $count $i"; i=$((i + 1)); done >>"$parts"
+    [ "$alone" = 0 ] || echo "$t [serial] 1 0" >>"$parts.alone"
+    echo "$t $all" >>"$parts.cases"
+  done </tmp/arm-programs
+  touch "$parts.alone"
+  mine() { awk -v part="$PART" -v parts="$PARTS" "NR % parts == part % parts" "$1"; }
+  jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}
+  mine "$parts" | xargs -P "$jobs" -L 1 sh toolchain/run-arm-test.sh || status=1
+  mine "$parts.alone" | xargs -r -L 1 sh toolchain/run-arm-test.sh || status=1
+  # What ran must be what the programs list: a part that fell out would otherwise look like a pass.
+  ran=$(cat /tmp/arm-results/* | awk "{ n += \$1 } END { print n + 0 }")
+  listed=$(awk "{ n += \$2 } END { print n + 0 }" "$parts.cases")
+  echo "ARM suite, part $PART of $PARTS: $ran of $listed test cases ran here"
+  [ "$PARTS" != 1 ] || [ "$ran" = "$listed" ] || { echo "Some test cases did not run"; status=1; }
+  [ "$PART" = 1 ] || exit $status
   if qemu-arm -L /opt/sp16/sysroot build/armel-headless/src/app/driftos --run_seconds=1 --audio_device=null >/tmp/out.txt 2>&1; then
     tail -1 /tmp/out.txt
   else

@@ -8,10 +8,14 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -90,6 +94,10 @@ TEST_CASE("named files: a state that is cut off or longer than it says names non
     auto huge = drums;
     huge[8] = huge[9] = huge[10] = huge[11] = '\xFF'; // four thousand million values
     CHECK(namesIn(kFoundry, huge).empty());
+    std::vector<std::pair<int, std::string>> many(256, {0, "a.wav"}); // Foundry has far fewer drums
+    CHECK(namesIn(kFoundry, foundry(many)).size() == 256);
+    many.emplace_back(0, "a.wav");
+    CHECK(namesIn(kFoundry, foundry(many)).empty());
     auto newer = drums;
     newer[settings + 4] = 2; // the list of WAVs has another version
     CHECK(namesIn(kFoundry, newer).empty());
@@ -184,8 +192,8 @@ TEST_CASE("named files: a file that the player picks comes before the project's 
     REQUIRE(rig.files.picked().contains("Samples/kick.wav"));
     CHECK(rig.files.picked().at("Samples/kick.wav").file == rig.library);
     CHECK(rig.give(kept) == kept);
-    CHECK(rig.files.replacedOne()); // a change to save, though the state is the same
-    CHECK_FALSE(rig.files.replacedOne());
+    CHECK(rig.files.pickedOne()); // a change to save, though the state is the same
+    CHECK_FALSE(rig.files.pickedOne());
     const auto taken = rig.files.picked();
     rig.files.saved(taken, {}); // a save that did not copy it: no room, or no track plays it at the moment
     CHECK(rig.give(kept) == kept);
@@ -224,7 +232,7 @@ TEST_CASE("named files: a file that the player picks comes before the project's 
         (void) rig.take(kept);
         rig.files.setBundle(rig.project, false);
         CHECK(rig.files.picked().empty());
-        CHECK_FALSE(rig.files.replacedOne());
+        CHECK_FALSE(rig.files.pickedOne());
     }
     SECTION("the project goes elsewhere")
     {
@@ -281,7 +289,7 @@ TEST_CASE("named files: a copy that another project has is a file like any other
     CHECK(rig.take(kept) == kept);
     REQUIRE(rig.files.picked().contains(name));
     CHECK(rig.give(kept) == kept);
-    CHECK_FALSE(rig.files.replacedOne()); // the project had none of it
+    CHECK(rig.files.pickedOne());
     rig.copy(name, rig.stick / name);
     rig.files.saved(rig.files.picked(), {name});
     const auto given = rig.give(kept);
@@ -329,7 +337,7 @@ TEST_CASE("named files: a plug-in that got the original while a save had the cop
     const std::string name = "Samples/kick.wav";
     const auto kept = foundry({{0, name}});
     const auto folder = rig.project / clap::kPluginFilesFolder, away = rig.project / "away";
-    const auto missed = [&rig] { return rig.files.missedCopyOf(rig.has); };
+    const auto missed = [&rig] { return rig.files.missedCopyOf(rig.has, false); };
     SECTION("the project had none: nothing was away, also when the first save has made one")
     {
         rig.files.setBundle(rig.project, false);
@@ -375,7 +383,48 @@ TEST_CASE("named files: a plug-in that got the original while a save had the cop
         (void) rig.give(kept); // another plug-in, meanwhile
         fs::rename(away, folder);
         rig.write(rig.project / clap::projectCopyOf(name), "saved again");
-        CHECK_FALSE(rig.files.missedCopyOf(first));
+        CHECK_FALSE(rig.files.missedCopyOf(first, false));
+        CHECK(rig.files.missedCopyOf(first, true)); // it had the name, but the file was away by the time it opened it
         CHECK(missed());
     }
+}
+
+TEST_CASE("named files: a save waits for plug-ins that open their files, and one that comes meanwhile knows it",
+          "[plugin][named-files]")
+{
+    using Opening = clap::ProjectFiles::Opening;
+    clap::ProjectFiles files;
+    std::atomic<bool> away = false, done = false;
+    std::optional<Opening> opening(std::in_place, &files);
+    CHECK_FALSE(opening->missed());
+    std::thread save([&] {
+        const auto held = files.takeAway();
+        away = true;
+        while (! done)
+            std::this_thread::yield();
+        away = false;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_FALSE(away);
+    {
+        const Opening another(&files); // also while the save waits
+        CHECK_FALSE(another.missed());
+    }
+    CHECK_FALSE(away);
+    opening.reset();
+    while (! away)
+        std::this_thread::yield();
+    {
+        const Opening late(&files), none(nullptr);
+        CHECK(late.missed());
+        CHECK_FALSE(none.missed());
+    }
+    CHECK_FALSE(files.cameBack());
+    done = true;
+    const Opening patient(&files, true);
+    CHECK_FALSE(patient.missed());
+    CHECK_FALSE(away);
+    save.join();
+    CHECK(files.cameBack());
+    CHECK_FALSE(files.cameBack());
 }

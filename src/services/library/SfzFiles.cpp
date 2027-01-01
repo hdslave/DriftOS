@@ -20,6 +20,7 @@ namespace
 constexpr std::size_t kMostBytes = 2u << 20; // of an instrument with its parts; Palette takes no more, as with the rest
 constexpr std::size_t kLongestValue = 2048, kMostMacros = 1024, kLongestHeader = 64;
 constexpr int kDeepest = 6;
+constexpr std::size_t kMostOpcodes = 100'000, kMostLooks = 16'384, kMostParts = 6; // Palette's too
 constexpr std::string_view kSamples = "/Samples/";
 
 bool isBlank(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
@@ -48,23 +49,77 @@ std::string lower(std::string s)
 class Scan
 {
 public:
-    explicit Scan(const fs::path& sfz)
+    // `direct`: "x/../a.wav" is a.wav, also when there is no x.
+    Scan(const fs::path& sfz, const fs::path& other, bool direct) : direct_(direct)
     {
         std::error_code ec;
-        base_ = fs::canonical(sfz, ec).parent_path();
-        const auto folder = base_.string() + "/";
-        const auto at = folder.find(kSamples);
-        root_ = at == std::string::npos ? folder : folder.substr(0, at + kSamples.size());
-        if (! ec && read(sfz.filename().string(), 0))
+        const auto first = fs::canonical(sfz, ec);
+        if (ec)
+            return;
+        places_.emplace_back(first);
+        if (const auto real = other.empty() ? fs::path {} : fs::canonical(other, ec); ! real.empty() && ! ec)
+            places_.emplace_back(real);
+        if (read(first, 0))
             endOfSection();
     }
+    void add(const std::string& name)
+    {
+        if (! name.empty() && seen_.insert(name).second)
+            files.push_back(name);
+    }
+    bool has(const std::string& name) const
+    {
+        return std::ranges::any_of(places_, [&name](const Place& place) { return ! place.file(name).empty(); });
+    }
     std::vector<std::string> files;
+    bool wentDirect = false; // to one of them at least
 
 private:
-    // The path of what the instrument calls `name`, from its folder. "": it may not have it.
-    std::string resolved(std::string name) const
+    struct Place
     {
-        std::ranges::replace(name, '\\', '/');
+        explicit Place(const fs::path& sfz) : folder(sfz.parent_path()), root(folder.string() + "/")
+        {
+            if (const auto at = root.find(kSamples); at != std::string::npos)
+            {
+                around = std::ranges::count(root.substr(at + kSamples.size()), '/');
+                root.resize(at + kSamples.size());
+            }
+        }
+        fs::path folder;           // the instrument's
+        std::string root;          // what it may have is below this
+        std::ptrdiff_t around = 0; // how many folders up that is
+        std::map<std::string, bool> folders {}; // whether they are there: thousands of lost files share a few
+        std::size_t looks = 0;
+
+        fs::path file(const std::string& name) const
+        {
+            std::error_code ec;
+            if (! fs::is_regular_file(folder / name, ec))
+                return {};
+            const auto real = fs::canonical(folder / name, ec);
+            return ! ec && real.string().starts_with(root) ? real : fs::path {};
+        }
+        bool hasFolder(const std::string& name)
+        {
+            const auto [it, added] = folders.try_emplace(name, false);
+            std::error_code ec;
+            if (added)
+            {
+                ++looks;
+                it->second = fs::is_directory(folder / name, ec);
+            }
+            return it->second;
+        }
+    };
+    struct Found
+    {
+        std::string name {}; // from the instrument's folder
+        fs::path file {};    // {}: it is nowhere
+    };
+
+    // Where the instrument says that `name` is. "": it may have nothing there.
+    static std::string said(const Place& place, const std::string& name)
+    {
         if (name.empty() || name.front() == '/' || name.find(':') != std::string::npos)
             return {};
         fs::path path;
@@ -72,13 +127,76 @@ private:
             if (part != ".")
                 path /= part;
         const bool below = path.has_filename() && path.filename() != ".." &&
-                           (base_ / path).lexically_normal().string().starts_with(root_);
+                           (place.folder / path).lexically_normal().string().starts_with(place.root);
         return below ? path.generic_string() : std::string {};
     }
-    void add(std::string file)
+    static std::vector<std::string> partsOf(const std::string& name)
     {
-        if (! file.empty() && seen_.insert(file).second)
-            files.push_back(std::move(file));
+        std::vector<std::string> out;
+        for (std::size_t at = 0; at < name.size();)
+        {
+            const auto end = std::min(name.find('/', at), name.size());
+            if (auto part = name.substr(at, end - at);
+                ! part.empty() && part != "." && part != ".." && part.find(':') == std::string::npos)
+                out.push_back(std::move(part));
+            at = end + 1;
+        }
+        return out;
+    }
+    // Where the instrument says, else by the last parts of the path, as many as possible, in its folder and then in those
+    // around it. A bare name only counts in its own.
+    Found findIn(Place& place, const std::vector<std::string>& names)
+    {
+        for (const auto& name : names)
+            if (auto there = said(place, name); ! there.empty())
+                if (auto file = place.file(there); ! file.empty())
+                    return {std::move(there), std::move(file)};
+        // Only now, since a path that works is the right one. With the stroke first: "Drums../" is no folder.
+        for (auto name = names.rbegin(); direct_ && name != names.rend(); ++name)
+            if (const auto there = said(place, *name); ! there.empty())
+                if (auto direct = fs::path(there).lexically_normal().generic_string(); direct != there)
+                    if (auto file = place.file(direct); ! file.empty())
+                    {
+                        wentDirect = true;
+                        return {std::move(direct), std::move(file)};
+                    }
+        for (const auto& name : names)
+        {
+            const auto parts = partsOf(name);
+            for (auto first = parts.size() - std::min(parts.size(), kMostParts); first < parts.size(); ++first)
+            {
+                std::string there = parts[first];
+                for (auto i = first + 1; i < parts.size(); ++i)
+                    there += "/" + parts[i];
+                const auto most = first + 1 < parts.size() ? place.around : 0;
+                for (std::ptrdiff_t up = 0; up <= most && place.looks < kMostLooks; ++up, there.insert(0, "../"))
+                {
+                    if (! place.hasFolder(fs::path(there).parent_path().generic_string()))
+                        continue;
+                    ++place.looks;
+                    if (auto file = place.file(there);
+                        ! file.empty() && std::ranges::find(reading_, file) == reading_.end()) // no part has itself
+                        return {std::move(there), std::move(file)};
+                }
+            }
+        }
+        return {};
+    }
+    // `before` is a folder, often without its last stroke.
+    Found find(const std::string& before, const std::string& name)
+    {
+        std::vector<std::string> names {before + name};
+        if (! before.empty() && before.back() != '/' && before.back() != '\\')
+            names.push_back(before + "/" + name);
+        for (auto& text : names)
+            std::ranges::replace(text, '\\', '/');
+        for (auto& place : places_)
+            if (auto found = findIn(place, names); ! found.file.empty())
+                return found;
+        if (auto there = said(places_.front(), names.front()); ! there.empty())
+            return {std::move(there)};
+        const auto parts = partsOf(names.front());
+        return {parts.empty() ? std::string {} : parts.back()};
     }
 
     // Each $name in `text`, by the longest one that is defined.
@@ -127,7 +245,8 @@ private:
     void endOfSection()
     {
         if (section_ == "region" && ! sample_.empty() && sample_.front() != '*') // "*sine" is made, not read
-            add(resolved(folder_ + sample_));
+            if (asked_.emplace(folder_, sample_).second)
+                add(find(folder_, sample_).name);
     }
     void opcode(const std::string& name, std::string value)
     {
@@ -144,11 +263,11 @@ private:
         {
             const auto from = line.find('"'), to = line.rfind('"');
             if (from != std::string_view::npos && from < to)
-                if (const auto part = resolved(expanded(line.substr(from + 1, to - from - 1))); ! part.empty())
-                {
-                    add(part);
-                    whole_ = read(part, depth + 1) && whole_;
-                }
+            {
+                const auto part = find({}, expanded(line.substr(from + 1, to - from - 1)));
+                add(part.name);
+                whole_ = (part.file.empty() || read(part.file, depth + 1)) && whole_;
+            }
         }
         else if (line.starts_with("#define"))
         {
@@ -196,17 +315,23 @@ private:
     }
 
     // The instrument, or a part of it. False: it is one that no player reads to its end.
-    bool read(const std::string& file, int depth)
+    bool read(const fs::path& file, int depth)
     {
-        const auto path = base_ / file;
-        const auto bytes = base::os::readFile(path.string(), kMostBytes);
+        const auto bytes = base::os::readFile(file.string(), kMostBytes);
         std::error_code ec;
         if (! bytes)
-            return ! fs::exists(path, ec);
+            return ! fs::exists(file, ec);
         total_ += bytes->size();
         if (depth > kDeepest || total_ > kMostBytes)
             return false;
-        std::string all(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+        reading_.push_back(file);
+        const bool whole = scan(bytes.value(), depth);
+        reading_.pop_back();
+        return whole;
+    }
+    bool scan(const std::vector<std::byte>& bytes, int depth)
+    {
+        std::string all(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         std::ranges::replace(all, '\r', '\n'); // old Mac files end a line with it alone
         const std::string_view text(all);
         const auto lineEnd = [&text](std::size_t at) { return std::min(text.find('\n', at), text.size()); };
@@ -225,6 +350,8 @@ private:
             }
             else if (rest.front() == '#')
                 at += directive(text.substr(at, lineEnd(at) - at), depth);
+            else if (++opcodes_ >= kMostOpcodes)
+                whole_ = false;
             else if (rest.front() == '<')
             {
                 const auto end = rest.find('>');
@@ -266,15 +393,27 @@ private:
         return end + (quoted ? 1 : 0);
     }
 
-    fs::path base_;    // the folder of the instrument
-    std::string root_; // what it may have is below this
+    std::vector<Place> places_;
+    std::vector<fs::path> reading_;
+    std::set<std::pair<std::string, std::string>> asked_; // samples, each with the default_path before it
     std::map<std::string, std::string, std::less<>> macros_;
     std::set<std::string> seen_;
     std::string section_, folder_, sample_, global_, master_, group_;
-    std::size_t total_ = 0;
-    bool whole_ = true;
+    std::size_t total_ = 0, opcodes_ = 0;
+    bool whole_ = true, direct_;
 };
 } // namespace
 
-std::vector<std::string> sfzFiles(const fs::path& sfz) { return Scan(sfz).files; }
+std::vector<std::string> sfzFiles(const fs::path& sfz, const fs::path& other)
+{
+    Scan scan(sfz, other, true);
+    if (scan.wentDirect) // Palette 0.1.0 does not, and can find another file by the last parts of the path: that one too
+    {
+        const Scan before(sfz, other, false);
+        for (const auto& name : before.files)
+            if (scan.has(name))
+                scan.add(name);
+    }
+    return std::move(scan.files);
+}
 } // namespace services::library

@@ -473,6 +473,7 @@ conf={name}.conf
 prefix={name.upper()}_
 animation=vhs
 splash={SPLASH}
+units=sp16,djs1000
 """
 
 
@@ -599,11 +600,11 @@ Never drag the unpacked ZIP onto a stick in use: a Mac would replace the whole P
 
 INSTALL ON A NEW STICK
 
-1. The stick must be FAT32 and empty. FORMATTING ERASES THE WHOLE STICK, so copy your files off it first. A stick of
-   32 GB or less is easiest.
+1. The stick must be empty and FAT32, with one partition. FORMATTING ERASES THE WHOLE STICK, so copy your files off it
+   first. A stick of 32 GB or less is easiest.
    Windows: right-click the stick in This PC, choose Format and set File system to FAT32.
-   Mac: in Disk Utility choose View > Show All Devices, select the stick, click Erase, set Scheme to Master Boot Record
-        and Format to MS-DOS (FAT).
+   Mac: in Disk Utility choose View > Show All Devices, select the stick's top line, click Erase, set Scheme to
+        Master Boot Record (not GUID) and Format to MS-DOS (FAT).
    Linux: format it as FAT in Disks or the file manager.
 2. Unpack {file} on your computer.
 3. Drag everything inside the unpacked folder onto the stick, not into a folder on it.
@@ -614,8 +615,9 @@ The first start sorts the files into their folders, which takes a moment. Leave 
 
 START
 
-{display} starts at once when it is the only program on the stick. With more there is a menu: turn SELECT to {display} and
-press it. Hold MODE while the stick starts to always see the menu.
+The menu opens first. Turn SELECT to {display} and press it, or wait 8 seconds.
+From then on the stick can stay in when you switch the SP-16 on. After erasing the whole stick, start once as above
+again, with the stick out at first.
 To go back to the menu, hold SHIFT + BACK for 2 seconds. BACK twice then starts the SP-16's own software.
 To switch off, save your project, hold the rear POWER switch until the unit is off, and only then remove the stick.
 Nothing is installed on the SP-16. Without the stick it starts as it always did.
@@ -652,7 +654,10 @@ show_official=0   leaves the SP-16's own software out of the menu
 
 IF IT DOES NOT START
 
+The usual home screen comes up with the stick in: pull the stick, wait three seconds and insert it again.
 The SP-16's own software stays on the screen: check that the stick is FAT32 and that {BOOT_IMAGE} is not in a folder.
+It stays only at some starts: the stick may have a second, hidden partition, as a Mac makes it with GUID Partition Map.
+{REPOSITORY}#check-that-the-stick-has-one-partition says how to look and what to do.
 The ZIP is still in updates: the menu says why. Download it again, or free some space.
 Something is wrong with an update: data/bootmenu/replaced has the version before.
 Still stuck? Report it at {REPOSITORY}/issues with the file data/bootmenu/log.txt from your stick.

@@ -102,6 +102,12 @@ public:
         if (auto* inst = instruments_[idx(track)]; inst != nullptr)
             inst->setTranspose(semitones);
     }
+    void transportStopped(bool all) noexcept // the playing scene's DECK tracks stop too
+    {
+        for (auto* inst : instruments_)
+            if (inst != nullptr)
+                inst->transportStopped(all);
+    }
     void forget(const InstrumentSource* inst) noexcept;
     // Track exchange (Engine::exchangeTracks, current scene): tracks a and b swap what sounds on them, the sample
     // instrument with its envelope lane, the thru source, the instrument and the ones still fading, and the type, so

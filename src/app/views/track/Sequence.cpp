@@ -1107,13 +1107,16 @@ struct SequencePart
             return;
         if (view.noteTrack)
         {
+            const auto grid = pat.loops.grid(view.length, static_cast<std::size_t>(t));
             std::size_t n = 0;
             for (std::size_t k = 0; k < feed.numHeldNotes; ++k)
                 if (const auto& h = feed.heldNotes[k]; h.track == t)
                 {
                     // A step without a NOTE2 lock plays the track's own chord, which its one pad sounded.
                     const bool one = h.pitched && pat.lock(h.step, t, model::LockSlot::Note2) != nullptr;
-                    holdBuf[n++] = {h.step, static_cast<int>(std::lround(h.steps * 120.0f)),
+                    const double steps = static_cast<double>(h.steps) +
+                                         sh.project().swingInLength(track.type, grid.independent, h.step);
+                    holdBuf[n++] = {h.step, static_cast<int>(std::lround(steps * 120.0)),
                                     one ? domain::recordedPitch(track, h.semitones, h.ownTranspose) : -1};
                 }
             view.held = {holdBuf.data(), n};

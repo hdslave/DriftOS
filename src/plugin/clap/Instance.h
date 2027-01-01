@@ -312,7 +312,7 @@ public:
         files_.erase(file);
         dirty_.store(true, std::memory_order_release);
     }
-    bool missedCopies() const; // it plays an original in the place of the project's copy (ProjectFiles::missedCopyOf)
+    bool missedCopies() const; // it does not play the project's copies (ProjectFiles::missedCopyOf)
     bool hasFilesIn(const std::filesystem::path& folder) const
     {
         return std::ranges::any_of(files_, [below = folder.string() + "/"](const auto& file)
@@ -321,8 +321,19 @@ public:
     bool hasNativeState() const noexcept { return stateExt_ != nullptr; }
     // LV2 state may change without a notification. Explicit snapshots also read clean instances.
     bool snapshotStateOnDemand() const noexcept { return dso_ == nullptr; }
+    // Something to save: a host edit, a preset, the plug-in's mark_dirty, or an edit of its own that idle() took in.
     bool stateDirty() const noexcept { return dirty_.load(std::memory_order_acquire); }
-    void clearDirty() noexcept { dirty_.store(false, std::memory_order_release); }
+    // The same for a save, which can come before the next idle(): with what the plug-in has reported by now.
+    bool stateDirtyNow()
+    {
+        drainFromAudio();
+        return stateDirty();
+    }
+    void clearDirty() noexcept
+    {
+        dirty_.store(false, std::memory_order_release);
+        reread_.clear();
+    }
     // Changes to what a save would hold (an edit, a preset, a loaded state, the plug-in's mark_dirty or a parameter it
     // changed itself), counted whether or not a save has cleared the dirty flag since.
     std::uint64_t stateChanges() const noexcept { return edits_.load(std::memory_order_acquire); }
@@ -554,6 +565,7 @@ private:
     bool detachForMainThread() noexcept; // true when the audio side is detached (may need further idle() calls)
     void advanceRestart();
     void drainFromAudio();
+    void dropEndedTouches();                // once a UI frame, before drainFromAudio(): a save drains between two
     void trackTouches();                    // the start of drainFromAudio()
     void settleTouches() noexcept;          // every gesture ends here, now
     void noteMoved(std::size_t index, double before); // for takeMoved(): it held `before` until now
@@ -572,6 +584,7 @@ private:
     bool startProcessing() noexcept; // claimed (Running): start_processing; false = refused (startFailed_)
     void stopProcessing() noexcept;
     void letGo() noexcept;        // Running → Idle, or Detached when a detach was asked meanwhile
+    ProjectFiles* projectFiles() const; // null: its states name none
     void flushInstead() noexcept; // claimed: the edits and flush requests of a plug-in that cannot process
     void sendTranspose() noexcept; // claimed: set_transpose, before a process() that needs it (setTranspose)
     void dropEvents() noexcept;   // a block that does not reach the plug-in: its notes are not delivered, none held
@@ -589,6 +602,7 @@ private:
     PluginInfo info_;
     HostInfo hostInfo_;
     ProjectFiles::Files files_; // that its state names (main thread)
+    bool missedFiles_ = false;  // it opened them while a save had the project's away
     clap_host_t host_ {};
     const clap_plugin_t* plugin_ = nullptr;
     const clap_plugin_params* paramsExt_ = nullptr;
@@ -651,6 +665,14 @@ private:
         std::optional<double> press;    // where a stepped one was before it came back to `from`
     };
     std::vector<Moved> moved_;
+    // The values a rescan found moved that no save has yet, with what each was before: the report of it can still come,
+    // and is an edit though the cache has the value already.
+    struct Reread
+    {
+        clap_id id = CLAP_INVALID_ID;
+        double from = 0.0;
+    };
+    std::vector<Reread> reread_;
     std::vector<clap_id> holds_;
     int touchDrains_ = 0;
     std::uint32_t gesturesSeen_ = 0;

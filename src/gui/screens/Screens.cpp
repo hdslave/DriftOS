@@ -45,6 +45,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerProject(screens, bodies);
     registerRender(screens, bodies);
     registerSceneManager(screens, bodies);
+    registerHistory(screens, bodies);
     registerPluginPage(screens, bodies);
     registerMidiFx(screens, bodies);
 }

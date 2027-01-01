@@ -16,7 +16,7 @@ struct GenPerformance
     {
         double time;
         float gate;
-        std::uint8_t track, step, velocity, count, speed, shape, rests;
+        std::uint8_t track, step, velocity, count, speed, shape, rests, swung;
         notes::NoteKind kind;
         bool dry;
         std::int8_t notes; // of `keys`: a melodic part's, or kDrums. Another pattern's step at its place has others
@@ -339,8 +339,8 @@ struct GenPerformance
         }
         b.hits[i] = {at,          gate,      e.track,        static_cast<std::uint8_t>(step),
                      e.velocity,  e.ratchet, e.ratchetSpeed, e.rollShape,
-                     e.restNotes, e.kind,    e.dry,          static_cast<std::int8_t>(notes),
-                     keys};
+                     e.restNotes, e.swung,   e.kind,         e.dry,
+                     static_cast<std::int8_t>(notes), keys};
     }
 };
 } // namespace engine::seq

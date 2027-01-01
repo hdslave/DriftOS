@@ -101,6 +101,6 @@ def cover(c, revision):
             pad(c, .824*u+.522*v, -.315*u+.515*v, r*4+col)
     c.restoreState()
     c.line(47, 85, 565, 85)
-    tracked(c, 47, 55, "0.0.7  /  RELEASE EDITION", "Mono", 10.25, .48, ICE)
+    tracked(c, 47, 55, "0.0.8  /  RELEASE EDITION", "Mono", 10.25, .48, ICE)
     tracked(c, 565, 55, "BUILD  /  "+revision[:8], "Mono", 10.25, .48, ICE, True)
     c.showPage()

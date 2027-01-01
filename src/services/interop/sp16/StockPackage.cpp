@@ -519,7 +519,7 @@ Result<void> writeStreamedPackage(const StreamedPackPlan& plan, const fs::path& 
     fs::create_directories(target.parent_path(), ec);
     auto staged = store::StagedFile::create(target);
     if (! staged)
-        return Result<void>::failure("Could not write the package", staged.error().detail);
+        return base::Error {"Could not write the package", staged.error().detail, staged.error().code};
     ZipFileWriter writer(staged->file());
     if (auto r = writer.addBytes(plan.projectEntry, writeContainer(plan.project), 0); ! r)
         return r;
@@ -579,7 +579,7 @@ Result<void> writeStreamedPackage(const StreamedPackPlan& plan, const fs::path& 
     if (auto r = writer.finish(); ! r)
         return r;
     if (auto r = staged->commit(target); ! r)
-        return Result<void>::failure("Could not write the package", r.error().detail);
+        return base::Error {"Could not write the package", r.error().detail, r.error().code};
     return {};
 }
 

@@ -15,6 +15,23 @@ if(CMAKE_CROSSCOMPILING)
     set(APP_DISCOVERY_MODE PRE_TEST)
 endif()
 
+# One ctest per test case. ctest -j runs them side by side, except those tagged [serial]: a case that needs the machine to
+# itself, because it expects something within a short time or uses a fixed network port. Give a case its own scratch
+# folder (or one named after the process) instead of the tag where that is enough. tools/quick-tests.py knows the tag too.
+function(app_discover_tests target prefix)
+    cmake_parse_arguments(T "" "" "PROPERTIES" ${ARGN})
+    catch_discover_tests(${target} TEST_SPEC "~[serial]" TEST_PREFIX "${prefix}: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
+                         PROPERTIES ${T_PROPERTIES})
+    catch_discover_tests(${target} TEST_SPEC "[serial]" TEST_PREFIX "${prefix}: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
+                         TEST_LIST ${target}_SERIAL_TESTS PROPERTIES ${T_PROPERTIES} RUN_SERIAL TRUE)
+endfunction()
+
+# In every test program: a temporary folder of its own.
+add_library(tests_own_temp OBJECT OwnTempFolder.cpp)
+target_link_libraries(tests_own_temp PRIVATE app::base Catch2::Catch2WithMain)
+target_include_directories(tests_own_temp PRIVATE ${PROJECT_SOURCE_DIR}/src)
+app_target_defaults(tests_own_temp)
+
 # ENV: environment entries for the tests (e.g. ASAN_OPTIONS for tests that load GPU drivers, which leak by design).
 function(app_unit_tests module)
     cmake_parse_arguments(T "" "" "DEPS;ENV" ${ARGN})
@@ -23,18 +40,16 @@ function(app_unit_tests module)
         return()
     endif()
     set(target tests_${module})
-    add_executable(${target} ${sources})
+    add_executable(${target} ${sources} $<TARGET_OBJECTS:tests_own_temp>)
     target_link_libraries(${target} PRIVATE ${T_DEPS} Catch2::Catch2WithMain)
     target_include_directories(${target} PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(${target} PRIVATE APP_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
                                                  APP_ARTIFACT_DIR="${APP_TEST_ARTIFACTS}")
     app_target_defaults(${target})
     if(T_ENV)
-        catch_discover_tests(${target} TEST_PREFIX "${module}: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
-                             PROPERTIES LABELS "unit:${module}" ENVIRONMENT "${T_ENV}")
+        app_discover_tests(${target} ${module} PROPERTIES LABELS "unit:${module}" ENVIRONMENT "${T_ENV}")
     else()
-        catch_discover_tests(${target} TEST_PREFIX "${module}: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
-                             PROPERTIES LABELS "unit:${module}")
+        app_discover_tests(${target} ${module} PROPERTIES LABELS "unit:${module}")
     endif()
 endfunction()
 
@@ -146,14 +161,13 @@ endif()
 
 # GUI snapshots (tests/snapshot): v2's frames against v1's (tests/snapshot/v1/*.dl), pixel for pixel.
 file(GLOB APP_SNAPSHOT_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/snapshot/*.cpp)
-add_executable(tests_snapshot ${APP_SNAPSHOT_SOURCES})
+add_executable(tests_snapshot ${APP_SNAPSHOT_SOURCES} $<TARGET_OBJECTS:tests_own_temp>)
 target_link_libraries(tests_snapshot PRIVATE app::gui Catch2::Catch2WithMain)
 target_include_directories(tests_snapshot PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(tests_snapshot PRIVATE APP_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
                                                   APP_ARTIFACT_DIR="${APP_TEST_ARTIFACTS}")
 app_target_defaults(tests_snapshot)
-catch_discover_tests(tests_snapshot TEST_PREFIX "snapshot: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
-                     PROPERTIES LABELS "snapshot")
+app_discover_tests(tests_snapshot snapshot PROPERTIES LABELS "snapshot")
 app_unit_tests(app DEPS app::app)
 if(TARGET tests_domain) # plug-ins that domain/DriftPackage installs
     app_use_lv2_fixture(tests_domain)

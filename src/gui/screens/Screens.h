@@ -49,6 +49,7 @@ void registerArranger(ScreenRegistry&, BodyRegistry&);
 void registerProject(ScreenRegistry&, BodyRegistry&);
 void registerRender(ScreenRegistry&, BodyRegistry&);
 void registerSceneManager(ScreenRegistry&, BodyRegistry&);
+void registerHistory(ScreenRegistry&, BodyRegistry&); // UNDO / REDO, SHIFT + the UTILITY key (history/)
 void registerPluginPage(ScreenRegistry&, BodyRegistry&); // PLUGIN (a PLUGIN track's OPEN UI, plugin/)
 
 void registerAll(ScreenRegistry&, BodyRegistry&);

@@ -39,6 +39,7 @@ struct ScHpfState
 {
     float ic1[2]{}, ic2[2]{};
     void zero() noexcept { ic1[0] = ic1[1] = ic2[0] = ic2[1] = 0.0f; }
+    bool finite() const noexcept { return (ic1[0] + ic1[1] + ic2[0] + ic2[1]) * 0.0f == 0.0f; }
 };
 
 inline ScHpfCoefs designScHpf(double fs, double fc) noexcept

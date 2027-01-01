@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -898,6 +899,31 @@ TEST_CASE("lib.workers: jobs run off the caller's thread; completions run on pum
     CHECK(completed == 21);
 }
 
+TEST_CASE("lib.workers: after drain() nothing a job held is left on its worker", "[library][workers]")
+{
+    // An import's temporary copy goes with the last owner of the import, which can be the job itself.
+    struct Slow
+    {
+        explicit Slow(std::atomic<int>& count) : left(count) { ++left; }
+        ~Slow()
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            --left;
+        }
+        std::atomic<int>& left;
+    };
+    std::atomic<int> left {0};
+    Workers w(2);
+    for (int i = 0; i < 4; ++i)
+    {
+        auto held = std::make_shared<Slow>(left);
+        w.run([held = std::move(held)] { (void) held; }); // the worker is its only owner
+        w.drain();
+        CHECK(left.load() == 0);
+        CHECK(w.idle());
+    }
+}
+
 TEST_CASE("lib.locations: aliases split, join and resolve; unsafe paths never leave their root", "[library][locations]")
 {
     SampleRoots roots;
@@ -962,6 +988,39 @@ TEST_CASE("lib.locations: a volume's reference is also looked for in the folders
     touch(samples / "Drums" / "kick.wav"); // both: today's folder
     CHECK(resolveSamplePath("$Ext:USB/Drums/kick.wav", roots) == samples / "Drums" / "kick.wav");
     CHECK_FALSE(resolveSamplePath("$Ext:USB/../kick.wav", roots).has_value());
+}
+
+TEST_CASE("lib.locations: a sample in a program's own folder on a stick is found where the start menu puts it",
+          "[library][locations][older-data]")
+{
+    libtest::TempDir tmp("moved-data");
+    const fs::path stick = tmp.dir();
+    SampleRoots roots;
+    roots.externals["sda1"] = stick;
+    const auto touch = [](const fs::path& file)
+    {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << "x";
+    };
+    const auto now = stick / "data" / "driftos" / "Samples" / "kick.wav";
+    const auto before = stick / "driftos-data" / "driftos" / "Samples" / "kick.wav";
+    const auto resolved = [&](std::string_view path) { return resolveSamplePath(path, roots); };
+    CHECK(resolved("$Ext:sda1/driftos-data/driftos/Samples/kick.wav") == before); // gone: the place it is known by
+    touch(now);
+    CHECK(resolved("$Ext:sda1/driftos-data/driftos/Samples/kick.wav") == now);
+    touch(stick / "data" / "hdslaveos-sp16" / "Samples" / "snare.wav");
+    CHECK(resolved("$Ext:sda1/hdslaveos-sp16-data/hdslaveos-sp16/Samples/snare.wav") ==
+          stick / "data" / "hdslaveos-sp16" / "Samples" / "snare.wav");
+    touch(stick / "data" / "2" / "kick.wav"); // only a whole name
+    CHECK(resolved("$Ext:sda1/driftos-data2/kick.wav") == stick / "driftos-data2" / "kick.wav");
+    touch(before);
+    CHECK(resolved("$Ext:sda1/driftos-data/driftos/Samples/kick.wav") == before);
+
+    // On a stick that is not the start menu's the name stands for its Samples folder first.
+    roots.externals["sda1"] = stick / "PIONEER DJ SAMPLER" / "Samples";
+    roots.olderExternals["sda1"] = {stick};
+    fs::remove(before);
+    CHECK(resolved("$Ext:sda1/driftos-data/driftos/Samples/kick.wav") == now);
 }
 
 TEST_CASE("lib.locations: the library's files stay found in the folders it had before", "[library][locations][older-data]")

@@ -1393,7 +1393,7 @@ TEST_CASE("Freeze and the undo history, a plug-in saving other bytes each time, 
         REQUIRE_FALSE(instrument.stateDirty());
         settle();
         CHECK_FALSE(track().isFrozen());
-        // Nor does a parameter the plug-in changed itself, playing (one with its own state marks nothing dirty for it).
+        // Nor for a parameter the plug-in changed itself, playing.
         REQUIRE(router.command(toggle));
         pump();
         REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::Play, 0.0));
@@ -1401,6 +1401,7 @@ TEST_CASE("Freeze and the undo history, a plug-in saving other bytes each time, 
         for (int i = 0; i < 3; ++i)
             pump();
         REQUIRE(instrument.value(kSynthGain) == Catch::Approx(0.25));
+        REQUIRE(plugins.stateNow(0, kSynth));
         REQUIRE_FALSE(instrument.stateDirty());
         settle();
         CHECK_FALSE(track().isFrozen());

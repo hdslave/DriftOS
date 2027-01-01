@@ -730,10 +730,11 @@ public:
             }
             return saved;
         };
-        auto report = [done = std::move(done)](DocumentProjects& self,
-                                               const base::Result<domain::packages::Saved>& result) {
+        auto report = [done = std::move(done), what = "Could not save " + name,
+                       disk = usb ? kUsbStick : projectsDisk()](DocumentProjects& self,
+                                                                const base::Result<domain::packages::Saved>& result) {
             if (! result)
-                return done(false, result.error().message);
+                return done(false, refusal(what, result.error(), disk));
             self.exported(done, stockSaveMessage(result.value()));
         };
         if (samples_ == nullptr)
@@ -994,6 +995,7 @@ public:
         replace = replace && isAsked(asked, scenes / (name + std::string(sp::kScenePackExtension)), saving.value());
         auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
         const bool playing = context_.engine != nullptr && context_.engine->playing();
+        const auto disk = saving.value() ? kUsbStick : doc_.place().toInternal() ? kInternal : ownDisk();
         auto pack = [snapshot, scene, name, playing, over = replace ? asked->seen : std::string {}, roots = sampleRoots(),
                      usb = std::move(saving).value(),
                      folder = std::move(scenes)]() -> base::Result<domain::packages::Saved> {
@@ -1029,9 +1031,10 @@ public:
             return saved;
         };
         runFileJob<domain::packages::Saved>("Could not export the scene", std::move(pack),
-            [done = std::move(done)](DocumentProjects& self, base::Result<domain::packages::Saved> report) {
+            [done = std::move(done), what = "Could not export " + name,
+             disk](DocumentProjects& self, base::Result<domain::packages::Saved> report) {
                 if (! report)
-                    return done(false, report.error().message);
+                    return done(false, refusal(what, report.error(), disk));
                 self.exported(done, stockSaveMessage(report.value()));
             });
     }
@@ -1315,6 +1318,7 @@ private:
     // be in, and a project opened from INTERNAL must not seem to blame INTERNAL.
     static constexpr std::string_view kBootStick = "the DriftOS stick";
     static constexpr std::string_view kInternal = "the internal storage";
+    static constexpr std::string_view kUsbStick = "the USB stick";
     std::string_view ownDisk() const
     {
         return doc_.bootUsbRoot().empty() ? "the disk" : doc_.place().startedInside() ? kInternal : kBootStick;
@@ -1325,7 +1329,12 @@ private:
         const auto& inside = doc_.place().inside();
         if (! inside.empty() && bundle.parent_path().parent_path().parent_path() == inside)
             return kInternal;
-        return Document::isIn(bundle, doc_.projectFolders()) ? ownDisk() : "the USB stick";
+        return Document::isIn(bundle, doc_.projectFolders()) ? ownDisk() : kUsbStick;
+    }
+    // Why a file could not be written: the disk and its reason when a disk refused it, else what went wrong.
+    static std::string refusal(const std::string& what, const base::Error& error, std::string_view disk)
+    {
+        return error.code == 0 ? error.message : what + ": " + base::os::systemReason(error.code, disk);
     }
     // Where a project saved to `target` goes.
     struct Place

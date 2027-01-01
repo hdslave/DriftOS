@@ -3453,3 +3453,170 @@ TEST_CASE("No note of a chord with own lengths hangs or ends twice, whatever cut
     for (const auto* d : built)
         engine::seq::destroyPattern(d);
 }
+
+namespace
+{
+constexpr int kSwing = 60;                // a fifth of a step
+constexpr double kLate = kSwing / 300.0;  // as model::musictime::kSwingPerStep
+
+// A project whose steps swing, in stock's timing or DriftOS's own.
+void swings(Fx& f, bool stock)
+{
+    if (stock)
+    {
+        f.p->origin.format = "sp16-prj";
+        f.p->origin.sourceVersion = 3;
+    }
+    REQUIRE(f.p->origin.usesStockTiming() == stock);
+    f.r.e->sequencer().setSwing(kSwing);
+}
+
+struct Span // a note at the MIDI out, in steps from PLAY
+{
+    int key;
+    double on, off;
+};
+std::vector<Span> spansOf(const Fx& f)
+{
+    std::vector<Span> v;
+    const auto at = [&f](const miditest::Sent& m) { return static_cast<double>(m.frame - f.start) / kSps; };
+    for (const auto& m : f.r.out)
+    {
+        const int kind = m.bytes[0] & 0xF0;
+        if (m.port != 0 || (kind != 0x90 && kind != 0x80))
+            continue;
+        if (kind == 0x90 && m.bytes[2] > 0)
+            v.push_back({m.bytes[1], at(m), -1.0});
+        else
+            for (auto& n : v)
+                if (n.key == m.bytes[1] && n.off < 0.0)
+                    n.off = at(m);
+    }
+    return v;
+}
+constexpr double kFrame = 1.01 / kSps; // each time is rounded down to a frame
+} // namespace
+
+TEST_CASE("The notes of a stock project's swung steps end on the straight grid at the MIDI out",
+          "[midifx][midi][stock-midi-gate]")
+{
+    using model::LockSlot;
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
+    const bool stock = GENERATE(true, false);
+    const bool chain = GENERATE(false, true); // through MIDI FX
+    CAPTURE(static_cast<int>(type), stock, chain);
+    Fx f;
+    f.track().type = type;
+    if (chain)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    struct Case
+    {
+        int step;
+        double length;
+        double sounds; // from its start, in stock's timing
+    };
+    constexpr std::array cases {Case {0, 1.0, 1.0}, Case {3, 1.0, 1.0 - kLate}, Case {5, 2.5, 2.5 - kLate},
+                                Case {8, 2.5, 2.5}, Case {11, 0.25, 0.25 - kLate}};
+    for (const auto& c : cases)
+    {
+        f.step(c.step);
+        if (c.length != 1.0)
+            f.pattern().setLock({static_cast<std::uint8_t>(c.step), 0, LockSlot::MidiLength, c.length});
+    }
+    swings(f, stock);
+    f.install();
+    f.play();
+    f.r.blocks(static_cast<int>(13.0 * kSps / engine::kBlockFrames));
+    const auto notes = spansOf(f);
+    REQUIRE(notes.size() == cases.size());
+    for (std::size_t i = 0; i < cases.size(); ++i)
+    {
+        const auto& c = cases[i];
+        CAPTURE(c.step);
+        CHECK(notes[i].on == Catch::Approx(c.step + (c.step % 2 != 0 ? kLate : 0.0)).margin(kFrame));
+        CHECK(notes[i].off - notes[i].on == Catch::Approx(stock ? c.sounds : c.length).margin(kFrame));
+    }
+    // The sequencer's own release, which a plug-in would get, is the same.
+    const auto heard = f.r.heard(0);
+    for (const auto& on : heard)
+        if (on.e.kind == NoteKind::On)
+        {
+            const auto off = std::ranges::find_if(heard, [&](const auto& h) {
+                return h.e.kind == NoteKind::Off && h.e.noteId == on.e.noteId;
+            });
+            REQUIRE(off != heard.end());
+            const double at = static_cast<double>(off->frame - f.start) / kSps;
+            CHECK(std::ranges::any_of(notes, [&](const Span& n) { return std::abs(n.off - at) <= kFrame; }));
+        }
+}
+
+TEST_CASE("A LENGTH that SWING would use up sounds in full from the late start at the MIDI out",
+          "[midifx][midi][stock-midi-gate]")
+{
+    Fx f;
+    f.track().midi.length = 0.25;
+    f.step(1);
+    swings(f, true);
+    f.r.e->sequencer().setSwing(100); // a third of a step
+    f.install();
+    f.play();
+    f.r.blocks(static_cast<int>(3.0 * kSps / engine::kBlockFrames));
+    const auto notes = spansOf(f);
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].on == Catch::Approx(1.0 + 1.0 / 3.0).margin(kFrame));
+    CHECK(notes[0].off - notes[0].on == Catch::Approx(0.25).margin(kFrame));
+}
+
+TEST_CASE("Chords, strums and repeats of a stock project's swung step keep to the straight grid too",
+          "[midifx][midi][stock-midi-gate]")
+{
+    using model::LockSlot;
+    const bool stock = GENERATE(true, false);
+    CAPTURE(stock);
+    const double late = stock ? kLate : 0.0; // what LENGTH loses
+    {
+        Fx f; // a note of the chord with a LENGTH of its own, and one with a start of its own
+        f.track().midi.notes = {60, 4, 7, 0};
+        f.track().midi.length = 2.0;
+        f.step(3);
+        f.pattern().setLock({3, 0, model::kNoteLenSlots[1], 1.5});
+        f.pattern().setLock({3, 0, model::kNoteDelaySlots[2], 0.5});
+        swings(f, stock);
+        f.install();
+        f.play();
+        f.r.blocks(static_cast<int>(7.0 * kSps / engine::kBlockFrames));
+        const auto notes = spansOf(f);
+        REQUIRE(notes.size() == 3);
+        CHECK(notes[0].off - notes[0].on == Catch::Approx(2.0 - late).margin(kFrame));
+        CHECK(notes[1].off - notes[1].on == Catch::Approx(1.5 - late).margin(kFrame));
+        CHECK(notes[2].on == Catch::Approx(3.5 + kLate).margin(kFrame));
+        CHECK(notes[2].off - notes[2].on == Catch::Approx(2.0 - late).margin(kFrame));
+    }
+    {
+        Fx f; // a strum
+        f.track().midi.notes = {60, 4, 7, 0};
+        f.track().midi.strum = 4;
+        f.step(3);
+        swings(f, stock);
+        f.install();
+        f.play();
+        f.r.blocks(static_cast<int>(6.0 * kSps / engine::kBlockFrames));
+        const auto notes = spansOf(f);
+        REQUIRE(notes.size() == 3);
+        CHECK(notes[2].on > notes[0].on);
+        for (const auto& n : notes)
+            CHECK(n.off - n.on == Catch::Approx(1.0 - late).margin(kFrame));
+    }
+    {
+        Fx f; // repeats: the last one has nothing after it to end it sooner
+        f.step(3);
+        f.pattern().cells[0][3].retrig = 3;
+        swings(f, stock);
+        f.install();
+        f.play();
+        f.r.blocks(static_cast<int>(8.0 * kSps / engine::kBlockFrames));
+        const auto notes = spansOf(f);
+        REQUIRE(notes.size() == 3);
+        CHECK(notes[2].off - notes[2].on == Catch::Approx(1.0 - late).margin(kFrame));
+    }
+}
