@@ -697,9 +697,9 @@ TEST_CASE("store: a new folder that was begun leaves itself or nothing", "[servi
         AtomicWriter w(bundle, mode);
         REQUIRE(w.beginNew(chunkNames()));
         CHECK_FALSE(w.beginNew(chunkNames())); // once
-        CHECK(fs::exists(AtomicWriter::journalOf(bundle)) == (mode == Mode::Fat));
         stage(w, 1);
         CHECK(AtomicWriter::tidyNew(dir, mode).actions.empty()); // it is at work
+        CHECK(readText(AtomicWriter::journalOf(bundle)).starts_with("stage Song.tmp-") == (mode == Mode::Fat));
         w.setFaultHook([=](Step) { return fault; });
         CHECK(w.commitNew().ok() == (fault == Fault::None));
     }
@@ -800,30 +800,57 @@ TEST_CASE("store: what a power cut left of a new folder is cleared", "[services]
         sector("stage");
         actions = 0;
     }
-    SECTION("it is published from now on")
+    SECTION("the name is taken, by a file")
     {
-        sector("publish");
+        sector("stage");
         writeText(staging / "kick.wav", "RIFF");
+        writeText(bundle, "");
     }
-    SECTION("the name is taken")
+    SECTION("the name is taken, by a folder")
+    {
+        sector("stage");
+        writeText(staging / "kick.wav", "RIFF");
+        fs::create_directory(bundle);
+    }
+    SECTION("the files are deleted, and the name is taken still")
+    {
+        sector("stage");
+        fs::create_directory(bundle);
+        actions = 0;
+    }
+    SECTION("it is published from now on")
     {
         sector("publish");
         writeText(staging / "kick.wav", "RIFF");
         fs::create_directory(bundle);
     }
-    SECTION("the name is taken, by a file")
+    SECTION("it is published, by both names")
     {
         sector("publish");
         writeText(staging / "kick.wav", "RIFF");
-        writeText(bundle, "");
+        writeText(bundle / "kick.wav", "RIFF");
+        kept = check = true;
     }
-    SECTION("the name is taken, by one of the user's")
+    // On a computer since: the first name still leads to the same clusters, or to what is there now.
+    SECTION("it is published, by both names, and the user moved it")
+    {
+        sector("publish");
+        writeText(staging / "kick.wav", "RIFF");
+        check = true;
+    }
+    SECTION("it is published, by both names, and the user has another one there now")
     {
         sector("publish");
         writeText(staging / "kick.wav", "RIFF");
         writeText(bundle / "snare.wav", "RIFF");
         kept = check = true;
-        actions = 1;
+    }
+    SECTION("it is published, by both names, and the user moved its files")
+    {
+        sector("publish");
+        fs::create_directory(staging);
+        fs::create_directory(bundle);
+        kept = check = true;
     }
     SECTION("it is published")
     {
@@ -839,7 +866,7 @@ TEST_CASE("store: what a power cut left of a new folder is cleared", "[services]
     CHECK_FALSE(fs::exists(journal));
     CHECK_FALSE(fs::exists(staging));
     CHECK(leftovers(dir, "Song", false) == kNeighbours);
-    CHECK(leftovers(dir, "Song", true) == kNeighbours + (check && ! kept ? 1 : 0));
+    CHECK(leftovers(dir, "Song", true) == kNeighbours + (check ? 1 : 0));
     checkNeighbours(dir);
     writeText(journal, "mine"); // beside a folder of such a name
     fs::create_directory(staging);

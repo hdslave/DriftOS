@@ -193,6 +193,7 @@ struct Inflated
 {
     std::vector<std::byte> bytes;
     int result = Z_OK;
+    std::size_t left = 0; // of the stream
     bool operator== (const Inflated&) const = default;
 };
 
@@ -216,6 +217,7 @@ Inflated inflated(std::span<const std::byte> stream, std::size_t in, std::size_t
         all.bytes.insert(all.bytes.end(), room.begin(), room.end() - static_cast<std::ptrdiff_t>(z.avail_out));
     }
     inflateEnd(&z);
+    all.left = stream.size();
     return all;
 }
 } // namespace
@@ -264,10 +266,16 @@ TEST_CASE("zlib: the fast loop gives what the careful one does, for whole and fo
         if (breaks) // in the codes' lengths, or anywhere
             stream[next(static_cast<std::uint32_t>(round % 2 == 0 ? std::min<std::size_t>(stream.size(), 90) : stream.size()))] ^=
                 static_cast<std::byte>(1u << next(8));
+        const std::size_t after = next(20); // of the file that the stream is in
+        for (std::size_t i = 0; i < after; ++i)
+            stream.push_back(static_cast<std::byte>(next(256)));
         const auto careful = inflated(stream, 1, 1000);
         INFO("round " << round << ", " << data.size() << " bytes");
         if (! breaks)
+        {
             REQUIRE(careful.bytes == data);
+            REQUIRE(careful.left == after);
+        }
         constexpr std::pair<std::size_t, std::size_t> kPieces[] {{64 * 1024, 64 * 1024}, {64 * 1024, 300}, {14, 700}, {1000, 259}};
         for (const auto& [in, out] : kPieces)
             CHECK(inflated(stream, in, out) == careful);

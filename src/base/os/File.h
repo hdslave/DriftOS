@@ -52,8 +52,12 @@ Result<void> writeOutData(const std::string& path);
 // the folder is made in the one above and moved to the name, and that changes one sector, once its clusters are written. In
 // the top folder of a disk, which has none above, a cut can still do that damage.
 Result<void> makeDirectory(const std::string& path);
-// Makes `path` and the folders above it that are not there, each like that.
+// Makes `path` and the folders above it that are not there, each like that. Where makeDirectory() can have been cut off,
+// this is what makes the folder, and not std::filesystem: that takes the empty file for a file of the user's.
 Result<void> makeDirectories(const std::string& path);
+// Deletes an empty folder. FAT also takes a name whose clusters are free for damage, so it keeps them until the name is off
+// the medium. An error: it is still there, or was not one.
+Result<void> removeDirectory(const std::string& path);
 // After a rename of a file or a folder and before the sync of its directory: on FAT its new entry does not say yet where
 // its data is, and a sync of the directory writes the entry like that. After a power cut it would name nothing, and the old
 // name would be gone. This completes the entry. Nothing to do on other file systems.

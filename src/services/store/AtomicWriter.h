@@ -46,7 +46,9 @@
 //   0. begin:    make an empty B.commit, then B.tmp-… (base::os::makeDirectory); make all its files, empty, and sync it: it
 //                does not get longer any more; B.commit = "stage". Until it says so, B.tmp-… is deleted only when empty.
 //   1. write the files; sync their data, then the table of clusters, then the files' entries
-//   2. publish:  B.commit = "publish"; make an empty B; rename B.tmp-… over it, which changes one sector; delete B.commit
+//   2. publish:  make an empty B; B.commit = "publish"; rename B.tmp-… over it, which changes one sector; delete B.commit
+// With "publish" there, B.tmp-… is deleted only while the empty B is there. Else both can be one folder, and B is where the
+// user moved it on a computer since.
 //
 // Before installation, a failed commit rolls back or leaves recovery files if rollback fails. A sync failure
 // after installation keeps the new bundle and any backup or journal. Single files use writeFileAtomically:

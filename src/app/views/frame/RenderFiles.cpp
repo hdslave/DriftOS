@@ -1,10 +1,12 @@
 #include "app/views/frame/RenderFiles.h"
 
 #include "base/StickFolders.h"
+#include "base/os/File.h"
 #include "services/library/Locations.h"
 #include "services/store/AtomicWriter.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <new>
 #include <span>
@@ -94,11 +96,9 @@ base::Result<fs::path> RenderFiles::folder() const
         return disk_->folder;
     if (const auto there = openStick(disk_->stick->chosen); ! there)
         return there.error();
-    std::error_code ec;
-    fs::create_directories(disk_->folder, ec);
-    if (ec)
-        return base::Error {"The USB stick has a file where the folder RenderedAudio goes", ec.message(),
-                            ec == std::errc::file_exists || ec == std::errc::not_a_directory ? 0 : ec.value()};
+    if (const auto made = base::os::makeDirectories(disk_->folder.string()); ! made)
+        return base::Error {"The USB stick has a file where the folder RenderedAudio goes", made.error().detail,
+                            made.error().code == EEXIST || made.error().code == ENOTDIR ? 0 : made.error().code};
     return disk_->folder;
 }
 

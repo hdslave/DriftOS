@@ -720,11 +720,9 @@ public:
                     return mounted.error();
                 output = packageFolder(mounted->path());
                 directory = std::move(mounted).value(); // the write stays on this mount if the path changes
-                std::error_code made;
-                fs::create_directories(output, made);
-                if (made)
+                if (const auto made = base::os::makeDirectories(output.string()); ! made)
                     return base::Result<domain::packages::Saved>::failure("Could not make the stock projects folder on the selected disk",
-                                                                          made.message());
+                                                                          made.error().detail);
                 // Serialize writers that share the same staging name. Check after taking the lock.
                 auto acquired = base::os::FolderLock::acquire(output.string());
                 if (! acquired)
@@ -1031,8 +1029,7 @@ public:
                 output = base::stick::player(mounted->path(), base::stick::kScenes);
                 held.emplace(std::move(mounted).value());
             }
-            std::error_code mkEc;
-            fs::create_directories(output, mkEc);
+            static_cast<void>(base::os::makeDirectories(output.string()));
             services::store::StagedFile::removeLeftovers(output, sp::kScenePackExtension);
             if (const auto still = stillThere(output / (name + std::string(sp::kScenePackExtension)), over, "scene"); ! still)
                 return still.error();

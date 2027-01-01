@@ -303,6 +303,25 @@ TEST_CASE("package: a damaged .tpkg leaves no folder that takes the place of the
         CHECK(base::os::readFile((imported / "Song" / f.name).string(), 1 << 24).value() == f.data);
 }
 
+TEST_CASE("package: a folder for the longest of names leaves room for what its writer adds", "[services][interop]")
+{
+    const fs::path disk = interop_test::runDir() / "pkg-long", imported = disk / "Samples" / "[Imported]";
+    fs::create_directories(disk);
+    auto packed = packTree(tree({{{0, 0}, "$Int0/%Smp/kick.wav"}}), "Song", [](const std::string&) -> std::optional<PackSample> {
+        return PackSample {noise(4000, 1), std::nullopt};
+    });
+    REQUIRE(packed);
+    std::string name = "a";
+    while (name.size() < 249)
+        name += "\xc3\xa4";
+    const auto file = disk / (name + ".tpkg");
+    REQUIRE(base::os::writeFileSynced(file.string(), writePackage(packed.value()).value()));
+    REQUIRE(openPackageFile(file, disk, disk / "bundle"));
+    CHECK(fs::is_regular_file(imported / name.substr(0, 199) / "kick.wav")); // whole letters
+    REQUIRE(openPackageFile(file, disk, disk / "bundle2"));
+    CHECK(std::distance(fs::directory_iterator(imported), fs::directory_iterator()) == 1);
+}
+
 TEST_CASE("package: what a power cut left of an opening is cleared, and the user's files beside it are not",
           "[services][interop]")
 {

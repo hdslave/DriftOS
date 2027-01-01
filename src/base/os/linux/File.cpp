@@ -366,9 +366,23 @@ Result<void> makeDirectories(const std::string& path)
         if (p.has_filename()) // not what follows a last slash
             missing.push_back(p);
     for (; ! missing.empty(); missing.pop_back())
-        if (auto made = makeDirectory(missing.back().string()); ! made && ! fs::is_directory(missing.back(), ec))
+        if (auto made = makeDirectory(missing.back().string()); // another one can have made it meanwhile
+            ! made && (made.error().code != EEXIST || ! fs::is_directory(missing.back(), ec)))
             return made;
     return {};
+}
+
+Result<void> removeDirectory(const std::string& path)
+{
+    const int fd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    Result<void> out;
+    if (fd < 0 || ::rmdir(path.c_str()) != 0)
+        out = ioError("Could not delete the folder", path);
+    else
+        static_cast<void>(syncDirectory(std::filesystem::path(path).parent_path().string()));
+    if (fd >= 0)
+        ::close(fd); // its clusters are free from now on
+    return out;
 }
 
 Result<void> syncRenamed(const std::string& path)

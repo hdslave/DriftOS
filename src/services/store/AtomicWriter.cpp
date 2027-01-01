@@ -296,8 +296,7 @@ void eraseStaged(const fs::path& staging)
             Pace::point();
         }
     }
-    fs::remove(staging, ec);
-    syncFolder(staging.parent_path());
+    static_cast<void>(base::os::removeDirectory(str(staging)));
 }
 
 void eraseJournal(const fs::path& journal)
@@ -306,19 +305,14 @@ void eraseJournal(const fs::path& journal)
         Erased(journal.parent_path()).add(journal);
 }
 
-// Two names of one folder list the same.
-bool listsTheSame(const fs::path& a, const fs::path& b)
+// Takes the name from an empty folder or an empty file, and from nothing else.
+void removeEmpty(const fs::path& p)
 {
-    const auto list = [](const fs::path& folder) -> std::optional<std::map<std::string, std::uintmax_t>>
-    {
-        std::error_code ec, none;
-        std::map<std::string, std::uintmax_t> out;
-        for (auto it = fs::directory_iterator(folder, ec); ! ec && it != fs::directory_iterator(); it.increment(ec))
-            out.emplace(it->path().filename().string(), it->file_size(none));
-        return ec ? std::nullopt : std::optional(std::move(out));
-    };
-    const auto one = list(a), other = list(b);
-    return ! one || ! other || *one == *other; // who knows
+    std::error_code ec;
+    if (isFolder(p))
+        static_cast<void>(base::os::removeDirectory(str(p)));
+    else if (isEmptyFile(p))
+        fs::remove(p, ec);
 }
 
 // An entry of kMoving. The list is read from the volume: it must not lead out of the bundle.
@@ -1297,24 +1291,27 @@ Result<void> AtomicWriter::commitNew()
     if (present(bundle_))
         return Result<void>::failure("The destination already exists", str(bundle_));
     std::error_code ec;
-    if (mode_ == Mode::Fat)
-        if (auto r = writeJournalFile(journalOf(bundle_), std::string(kPublish) + " " + staging_.filename().string());
-            ! r)
-        {
-            if (! atWork_)
-                fs::remove(journalOf(bundle_), ec);
-            return failure("write", r.error());
-        }
     std::optional<base::os::FolderLock> taken; // keeps the clusters of the empty one until no name leads there
+    const auto withdraw = [&] // what the rename needs
+    {
+        if (atWork_)
+            removeEmpty(bundle_);
+        else
+            fs::remove(journalOf(bundle_), ec);
+    };
     if (mode_ == Mode::Fat && atWork_)
     {
         if (auto r = base::os::makeDirectory(str(bundle_)); ! r)
-            return fs::remove(bundle_, ec), failure("publish", r.error());
+            return withdraw(), failure("publish", r.error());
         auto held = base::os::FolderLock::acquire(str(bundle_));
         if (! held)
-            return fs::remove(bundle_, ec), failure("publish", held.error());
+            return withdraw(), failure("publish", held.error());
         taken = std::move(held.value());
     }
+    if (mode_ == Mode::Fat)
+        if (auto r = writeJournalFile(journalOf(bundle_), std::string(kPublish) + " " + staging_.filename().string());
+            ! r)
+            return withdraw(), failure("write", r.error());
     switch (fault(Step::Install))
     {
         case Fault::Torn: fs::copy(staging_, bundle_, fs::copy_options::recursive, ec); [[fallthrough]];
@@ -1323,7 +1320,8 @@ Result<void> AtomicWriter::commitNew()
     }
     if (const auto e = renamePath(staging_, bundle_))
     {
-        fs::remove(taken ? bundle_ : journalOf(bundle_), ec);
+        if (mode_ == Mode::Fat)
+            withdraw();
         return failure("publish", bundle_, e);
     }
     done_ = true;
@@ -1617,8 +1615,7 @@ AtomicWriter::Recovery AtomicWriter::tidyNew(const Path& folder, Mode mode)
         const auto bundle = folder / name.substr(0, name.size() - kCommit.size());
         const auto said = readJournal(journal, bundle);
         const auto staging = folder / said.staged;
-        const bool whole = said.step == kPublish;
-        if (said.staged.empty() || (said.step != kStage && ! whole))
+        if (said.staged.empty() || (said.step != kStage && said.step != kPublish))
         {
             // Not written yet: it is empty, or its folder is there and it is as long as one. Else it is the user's.
             const auto own = std::ranges::find_if(stagings, [&](const Path& s)
@@ -1628,28 +1625,26 @@ AtomicWriter::Recovery AtomicWriter::tidyNew(const Path& folder, Mode mode)
                 eraseJournal(journal);
             continue;
         }
-        // The empty one that takes the name first. What is not empty is the finished folder by its new name, or the user put
-        // it there since.
-        const auto isOther = [&]
-        { return whole && present(bundle) && ! ((isFolder(bundle) || isEmptyFile(bundle)) && fs::remove(bundle, ec)); };
         if (stagings.erase(staging) != 0)
         {
             const auto lock = lockOf(staging);
             if (! lock)
                 continue;
-            const bool other = isOther();
-            out.needsDiskCheck |= other;
-            if (other && listsTheSame(staging, bundle))
-                orphan(staging, bundle);
-            else
+            // The rename can be on the medium in part, and then the finished folder has the same clusters, by its new name
+            // or wherever the user moved it since. Only an empty folder that still has the name says that it is not.
+            if (said.step == kPublish && (! isFolder(bundle) || ! fs::is_empty(bundle, ec) || fs::is_empty(staging, ec)))
             {
-                syncFolder(folder);
-                eraseStaged(staging);
-                removed(staging);
+                orphan(staging, bundle);
+                eraseJournal(journal);
+                continue;
             }
+            if (said.step == kPublish) // for a cut from now on
+                if (! writeJournalFile(journal, std::string(kStage) + " " + said.staged))
+                    continue;
+            eraseStaged(staging);
+            removed(staging);
         }
-        else
-            static_cast<void>(isOther());
+        removeEmpty(bundle); // took the name for the rename. What is not empty is the finished folder, or the user's
         eraseJournal(journal);
     }
     const bool fat = (mode == Mode::Auto ? detectMode(folder) : mode) == Mode::Fat;
@@ -1660,7 +1655,7 @@ AtomicWriter::Recovery AtomicWriter::tidyNew(const Path& folder, Mode mode)
             continue;
         if (! fat)
             eraseStaged(staging);
-        else if (! fs::remove(staging, ec)) // no journal: what it lists can be what its clusters held before
+        else if (! base::os::removeDirectory(str(staging))) // no journal: what it lists can be what its clusters held before
         {
             orphan(staging, folder / tmpBase(staging.filename().string()));
             continue;

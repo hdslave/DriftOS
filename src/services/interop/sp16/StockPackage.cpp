@@ -209,7 +209,16 @@ FolderState folderState(const StockPackage& package, const fs::path& folder)
 
 std::string stemOf(const fs::path& file)
 {
+    constexpr std::size_t kLongest = 200; // of 255: a number and the writer's own ends come after it
     auto s = file.stem().string();
+    if (s.size() > kLongest)
+    {
+        auto end = kLongest;
+        while (end > 0 && (static_cast<unsigned char>(s[end]) & 0xc0) == 0x80) // inside a letter
+            --end;
+        s.resize(end);
+        s.resize(s.find_last_not_of(" .") + 1);
+    }
     return isPlainEntryName(s) ? s : std::string("Imported");
 }
 } // namespace
@@ -859,9 +868,7 @@ Result<void> writeSamplesStreamed(const ZipFileReader& reader, const StreamedPac
     if (meta.scenePack)
         if (auto w = writer.writeFile(std::string(kScenePackIdEntry), writeContainer(*meta.scenePack)); ! w)
             return failure("the scene package's id", w.error());
-    std::error_code ec;
-    if (fs::remove(folder, ec)) // an empty one, else it stays and the next line fails
-        static_cast<void>(base::os::syncDirectory(folder.parent_path().string()));
+    static_cast<void>(base::os::removeDirectory(folder.string())); // an empty one, else it stays and the next line fails
     if (auto r = writer.commitNew(); ! r)
         return failure("the samples of " + name, r.error());
     return {};
