@@ -103,6 +103,37 @@ TEST_CASE("arrangement: move, duplicate, delete, clear, clipboard")
     CHECK(clip.hasRow()); // the clipboard is not part of the document
 }
 
+TEST_CASE("arrangement: overwrite uses the copied snapshot, retains destination extensions and never shifts rows")
+{
+    edit::CommandBus bus;
+    auto p = model::newProject();
+    p->arrangement.sections = {{2, 3, 7, {}, {}}, {4, 5, 1, 110.0, {}}, {9, 10, 11, {}, {}}};
+    p->arrangement.sections[1].unknown.fields.push_back({99, {std::byte {1}}});
+    bus.replaceProject(std::move(p));
+    RowClipboard clip;
+    CHECK_FALSE(clip.pasteOver(bus.project(), 0));
+    REQUIRE(clip.copy(bus.project(), 0));
+    CHECK_FALSE(clip.pasteOver(bus.project(), -1));
+    CHECK_FALSE(clip.pasteOver(bus.project(), 3));
+    CHECK_FALSE(clip.pasteOver(bus.project(), 0));
+    auto expected = rows(bus)[0];
+    expected.unknown = rows(bus)[1].unknown;
+    REQUIRE(run(bus, deleteRow(bus.project(), 0)));
+    const auto original = rows(bus);
+    bus.setApplyHook([](const edit::ChangeSet& c, const model::Project&) {
+        CHECK(c.touches(edit::Structure::Arrangement));
+        CHECK(c.rowEdits().empty());
+    });
+    REQUIRE(run(bus, clip.pasteOver(bus.project(), 0)));
+    REQUIRE(rows(bus).size() == 2);
+    CHECK(rows(bus)[0] == expected);
+    CHECK(rows(bus)[1] == original[1]);
+    REQUIRE(bus.undo());
+    CHECK(rows(bus) == original);
+    REQUIRE(bus.redo());
+    CHECK(rows(bus)[0] == expected);
+}
+
 TEST_CASE("arrangement: the row limit")
 {
     edit::CommandBus bus;

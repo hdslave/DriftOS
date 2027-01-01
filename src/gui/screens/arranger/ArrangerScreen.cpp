@@ -10,7 +10,7 @@
 //   - Knobs 1–4 (arrangement.row.*, ArrangerColumns.h) show and edit the focused row (UI-301, StripOwner); on END OF
 //     ARRANGEMENT they show `–` and the first turn appends a row (UI-302). Knobs 5–6 HEADPHONES / MASTER. The strip
 //     tab reads `ROW nnn` / `END`.
-//   - COPY (SHIFT: duplicate), PASTE (before the focused row), DELETE (a Toast; SHIFT + DELETE asks first, UID-582);
+//   - COPY (SHIFT: duplicate), PASTE (insert, overwrite or append), DELETE (a Toast; SHIFT + DELETE asks first, UID-582);
 //     ext.copy / ext.paste / ext.clear / ext.undo / ext.redo do the same on this screen.
 //   - Playing: ▶ + play bar on the playing row, its REPEAT cell `pass / repeats` in `play` (UID-579), on no row after
 //     the playing one was deleted until the next starts; the view follows the playing row unless the focus moved in the
@@ -18,6 +18,7 @@
 #include "gui/screens/arranger/ArrangerColumns.h"
 #include "gui/screens/arranger/ArrangerView.h"
 
+#include "base/Limits.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
@@ -221,6 +222,8 @@ public:
         case hal::Control::SelectorPush:
             if (state.shift)
                 startFromFocus();
+            else if (n >= base::kArrangerRows)
+                full();
             else if (host_->command({"arranger.insertCurrent", focus_}))
                 ++focus_; // UI-303: the focus stays on the row it was on
             return true;
@@ -359,7 +362,9 @@ public:
         const int value = column0 == Bpm ? static_cast<int>(std::lround(v * 10.0)) : static_cast<int>(std::lround(v));
         if (end)
         {
-            if (host_->command({"arranger.append", column0, value}))
+            if (rowCount() >= base::kArrangerRows)
+                full();
+            else if (host_->command({"arranger.append", column0, value}))
                 ++focus_; // the focus stays on END OF ARRANGEMENT
         }
         else
@@ -469,24 +474,76 @@ private:
         focusMovedMs_ = nowMs;
         lastNowMs_ = nowMs;
     }
+    void full()
+    {
+        toast("Arrangement full. Select a row to overwrite.");
+    }
     void copy()
     {
-        if (host_->state().shift) // SHIFT + COPY: duplicate the focused row directly after itself
+        const int n = rowCount();
+        if (focus_ >= n)
+            return;
+        if (host_->state().shift)
         {
-            host_->command({"arranger.duplicate", focus_});
+            if (n >= base::kArrangerRows)
+                full();
+            else if (host_->command({"arranger.duplicate", focus_}))
+                toast("Row duplicated");
             return;
         }
-        if (focus_ < rowCount() && host_->command({"arranger.copy", focus_}))
-            toast("Row copied");
+        if (host_->command({"arranger.copy", focus_}))
+            toast("Row " + std::to_string(focus_ + 1) + " copied");
     }
     void paste()
     {
-        if (const auto* v = view(); v != nullptr && v->clipboardHasRow && host_->command({"arranger.paste", focus_}))
-            ++focus_; // UI-304: always inserts before the focused row (the focus stays on that row)
+        const auto* v = view();
+        if (v == nullptr || ! v->clipboardHasRow)
+            return;
+        const int n = static_cast<int>(v->rows.size());
+        const bool canInsert = n < base::kArrangerRows;
+        if (focus_ >= n)
+        {
+            if (! canInsert)
+                full();
+            else if (host_->command({"arranger.paste", n}))
+            {
+                focus_ = n + 1; // stay on END for repeated appends
+                toast("Row " + std::to_string(n + 1) + " added");
+            }
+            return;
+        }
+
+        MessageRequest req;
+        req.icon = glyph::Kind::Caution;
+        req.title = "Row " + std::to_string(focus_ + 1) + " already has data";
+        req.lines = {"Paste scene, pattern, repeat and BPM?",
+                     canInsert ? "Insert before this row or overwrite it." : "Arrangement full. Overwrite this row?"};
+        req.buttons = {{"CANCEL", ButtonStyle::Plain}};
+        if (canInsert)
+            req.buttons.push_back({"INSERT", ButtonStyle::Primary});
+        req.buttons.push_back({"OVERWRITE", ButtonStyle::Destructive});
+        req.defaultButton = 0;
+        req.onResult = [h = host_, row = focus_, changes = v->changes, copy = v->copyNumber, canInsert](int b)
+        {
+            if (b <= 0 || b > (canInsert ? 2 : 1))
+                return;
+            const auto* now = h->viewAs<ArrangerView>("arranger");
+            if (! now || now->changes != changes || now->copyNumber != copy || ! now->clipboardHasRow)
+                return notify(*h, "Data changed. Paste again.");
+            const bool insert = canInsert && b == 1;
+            if (h->command({insert ? "arranger.paste" : "arranger.overwrite", row}))
+                notify(*h, "Row " + std::to_string(row + 1) + (insert ? " inserted" : " overwritten"));
+            else
+                notify(*h, "Row unchanged");
+        };
+        host_->showMessage(std::move(req));
     }
     void erase()
     {
-        const int n = rowCount();
+        const auto* v = view();
+        if (! v)
+            return;
+        const int n = static_cast<int>(v->rows.size());
         if (host_->state().shift)
         {
             if (n == 0)
@@ -497,10 +554,14 @@ private:
             req.lines = {"Delete all " + std::to_string(n) + (n == 1 ? " row" : " rows") + " of the arrangement?"};
             req.buttons = {{"CANCEL", ButtonStyle::Plain}, {"DELETE ALL", ButtonStyle::Destructive}};
             req.defaultButton = 0;
-            req.onResult = [h = host_](int b)
+            req.onResult = [h = host_, changes = v->changes](int b)
             {
-                if (b == 1)
-                    h->command({"arranger.clear"});
+                if (b != 1)
+                    return;
+                const auto* now = h->viewAs<ArrangerView>("arranger");
+                if (! now || now->changes != changes)
+                    return notify(*h, "Data changed. Delete again.");
+                h->command({"arranger.clear"});
             };
             host_->showMessage(std::move(req));
             return;
@@ -517,11 +578,12 @@ private:
             return;
         host_->command({"arranger.start", focus_}); // UI-305: start or queue the focused row
     }
-    void toast(std::string text)
+    void toast(std::string text) { notify(*host_, std::move(text)); }
+    static void notify(ScreenHost& host, std::string text)
     {
         ToastRequest t;
         t.text = std::move(text);
-        host_->showToast(std::move(t));
+        host.showToast(std::move(t));
     }
     bool touchAt(const hal::ControlEvent& e, UiContext& ctx)
     {

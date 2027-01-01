@@ -332,4 +332,17 @@ std::unique_ptr<edit::Command> RowClipboard::pasteBefore(const Project& p, int r
         return nullptr;
     return std::make_unique<InsertRow>(row, normalised(*row_), "PASTE ROW");
 }
+
+std::unique_ptr<edit::Command> RowClipboard::pasteOver(const Project& p, int row) const
+{
+    if (! row_ || ! validRow(p, row))
+        return nullptr;
+    // Change the four song fields only. Preserve extensions on the destination and its place in playback.
+    const auto& target = p.arrangement.sections[at(row)];
+    auto next = normalised(*row_);
+    if (sameRow(target, next))
+        return nullptr;
+    next.unknown = target.unknown;
+    return std::make_unique<SetRow>(row, std::move(next), "OVERWRITE ROW", -1);
+}
 } // namespace domain::arrangement

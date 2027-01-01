@@ -690,7 +690,7 @@ footer p + p{margin-top:8px}
     <li><span class="n">3</span><div><b>It is independent, and unfinished.</b><span>DriftOS is a work in progress, maintained independently of Pioneer DJ and AlphaTheta.</span></div></li>
   </ul>
   <p class="note">On this page, <em>stock</em> means Pioneer DJ firmware 1.60 (October 2019). Pictures marked <em>illustration</em> are drawings of an idea. Pictures marked <em>screenshot</em> show DriftOS itself, most of them in its SP-16 CLASSIC theme.</p>
-  <p class="note">Quest covers the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1">DriftOS 0.0.8-fix1 release</a>. Check UTILITY › INFORMATION › Version No. on the sampler. Where a control is new or changed, the text names 0.0.8 and says how 0.0.7 did it. For the manual that shipped with 0.0.7, see <a href="https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/quest/README.md">Quest at v0.0.7</a>. If you installed <b>0.0.6-alpha</b> from Releases, use the <a href="https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md">manual for that release</a>.</p>
+  <p class="note">Quest covers the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix2">DriftOS 0.0.8-fix2 release</a>. Check UTILITY › INFORMATION › Version No. on the sampler. Where a control is new or changed, the text names 0.0.8 and says how 0.0.7 did it. For the manual that shipped with 0.0.7, see <a href="https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/quest/README.md">Quest at v0.0.7</a>. If you installed <b>0.0.6-alpha</b> from Releases, use the <a href="https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md">manual for that release</a>.</p>
   <p class="note">Start with the <a href="#edit-notes-in-the-piano-roll">piano roll</a>, <a href="#check-pitch-and-frequency">meters</a>, <a href="#freeze-an-instrument">FREEZE</a>, <a href="#paced-clap-loading">CLAP loading</a>, <a href="#save-a-take-or-a-selection">sample editing</a>, <a href="#chord-mode">Chord Mode</a>, <a href="#play-the-touch-strip">Touch Arp</a> or <a href="#send-audio-to-a-mac">network audio</a>.</p>
 </section>
 
@@ -778,7 +778,7 @@ footer p + p{margin-top:8px}
   <div class="try">
     <span class="lab">Try it · Prepare the stick</span>
     <ol>
-      <li>Download <a href="https://github.com/hdslave/DriftOS/releases/download/v0.0.8-fix1/driftos-0.0.8-fix1.zip">driftos-0.0.8-fix1.zip</a> from the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1">0.0.8-fix1 release</a>.</li>
+      <li>Download <a href="https://github.com/hdslave/DriftOS/releases/download/v0.0.8-fix2/driftos-0.0.8-fix2.zip">driftos-0.0.8-fix2.zip</a> from the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix2">0.0.8-fix2 release</a>.</li>
       <li>Format a USB flash drive as <b>FAT32</b> with one partition. This <b>erases the drive</b>, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32 <a href="https://github.com/hdslave/DriftOS#check-that-the-stick-has-one-partition">with one partition</a>: DriftOS goes beside what is on it.<ul>
         <li><b>Windows:</b> in <b>This PC</b>, right-click the stick, choose <b>Format</b>, set <b>File system</b> to <b>FAT32</b> and press <b>Start</b>.</li>
         <li><b>Mac:</b> in <b>Disk Utility</b> choose <b>View › Show All Devices</b>, select the stick's top line and click <b>Erase</b>. Choose <b>Master Boot Record</b>, not GUID, and <b>MS-DOS (FAT)</b>.</li>
@@ -1099,6 +1099,7 @@ footer p + p{margin-top:8px}
       <li><b>POLYMETER rates.</b> <small>A track's own rate runs from 1/32 to 1/4, with triplets.</small></li>
       <li><b>CONDITION.</b> <small>Choose 1ST for the first pass after pressing PLAY or starting a new pattern, !1ST for later passes, or A:B for pass A of every B passes (2–8). ALWAYS lets a step ignore the track condition. A short track loop still counts passes of the whole pattern.</small></li>
       <li><b>STEP PROBABILITY.</b> <small>From 0 to 100% for each step, plus a default for the track. TRACK MENU shows the track's default as PROB on the SEQUENCE card. Focus the card and turn knob 6 to change it. Hold a step and knob 6 sets that step's chance on any card, with the CONDITIONs from 1ST to 8:8 after 100%. A step that loses its roll plays nothing. RENDER AUDIO rolls the same way on every render, so stems match the mix.</small></li>
+      <li><b>ARRANGER in 0.0.8-fix2.</b> <small>Copy a song row and tap PASTE on another row. CANCEL is selected first. INSERT adds the copy before that row. OVERWRITE changes its scene, pattern, repeats and BPM. The patterns stay intact. Paste at END OF ARRANGEMENT to append. A full song still allows OVERWRITE. In SCENE MANAGER, PASTE also asks before replacing a scene or pattern. One undo restores its contents.</small></li>
       <li><b>PATTERN CHAIN.</b> <small>Press PATTERN, then hold down the pattern keys you want. Since 0.0.8, those patterns play from left to right and loop, and UTILITY › PLAYBACK › SEQUENCE › CHAIN ORDER at ORDER HELD plays them in the order you pressed them. In 0.0.7, hold one key and press another: those two and the patterns between them loop.</small></li>
       <li><b>FOLLOW ACTIONS.</b> <small>After COUNT plays, and with CHANCE, a scene, pattern or track moves on: NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO. Scenes and patterns can also STOP.</small></li>
       <li><b>Lock end modes.</b> <small>Hold a step and tap its locked mixer or insert knob column. STEP returns to the normal value at the next step without that lock. LATCH holds until another lock for the same control, a pattern or scene change, or a transport start or stop. Insert knobs cycle through STEP, LATCH and RING. RING returns the live input to its normal settings while the tail keeps the locked settings.</small></li>
@@ -1788,9 +1789,9 @@ footer p + p{margin-top:8px}
 <!-- ───────────────────────────── FINISH ───────────────────────────── -->
 <section class="finish glass" id="finish" aria-labelledby="finish-h">
   <h2 id="finish-h"><span class="cr">Get DriftOS</span></h2>
-  <p class="big">Get the ZIP from the DriftOS 0.0.8-fix1 release.</p>
+  <p class="big">Get the ZIP from the DriftOS 0.0.8-fix2 release.</p>
   <div class="cta">
-    <a class="btn main" href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1">Get DriftOS</a>
+    <a class="btn main" href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix2">Get DriftOS</a>
     <a class="btn" href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">Stick setup</a>
     <a class="btn" href="https://github.com/hdslave/DriftOS#readme">Full README</a>
     <a class="btn" href="https://github.com/hdslave/DriftOS/issues">Report a bug</a>
@@ -1808,7 +1809,7 @@ footer p + p{margin-top:8px}
   <div class="sources">
     <h3>Where these facts come from</h3>
     <ul>
-      <li>The <a href="https://github.com/hdslave/DriftOS/tree/v0.0.8-fix1">source at v0.0.8-fix1</a> covers the controls described here. The <a href="https://github.com/hdslave/DriftOS/blob/main/tools/bundled-plugins.tsv">bundled plug-in list</a> names the plug-ins on the stick.</li>
+      <li>The <a href="https://github.com/hdslave/DriftOS/tree/v0.0.8-fix2">source at v0.0.8-fix2</a> covers the controls described here. The <a href="https://github.com/hdslave/DriftOS/blob/main/tools/bundled-plugins.tsv">bundled plug-in list</a> names the plug-ins on the stick.</li>
       <li>The <a href="index.html#generate">single-track editor</a> and <a href="generator.html">eight-track listening lab</a> illustrate GENERATE in the browser. Use DriftOS to check the timing and sound of your project.</li>
       <li>The stock comparison draws on DriftOS’s import and export code, Pioneer DJ’s operating instructions and the <a href="https://www.bhphotovideo.com/lit_files/775211.pdf">firmware 1.60 addendum</a> (PDF hosted by B&amp;H). See page 13 for sync sources.</li>
       <li>Smaller changes: the same source code, and freesp16's list of what is <a href="https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx">new compared to the stock software</a>.</li>

@@ -18,7 +18,7 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 **Tap** the display. **Press** a physical button. **SHIFT + BACK** means hold SHIFT, press and release BACK, then release SHIFT. In a menu path like **PROJECT > SAVE**, choose the items in order. Number the six knobs below the screen from left to right.
 
-> **About this edition.** This guide covers DriftOS 0.0.8-fix1. The screenshots show SP-16 CLASSIC at revision 0c5ecb8e, so a detail can look different on your sampler. Check **UTILITY > INFORMATION > Version No.** on your sampler.
+> **About this edition.** This guide covers DriftOS 0.0.8-fix2. The screenshots show SP-16 CLASSIC at revision 0c5ecb8e, so a detail can look different on your sampler. Check **UTILITY > INFORMATION > Version No.** on your sampler.
 
 ## Prepare the stick {install}
 
@@ -457,7 +457,7 @@ With no note selected, knob 1 moves the pads' AREA through the scale and knob 4 
 Use SCENE MANAGER when you need to move a larger piece of music. Make a second pattern now, before building a song.
 
 1. Press **SHIFT + SCENE** or tap the scene and pattern display. Open **PATTERN**. Turn to the current scene and push to enter its patterns. Focus pattern 1. Choose **COPY**.
-2. Focus an unused pattern 2 and choose **PASTE**. Check the destination first. Push to select it for playback. With touch, tap a scene to see its patterns, then tap a pattern once to switch to it. A blinking choice is waiting for its boundary.
+2. Focus an unused pattern 2 and choose **PASTE**. If a scene or pattern contains data, choose **OVERWRITE** to replace it or **CANCEL** to keep it. One undo restores the destination. Push to select it for playback. With touch, tap a scene to see its patterns, then tap a pattern once to switch to it. A blinking choice is waiting for its boundary.
 3. Return HOME and change the last beat of pattern 2. Switch back to pattern 1 to check the original. The two beats share the scene's sounds.
 
 ### What the clipboard carries
@@ -499,7 +499,9 @@ An arrangement is a set of instructions for visiting patterns. With two one-bar 
 
 ### Revise the form
 
-SHIFT + turn moves a row. COPY then PASTE inserts before the focus. SHIFT + COPY duplicates. DELETE removes a row. The list can hold 999 rows with up to 99 repeats each. Knobs 5 and 6 control headphones and master, so watch your level when reaching for BPM.
+**COPY** a row, select a destination and tap **PASTE**. Choose **INSERT** before the row or **OVERWRITE** to replace its scene, pattern, repeats and BPM. **CANCEL** is selected first. Both actions leave the patterns intact. At **END OF ARRANGEMENT**, paste appends a row.
+
+SHIFT + turn moves a row. SHIFT + COPY duplicates. DELETE removes a row. At 999 rows you can still overwrite. Each row can repeat up to 99 times. Knobs 5 and 6 control headphones and master.
 
 You can edit the list while the song plays. The playing row keeps its pass count when you turn its REPEAT or when you insert, delete or move rows around it. If you delete the playing row, its pattern plays to the end and then the row now in its place starts. UNDO before that point lets the row play on. When no row follows, **SONG END** decides whether the song stops or loops. If you delete every row, the pattern keeps looping and UNDO starts the song from row 1 at the next pattern end.
 
@@ -1042,7 +1044,7 @@ Create **Chords/User.tsv** in the active library before launch. Save it as UTF-8
 | 9 | The pitch class of the root, A. Use -1 to detect it automatically. |
 | 57,60,64 | The MIDI note numbers for A, C and E. Use each note once. |
 
-Up to 512 sets fit within a 1 MiB file. See the [format example at this revision](https://github.com/hdslave/DriftOS/blob/v0.0.8-fix1/docs/chords.md).
+Up to 512 sets fit within a 1 MiB file. See the [format example at this revision](https://github.com/hdslave/DriftOS/blob/v0.0.8-fix2/docs/chords.md).
 
 ### Voice limits
 
@@ -1140,7 +1142,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-**Plugins/** has 23 plug-ins, including Palette in 0.0.8-fix1. Find their guides in **-docs.zip**.
+**Plugins/** has 23 plug-ins, including Palette in 0.0.8-fix2. Find their guides in **-docs.zip**.
 
 @bundle
 
@@ -1799,7 +1801,7 @@ A row marked CONFIG is set at launch. Review **driftos.conf** before changing a 
 
 ## Edition and credits {edition}
 
-This edition describes the [DriftOS 0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1).
+This edition describes the [DriftOS 0.0.8-fix2 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix2).
 
 ### The instrument
 

@@ -1878,6 +1878,106 @@ TEST_CASE("surface in the app: two TRACK SETTING taps move track data and steps"
     CHECK(sc.patterns[0].cells[1][8].trig == model::Trig::Full);
 }
 
+TEST_CASE("SCENE MANAGER PATTERN overwrite reaches the engine stopped, playing and queued", "[scene-manager]")
+{
+    enum class Phase { Stopped, Playing, Queued };
+    const auto phase = GENERATE(Phase::Stopped, Phase::Playing, Phase::Queued);
+    CAPTURE(static_cast<int>(phase));
+    auto project = model::newProject();
+    project->settings.tempo = 120;
+    auto& patterns = project->scenes[0].patterns;
+    patterns[0].cells[3][0].trig = model::Trig::Full;
+    patterns[0].setLock({0, 3, model::LockSlot::Volume, 40.0});
+    patterns[1].cells[1][0].trig = model::Trig::Full;
+    patterns[1].setLock({0, 1, model::LockSlot::Volume, 50.0});
+    const auto original = patterns[1];
+    edit::CommandBus bus;
+    bus.replaceProject(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    engine.sync().installProject(bus.project());
+    app::GuiHost host(bus, &engine, {});
+    auto& shell = host.shell();
+    gui::DrawList dl;
+    double now = 1000;
+    const auto frame = [&](int blocks) {
+        engine.engine().process({.frames = blocks * engine::kBlockFrames});
+        engine.collect();
+        bus.flush();
+        const auto feed = engine.feed();
+        app::fillUiState(shell.state(), bus.project(), &feed);
+        now += blocks * 64000.0 / 44100.0;
+        host.surface().frame(now, &feed);
+        host.router().frame(now);
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto tap = [&](float x, float y) {
+        for (auto edge : {gui::touch::kDown, gui::touch::kUp})
+        {
+            hal::ControlEvent e;
+            e.kind = Kind::Touch;
+            e.control = Control::Screen;
+            e.x = static_cast<std::int16_t>(x / gui::touch::kToCanvas);
+            e.y = static_cast<std::int16_t>(y / gui::touch::kToCanvas);
+            e.value = static_cast<std::int16_t>(edge);
+            host.control(e, now);
+            frame(12);
+        }
+    };
+    const auto drew = [&](std::string_view text) {
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
+                return true;
+        return false;
+    };
+    const auto play = [&] {
+        REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+        frame(32);
+    };
+    frame(16);
+    REQUIRE(shell.open("sceneManager"));
+    frame(16);
+    tap(100, 200); // PATTERN
+    tap(264, 364); // pattern 1
+    tap(320, 568); // COPY
+    if (phase == Phase::Queued)
+        play();
+    tap(328, 364); // pattern 2
+    if (phase == Phase::Playing)
+        play();
+    if (phase == Phase::Queued)
+        REQUIRE(engine.feed().pendingPattern == 1);
+    else
+        REQUIRE(engine.feed().pattern == 1);
+    tap(520, 568); // PASTE
+    REQUIRE(shell.popupOpen());
+    REQUIRE(patterns[1] == original);
+    tap(864, 442); // OVERWRITE
+    REQUIRE_FALSE(shell.popupOpen());
+    CHECK(drew("Pattern 2 pasted to scene 1"));
+    REQUIRE(patterns[1] == patterns[0]);
+    const auto before = engine.feed().trackHits;
+    if (phase == Phase::Stopped)
+        play();
+    for (int i = 0; i < 100; ++i)
+        frame(16); // cross a full bar and check the actual note router
+    REQUIRE(engine.feed().pattern == 1);
+    CHECK(engine.feed().trackHits[3] > before[3]);
+    CHECK(engine.feed().trackHits[1] == before[1]);
+    tap(520, 568); // identical repeat
+    REQUIRE(shell.popupOpen());
+    tap(864, 442);
+    CHECK(drew("Pattern unchanged"));
+    REQUIRE(bus.undo());
+    CHECK(patterns[1] == original);
+    const auto restored = engine.feed().trackHits;
+    for (int i = 0; i < 100; ++i)
+        frame(16);
+    CHECK(engine.feed().trackHits[1] > restored[1]);
+    CHECK(engine.feed().trackHits[3] == restored[3]);
+}
+
 TEST_CASE("surface in the app: ARRANGER knobs append and edit the focused song row", "[arranger]")
 {
     Rig r;
@@ -1904,6 +2004,306 @@ TEST_CASE("surface in the app: ARRANGER knobs append and edit the focused song r
     const auto rail = gui::layout::railItem(0);
     r.touch(rail.x + rail.w / 2, rail.y + rail.h / 2);
     CHECK(r.bus.project().settings.playArrangement);
+}
+
+TEST_CASE("surface in the app: SCENE MANAGER confirms occupied scenes and patterns and restores them with undo",
+          "[scene-manager]")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& source = p->scenes[0];
+    source.name = "Original";
+    source.patterns[0].cells[3][4].trig = model::Trig::Full;
+    source.patterns[0].length = 32;
+    source.patterns[0].cells[1][2].trig = model::Trig::Half;
+    source.patterns[0].setLock({4, 3, model::LockSlot::Volume, 40.0});
+    source.patterns[4].length = 32;
+    source.patterns[4].cells[1][1].trig = model::Trig::Half;
+    source.patterns[4].setLock({1, 1, model::LockSlot::Volume, 50.0});
+    source.patterns[1].cells[5][90].trig = model::Trig::Param; // hidden beyond the current length
+    source.tracks[4].motion.push_back({.param = "pitch", .pattern = 2});
+    p->scenes[1].bpm = 103.5; // no hits or sample on this scene
+    p->scenes[3].patterns[5].cells[2][2].trig = model::Trig::Half;
+    r.bus.replaceProject(std::move(p));
+    r.frame();
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("sceneManager"));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+    r.touch(100, 200); // PATTERN tab regardless of the previous visit
+    const auto& scenes = r.bus.project().scenes;
+    const auto accept = [&] {
+        REQUIRE(shell.popupOpen());
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.tap(Control::SelectorPush);
+        REQUIRE_FALSE(shell.popupOpen());
+    };
+
+    SECTION("a scene with only BPM set, a populated scene, and an unused scene")
+    {
+        r.touch(320, 568); // COPY scene 1
+        r.touch(328, 228); // scene 2
+        r.touch(520, 568); // PASTE
+        REQUIRE(shell.popupOpen());
+        r.tap(Control::SelectorPush); // default CANCEL
+        REQUIRE_FALSE(shell.popupOpen());
+        CHECK(scenes[1].name.empty());
+        CHECK(scenes[1].bpm == 103.5);
+        CHECK_FALSE(r.bus.canUndo());
+        r.touch(520, 568);
+        accept();
+        CHECK(scenes[1] == scenes[0]);
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[1].name.empty());
+        CHECK(scenes[1].bpm == 103.5);
+        CHECK_FALSE(r.bus.canUndo());
+        REQUIRE(r.bus.redo());
+        CHECK(scenes[1] == scenes[0]);
+        r.touch(456, 228); // scene 4
+        r.tap(Control::ExtPaste);
+        accept();
+        CHECK(scenes[3] == scenes[0]);
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[3].patterns[5].cells[2][2].trig == model::Trig::Half);
+        r.touch(392, 228); // empty scene 3
+        r.touch(520, 568);
+        CHECK_FALSE(shell.popupOpen());
+        CHECK(scenes[2] == scenes[0]);
+    }
+    SECTION("pattern overwrite, automation, empty slot, and cross-scene paste")
+    {
+        r.touch(264, 364); // pattern 1
+        r.touch(320, 568);
+        r.touch(328, 364); // pattern 2
+        r.touch(520, 568);
+        REQUIRE(shell.popupOpen());
+        r.tap(Control::Back);
+        REQUIRE_FALSE(shell.popupOpen());
+        const auto& pat = scenes[0].patterns;
+        CHECK(pat[1].cells[5][90].trig == model::Trig::Param);
+        r.touch(520, 568);
+        accept();
+        CHECK(pat[1] == pat[0]);
+        REQUIRE(r.bus.undo());
+        CHECK(pat[1].cells[5][90].trig == model::Trig::Param);
+        CHECK(pat[1].length == 16);
+        REQUIRE(r.bus.redo());
+        CHECK(pat[1] == pat[0]);
+        r.touch(392, 364); // pattern 3 has motion only
+        r.tap(Control::ExtPaste);
+        accept();
+        CHECK(scenes[0].tracks[4].motion.empty());
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[0].tracks[4].motion.size() == 1);
+        r.touch(456, 364); // empty pattern 4
+        r.touch(520, 568);
+        CHECK_FALSE(shell.popupOpen());
+        CHECK(pat[3] == pat[0]);
+        r.touch(456, 228); // scene 4
+        r.touch(584, 364); // pattern 6
+        r.touch(520, 568);
+        accept();
+        CHECK(scenes[3].patterns[5] == pat[0]);
+        CHECK(scenes[3].name.empty());
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[3].patterns[5].cells[2][2].trig == model::Trig::Half);
+        CHECK(pat[0].cells[3][4].trig == model::Trig::Full);
+    }
+    SECTION("touch overwrite on two lit keys replaces the steps and locks even at the same length")
+    {
+        // Paste from pattern 1 to another visible, populated pattern of equal length.
+        r.touch(264, 364);
+        r.touch(320, 568);
+        r.touch(520, 364); // pattern 5
+        r.touch(520, 568);
+        REQUIRE(shell.popupOpen());
+        shell.frame(dl, ++r.now);
+        r.touch(864, 442); // OVERWRITE
+        REQUIRE_FALSE(shell.popupOpen());
+        const auto& pat = scenes[0].patterns;
+        CHECK(pat[4] == pat[0]);
+        CHECK(pat[4].cells[1][1].trig == model::Trig::Off);
+        CHECK(pat[4].cells[3][4].trig == model::Trig::Full);
+        CHECK(pat[4].lock(4, 3, model::LockSlot::Volume) != nullptr);
+        REQUIRE(r.bus.undo());
+        CHECK(pat[4].cells[1][1].trig == model::Trig::Half);
+        CHECK(pat[4].lock(1, 1, model::LockSlot::Volume) != nullptr);
+        CHECK(pat[4].cells[3][4].trig == model::Trig::Off);
+        CHECK_FALSE(r.bus.canUndo());
+        r.touch(520, 568);
+        REQUIRE(shell.popupOpen());
+        REQUIRE(shell.command({"pattern.delete", 0, 4}));
+        accept(); // a changed destination must not be replaced
+        CHECK(pat[4] == model::Pattern {});
+        REQUIRE(r.bus.undo());
+        CHECK(pat[4].cells[1][1].trig == model::Trig::Half);
+    }
+    SECTION("SEQ. and TRACK retain their own paste and delete controls")
+    {
+        const auto tab = [&](int n) {
+            const auto b = gui::layout::railItem(n);
+            r.touch(b.x + b.w / 2, b.y + b.h / 2);
+            shell.frame(dl, ++r.now);
+        };
+        const auto& cells = scenes[0].patterns[0].cells;
+        tab(1); // SEQ.
+        r.touch(320, 275); // bar 1, track 4
+        r.touch(320, 568);
+        r.touch(320, 239); // bar 1, track 2
+        r.touch(520, 568);
+        REQUIRE_FALSE(shell.popupOpen());
+        CHECK(cells[1][4].trig == model::Trig::Full);
+        CHECK(cells[1][2].trig == model::Trig::Off);
+        r.touch(720, 568); // DELETE just the range
+        CHECK(cells[1][4].trig == model::Trig::Off);
+        CHECK(cells[3][4].trig == model::Trig::Full);
+        REQUIRE(r.bus.undo());
+        REQUIRE(r.bus.undo());
+        CHECK(cells[1][2].trig == model::Trig::Half);
+        tab(2); // TRACK
+        r.touch(1192, 460); // track 4
+        r.touch(320, 568);
+        r.touch(936, 460); // track 2
+        r.touch(520, 568);
+        accept(); // REPLACE
+        CHECK(scenes[0].tracks[1].colour == scenes[0].tracks[3].colour);
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[0].tracks[1].colour == 1);
+        tab(0);
+    }
+    SECTION("a stale question never applies another copy")
+    {
+        r.tap(Control::ExtCopy);
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.tap(Control::ExtPaste);
+        REQUIRE(shell.popupOpen());
+        REQUIRE(shell.command({"scene.copy", 3}));
+        accept();
+        CHECK(scenes[1].bpm == 103.5);
+        CHECK_FALSE(r.bus.canUndo());
+    }
+    SECTION("SHIFT paste swaps instead of replacing the destination")
+    {
+        r.tap(Control::SelectorPush); // focus patterns
+        r.tap(Control::ExtCopy);
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.shiftTap(Control::ExtPaste);
+        CHECK_FALSE(shell.popupOpen());
+        CHECK(scenes[0].patterns[0].cells[5][90].trig == model::Trig::Param);
+        CHECK(scenes[0].patterns[1].cells[3][4].trig == model::Trig::Full);
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[0].patterns[0].cells[3][4].trig == model::Trig::Full);
+    }
+}
+
+TEST_CASE("surface in the app: ARRANGER paste asks before replacing a row and appends directly at END", "[arranger]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->arrangement.sections = {{2, 3, 5, 125.5, {}}, {1, 6, 2, {}, {}}};
+    p->scenes[1].patterns[6].cells[0][1].trig = model::Trig::Full;
+    r.bus.replaceProject(std::move(p));
+    r.frame();
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("arranger"));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+    const auto rail = [&](int i) {
+        const auto button = gui::layout::railItem(i);
+        r.touch(button.x + button.w / 2, button.y + button.h / 2);
+        shell.frame(dl, ++r.now);
+    };
+    const auto& rows = r.bus.project().arrangement.sections;
+    const auto before = rows;
+    r.touch(500, 223);
+    rail(1); // COPY
+    r.touch(500, 267);
+    rail(2); // PASTE
+    REQUIRE(shell.popupOpen());
+    CHECK(rows == before);
+    r.tap(Control::SelectorPush); // default CANCEL
+    REQUIRE_FALSE(shell.popupOpen());
+    CHECK_FALSE(r.bus.canUndo());
+    CHECK(rows == before);
+    r.tap(Control::ExtPaste);
+    REQUIRE(shell.popupOpen());
+    r.tap(Control::Back);
+    REQUIRE_FALSE(shell.popupOpen());
+    CHECK(rows == before);
+    rail(2);
+    REQUIRE(shell.popupOpen());
+    SECTION("overwrite in place and restore the complete row")
+    {
+        r.touch(864, 450); // OVERWRITE
+        REQUIRE_FALSE(shell.popupOpen());
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0] == before[0]);
+        CHECK(rows[1] == before[0]);
+        CHECK(r.bus.project().scenes[1].patterns[6].cells[0][1].trig == model::Trig::Full);
+        REQUIRE(r.bus.undo());
+        CHECK(rows == before);
+        CHECK_FALSE(r.bus.canUndo());
+        REQUIRE(r.bus.redo());
+        CHECK(rows[1] == before[0]);
+    }
+    SECTION("insert before the selected row and append at END")
+    {
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.tap(Control::SelectorPush);
+        REQUIRE(rows.size() == 3);
+        CHECK(rows[1] == before[0]);
+        CHECK(rows[2] == before[1]);
+        REQUIRE(r.bus.undo());
+        CHECK(rows == before);
+        r.touch(500, 311);
+        rail(2);
+        CHECK_FALSE(shell.popupOpen());
+        REQUIRE(rows.size() == 3);
+        CHECK(rows[1] == before[1]);
+        CHECK(rows[2] == before[0]);
+    }
+    SECTION("the destination changes while the question is open")
+    {
+        REQUIRE(shell.command({"arranger.delete", 0}));
+        r.ev(Kind::Turn, Control::Selector, 2);
+        r.tap(Control::SelectorPush);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0] == before[1]);
+    }
+    SECTION("a different row is copied while the question is open")
+    {
+        REQUIRE(shell.command({"arranger.copy", 1}));
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.tap(Control::SelectorPush);
+        CHECK(rows == before);
+    }
+}
+
+TEST_CASE("surface in the app: a full ARRANGER still offers confirmed overwrite", "[arranger]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->arrangement.sections.resize(base::kArrangerRows);
+    p->arrangement.sections[0].pattern = 4;
+    r.bus.replaceProject(std::move(p));
+    r.frame();
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("arranger"));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+    r.touch(500, 223);
+    r.tap(Control::ExtCopy);
+    r.touch(500, 267);
+    r.tap(Control::ExtPaste);
+    REQUIRE(shell.popupOpen());
+    r.ev(Kind::Turn, Control::Selector, 1); // CANCEL, OVERWRITE only
+    r.tap(Control::SelectorPush);
+    REQUIRE_FALSE(shell.popupOpen());
+    const auto& rows = r.bus.project().arrangement.sections;
+    REQUIRE(rows.size() == base::kArrangerRows);
+    CHECK(rows[1].pattern == 4);
+    REQUIRE(r.bus.undo());
+    CHECK(rows[1].pattern == 0);
 }
 
 TEST_CASE("surface in the app: SHIFT + selector starts or queues the focused arranger row", "[arranger]")
@@ -2120,9 +2520,31 @@ TEST_CASE("surface in the app: ARRANGER's song goes on with its row when the lis
         focus(1);
         press(Control::ExtCopy);
         press(Control::ExtPaste);
+        REQUIRE(gui.shell().popupOpen());
+        send(Kind::Turn, Control::Selector, 1); // INSERT
+        press(Control::SelectorPush);
         CHECK(song() == "3: pattern 2, 3 / 4");
         run(2 * kPass);
         CHECK(song() == "2: pattern 1, 1 / 1");
+    }
+    SECTION("overwrite the next row during playback without disturbing the current pass")
+    {
+        focus(1);
+        press(Control::ExtCopy);
+        focus(3);
+        press(Control::ExtPaste);
+        REQUIRE(gui.shell().popupOpen());
+        CHECK(song() == "2: pattern 2, 3 / 4");
+        send(Kind::Turn, Control::Selector, 2); // OVERWRITE
+        press(Control::SelectorPush);
+        REQUIRE(bus.project().arrangement.sections.size() == 3);
+        CHECK(bus.project().arrangement.sections[2] == bus.project().arrangement.sections[0]);
+        CHECK(song() == "2: pattern 2, 3 / 4");
+        press(Control::ExtUndo);
+        CHECK(bus.project().arrangement.sections[2].pattern == 2);
+        press(Control::ExtRedo);
+        run(2 * kPass);
+        CHECK(song() == "3: pattern 1, 1 / 1");
     }
     SECTION("DELETE on the row above it")
     {
@@ -2137,6 +2559,9 @@ TEST_CASE("surface in the app: ARRANGER's song goes on with its row when the lis
         focus(2);
         press(Control::ExtCopy);
         press(Control::ExtPaste);
+        REQUIRE(gui.shell().popupOpen());
+        send(Kind::Turn, Control::Selector, 1); // INSERT
+        press(Control::SelectorPush);
         REQUIRE(bus.project().arrangement.sections.size() == 4);
         REQUIRE(bus.project().arrangement.sections[1] == bus.project().arrangement.sections[2]);
         CHECK(song() == "3: pattern 2, 3 / 4");

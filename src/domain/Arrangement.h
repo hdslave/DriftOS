@@ -55,7 +55,7 @@ std::unique_ptr<edit::Command> moveRow(const model::Project&, int from, int to);
 std::unique_ptr<edit::Command> duplicateRow(const model::Project&, int row); // the copy goes right after it
 std::unique_ptr<edit::Command> clear(const model::Project&);
 
-// ARR-012 / UI-304: COPY copies the row's settings; PASTE inserts the copy before the focused row (never overwrites).
+// COPY takes a snapshot of the row settings. Only a confirmed overwrite changes an existing row in place.
 // One per document; it survives project changes.
 class RowClipboard
 {
@@ -64,6 +64,7 @@ public:
     bool hasRow() const noexcept { return row_.has_value(); }
     const std::optional<model::Section>& row() const noexcept { return row_; }
     std::unique_ptr<edit::Command> pasteBefore(const model::Project&, int row) const;
+    std::unique_ptr<edit::Command> pasteOver(const model::Project&, int row) const;
     void clear() noexcept { row_.reset(); }
 
 private:

@@ -361,6 +361,7 @@ struct FrameState
         {
             clip.clear();
             sceneManager.clipboard = {};
+            ++sceneManager.copyNumber;
             clipGeneration = generation;
         }
         return clip;
@@ -433,6 +434,7 @@ struct FrameState
                 arranger.playing = feed.arrangerRow;
         }
         arranger.clipboardHasRow = rows.hasRow();
+        arranger.changes = ctx.bus->changes();
         return &arranger;
     }
 
@@ -618,7 +620,13 @@ void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
     });
     r.addCommand("arranger.move", [s](const UiCommand& c) { return s->run(arr::moveRow(s->project(), c.a, c.b)); });
     r.addCommand("arranger.duplicate", [s](const UiCommand& c) { return s->run(arr::duplicateRow(s->project(), c.a)); });
-    r.addCommand("arranger.copy", [s](const UiCommand& c) { return s->rows.copy(s->project(), c.a); });
+    r.addCommand("arranger.copy", [s](const UiCommand& c) {
+        if (! s->rows.copy(s->project(), c.a))
+            return false;
+        ++s->arranger.copyNumber;
+        return true;
+    });
+    r.addCommand("arranger.overwrite", [s](const UiCommand& c) { return s->run(s->rows.pasteOver(s->project(), c.a)); });
     r.addCommand("arranger.paste", [s](const UiCommand& c) { return s->run(s->rows.pasteBefore(s->project(), c.a)); });
     r.addCommand("arranger.delete", [s](const UiCommand& c) { return s->run(arr::deleteRow(s->project(), c.a)); });
     r.addCommand("arranger.clear", [s](const UiCommand&) { return s->run(arr::clear(s->project())); });
@@ -673,6 +681,26 @@ void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
 
 void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
 {
+    s->sceneManager.occupied = [w = std::weak_ptr<FrameState>(s)](int scene, int pattern) {
+        const auto st = w.lock();
+        if (! st || scene < 0 || scene >= base::kScenes || pattern >= base::kPatterns)
+            return true;
+        const auto& dst = st->project().scenes[at(scene)];
+        if (pattern < 0)
+            return dst != sc::defaultScene(scene);
+        // A dark pattern key may still have locks, hidden steps, motion, a frozen take or other edits.
+        if (dst.patterns[at(pattern)] != model::Pattern {})
+            return true;
+        for (const auto& track : dst.tracks)
+        {
+            if (track.isFrozen() && (track.plugin.frozen->start[at(pattern)] || track.plugin.frozen->length[at(pattern)]))
+                return true;
+            for (const auto& lane : track.motion)
+                if (lane.pattern == pattern)
+                    return true;
+        }
+        return false;
+    };
     s->sceneManager.setName = [w = std::weak_ptr<FrameState>(s)](int scene, std::string_view name) {
         if (auto st = w.lock())
             st->run(sc::renameScene(st->project(), scene, name));
@@ -699,6 +727,7 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
     r.addCommand("scene.copy", [s](const UiCommand& c) {
         if (! s->capture(c.a) || ! s->clipboard().copyScene(s->project(), c.a))
             return false;
+        ++s->sceneManager.copyNumber;
         s->sceneManager.clipboard = {Kind::Scene, c.a};
         return true;
     });
@@ -717,6 +746,7 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
     r.addCommand("pattern.copy", [s](const UiCommand& c) {
         if (! s->clipboard().copyPattern(s->project(), c.a, c.b))
             return false;
+        ++s->sceneManager.copyNumber;
         s->sceneManager.clipboard = {Kind::Pattern, c.a, c.b};
         return true;
     });
@@ -731,6 +761,7 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
         const int first = (c.c >> kByte) & kByteMask, count = c.c & kByteMask;
         if (! s->clipboard().copySteps(s->project(), scene, pattern, c.b, first, count))
             return false;
+        ++s->sceneManager.copyNumber;
         s->sceneManager.clipboard = {Kind::Sequence, scene, pattern, c.b, first, count};
         return true;
     });
@@ -745,6 +776,7 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
     r.addCommand("track.copy", [s](const UiCommand& c) {
         if (! s->capture(c.a, c.b) || ! s->clipboard().copyTrack(s->project(), c.a, c.b, c.c != 0))
             return false;
+        ++s->sceneManager.copyNumber;
         s->sceneManager.clipboard = {Kind::Track, c.a, 0, c.b};
         return true;
     });

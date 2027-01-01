@@ -2,6 +2,7 @@
 // screen's clipboard): view name "arranger"; null = an empty arrangement (END OF ARRANGEMENT only), not playing.
 #pragma once
 
+#include <cstdint>
 #include <span>
 
 namespace gui::screens
@@ -20,5 +21,6 @@ struct ArrangerView
     int remaining = 0;          // passes left on that row, the current one included (0 = the song does not play)
     int repeats = 1;            // of its REPEAT as the engine has it: a turned knob reaches it a moment later
     bool clipboardHasRow = false;
+    std::uint64_t changes = 0, copyNumber = 0; // reject an answer to a question about an older edit or copy
 };
 } // namespace gui::screens

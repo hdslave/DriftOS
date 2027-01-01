@@ -14,7 +14,7 @@ The **TORAIZ SP-16** ships with Pioneer DJ's stock software. **DriftOS** is an o
 
 > On this page, *stock* means Pioneer DJ firmware 1.60 (October 2019). Pictures marked *illustration* are drawings of an idea. Pictures marked *screenshot* show DriftOS itself, most of them in its SP-16 CLASSIC theme.
 
-Quest covers the [DriftOS 0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1). Check UTILITY › INFORMATION › Version No. on the sampler. Where a control is new or changed, the text names 0.0.8 and says how 0.0.7 did it. For the manual that shipped with 0.0.7, see [Quest at v0.0.7](https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/quest/README.md). If you installed **0.0.6-alpha** from Releases, use the [manual for that release](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
+Quest covers the [DriftOS 0.0.8-fix2 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix2). Check UTILITY › INFORMATION › Version No. on the sampler. Where a control is new or changed, the text names 0.0.8 and says how 0.0.7 did it. For the manual that shipped with 0.0.7, see [Quest at v0.0.7](https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/quest/README.md). If you installed **0.0.6-alpha** from Releases, use the [manual for that release](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
 
 For the animated web manual, extract the [repository ZIP](https://github.com/hdslave/DriftOS/archive/refs/heads/main.zip) and open [`docs/quest/index.html`](index.html) from the extracted folder. Use its switch to compare the stock and DriftOS numbers.
 
@@ -54,7 +54,7 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 
 **Try it · Prepare the stick**
 
-1. Download [driftos-0.0.8-fix1.zip](https://github.com/hdslave/DriftOS/releases/download/v0.0.8-fix1/driftos-0.0.8-fix1.zip) from the [0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1).
+1. Download [driftos-0.0.8-fix2.zip](https://github.com/hdslave/DriftOS/releases/download/v0.0.8-fix2/driftos-0.0.8-fix2.zip) from the [0.0.8-fix2 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix2).
 2. Format a USB flash drive as **FAT32** with one partition. This **erases the drive**, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32 [with one partition](../../README.md#check-that-the-stick-has-one-partition): DriftOS goes beside what is on it.
 
    | Computer | How to format |
@@ -278,6 +278,7 @@ Knobs 5 and 6 are the same on every tab but three. FEEL and JAM have MORPH, once
 - **POLYMETER rates.** A track's own rate runs from 1/32 to 1/4, with triplets.
 - **CONDITION.** Choose 1ST for the first pass after pressing PLAY or starting a new pattern, !1ST for later passes, or A:B for pass A of every B passes (2–8). ALWAYS lets a step ignore the track condition. A short track loop still counts passes of the whole pattern.
 - **STEP PROBABILITY.** From 0 to 100% for each step, plus a default for the track. TRACK MENU shows the track's default as PROB on the SEQUENCE card. Focus the card and turn knob 6 to change it. Hold a step and knob 6 sets that step's chance on any card, with the CONDITIONs from 1ST to 8:8 after 100%. A step that loses its roll plays nothing. RENDER AUDIO rolls the same way on every render, so stems match the mix.
+- **ARRANGER in 0.0.8-fix2.** Copy a song row and tap PASTE on another row. CANCEL is selected first. INSERT adds the copy before that row. OVERWRITE changes its scene, pattern, repeats and BPM. The patterns stay intact. Paste at END OF ARRANGEMENT to append. A full song still allows OVERWRITE. In SCENE MANAGER, PASTE also asks before replacing a scene or pattern. One undo restores its contents.
 - **PATTERN CHAIN.** Press PATTERN, then hold down the pattern keys you want. Since 0.0.8, those patterns play from left to right and loop, and UTILITY › PLAYBACK › SEQUENCE › CHAIN ORDER at ORDER HELD plays them in the order you pressed them. In 0.0.7, hold one key and press another: those two and the patterns between them loop.
 - **FOLLOW ACTIONS.** After COUNT plays, and with CHANCE, a scene, pattern or track moves on: NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO. Scenes and patterns can also STOP.
 - **Lock end modes.** Hold a step and tap its locked mixer or insert knob column. STEP returns to the normal value at the next step without that lock. LATCH holds until another lock for the same control, a pattern or scene change, or a transport start or stop. Insert knobs cycle through STEP, LATCH and RING. RING returns the live input to its normal settings while the tail keeps the locked settings.
@@ -873,9 +874,9 @@ The ten chapters and selected smaller changes in one table.
 
 ## Get DriftOS
 
-Get the ZIP from the [DriftOS 0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1).
+Get the ZIP from the [DriftOS 0.0.8-fix2 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix2).
 
-[Get DriftOS](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1) ·
+[Get DriftOS](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix2) ·
 [Stick setup](../../README.md#run-on-the-sp-16) ·
 [Full README](../../README.md) ·
 [Report a bug](https://github.com/hdslave/DriftOS/issues)
@@ -891,7 +892,7 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 
 ## Where these facts come from
 
-- The [source at v0.0.8-fix1](https://github.com/hdslave/DriftOS/tree/v0.0.8-fix1) covers the controls described here. The [bundled plug-in list](https://github.com/hdslave/DriftOS/blob/main/tools/bundled-plugins.tsv) names the plug-ins on the stick.
+- The [source at v0.0.8-fix2](https://github.com/hdslave/DriftOS/tree/v0.0.8-fix2) covers the controls described here. The [bundled plug-in list](https://github.com/hdslave/DriftOS/blob/main/tools/bundled-plugins.tsv) names the plug-ins on the stick.
 - The [single-track editor](index.html#generate) and [eight-track listening lab](generator.html) illustrate GENERATE in the browser. Use DriftOS to check the timing and sound of your project.
 - The stock comparison draws on DriftOS’s import and export code, Pioneer DJ’s operating instructions and the [firmware 1.60 addendum](https://www.bhphotovideo.com/lit_files/775211.pdf) (PDF hosted by B&H). See page 13 for sync sources.
 - Smaller changes: the same source code, and freesp16's list of what is [new compared to the stock software](https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx).

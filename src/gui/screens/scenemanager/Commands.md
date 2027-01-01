@@ -2,6 +2,10 @@
 
 Scenes, patterns and tracks are 0-based. `at` = scene × 16 + pattern. `track` −1 = all tracks. Each edit is one undo step. Copy updates the project clipboard and its visible source marker.
 
+On the PATTERN tab, PASTE asks before replacing a non-default scene or pattern, including hidden steps and
+automation. CANCEL is selected first. A different copy or a change to the selected scene invalidates the question.
+An empty destination accepts the paste immediately. SHIFT + PASTE swaps the two slots.
+
 - `scene.queue` a = scene, b = pattern: switch to it — queued to the switch boundary while playing, at once when stopped (SCN-021: the current one again cancels)
 - `scene.ask` a = scene, b = pattern: the step keys' form of the question SCENE BPM = ASK puts (`scene.queue` asks by itself): true = the question is open and its answer makes the switch, false = nothing to ask, switch as usual.
 - `scene.copy` a = scene: copy the scene to the clipboard
