@@ -44,6 +44,8 @@
 #include "base/simd/F32x4.h"
 #include "base/threads/Spawn.h"
 #include "gui/film/Player.h"
+#include "gui/render/GlyphAtlas.h"
+#include "gui/theme/ThemeArt.h"
 #include "plugin/clap/Instance.h"
 #include "plugin/lv2/Metadata.h"
 #include "services/store/FreezeFiles.h"
@@ -286,6 +288,18 @@ int run(hal::PlatformSettings settings)
     logTuning(tuning.text);
     APP_LOG_DEBUG("tuning", "thread map: %s", map.describe().c_str());
     startLog.step("tuning");
+
+    // The first picture needs the glyph atlas and a backdrop. The unit's screen has one size, so they are unpacked there
+    // beside the start. Without the thread, the first picture does it.
+    gui::GlyphAtlas readyAtlas;
+    base::os::Thread artwork;
+    if (unit && get(settings, "gui", "1") != "0")
+        if (auto worker = base::threads::spawn(map, base::threads::Role::Worker, [&readyAtlas, dir = atlasDirectory(settings)] {
+                std::string error; // told by the first picture, which tries again
+                (void) readyAtlas.loadFrom(dir, gui::GlyphAtlas::kScales[0], error);
+                gui::theme::unpackBackdrops();
+            }, "artwork"))
+            artwork = std::move(worker.value());
 
     // Only an explicit preview asks for the film. Older sticks with boot_film=1 still go straight to HOME.
     FirstFrameReceipt firstFrame(base::os::environment(FirstFrameReceipt::kVariable).value_or(""));
@@ -736,6 +750,8 @@ int run(hal::PlatformSettings settings)
         context.analogCv = hasCvWriter ? &filterCv : nullptr;
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
+        artwork.join();
+        context.atlas = &readyAtlas;
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
         gui->playFilm(std::move(film));
         const auto caution = [&gui](const char* title, std::vector<std::string> lines) {

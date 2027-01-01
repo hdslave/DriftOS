@@ -31,5 +31,5 @@ large readouts. The Inter 4.1, Nunito 3.602, JetBrains Mono 2.304 and DejaVu San
 The generator rasterizes glyphs at 8× resolution and stores the coverage and spacing in the atlas for offline use.
 
 Changing a font, a text style or the charset means running `tools/gen/gen_atlas.py` again and committing both files;
-the unit's build embeds the 0.625 one. v1's own atlases stay in `tests/fixtures/atlas-v1/` for the renderer's pixel
-parity test.
+the unit's build embeds the 0.625 one, packed by `tools/gen/pack_asset.py`. v1's own atlases stay in
+`tests/fixtures/atlas-v1/` for the renderer's pixel parity test.

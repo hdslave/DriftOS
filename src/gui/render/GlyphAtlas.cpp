@@ -104,7 +104,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     if (! get(&key, 8) || ! get(&fileScale, 4) || fileScale != scale)
         return error = "atlas " + path + ": written for another scale", false;
     std::array<StyleMetrics, kStyles> metrics{};
-    std::array<StyleGlyphs, kStyles> styles{};
+    std::vector<StyleGlyphs> styles(kStyles); // more than a worker thread has stack
     const std::size_t styleCount = format >= kFormat ? kStyles
                                   : format >= kNoirFormat ? 3 * kBaseTextStyles
                                   : format >= kClassicFormat ? 2 * kBaseTextStyles
@@ -160,7 +160,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
             return error = "atlas " + path + ": glyph outside the atlas", false;
     }
     pixels_.assign(in.begin() + static_cast<std::ptrdiff_t>(at), in.begin() + static_cast<std::ptrdiff_t>(at + count));
-    styles_ = std::move(styles);
+    std::move(styles.begin(), styles.end(), styles_.begin());
     metrics_ = metrics;
     width_ = w;
     height_ = h;

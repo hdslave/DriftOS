@@ -42,8 +42,9 @@ class Platform;
 
 namespace gui
 {
+class GlyphAtlas;
 struct UiState;
-}
+} // namespace gui
 
 namespace domain
 {
@@ -90,6 +91,7 @@ struct AppContext
     hal::AnalogLoop* analogLoop = nullptr; // the unit's analog filter board (null: a computer, tests)
     AnalogFilterCv* analogCv = nullptr;    // owns the DAC when its worker started
     std::filesystem::path synthPresetFile;
+    gui::GlyphAtlas* atlas = nullptr; // one that is loaded already: taken if the screen has its scale (null: none)
     gui::ScreenHost* host = nullptr;
     // Why the open project may not be replaced or left now (OPEN, CREATE NEW, the boot menu): a take still armed,
     // recording or finishing (the sampling session sets it). "" or null: it may.
