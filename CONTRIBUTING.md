@@ -73,10 +73,10 @@ and four decks in DriftMix. Its audio processing stays shared. Keep mixer routin
 
 ## Before tagging a release
 
-`boot/` is a submodule with the [SP-16 bootloader](https://github.com/hdslave/sp16-bootloader), which DriftMix has too. Get it with
+`boot/` is a submodule with the [SP-16 bootloader](https://github.com/PimpMySP16/sp16-bootloader), which DriftMix has too. Get it with
 `git submodule update --init`. Change it there, never here, and pin one of its releases, for example with
 `git -C boot fetch --tags && git -C boot checkout v4`. A release needs its `autoexec.bin` made from its current source, and
-that takes the unit's key. The tag's run stops without it. [How to make it](https://github.com/hdslave/sp16-bootloader#build-autoexecbin)
+that takes the unit's key. The tag's run stops without it. [How to make it](https://github.com/PimpMySP16/sp16-bootloader#build-autoexecbin)
 
 1. Check the version in `CMakeLists.txt` and the intended tag suffix. Run `scripts/stick-package.sh --identity`
    with that suffix in `SP16_RELEASE_SUFFIX`. Compare the README, both versions of Quest, the manual and
