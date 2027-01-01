@@ -517,6 +517,9 @@ void readRibbon(const Node& n, Ribbon& rb, Reader& r)
                     r.unknownNode(item, w);
                     continue;
                 }
+                // Early projects reserve 32 nodes for each eight-target bank. Only empty padding is inert.
+                if (*k >= kRibbonItems && *k < 32 && item.props.empty() && item.children.empty())
+                    continue;
                 auto& slots = rb.user[static_cast<std::size_t>(*u)];
                 if (::services::interop::sp16::ir::place(slots, *k, item, r, w))
                     r.props(item, *slots[static_cast<std::size_t>(*k)], kRibbonItem, "RibbonItem",

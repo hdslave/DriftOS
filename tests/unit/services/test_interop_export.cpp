@@ -1684,6 +1684,26 @@ TEST_CASE("export: third inserts and incompatible bus effects are reported", "[s
     CHECK(decoded.project->scenes[0].masterFx.type == model::EffectType::Off);
 }
 
+TEST_CASE("export: early empty ribbon slots are padding, populated extra slots still warn", "[services][interop]")
+{
+    Node bank {"UserSetting0", {}, {}};
+    for (int i = 0; i < 32; ++i)
+        bank.children.push_back({"Item" + std::to_string(i), {}, {}});
+    Node tree {"ProjectData", {{"versionNo", Var::ofInt(1)}}, {{"RibbonData", {}, {bank}}}};
+    auto im = importTree(tree);
+    REQUIRE(im);
+    CHECK(im.value().report.count(Severity::Lost) == 0);
+    const auto e = exportOf(*im.value().project, &tree);
+    tree.props.front().second = Var::ofInt(3);
+    CHECK(firstDiff(tree, e.tree).empty());
+
+    tree.children.front().children.front().children.back().props.emplace_back("target", Var::ofInt(7));
+    im = importTree(tree);
+    REQUIRE(im);
+    CHECK(im.value().report.count(Severity::Lost) == 1);
+    CHECK(firstDiff(tree, exportOf(*im.value().project, &tree).tree).empty());
+}
+
 TEST_CASE("export: a version 1 original is written as version 3 (reported), its content the same", "[services][interop]")
 {
     INTEROP_FIXTURE(g, "midi");
