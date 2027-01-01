@@ -105,7 +105,6 @@ std::vector<std::byte> writeContainer(const Node&); // magic + zlib level 1
 // maxOut bytes, error otherwise); deflate at `level` with JUCE's defaults (window 15, memLevel 8).
 Result<std::vector<std::byte>> inflateZlib(std::span<const std::byte> in, std::size_t maxOut);
 std::vector<std::byte> deflateZlib(std::span<const std::byte> in, int level);
-std::uint32_t adler32(std::span<const std::byte>) noexcept;
 
 // Small helpers shared by the codec and the tools/tests.
 std::span<const std::byte> asBytes(std::string_view) noexcept;

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 namespace services::interop::sp16
 {
@@ -491,26 +492,6 @@ std::vector<std::byte> writeContainer(const Node& n)
     return out;
 }
 
-std::uint32_t adler32(std::span<const std::byte> data) noexcept
-{
-    constexpr std::uint32_t kMod = 65521;
-    std::uint32_t a = 1, b = 0;
-    std::size_t k = 0;
-    while (k < data.size())
-    {
-        const std::size_t n = std::min<std::size_t>(5552, data.size() - k); // no overflow before the modulo
-        for (std::size_t j = 0; j < n; ++j)
-        {
-            a += static_cast<std::uint8_t>(data[k + j]);
-            b += a;
-        }
-        a %= kMod;
-        b %= kMod;
-        k += n;
-    }
-    return (b << 16) | a; // lint-ok: Adler-32 halves
-}
-
 Result<std::vector<std::byte>> inflateZlib(std::span<const std::byte> in, std::size_t maxOut)
 {
     using R = Result<std::vector<std::byte>>;
@@ -524,22 +505,23 @@ Result<std::vector<std::byte>> inflateZlib(std::span<const std::byte> in, std::s
         return R::failure("The compressed data cannot be read (zlib)");
     std::vector<std::byte> out;
     out.reserve(std::min(maxOut, in.size() * 8));
-    std::vector<std::byte> chunk(1 << 16); // lint-ok: inflate chunk bytes
+    constexpr std::size_t kChunk = 1 << 16; // lint-ok: inflate chunk bytes
+    const auto chunk = std::make_unique_for_overwrite<std::byte[]>(kChunk);
     z.next_in = reinterpret_cast<Bytef*>(const_cast<std::byte*>(in.data()));
     z.avail_in = static_cast<uInt>(in.size());
     int rc = Z_OK;
     while (rc == Z_OK)
     {
-        z.next_out = reinterpret_cast<Bytef*>(chunk.data());
-        z.avail_out = static_cast<uInt>(chunk.size());
+        z.next_out = reinterpret_cast<Bytef*>(chunk.get());
+        z.avail_out = static_cast<uInt>(kChunk);
         rc = inflate(&z, Z_NO_FLUSH);
-        const auto n = chunk.size() - z.avail_out;
+        const auto n = kChunk - z.avail_out;
         if (out.size() + n > maxOut)
         {
             inflateEnd(&z);
             return R::failure("The compressed data expands beyond " + std::to_string(maxOut) + " bytes");
         }
-        out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(n));
+        out.insert(out.end(), chunk.get(), chunk.get() + n);
         if (rc == Z_BUF_ERROR && z.avail_in == 0)
             break; // the input ended before the stream did
     }
@@ -549,7 +531,9 @@ Result<std::vector<std::byte>> inflateZlib(std::span<const std::byte> in, std::s
     std::uint32_t stored = 0;
     for (std::size_t k = in.size() - 4; k < in.size(); ++k)
         stored = (stored << 8) | static_cast<std::uint8_t>(in[k]);
-    if (stored != adler32(out))
+    // zlib checked the stream's trailer against the output, whose checksum it leaves in `z`. The last bytes of `in` must
+    // be that trailer.
+    if (stored != z.adler)
         return R::failure("The compressed data is damaged or truncated (checksum mismatch)");
     return out;
 }

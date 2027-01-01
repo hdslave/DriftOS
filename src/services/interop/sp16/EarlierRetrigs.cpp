@@ -98,25 +98,23 @@ std::unique_ptr<StockScenes> retrigsOf(const ir::Project& file, int importer)
             const auto& pattern = scene->patterns[p];
             if (! pattern || ! pattern->steps || (version == kFormatVersion && pattern->steps->bin == emptySteps()))
                 continue;
-            const auto records = readSteps(pattern->steps->bin, version);
-            if (! records)
+            const auto used = readUsedSteps(pattern->steps->bin, version);
+            if (! used)
                 continue;
-            for (std::size_t t = 0; t < base::kTracks; ++t)
-                for (int step = 0; step < kStepCount; ++step)
-                {
-                    const auto& record = records.value()[recordIndex(step, static_cast<int>(t))];
-                    const bool locks = record.hasLocks();
-                    if (record.programmed() || locks)
-                        to.patterns[p].steps[t] |= std::uint64_t {1} << step;
-                    if (! locks)
-                        continue;
-                    if (const auto& word = record.slots[kCountSlot]; ! word.empty && word.value22 > 1)
-                        to.tracks[t].retriggers = true;
-                    if (const auto &word = record.slots[kSpeedSlot], &count = record.slots[kCountSlot]; ! word.empty)
-                        to.patterns[p].speeds[{t, step}] = {{std::clamp(readRetrigSpeed(word.value22, earlier), 0, lastRate),
-                                                             readRetrigSpeed(word.value22, {})},
-                                                            count.empty ? 0 : count.value22};
-                }
+            for (const auto& [index, locks, record] : used.value())
+            {
+                const auto t = static_cast<std::size_t>(trackOfRecord(index));
+                const int step = stepOfRecord(index);
+                to.patterns[p].steps[t] |= std::uint64_t {1} << step;
+                if (! locks)
+                    continue;
+                if (const auto& word = record.slots[kCountSlot]; ! word.empty && word.value22 > 1)
+                    to.tracks[t].retriggers = true;
+                if (const auto &word = record.slots[kSpeedSlot], &count = record.slots[kCountSlot]; ! word.empty)
+                    to.patterns[p].speeds[{t, step}] = {{std::clamp(readRetrigSpeed(word.value22, earlier), 0, lastRate),
+                                                         readRetrigSpeed(word.value22, {})},
+                                                        count.empty ? 0 : count.value22};
+            }
         }
     }
     return out;

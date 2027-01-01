@@ -198,3 +198,127 @@ TEST_CASE("prj steps: short blobs, bad tracks and checkValidity as the firmware 
     r.typeFlags = 11;
     CHECK_FALSE(checkValidity(r));
 }
+
+namespace
+{
+bool sameInfo(const StepReadInfo& a, const StepReadInfo& b)
+{
+    return a.version == b.version && a.bytes == b.bytes && a.missingRecords == b.missingRecords &&
+           a.stoppedAt == b.stoppedAt && a.clampedTracks == b.clampedTracks && a.clampedSteps == b.clampedSteps &&
+           a.clampedFlags == b.clampedFlags && a.trailing == b.trailing;
+}
+
+// What a read must give: each record by itself, whatever stands beside it.
+std::vector<StepRecord> oneByOne(const std::vector<std::byte>& raw, const StepLayout& l, StepReadInfo& info)
+{
+    std::vector<StepRecord> out(1024, StepRecord::emptyRecord());
+    info = {};
+    info.version = l.version;
+    info.bytes = raw.size();
+    info.trailing = raw.size() > l.blobBytes();
+    const auto word = [&raw](std::size_t at)
+    {
+        std::uint32_t v = 0;
+        for (int k = 3; k >= 0; --k)
+            v = v << 8 | static_cast<std::uint8_t>(raw[at + static_cast<std::size_t>(k)]);
+        return v;
+    };
+    for (std::size_t k = 0; k < out.size(); ++k)
+    {
+        const auto at = k * l.recordBytes;
+        if (at + l.recordBytes > raw.size())
+        {
+            info.missingRecords = static_cast<int>(out.size() - k);
+            break;
+        }
+        const auto track = static_cast<std::int32_t>(word(at));
+        if (track < -127 || track > 15)
+        {
+            info.stoppedAt = static_cast<int>(k);
+            break;
+        }
+        auto& r = out[k];
+        r.trigger = track;
+        r.value2 = static_cast<std::int32_t>(word(at + 4));
+        r.typeFlags = static_cast<std::int32_t>(word(at + 8));
+        for (int s = 0; s < kLockWords; ++s)
+            if (const int first = kLockWords - kStepFxWords; s < l.keptMain || s >= first)
+                r.slots[static_cast<std::size_t>(s)] = LockWord::unpack(
+                    word(at + 12 + 4 * static_cast<std::size_t>(s < first ? s : l.mainWordsInFile + s - first)));
+        checkValidity(r, &info);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("prj steps: runs of records that are alike read like any others, and the used ones are all there",
+          "[services][interop]")
+{
+    std::uint32_t seed = 7;
+    const auto below = [&seed](std::uint32_t n) { return (seed = seed * 1664525u + 1013904223u) / 65536u % n; };
+    std::size_t used = 0, plainLocks = 0, clamped = 0, stopped = 0, missing = 0;
+    for (int run = 0; run < 90; ++run)
+    {
+        const auto& l = kStepLayouts[run % 3];
+        auto raw = oldBlob(l, run % 7 == 0 ? 900 + below(124) : 1024);
+        const auto records = raw.size() / l.recordBytes;
+        // Runs of one empty record with a word of its own (a step, flags or a lock), programmed ones between them.
+        for (std::uint32_t k = below(200); k < records; k += 1 + below(60))
+        {
+            const auto what = below(5), length = 1 + below(40), value = below(3) * 40 + below(20);
+            const auto slot = below(static_cast<std::uint32_t>(l.mainWordsInFile + kStepFxWords));
+            for (std::size_t i = k; i < std::min<std::size_t>(k + length, records); ++i)
+            {
+                const auto at = i * l.recordBytes;
+                if (what == 0)
+                    put32(raw, at + 4, value);
+                else if (what == 1)
+                    put32(raw, at + 8, below(2) != 0 ? 8 : value);
+                else if (what == 2)
+                    put32(raw, at + 12 + 4 * slot, 0x100u + value);
+                else if (what == 3 && i % 3 == 0)
+                    put32(raw, at, value % 16);
+                else if (what == 4 && i % 5 == 0)
+                    put32(raw, at, static_cast<std::uint32_t>(-1 - static_cast<std::int32_t>(value)));
+            }
+        }
+        if (run % 11 == 5)
+            put32(raw, (records - 1 - below(300)) * l.recordBytes, 16 + below(9));
+        if (run % 13 == 3)
+            raw.resize(raw.size() + 40, std::byte {1});
+        INFO("run " << run << ", version " << l.version);
+        StepReadInfo want, whole, some;
+        const auto expected = oneByOne(raw, l, want);
+        const auto blob = deflateZlib(raw, kInnerLevel);
+        const auto all = readSteps(blob, l.version, &whole);
+        REQUIRE(all);
+        CHECK(all.value() == expected);
+        CHECK(sameInfo(whole, want));
+        const auto few = readUsedSteps(blob, l.version, &some);
+        REQUIRE(few);
+        CHECK(sameInfo(some, want));
+        auto next = few.value().begin();
+        for (std::size_t k = 0; k < expected.size(); ++k)
+            if (const auto& r = expected[k]; r.programmed() || r.hasLocks())
+            {
+                REQUIRE(next != few.value().end());
+                CHECK(next->index == k);
+                CHECK(next->locks == r.hasLocks());
+                CHECK(next->record == r);
+                plainLocks += ! r.programmed();
+                ++used;
+                ++next;
+            }
+        CHECK(next == few.value().end());
+        clamped += static_cast<std::size_t>(want.clampedTracks + want.clampedSteps + want.clampedFlags);
+        stopped += want.stoppedAt >= 0;
+        missing += want.missingRecords > 0;
+    }
+    CHECK(used > 1000); // the runs hold what they are for
+    CHECK(plainLocks > 100);
+    CHECK(clamped > 100);
+    CHECK(stopped > 3);
+    CHECK(missing > 3);
+    CHECK_FALSE(readUsedSteps(deflateZlib(oldBlob(kStepLayouts[2]), kInnerLevel), 4));
+    CHECK_FALSE(readUsedSteps(asBytes("not zlib"), 3));
+}

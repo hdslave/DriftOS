@@ -130,6 +130,12 @@ TEST_CASE("prj container: zlib header, checksum and size cap", "[services][inter
     damaged[c.size() - 1] ^= std::byte {1}; // Adler-32
     CHECK_FALSE(readContainer(damaged));
     CHECK_FALSE(readContainer(std::span(c).first(c.size() - 5)));
+    for (const std::size_t more : {1, 4, 100}) // bytes after the stream
+    {
+        auto longer = c;
+        longer.resize(c.size() + more, std::byte {0x5a});
+        CHECK_FALSE(readContainer(longer));
+    }
     // A zip bomb: 64 MB of zeros (a ~64 KB stream) against a 1 MB cap.
     std::vector<std::byte> zeros(64u << 20);
     const auto bomb = deflateZlib(zeros, 9);
