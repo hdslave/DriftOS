@@ -1610,7 +1610,7 @@ Open **UTILITY > SYSTEM > FILES** and choose the internal sampler folder or a mo
 
 SYSTEM marks protected items. **LIBRARY LOCATIONS** adds folders to BROWSE.
 
-**Copy, move and rename.** Mark files for a batch. Review affected native projects before applying relinks. Connect other drives that use the file first. BROWSE sample rename keeps the tempo file with it. A stock project or recovery copy can block a rename.
+**Copy, move and rename.** FILES protects stock projects, packages, scenes and sidecars. You can copy them out. Connect all drives before moving samples. Check affected projects before applying relinks. A stock project or recovery copy can block a rename.
 
 **Trash and cleanup.** MOVE TO TRASH checks references and offers a confirmation. Restore files to their original paths from Trash. FIND UNUSED SAMPLES checks the working project, saved projects and stock projects on mounted storage. An absent drive cannot be checked. TRASH AUTO-EMPTY at 7 or 30 days removes older entries when FILES opens.
 
@@ -1634,7 +1634,7 @@ If the power goes during a SAVE, DriftOS may ask you to check the drive. Until y
 
 Keep a native **.sixteen** project as the working master. Export a package to move music to another machine.
 
-| OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
+| OPEN stock | Reads early uncompressed projects, newer projects and packages. SAVE writes a DriftOS copy and leaves the original alone. Keep the samples available. Check sample links, routing and an arrangement change after import. |
 | SAVE AS PACKAGE > DRIFTOS | Puts the project, its samples, frozen tracks and plug-ins into one **.driftos** file for another machine with DriftOS. It names what it cannot find before it saves. OPEN makes a project of the file and asks before it installs plug-ins. Yours are never replaced. WAVs, SoundFonts and SFZ instruments that plug-ins play go along. |
 | SAVE AS PACKAGE > STOCK SP-16 | Exports a **.tpkg** without plug-ins. Choose USB or INTERNAL. Stock lists it in PIONEER DJ SAMPLER/Projects/ at the disk root. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |

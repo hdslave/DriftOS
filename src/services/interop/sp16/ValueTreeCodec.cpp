@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 
 namespace services::interop::sp16
@@ -492,19 +493,26 @@ std::vector<std::byte> writeContainer(const Node& n)
     return out;
 }
 
-Result<std::vector<std::byte>> inflateZlib(std::span<const std::byte> in, std::size_t maxOut)
+namespace
+{
+bool zlibHeader(std::span<const std::byte> in)
+{
+    if (in.size() < 2)
+        return false;
+    const auto cmf = static_cast<std::uint8_t>(in[0]), flg = static_cast<std::uint8_t>(in[1]);
+    return (cmf & 0x0f) == 8 && (cmf >> 4) <= 7 && ((cmf << 8) | flg) % 31 == 0 && (flg & 0x20) == 0; // lint-ok: RFC 1950
+}
+
+Result<std::vector<std::byte>> inflateStream(std::span<const std::byte> in, std::size_t maxOut, int window)
 {
     using R = Result<std::vector<std::byte>>;
-    if (in.size() < 6) // lint-ok: zlib header + Adler-32 bytes
-        return R::failure("The compressed data is too short");
-    const auto cmf = static_cast<std::uint8_t>(in[0]), flg = static_cast<std::uint8_t>(in[1]);
-    if ((cmf & 0x0f) != 8 || (cmf >> 4) > 7 || ((cmf << 8) | flg) % 31 != 0 || (flg & 0x20) != 0) // lint-ok: RFC 1950 CMF/FLG bits
-        return R::failure("The compressed data has no valid zlib header");
+    if (in.size() > std::numeric_limits<uInt>::max())
+        return R::failure("The compressed data is too large");
     z_stream z {};
-    if (inflateInit(&z) != Z_OK)
+    if (inflateInit2(&z, window) != Z_OK)
         return R::failure("The compressed data cannot be read (zlib)");
     std::vector<std::byte> out;
-    out.reserve(std::min(maxOut, in.size() * 8));
+    out.reserve(std::min(maxOut / 8, in.size()) * 8);
     constexpr std::size_t kChunk = 1 << 16; // lint-ok: inflate chunk bytes
     const auto chunk = std::make_unique_for_overwrite<std::byte[]>(kChunk);
     z.next_in = reinterpret_cast<Bytef*>(const_cast<std::byte*>(in.data()));
@@ -525,17 +533,55 @@ Result<std::vector<std::byte>> inflateZlib(std::span<const std::byte> in, std::s
         if (rc == Z_BUF_ERROR && z.avail_in == 0)
             break; // the input ended before the stream did
     }
+    // zlib verifies the Adler-32 or gzip CRC and length. Require the whole input, even if
+    // trailing bytes happen to repeat a valid checksum.
+    const bool complete = rc == Z_STREAM_END && z.avail_in == 0;
     inflateEnd(&z);
-    if (rc != Z_STREAM_END)
-        return R::failure("The compressed data is damaged or truncated (checksum mismatch)");
-    std::uint32_t stored = 0;
-    for (std::size_t k = in.size() - 4; k < in.size(); ++k)
-        stored = (stored << 8) | static_cast<std::uint8_t>(in[k]);
-    // zlib checked the stream's trailer against the output, whose checksum it leaves in `z`. The last bytes of `in` must
-    // be that trailer.
-    if (stored != z.adler)
+    if (! complete)
         return R::failure("The compressed data is damaged or truncated (checksum mismatch)");
     return out;
+}
+} // namespace
+
+Result<std::vector<std::byte>> inflateZlib(std::span<const std::byte> in, std::size_t maxOut)
+{
+    using R = Result<std::vector<std::byte>>;
+    if (in.size() < 6) // lint-ok: zlib header + Adler-32 bytes
+        return R::failure("The compressed data is too short");
+    if (! zlibHeader(in))
+        return R::failure("The compressed data has no valid zlib header");
+    return inflateStream(in, maxOut, MAX_WBITS);
+}
+
+Result<Node> readProjectContainer(std::span<const std::byte> bytes, const Limits& limits)
+{
+    if (hasContainerMagic(bytes))
+        return readContainer(bytes, limits);
+    if (bytes.empty())
+        return Result<Node>::failure("This project file is empty. Open a backup copy.");
+
+    // Never scan through arbitrary data for an embedded tree. Only an entire project at
+    // offset zero qualifies. Preserve its original bytes in the imported bundle.
+    std::vector<std::byte> unpacked;
+    const bool gzip = bytes.size() >= 2 && bytes[0] == std::byte {0x1f} && bytes[1] == std::byte {0x8b};
+    if (gzip || zlibHeader(bytes))
+    {
+        constexpr int kGzip = MAX_WBITS + 16; // lint-ok: zlib's gzip wrapper flag
+        auto plain = inflateStream(bytes, limits.maxInflated, gzip ? kGzip : MAX_WBITS);
+        if (! plain)
+            return plain.error();
+        unpacked = std::move(plain.value());
+        bytes = unpacked;
+    }
+    constexpr char kProject[] = "ProjectData"; // include the terminating NUL
+    if (bytes.size() > limits.maxInflated)
+        return Result<Node>::failure("The project data is too large");
+    if (bytes.size() < sizeof(kProject) || std::memcmp(bytes.data(), kProject, sizeof(kProject)) != 0)
+        return Result<Node>::failure("Unrecognized project format. Try a backup or export a package from the SP-16.");
+    auto tree = decodeTree(bytes, limits);
+    if (tree && tree->children.empty() && ! tree->prop("versionNo"))
+        return Result<Node>::failure("This project has no settings or scenes. Open a backup copy.");
+    return tree;
 }
 
 std::vector<std::byte> deflateZlib(std::span<const std::byte> in, int level)

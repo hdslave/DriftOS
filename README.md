@@ -1068,6 +1068,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   project they imported is corrected when it opens, also one that was changed since. A speed you set yourself stays,
   and so does one that DriftOS cannot trace to the stock file, such as on a step you shifted, on a MIDI track you
   moved or copied, or in a scene from IMPORT SCENE. The next SAVE keeps the correction.
+- **Early stock projects.** OPEN reads uncompressed and compressed SP-16 project files from internal storage
+  and USB. SAVE writes a separate DriftOS project. Keep the original samples available. A project file alone
+  can refer to audio on another disk. FILES allows copies of stock projects, packages, scenes and sidecars
+  and protects the originals against moves, renames and Trash. Use a new name when exporting a package.
 - **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
   copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,

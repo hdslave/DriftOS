@@ -64,9 +64,18 @@ TEST_CASE("prj private: your own project files", "[.private]")
         const auto before = base::Sha256::of(bytes);
         const auto mtime = fs::last_write_time(f);
 
-        auto tree = readContainer(bytes);
+        auto tree = readProjectContainer(bytes);
         REQUIRE(tree);
-        CHECK(writeContainer(tree.value()) == bytes);
+        if (hasContainerMagic(bytes))
+            CHECK(writeContainer(tree.value()) == bytes);
+        else
+        {
+            const auto raw = encodeTree(tree.value());
+            constexpr std::string_view prefix = "ProjectData";
+            if (bytes.size() > prefix.size() && std::ranges::equal(std::span(bytes).first(prefix.size()), asBytes(prefix)))
+                CHECK(raw == bytes);
+            REQUIRE(readContainer(writeContainer(tree.value())));
+        }
 
         StockDisk disk({inferDiskRoot(fs::absolute(f)), {}, true, 20000, 8});
         ImportOptions io;

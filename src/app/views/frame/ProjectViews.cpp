@@ -421,7 +421,8 @@ public:
             return done(false, std::move(why), {});
         if (samples_ && ! samples_->workers().threads())
             return done(false, "No project worker available", {});
-        const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
+        const bool needsVolumes = entry.v1 || (entry.foreign &&
+            (pj::extensionIs(entry.path, ".prj") || pj::extensionIs(entry.path, sp::kPackageExtension)));
         std::string noPlace; // why there is none for the copy that an import makes
         Place place;
         if (entry.foreign || entry.v1)
@@ -1702,6 +1703,22 @@ private:
         return fs::path(temp) / ("import-" + std::to_string(base::os::processId()) + "-" + std::to_string(++imports_));
     }
 
+    // A renamed stock package can have a .prj suffix. Check the selected file on the
+    // open worker, never every file while listing the disk. Keep ZIPs on the streamed path.
+    static bool stockPackage(const fs::path& path, bool byName)
+    {
+        auto file = base::os::InputFile::open(path.string());
+        if (! file)
+            return byName;
+        file->keepCache();
+        char prefix[sp::kContainerMagic.size()] {};
+        const auto n = file->read(0, prefix, sizeof(prefix));
+        const std::string_view start(prefix, n);
+        if (start.starts_with("PK\003\004"))
+            return true;
+        return byName && start != sp::kContainerMagic;
+    }
+
     static base::Result<fs::path> projectToRead(const ProjectEntry& entry, const std::vector<fs::path>& folders,
                                                const fs::path& projectsDir, const std::vector<hal::Volume>& volumes,
                                                const services::library::SampleRoots& roots, const fs::path& disk,
@@ -1724,9 +1741,13 @@ private:
                 return stock.error();
             return importStock(stock.value(), bundle, volumes, unsaved);
         }
-        if (! unsaved.why.empty() && ! pj::extensionIs(path, ".prj")) // these bring files that need a place
+        const bool package = pj::extensionIs(path, sp::kPackageExtension);
+        const bool stock = package || pj::extensionIs(path, ".prj");
+        if (stock && ! stockPackage(path, package))
+            return importStock(path, bundle, volumes, unsaved);
+        if (! unsaved.why.empty()) // packages bring files that need a place
             return base::Result<fs::path>::failure(unsaved.why);
-        if (pj::extensionIs(path, sp::kPackageExtension))
+        if (stock)
         {
             const auto imported = sp::openPackageFile(path, disk, bundle);
             if (! imported)
@@ -1747,8 +1768,6 @@ private:
                                              Document::seenAt(bundle)};
             return bundle;
         }
-        if (pj::extensionIs(path, ".prj"))
-            return importStock(path, bundle, volumes, unsaved);
         if (pj::extensionIs(path, services::store::AtomicWriter::kBundleExtension))
         {
             services::universal::ImportOptions options;
