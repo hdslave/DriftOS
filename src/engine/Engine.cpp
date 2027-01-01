@@ -1135,10 +1135,10 @@ void Engine::stepInputs() noexcept
 
 void Engine::stepMidiIn() noexcept { midi_.processIn(ctx_); }
 
-void Engine::fadeLoops(bool paused) noexcept
+void Engine::fadeSamples(StopSamples mode, bool paused) noexcept
 {
     for (int t = 0; t < kTracks; ++t)
-        if (sources_.sample(t).stopPlayback(true))
+        if (sources_.sample(t).stopPlayback(mode == StopSamples::Loops))
             router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
     sampling_.stopLivePlayback(paused);
 }
@@ -1153,6 +1153,7 @@ void Engine::stepTransport() noexcept
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     transport_.process(ctx_, b);
+    ctx_.cutInstrumentsThisBlock = ctx_.hardStopThisBlock;
     if (ctx_.stoppedThisBlock || ctx_.hardStopThisBlock)
         router_.cancelAttacks();
     if (ctx_.hardStopThisBlock)
@@ -1178,15 +1179,18 @@ void Engine::stepTransport() noexcept
     {
         // The first STOP, before this block's notes are routed. A restart leaves loops and REPEAT going: a Stop(1)
         // and a PLAY in one drain, or a MIDI Start while playing (following a clock, it waits stopped for a tick).
-        if (stopCutsLoops_) // FIRST PRESS CUTS LOOPS: only the looping voices fade
-            fadeLoops();
+        ctx_.cutInstrumentsThisBlock = true;
+        if (stopSamples_ != StopSamples::PlayOn)
+            fadeSamples(stopSamples_);
+        if (stopSamples_ == StopSamples::All)
+            preview_.stop();
         if (stopCutsRepeat_) // FIRST PRESS CUTS REPEAT: the strip's REPEAT stops until a new hit
             ribbon_.stopRepeats();
         sources_.transportStopped(false);
     }
     else if (! ctx_.playing && ! midi_.startPending() &&
              transport_.transport().stopAction() == transport::StopAction::PauseLoops)
-        fadeLoops(true); // the PLAY key's pause fades loops while the transport position is held
+        fadeSamples(StopSamples::Loops, true); // the PLAY key's pause fades loops while the transport position is held
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
     chain_.setSuspended(arranger_.suspendsChain());

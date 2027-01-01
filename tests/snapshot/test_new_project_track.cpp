@@ -84,11 +84,13 @@ public:
         done(true, {}, missingAtOpen);
     }
     std::vector<std::string> missingAtOpen;
-    void savePackage(const std::string& name, std::function<void(bool, std::string)> done, scr::PackageTarget) override
+    void savePackage(const std::string& name, std::function<void(bool, std::string)> done, scr::PackageTarget target) override
     {
+        stockTarget = target;
         stockPackage = name;
         done(true, "Saved " + name + ".tpkg");
     }
+    scr::PackageTarget stockTarget = scr::PackageTarget::Usb;
     bool wouldReplaceDriftPackage(scr::SaveTarget, std::string_view) override { return packageThere; }
     void saveDriftPackage(const scr::PackageRequest& request, std::function<void(scr::PackageResult)> done) override
     {
@@ -130,6 +132,7 @@ public:
     std::string running;         // why the project may not change
     mutable int askedScene = -2; // importBlocked's last scene
     bool takes = false;
+    void checkSaveSamples(SampleCheck done) override { done({}, notFound); }
     void save(scr::SaveTarget target, const std::string& name, std::function<void(float)>,
               std::function<void(bool, std::string)> done) override
     {
@@ -598,6 +601,30 @@ TEST_CASE("SAVE of a project with a file asks nothing", "[file-workflows]")
         push(screen.fx); // OK
 }
 
+TEST_CASE("Manual SAVE checks for missing audio before any write and defaults to Cancel", "[file-workflows][save-to]")
+{
+    FakeSource source;
+    const bool saveAs = GENERATE(false, true);
+    const bool proceed = GENERATE(false, true);
+    source.notFound = {"kick.wav", "snare.wav"};
+    SaveScreen screen(source, saveAs ? kSaveAsRow : kSaveRow);
+    auto& fx = screen.fx;
+    if (saveAs)
+        screen.button(1);
+    REQUIRE(source.saves == 0);
+    CHECK(shows(fx, "MISSING SAMPLES"));
+    CHECK(shows(fx, "kick.wav, snare.wav"));
+    REQUIRE(shows(fx, "SAVE ANYWAY"));
+    if (proceed)
+        turn(fx, 1);
+    push(fx);
+    fx.settle();
+    CHECK(source.saves == (proceed ? 1 : 0));
+    CHECK(fx.shell->popupDepth() == 0);
+    if (proceed)
+        CHECK(source.destination == (saveAs ? scr::SaveTarget::SaveAs : scr::SaveTarget::Save));
+}
+
 TEST_CASE("The first SAVE and SAVE AS can go straight to a USB stick by touch", "[file-workflows]")
 {
     FakeSource source;
@@ -712,10 +739,23 @@ TEST_CASE("SAVE AS PACKAGE asks which player it is for, and starts on the last a
         turn(screen.fx, 1); // STOCK SP-16
         push(screen.fx);
         screen.fx.settle();
-        CHECK(shows(screen.fx, "SAVE PACKAGE"));
+        CHECK_FALSE(shows(screen.fx, "SAVE PACKAGE"));
+        CHECK(shows(screen.fx, "SAVE TO USB"));
+        CHECK(shows(screen.fx, "SAVE TO INTERNAL"));
         push(screen.fx);
         screen.fx.settle();
         CHECK(source.stockPackage == "Groove");
+        CHECK(source.stockTarget == scr::PackageTarget::Projects);
+    }
+    {
+        source.internalChosen = true;
+        SaveScreen screen(source, kPackageRow);
+        push(screen.fx); // STOCK SP-16 again
+        screen.fx.settle();
+        push(screen.fx);
+        screen.fx.settle();
+        CHECK(source.stockTarget == scr::PackageTarget::Internal);
+        source.internalChosen = false;
     }
     SaveScreen screen(source, kPackageRow);
     turn(screen.fx, -1); // up from STOCK SP-16

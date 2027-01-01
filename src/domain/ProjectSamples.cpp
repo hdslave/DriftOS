@@ -502,7 +502,8 @@ struct Found
 };
 
 // `bundles`: where a sample that is in the project already may be ({}: none).
-Found find(const model::Project& project, const Sources& sources, const std::array<fs::path, 2>& bundles)
+Found find(const std::vector<model::SampleRef>& refs, const std::set<std::string>& ids,
+           const Sources& sources, const std::array<fs::path, 2>& bundles)
 {
     Found out;
     const auto inProject = [&](const std::string& relative) {
@@ -512,8 +513,7 @@ Found find(const model::Project& project, const Sources& sources, const std::arr
         });
     };
     std::set<std::string> seen;
-    const auto ids = played(project);
-    for (const auto& ref : project.samples)
+    for (const auto& ref : refs)
     {
         if (! ids.contains(ref.id) || ! seen.insert(ref.id).second)
             continue;
@@ -561,7 +561,13 @@ std::set<std::string> played(const model::Project& project)
 
 std::vector<std::string> notFound(const model::Project& project, const Sources& sources, const fs::path& bundle)
 {
-    return find(project, sources, {bundle}).missing;
+    return notFound(project.samples, played(project), sources, bundle);
+}
+
+std::vector<std::string> notFound(const std::vector<model::SampleRef>& refs, const std::set<std::string>& ids,
+                                  const Sources& sources, const fs::path& bundle)
+{
+    return find(refs, ids, sources, {bundle}).missing;
 }
 
 namespace
@@ -570,7 +576,7 @@ Collected copy(const model::Project& project, const Sources& sources, const fs::
                const std::atomic<bool>* stop)
 {
     Collected out;
-    auto [items, missing, needed] = find(project, sources, {staging, kept});
+    auto [items, missing, needed] = find(project.samples, played(project), sources, {staging, kept});
     out.missing = std::move(missing);
     if (items.empty())
         return out;

@@ -15,10 +15,10 @@
 //               edge is ctx.continuedThisBlock: the song position goes on, not Play's new run from step 1
 //   Stop(0)     pause: Playing → Paused, the position is kept; PreCount → Stopped at 0; otherwise no-op
 //   Pause(v)    Stop(0); v ≥ 0.5 (the PLAY key's pause) from Playing also fades the looping voices, as on the stock
-//               unit (StopAction::PauseLoops, whatever FIRST PRESS CUTS LOOPS says; REPEAT is left alone): they stay
+//               unit (StopAction::PauseLoops, regardless of SAMPLES ON FIRST PRESS; REPEAT is left alone): they stay
 //               silent after Continue until a new hit. v 0 (an offline render's end) leaves them playing
-//   Stop(1)     Playing/Paused/PreCount → Stopped, back to step 1, looping voices fade (StopAction::Loops; the engine
-//               skips the fade while FIRST PRESS CUTS LOOPS is off); when already Stopped it is the spec's second STOP
+//   Stop(1)     Playing/Paused/PreCount → Stopped, back to step 1, apply SAMPLES ON FIRST PRESS
+//               (StopAction::Loops), keeping FX tails; when already Stopped it is the spec's second STOP
 //               and acts as Stop(2) (SYN-001; the FX-036 rule)
 //   Stop(2)     hard stop: Stopped at 0 and hardStop for one block (voices fade, FX tails are cut) (= HardStop(0))
 //   HardStop(1) GATE PLAY's release: the hard stop, and cueStopThisBlock() tells the engine to leave a held XY effect

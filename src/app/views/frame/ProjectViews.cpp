@@ -1,6 +1,6 @@
 // PROJECT / OPEN / DELETE (PRJ-001…061): the screens' ProjectSource over app::Document (the open document: open,
 // save, save as, create) and domain::projects (the projects folder: list, rename, duplicate, delete into the trash).
-// SAVE AS PACKAGE writes <name>.tpkg next to the bundles, or on a stick in the stock software's own projects folder
+// SAVE AS PACKAGE writes <name>.tpkg in the stock projects folder on the chosen volume or beside desktop projects
 // (domain/Packages). For DriftOS it writes <name>.driftos beside the bundles of the place the player chooses, with the
 // plug-ins (domain/DriftPackage), and OPEN offers to install those that are not there.
 // OPEN lists the packages too and imports one as a new project (the samples of a .tpkg into
@@ -29,6 +29,7 @@
 #include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
 #include "domain/Performer.h"
+#include "domain/ProjectSamples.h"
 #include "domain/Projects.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -516,7 +517,7 @@ public:
             if (auto r = self.doc_.applyOpen(std::move(loaded->prepared)); ! r)
                 return fail(r.error().message);
 
-            self.told_ = {bus.generation(), loaded->missing, 0}; // the screen names them now
+            self.told_ = {bus.generation(), {}, 0};
             self.package_ = std::move(loaded->package);
             if (self.package_ && self.context_.plugins != nullptr)
                 self.context_.plugins->requestScan(); // for packagePlugins(), if there was none yet
@@ -560,6 +561,40 @@ public:
                     finish(*self, std::move(loaded->value()));
             }
         });
+    }
+
+    void checkSaveSamples(SampleCheck done) override
+    {
+        told_.missing.clear();
+        if (auto why = fileBusy(); ! why.empty())
+            return done(std::move(why), {});
+        const auto& project = doc_.bus().project();
+        if (! samples_ || project.samples.empty())
+            return done({}, {});
+        auto ids = domain::projectSamples::played(project);
+        if (ids.empty())
+            return done({}, {});
+        auto held = doc_.holdSourceBundle();
+        // SAVE AS to INTERNAL is still possible with the original stick out. Only loaded audio
+        // can stand in for files that were in that bundle.
+        auto check = [refs = project.samples, ids = std::move(ids), sources = samples_->sources(project, {}),
+                      source = held ? std::move(held).value() : Document::Held {}]()
+                      -> base::Result<std::vector<std::string>> {
+            return domain::projectSamples::notFound(refs, ids, sources, source.bundle);
+        };
+        runFileJob<std::vector<std::string>>("Could not check the project's samples", std::move(check),
+            [done = std::move(done), generation = doc_.bus().generation(), state = doc_.bus().history().state()](
+                DocumentProjects& self, base::Result<std::vector<std::string>> result) {
+                if (! result)
+                    return done(result.error().message, {});
+                if (self.doc_.bus().generation() != generation || self.doc_.bus().history().state() != state)
+                    return done("The project changed. Save again.", {});
+                // The dialog names these now. Still report a file lost between this check and the write.
+                if (self.told_.project != generation)
+                    self.told_ = {generation, {}, 0};
+                self.told_.missing = result.value();
+                done({}, std::move(result).value());
+            });
     }
 
     // In the background (Document::saveInBackground): the SAVING popup stays up and the UI keeps running until the
@@ -614,15 +649,14 @@ public:
                               std::move(volume));
     }
 
-    // What the player should know of the save that has just worked. A sample it could not take is named once: a SAVE
-    // that says the same every time is one more thing to press away.
+    // Report omissions the confirmation did not cover. The next manual save checks all files afresh.
     std::string savedMessage(std::string_view disk)
     {
         if (told_.project != doc_.bus().generation())
             told_ = {doc_.bus().generation(), {}, 0};
         auto missing = doc_.missingInLastSave();
         std::erase_if(missing, [this](const auto& name) { return std::ranges::count(told_.missing, name) != 0; });
-        told_.missing.insert(told_.missing.end(), missing.begin(), missing.end());
+        told_.missing.clear();
         const int before = std::exchange(told_.left, doc_.withoutRoomInLastSave());
         const auto samples = samplesMessage(missing, doc_.olderInLastSave(), told_.left > before ? told_.left : 0, disk);
         auto text = doc_.leftByLastSave() ? std::string("Saved without the files that only the missing USB stick has.")
@@ -635,19 +669,15 @@ public:
     bool wouldReplacePackage(PackageTarget target, std::string_view name) override
     {
         replaceOn_.reset();
-        std::optional<UsbStick> usb;
-        if (target == PackageTarget::Usb)
-            usb = usbTarget();
-        else if (auto saving = savingStick(doc_.place()))
-            usb = std::move(saving).value();
-        if (target == PackageTarget::Usb && ! usb)
+        const auto destination = stockPlace(target);
+        if (! destination)
             return false;
-        const auto folder = target == PackageTarget::Usb ? packageFolder(usb->root) : doc_.projectsDir();
+        const auto& folder = destination->folder;
         const auto file = folder / (std::string(name) + std::string(sp::kPackageExtension));
         std::error_code ec;
         if (folder.empty() || ! fs::exists(file, ec))
             return false;
-        replaceOn_ = Asked {file, usb, Document::seenAt(file)};
+        replaceOn_ = Asked {file, destination->mount, Document::seenAt(file)};
         return true;
     }
 
@@ -659,33 +689,19 @@ public:
         if (auto why = validateName(name); ! why.empty())
             return done(false, why);
         const auto asked = std::exchange(replaceOn_, std::nullopt);
-        const bool toUsb = target == PackageTarget::Usb || target == PackageTarget::ReplaceUsb;
-        std::optional<UsbStick> usb;
-        if (! toUsb)
-        {
-            auto saving = savingStick(doc_.place());
-            if (! saving)
-                return done(false, saving.error().message);
-            usb = std::move(saving).value();
-        }
-        else
-        {
-            usb = usbTarget();
-            if (! usb)
-                return done(false, usbChoice_ ? "The selected USB stick is no longer available"
-                                              : "No USB stick: insert one to save to it");
-            if (usb->readOnly)
-                return done(false, "The USB stick is read-only");
-        }
-        const auto file = (toUsb ? packageFolder(usb->root) : doc_.projectsDir()) / (name + std::string(sp::kPackageExtension));
-        const bool replace = (target == PackageTarget::ReplaceProjects || target == PackageTarget::ReplaceUsb) &&
-                             isAsked(asked, file, usb); // else the question was about another file
+        const auto destination = stockPlace(target);
+        if (! destination)
+            return done(false, destination.error().message);
+        const auto& mount = destination->mount;
+        const auto file = destination->folder / (name + std::string(sp::kPackageExtension));
+        const bool replace = (target == PackageTarget::ReplaceProjects || target == PackageTarget::ReplaceUsb ||
+                              target == PackageTarget::ReplaceInternal) && isAsked(asked, file, mount);
         const auto over = replace ? asked->seen : std::string {};
         if (samples_ != nullptr)
             doc_.setFileEditInProgress(true);
         auto* engine = context_.engine;
         const bool playing = engine != nullptr && engine->playing();
-        auto pack = [name, over, usb, playing, folder = doc_.projectsDir(), bundle = doc_.sourceBundle(),
+        auto pack = [name, over, mount, playing, folder = destination->folder, bundle = doc_.sourceBundle(),
                      roots = sampleRoots()](
                         const model::Project& project) -> base::Result<domain::packages::Saved> {
             services::store::Pace pace;
@@ -694,9 +710,9 @@ public:
             auto output = folder;
             std::optional<base::os::OpenDirectory> directory;
             std::optional<base::os::FolderLock> lock;
-            if (usb)
+            if (mount)
             {
-                auto mounted = openStick(*usb);
+                auto mounted = openStockMount(*mount);
                 if (! mounted)
                     return mounted.error();
                 output = packageFolder(mounted->path());
@@ -704,7 +720,7 @@ public:
                 std::error_code made;
                 fs::create_directories(output, made);
                 if (made)
-                    return base::Result<domain::packages::Saved>::failure("Could not make the stock projects folder on the stick",
+                    return base::Result<domain::packages::Saved>::failure("Could not make the stock projects folder on the selected disk",
                                                                           made.message());
                 // Serialize writers that share the same staging name. Check after taking the lock.
                 auto acquired = base::os::FolderLock::acquire(output.string());
@@ -719,20 +735,20 @@ public:
                 project, name, output,
                 [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); },
                 bundle);
-            if (saved && usb)
+            if (saved && mount)
             {
                 // The package data has been synced. Persist the rename before reporting that it is safe to leave.
                 for (const auto& made : {output, output.parent_path(), output.parent_path().parent_path()})
                     if (auto synced = base::os::syncDirectory(made.string()); ! synced)
                         return synced.error();
-                if (const auto mounted = openStick(*usb); ! mounted)
+                if (const auto mounted = openStockMount(*mount); ! mounted)
                     return mounted.error();
             }
             return saved;
         };
-        auto report = [done = std::move(done), what = "Could not save " + name,
-                       disk = usb ? kUsbStick : projectsDisk()](DocumentProjects& self,
-                                                                const base::Result<domain::packages::Saved>& result) {
+        const auto disk = destination->internal ? kInternal : mount ? kUsbStick : projectsDisk();
+        auto report = [done = std::move(done), what = "Could not save " + name, disk](
+                          DocumentProjects& self, const base::Result<domain::packages::Saved>& result) {
             if (! result)
                 return done(false, refusal(what, result.error(), disk));
             self.exported(done, stockSaveMessage(result.value()));
@@ -1385,6 +1401,41 @@ private:
         roots.bundle = doc_.bundle();
         return roots;
     }
+    // A stock package always goes below the volume root. Only native projects use sp16boot.
+    // Bind both the replacement question and the worker to the same mounted directory.
+    struct StockPlace
+    {
+        fs::path folder;
+        std::optional<UsbStick> mount;
+        bool internal = false;
+    };
+    base::Result<StockPlace> stockPlace(PackageTarget target) const
+    {
+        const bool usb = target == PackageTarget::Usb || target == PackageTarget::ReplaceUsb;
+        const auto& place = doc_.place();
+        const bool explicitInside = target == PackageTarget::Internal || target == PackageTarget::ReplaceInternal;
+        if (explicitInside || (! usb && place.toInternal()))
+        {
+            const auto root = place.inside().parent_path();
+            if (! place.insideReady())
+                return base::Result<StockPlace>::failure(explicitInside ? SavePlace::kInsideGone : SavePlace::kNoInternal);
+            const auto directory = base::os::OpenDirectory::open(root.string());
+            if (! directory || ! place.insideReady())
+                return base::Result<StockPlace>::failure(explicitInside ? SavePlace::kInsideGone : SavePlace::kNoInternal);
+            return StockPlace {packageFolder(root), UsbStick {root, "INTERNAL", directory->identity()}, true};
+        }
+        const auto destination = placeOf(usb ? SaveTarget::SaveTo : SaveTarget::SaveAs);
+        if (! destination)
+            return destination.error();
+        return StockPlace {destination->folder, destination->usb};
+    }
+    static base::Result<base::os::OpenDirectory> openStockMount(const UsbStick& mount)
+    {
+        auto directory = openStick(mount);
+        if (! directory)
+            return base::Result<base::os::OpenDirectory>::failure("The selected disk is no longer available");
+        return directory;
+    }
     // The files `folder` holds with `extension` as reference entries (never written by the screens).
     static std::vector<ProjectEntry> filesIn(const fs::path& folder, std::string_view extension)
     {
@@ -1924,7 +1975,7 @@ private:
                (! stick || asked->stick->identity == stick->identity);
     }
     std::optional<Asked> replaceOn_; // until the next save
-    struct Told // the samples of `project` (CommandBus::generation) that the player knows are not in it
+    struct Told // sample names checked for this save and space warnings for this project
     {
         std::uint64_t project = 0;
         std::vector<std::string> missing;

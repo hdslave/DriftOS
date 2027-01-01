@@ -1,5 +1,5 @@
 // app/UtilitySync: the touch strip's USER sets (targets, BOTTOM / TOP VALUE), STRIP ACTS ON, METRONOME VOLUME,
-// RESTART FX LFOS ON PLAY, FIRST PRESS CUTS LOOPS, PATTERN SWITCH, SONG END, SCENE BPM, METRONOME MONITOR and INPUT
+// RESTART FX LFOS ON PLAY, SAMPLES ON FIRST PRESS, PATTERN SWITCH, SONG END, SCENE BPM, METRONOME MONITOR and INPUT
 // LATENCY reach the engine; only the differences are posted, undo included (RIB-004, SET-*).
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
@@ -60,7 +60,8 @@ TEST_CASE("UtilitySync: ribbon user sets and the engine-side preferences")
     CHECK(sync.wanted().applyTo == 2);
     CHECK(sync.wanted().metronomeVolume == 64);
 
-    CHECK(sync.wanted().stopCutsLoops); // FIRST PRESS CUTS LOOPS: ON by default
+    CHECK(sync.wanted().stopSamples == 2);
+    CHECK(engine.engine().stopSamples() == engine::Engine::StopSamples::All);
     CHECK(engine.engine().stopCutsLoops());
     settings.set("transport.stopCutsLoops", 0, 0);
     const auto loops = sync.posts();
@@ -70,6 +71,11 @@ TEST_CASE("UtilitySync: ribbon user sets and the engine-side preferences")
     settings.set("transport.stopCutsLoops", 0, 1);
     step();
     CHECK(engine.engine().stopCutsLoops());
+
+    CHECK(engine.engine().stopSamples() == engine::Engine::StopSamples::Loops);
+    settings.set("transport.stopCutsLoops", 0, 2);
+    step();
+    CHECK(engine.engine().stopSamples() == engine::Engine::StopSamples::All);
 
     CHECK(sync.wanted().stopCutsRepeat); // FIRST PRESS CUTS REPEAT: ON by default
     CHECK(engine.engine().stopCutsRepeat());

@@ -2456,7 +2456,7 @@ TEST_CASE("A frozen print builds up, rings and stretches as the pattern does loo
     {
         check = Case::LocatedThaw;
     }
-    SECTION("a STOP or PAUSE fades the print out: the releases live rings with are not in it")
+    SECTION("STOP cuts live and printed voices, PAUSE lets the live release ring")
     {
         check = Case::StopTails;
     }
@@ -2607,9 +2607,8 @@ TEST_CASE("A frozen print builds up, rings and stretches as the pattern does loo
     }
     case Case::StopTails:
     {
-        // Every beat, a 1.5 s release. Stopped mid-pattern, the live releases sound on; the print fades out over the
-        // choke fade (2 ms). Then a cut: a second STOP once stopped (Transport: STOP while stopped is the hard one),
-        // HARD STOP after a PAUSE. (A Stop command's value says which: 0 PAUSE, 1 STOP, 2 the hard one.)
+        // Every beat, a 1.5 s release. STOP cuts the live instrument and PAUSE lets it release.
+        // The print fades over 2 ms in both cases. A second STOP or HARD STOP clears what remains.
         const auto listen = [&](TC::Kind kind)
         {
             transport(TC::HardStop);
@@ -2641,10 +2640,15 @@ TEST_CASE("A frozen print builds up, rings and stretches as the pattern does loo
         for (const auto& [live, frozen] : {std::pair{&liveStop, &frozenStop}, std::pair{&livePause, &frozenPause}})
         {
             CAPTURE(live == &liveStop);
-            for (const std::size_t at : {4'000u, 8'000u, 11'000u})
+            if (live == &liveStop)
+                REQUIRE(rms(live->first, 200, live->first.size() - 200) == 0.0);
+            else
             {
-                CAPTURE(at);
-                REQUIRE(rms(live->first, at, 1000) > 0.01);
+                for (const std::size_t at : {4'000u, 8'000u, 11'000u})
+                {
+                    CAPTURE(at);
+                    REQUIRE(rms(live->first, at, 1000) > 0.01);
+                }
             }
             REQUIRE(rms(frozen->first, 0, 40) > 0.01); // the print, fading out over the stop's block
             CHECK(rms(frozen->first, 200, live->first.size() - 200) == 0.0);
@@ -3577,8 +3581,8 @@ TEST_CASE("Frozen tracks through shared-print switches, FOLLOW ACTIONS, live cho
         // The peer's pad chokes the synth inside beat 2's note: live, that note ends; the print is silent until the
         // synth's next step (beat 3), where it plays on as live does (short notes: the choked note would have been
         // over by then). This instrument's choke is instant; the print fades out over the choke fade (2 ms), which
-        // ends in the block after the choke's: that block is left out. A STOP then fades the print out (that fade
-        // too ends in the block after the STOP's), where live the notes' releases ring (200 ms).
+        // ends in the block after the choke's: that block is left out. STOP cuts the live synth at once
+        // and fades the print out over the same 2 ms.
         const auto listen = [&]
         {
             fromStop();
@@ -3600,7 +3604,8 @@ TEST_CASE("Frozen tracks through shared-print switches, FOLLOW ACTIONS, live cho
         CHECK(peakDiff(frozen, live, 0, choked) < kSame);
         REQUIRE(peakDiff(live, silence, choked + engine::kBlockFrames, 22'050) == 0.0f);
         CHECK(peakDiff(frozen, live, choked + engine::kBlockFrames, stopped) < kSame);
-        REQUIRE(peakDiff(live, silence, stopped + engine::kBlockFrames) > 0.01f);
+        REQUIRE(peakDiff(live, silence, 22'050, stopped) > 0.01f);
+        REQUIRE(peakDiff(live, silence, stopped + engine::kBlockFrames) == 0.0f);
         CHECK(peakDiff(frozen, silence, stopped + 2 * engine::kBlockFrames) == 0.0f);
     }
     else if (check == Case::OneShot)

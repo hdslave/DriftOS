@@ -1,6 +1,6 @@
 // SAVE TO (app/SavePlace.h): new projects, samples, renders, scenes and presets go to the USB stick or to the internal
 // storage, whichever of the two DriftOS was started from. A start menu's folder on the internal storage is
-// <emmc>/sp16boot; the stock program's folder beside it is never written.
+// <emmc>/sp16boot; only an explicit stock export belongs beside it.
 #include "app/Document.h"
 #include "app/FxPresetSource.h"
 #include "app/PresetsRoot.h"
@@ -95,7 +95,7 @@ struct PlaceRig
         stop();
         session = startedInside ? inside : stick;
         place = std::make_shared<const app::SavePlace>(session, [this] { return platform->storage().volumes(); },
-                                                       [this] { return internal; }, stick);
+                                                       [this] { return internal; }, stick, emmc);
         app::Document::Config dc;
         dc.dataDir = session / "data" / "driftos";
         dc.autosave = false;
@@ -250,10 +250,13 @@ TEST_CASE("SAVE TO: what the player makes goes where it says, whichever disk Dri
     CHECK(rig.src->scenePacks().size() == 1);
     rig.package("Pack");
     REQUIRE(rig.ok);
-    CHECK(fs::is_regular_file(to / kPlayer / "Projects" / "Pack.tpkg"));
-
-    CHECK_FALSE(fs::exists(other / kPlayer));     // nothing went to the other one
-    CHECK_FALSE(fs::exists(rig.emmc / kPlayer)); // nor to the stock program's folder
+    const auto package = (internal ? rig.emmc : rig.stick) / kPlayer / "Projects" / "Pack.tpkg";
+    CHECK(fs::is_regular_file(package));
+    REQUIRE(rig.row("Pack"));
+    CHECK(rig.row("Pack")->path == package.string());
+    CHECK_FALSE(fs::exists(rig.inside / kPlayer / "Projects" / "Pack.tpkg"));
+    CHECK_FALSE(fs::exists(other / kPlayer));
+    CHECK(fs::exists(rig.emmc / kPlayer) == internal);
 
     // Both lists have it, and from both starts it opens and is saved in place.
     for (const bool again : {false, true})
@@ -461,6 +464,65 @@ TEST_CASE("SAVE TO: REPLACE is for the stick it was asked about", "[save-to]")
         CHECK(fs::is_empty(rig.stick));
         CHECK_FALSE(rig.src->wouldReplace(SaveTarget::SaveAs, "One")); // asked again: nothing to replace there
     }
+}
+
+TEST_CASE("SAVE TO: a USB default can export to INTERNAL without replacing a different package", "[save-to]")
+{
+    using gui::screens::PackageTarget;
+    PlaceRig rig("stock-internal");
+    rig.start(false);
+    const auto save = [&](PackageTarget target) {
+        rig.src->savePackage("Set", rig.result(), target);
+        rig.samples->workers().drain();
+    };
+    const auto folder = rig.emmc / kPlayer / "Projects";
+    save(PackageTarget::Internal);
+    REQUIRE(rig.ok);
+    REQUIRE(fs::is_regular_file(folder / "Set.tpkg"));
+    CHECK_FALSE(fs::exists(rig.stick / kPlayer / "Projects" / "Set.tpkg"));
+    CHECK_FALSE(rig.src->wouldReplacePackage(PackageTarget::Projects, "Set"));
+    REQUIRE(rig.src->wouldReplacePackage(PackageTarget::Internal, "Set"));
+    fs::rename(folder / "Set.tpkg", folder / "Earlier.tpkg");
+    std::ofstream(folder / "Set.tpkg") << "newer";
+    save(PackageTarget::ReplaceInternal);
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.why == "The package to replace changed. Try again.");
+    REQUIRE(fs::file_size(folder / "Set.tpkg") == 5);
+    REQUIRE(rig.src->wouldReplacePackage(PackageTarget::Internal, "Set"));
+    save(PackageTarget::ReplaceInternal);
+    CHECK_FALSE(rig.ok); // even with consent, an unreadable package cannot be safely replaced
+    CHECK(fs::file_size(folder / "Set.tpkg") == 5);
+    fs::rename(folder / "Set.tpkg", folder / "Unreadable.tpkg");
+    fs::rename(folder / "Earlier.tpkg", folder / "Set.tpkg");
+    REQUIRE(rig.src->wouldReplacePackage(PackageTarget::Internal, "Set"));
+    save(PackageTarget::ReplaceInternal);
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    CHECK(fs::file_size(folder / "Set.tpkg") > 5);
+}
+
+TEST_CASE("SAVE TO: starting with INTERNAL away keeps the setting and never writes into the empty mount", "[save-to]")
+{
+    PlaceRig rig("computer");
+    rig.platform->mountInternal({});
+    rig.internal = true;
+    rig.start(false);
+    CHECK(rig.src->offersInternal());
+    CHECK(rig.src->savesToInternal());
+    CHECK_FALSE(rig.place->insideReady());
+    rig.package("Missing");
+    CHECK_FALSE(rig.ok);
+    CHECK_FALSE(fs::exists(rig.emmc / kPlayer));
+    CHECK_FALSE(fs::exists(rig.inside / kPlayer));
+    rig.internal = false;
+    rig.package("Stick");
+    REQUIRE(rig.ok);
+    CHECK(fs::is_regular_file(rig.stick / kPlayer / "Projects" / "Stick.tpkg"));
+    rig.platform->mountInternal(rig.emmc);
+    rig.internal = true;
+    rig.package("Back");
+    REQUIRE(rig.ok);
+    CHECK(fs::is_regular_file(rig.emmc / kPlayer / "Projects" / "Back.tpkg"));
 }
 
 TEST_CASE("SAVE TO: REPLACE for a package or a scene is for the stick it was asked about", "[save-to]")
@@ -818,6 +880,62 @@ TEST_CASE("SAVE TO: the last project comes back from either place", "[save-to]")
     rig.save({}, SaveTarget::Save);
     INFO(rig.why);
     CHECK(rig.ok);
+}
+
+TEST_CASE("SAVE checks a resume copy's missing WAVs again after another track is added", "[save-to][resume]")
+{
+    PlaceRig rig("resume-without-audio");
+    rig.start(false, true);
+    auto project = model::newProject();
+    project->samples.push_back({"kick", "$Bundle/Kick.wav", "Kick", {}});
+    project->samples.push_back({"hat", "$Bundle/Hat.wav", "Hat", {}});
+    project->scenes[0].tracks[0].playback.sample = "kick";
+    project->scenes[0].tracks[1].playback.sample = "hat";
+    rig.doc->bus().replaceProject(std::move(project));
+    rig.save("Live");
+    REQUIRE(rig.ok);
+    const auto bundle = rig.doc->bundle();
+    fs::create_directories(bundle / "samples");
+    writeWav(bundle / "samples/Kick.wav", 512);
+    writeWav(bundle / "samples/Hat.wav", 1024);
+    const auto check = [&]() {
+        std::vector<std::string> names;
+        bool called = false;
+        rig.src->checkSaveSamples([&](std::string error, std::vector<std::string> missing) {
+            CHECK(error.empty());
+            names = std::move(missing);
+            called = true;
+        });
+        rig.samples->workers().drain();
+        REQUIRE(called);
+        return names;
+    };
+    CHECK(check().empty());
+    REQUIRE(rig.doc->prepareStandby());
+    rig.stop();
+    fs::rename(bundle, rig.dir / "removed.sixteen");
+    rig.start(false, true);
+    rig.follow();
+    REQUIRE(rig.doc->startNotice().find("no sample audio") != std::string::npos);
+    const std::vector<std::string> missing {"Kick", "Hat"};
+    CHECK(check() == missing);
+    CHECK_FALSE(fs::exists(bundle)); // the check did not recreate anything
+    rig.save({}, SaveTarget::Save); // SAVE ANYWAY
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    CHECK(rig.doc->missingInLastSave() == missing);
+    CHECK(check() == missing);
+    auto changed = std::make_unique<model::Project>(rig.doc->bus().project());
+    changed->samples.push_back({"clap", "$Bundle/Clap.wav", "Clap", {}});
+    changed->scenes[0].tracks[2].playback.sample = "clap";
+    rig.doc->bus().replaceProject(std::move(changed));
+    fs::create_directories(bundle / "samples");
+    writeWav(bundle / "samples/Clap.wav", 512);
+    CHECK(check() == missing);
+    writeWav(bundle / "samples/Kick.wav", 512);
+    CHECK(check() == std::vector<std::string> {"Hat"});
+    writeWav(bundle / "samples/Hat.wav", 1024);
+    CHECK(check().empty());
 }
 
 TEST_CASE("SAVE TO: unsaved changes survive a start without the project's stick", "[save-to]")

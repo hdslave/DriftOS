@@ -134,8 +134,17 @@ void nameDialog(ScreenHost& shell, std::string title, std::string prompt, std::s
     shell.showDialog(std::move(r));
 }
 
-// Runs a save with the blocking Progress and the result Toast (UID-857).
-void runSave(ScreenHost& shell, SaveTarget target, const std::string& name)
+// "A, B, C and 2 more": a message has room for nine lines.
+std::string named(const std::vector<std::string>& names, std::size_t most = 6)
+{
+    std::string text;
+    for (std::size_t i = 0; i < std::min(names.size(), most); ++i)
+        text += (i == 0 ? "" : ", ") + names[i];
+    return names.size() <= most ? text : text + " and " + std::to_string(names.size() - most) + " more";
+}
+
+// Keep the progress popup up during the check and write. Only SAVE ANYWAY skips the check.
+void runSave(ScreenHost& shell, SaveTarget target, const std::string& name, bool anyway = false)
 {
     ProgressRequest pr;
     pr.title = "SAVING";
@@ -144,25 +153,46 @@ void runSave(ScreenHost& shell, SaveTarget target, const std::string& name)
     if (progress != nullptr)
         progress->setIndeterminate(); // the writer currently only reports start and finish
     auto live = std::make_shared<Progress*>(progress);
-    projectSource(&shell).save(
-        target, name,
-        [live](float f)
-        {
-            if (*live != nullptr)
-                (*live)->set(f);
-        },
-        [&shell, live](bool ok, std::string text)
-        {
+    const auto write = [&shell, target, name, live] {
+        projectSource(&shell).save(
+            target, name,
+            [live](float f)
+            {
+                if (*live != nullptr)
+                    (*live)->set(f);
+            },
+            [&shell, live](bool ok, std::string text)
+            {
+                if (*live != nullptr)
+                    (*live)->done();
+                *live = nullptr;
+                if (! ok)
+                    error(shell, std::move(text));
+                else if (! text.empty()) // saved, with what changed (parameters a newer version wrote)
+                    message(shell, glyph::Kind::Caution, "SAVE", {"Saved.", std::move(text)},
+                            {{"OK", ButtonStyle::Primary}}, -1, {});
+                else
+                    toast(shell, "Saved " + projectSource(&shell).currentName());
+            });
+    };
+    if (anyway)
+        return write();
+    projectSource(&shell).checkSaveSamples(
+        [&shell, target, name, live, write](std::string why, std::vector<std::string> missing) {
+            if (why.empty() && missing.empty())
+                return write();
             if (*live != nullptr)
                 (*live)->done();
             *live = nullptr;
-            if (! ok)
-                error(shell, std::move(text));
-            else if (! text.empty()) // saved, with what changed (parameters a newer version wrote)
-                message(shell, glyph::Kind::Caution, "SAVE", {"Saved.", std::move(text)},
-                        {{"OK", ButtonStyle::Primary}}, -1, {});
-            else
-                toast(shell, "Saved " + projectSource(&shell).currentName());
+            if (! why.empty())
+                return error(shell, std::move(why));
+            message(shell, glyph::Kind::Caution, "MISSING SAMPLES",
+                    {"Not found: " + named(missing) + ".", "Save the project without this audio?"},
+                    {{"CANCEL", ButtonStyle::Plain}, {"SAVE ANYWAY", ButtonStyle::Primary}}, 0,
+                    [&shell, target, name](int choice) {
+                        if (choice == 1)
+                            runSave(shell, target, name, true);
+                    });
         });
 }
 
@@ -203,18 +233,21 @@ void savePackage(ScreenHost& shell, const std::string& name, PackageTarget targe
 }
 
 // Asks REPLACE first when there is a package of that name.
-void savePackageChecked(ScreenHost& shell, const std::string& name, bool usb)
+void savePackageChecked(ScreenHost& shell, const std::string& name, SaveTarget place)
 {
     if (const auto why = projectSource(&shell).validateName(name); ! why.empty())
         return error(shell, why);
-    const auto target = usb ? PackageTarget::Usb : PackageTarget::Projects;
+    const auto target = place == SaveTarget::SaveTo ? PackageTarget::Usb
+                        : place == SaveTarget::Internal ? PackageTarget::Internal : PackageTarget::Projects;
+    const auto replace = place == SaveTarget::SaveTo ? PackageTarget::ReplaceUsb
+                         : place == SaveTarget::Internal ? PackageTarget::ReplaceInternal : PackageTarget::ReplaceProjects;
     if (! projectSource(&shell).wouldReplacePackage(target, name))
         return savePackage(shell, name, target);
     message(shell, glyph::Kind::Caution, "SAVE AS PACKAGE", {"Replace the existing package " + name + "?"},
             {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
-            [&shell, name, usb](int b) {
+            [&shell, name, replace](int b) {
                 if (b == 1)
-                    savePackage(shell, name, usb ? PackageTarget::ReplaceUsb : PackageTarget::ReplaceProjects);
+                    savePackage(shell, name, replace);
             });
 }
 
@@ -306,15 +339,6 @@ void saveNamed(ScreenHost& shell, const char* title, SaveTarget target, std::str
                     [&shell](SaveTarget there, const std::string& name) { saveChecked(shell, there, name); });
 }
 
-// "A, B, C and 2 more": a message has room for nine lines.
-std::string named(const std::vector<std::string>& names, std::size_t most = 6)
-{
-    std::string text;
-    for (std::size_t i = 0; i < std::min(names.size(), most); ++i)
-        text += (i == 0 ? "" : ", ") + names[i];
-    return names.size() <= most ? text : text + " and " + std::to_string(names.size() - most) + " more";
-}
-
 // A package's progress with its CANCEL, after which the popup is gone.
 struct PackageProgress
 {
@@ -387,20 +411,13 @@ void saveAsPackage(ScreenHost& shell)
         const bool stock = memory().stockPackage = item.value == 1;
         constexpr auto* kTitleText = "SAVE AS PACKAGE";
         constexpr auto* kPrompt = "Save current PROJECT as a package:";
-        if (! stock)
-            return askNameAndPlace(shell, kTitleText, kPrompt, SaveTarget::SaveAs, projectSource(&shell).currentName(),
-                                   [&shell](SaveTarget place, const std::string& name) {
-                                       saveDriftPackageChecked(shell, place, name);
-                                   });
-        nameDialog(shell, kTitleText, kPrompt, projectSource(&shell).currentName(),
-                   {{"CANCEL", ButtonStyle::Plain}, {"SAVE PACKAGE", ButtonStyle::Primary},
-                    {"SAVE TO USB", ButtonStyle::Plain}},
-                   [&shell](int button, const std::string& name) {
-                       if (button == 2)
-                           toUsb(shell, name, [&shell, name] { savePackageChecked(shell, name, true); });
-                       else if (button == 1)
-                           savePackageChecked(shell, name, false);
-                   });
+        askNameAndPlace(shell, kTitleText, kPrompt, SaveTarget::SaveAs, projectSource(&shell).currentName(),
+                        [&shell, stock](SaveTarget place, const std::string& name) {
+                            if (stock)
+                                savePackageChecked(shell, name, place);
+                            else
+                                saveDriftPackageChecked(shell, place, name);
+                        });
     };
     shell.showList(std::move(r));
 }

@@ -221,6 +221,26 @@ TEST_CASE("snapshot.utility: UTILITY is a panel of categories; BACK returns to t
     CHECK(fx.shell->current().id == "utility.info");
 }
 
+TEST_CASE("snapshot.utility: SHIFT turns stay in the same column, even beyond either edge", "[snapshot]")
+{
+    gui::screens::utility::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("utility"));
+    fx.settle();
+    turn(fx, 1);
+    shiftTurn(fx, -1);
+    push(fx);
+    REQUIRE(fx.shell->current().id == "utility.sync");
+    back(fx);
+    shiftTurn(fx, 3);
+    push(fx);
+    REQUIRE(fx.shell->current().id == "utility.display");
+    back(fx);
+    shiftTurn(fx, -2);
+    push(fx);
+    CHECK(fx.shell->current().id == "utility.sync");
+}
+
 TEST_CASE("snapshot.utility: Cloud Pop fits idle values and shows the full name on focus", "[snapshot][utility-marquee]")
 {
     namespace u = gui::screens::utility;
@@ -396,7 +416,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.playback",
          {"PATTERN QUANTIZE", "BAR MODE", "SEQUENCE FOLLOW", "NOTE TRACKS OPEN IN", "PAD STARTS SEQUENCE",
           "PATTERN SWITCH", "CHAIN ORDER", "SCENE BPM", "SONG END", "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY",
-          "REC INTO OFF LANE", "MONITOR", "VOLUME", "FIRST PRESS CUTS LOOPS", "FIRST PRESS CUTS REPEAT",
+          "REC INTO OFF LANE", "MONITOR", "VOLUME", "SAMPLES ON FIRST PRESS", "FIRST PRESS CUTS REPEAT",
           "FIRST PRESS CUTS ALL"}},
         // PRO DJ LINK's and AUDIO IN OFFSET: only while it is the source; AUDIO IN SOURCE (AUDIO INPUT BPM too) always
         {"utility.sync", {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "LINK SETTING"}},

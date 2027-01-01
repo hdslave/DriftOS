@@ -1,6 +1,6 @@
 # DriftOS
 
-> **[DriftOS 0.0.8](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8)** is available for the SP-16.
+> **[DriftOS 0.0.8-fix1](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1)** is available for the SP-16.
 > Check **UTILITY › INFORMATION › Version No.** on your sampler.
 > For [0.0.6-alpha](https://github.com/hdslave/DriftOS/releases/tag/v0.0.6-alpha),
 > see the [Quest guide for that version](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
@@ -46,6 +46,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 ## New in 0.0.8
 
+**0.0.8-fix1** stops all samples and plug-in instruments on the first STOP by default. Only effects ring until the second.
+It puts stock packages where the stock player can find them on either disk. SAVE TO stays visible with a computer
+connected. Classic HOME uses the same size for deck and sample names. The PROJECT icon and page captions stay
+consistent across themes. In UTILITY, hold SHIFT and turn the selector to move vertically within a column.
+
 Coming from **0.0.7**? The stick has a new launcher, so this update needs
 [one extra step](#move-a-stick-to-the-new-launcher): copy the new `autoexec.bin` too. Back up the stick first. 0.0.8 opens
 projects from 0.0.7. 0.0.7 does not know what is new here, such as a DECK track, so keep a copy of a project that you may
@@ -62,7 +67,7 @@ open there again. The list of 0.0.7 is in
 | Play patterns in new ways | Hold several pattern keys to chain them. A track can run forwards, backwards or in other [directions](#sequencing-and-automation). |
 | Record while the song plays | [LIVE SAMPLING](#live-sampling) records one track to a pad and keeps the take going when you leave the page. |
 | Move a project | SAVE copies a project's samples into its folder. **SAVE AS PACKAGE › DRIFTOS** also packs the plug-ins and the files they play. [SAVE TO](#save-on-the-stick-or-inside-the-sp-16) chooses the stick or the internal storage. |
-| Add sounds | Eight more [plug-ins](#install-clap-plug-ins) come with DriftOS, twenty-two in all, and SELECT PLUGIN sorts them into categories. |
+| Add sounds | The 23 [plug-ins](#install-clap-plug-ins) include Palette in 0.0.8-fix1, and SELECT PLUGIN sorts them into categories. |
 | Change the look | The [CLOUD POP](#themes) theme, and pads in the stock colors with [PAD PALETTE](#playback-and-panel-controls). |
 
 **What sounds or works differently**
@@ -165,8 +170,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   then tap it again to open it or use
   **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
 - **SAVE** keeps a project and its samples together. The first SAVE asks for a name and a place, and later ones update the
-  project without a question. Samples the project uses are copied into its folder, so the folder can move to another
-  stick as it is. A sample that is missing or does not fit is named, and the rest is saved. To leave samples where they
+  same project. Each SAVE and SAVE AS checks the samples in use. If audio is missing, choose **CANCEL** to reconnect
+  the files or **SAVE ANYWAY** to keep the references without the audio. A resume copy can restore patterns and sample
+  names without the sample files or plug-in states. SAVE reports files that do not fit. To leave samples where they
   are, set **UTILITY › SYSTEM › COPY SAMPLES INTO PROJECT** to **OFF**. The first SAVE of an older project takes longer
   because of the copying. **CREATE NEW** opens an empty project at once, and its first SAVE names it.
 - **What plug-ins play is saved too**: the WAV files on Foundry's drums, and Palette's SoundFont, or its SFZ instrument
@@ -184,8 +190,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   find is named before it saves. OPEN lists the file and makes a project of it. If plug-ins in it are not installed,
   **PLUG-INS** offers to install them. A plug-in you have already is never replaced.
   The files that plug-ins play go along as in a SAVE.
-- **SAVE AS PACKAGE › STOCK SP-16 › SAVE TO USB** exports a stock-compatible `.tpkg` to `PIONEER DJ SAMPLER/Projects/` on
-  the stick, where the stock software saves and lists its own. It has no plug-ins.
+- **SAVE AS PACKAGE › STOCK SP-16** puts a `.tpkg` without plug-ins in `PIONEER DJ SAMPLER/Projects/` at the root of
+  the USB stick or internal storage. Choose **SAVE TO USB** or **SAVE TO INTERNAL**. The selector uses your default.
   Confirm before replacing an existing package. Wait for SAVING PACKAGE to finish before removing the drive.
   **RENDER AUDIO** with DESTINATION **EXTERNAL** writes its WAV files to `PIONEER DJ SAMPLER/RenderedAudio/` on the
   stick.
@@ -1079,16 +1085,17 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **Pads and keys**: every track's pad lights, empty or not, and a muted one is off (MUTE LED BRIGHTNESS in
   UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped,
   and REC and STOP keep a dim light while they are off; TRACKS goes back to HOME from any other screen.
-- **STOP BUTTON** (UTILITY › PLAYBACK): the first STOP press stops the sequence, fades looping samples and stops a
-  held touch strip REPEAT, and a LOOP AFTER REC take starts again with the next PLAY. One-shots, release tails and
-  effect tails go on until the second press, which cuts every voice and tail. Turn **FIRST PRESS CUTS LOOPS** off to
-  keep loops playing until the second press, or **FIRST PRESS CUTS REPEAT** off to keep REPEAT going until then; a
-  REPEAT the first press stopped starts again with a new pad hit. Turn **FIRST PRESS CUTS ALL** on to cut all audio
-  with one press. These settings are kept on the machine, not in the project. FIRST PRESS CUTS LOOPS and REPEAT also
+- **STOP BUTTON** (UTILITY › PLAYBACK) controls the first STOP. By default it stops the sequence, all samples
+  including one-shots, plug-in instruments and touch strip REPEAT. Only effect tails ring until the second press,
+  which cuts everything.
+  A LOOP AFTER REC take starts again with PLAY. A new pad hit restarts REPEAT.
+  **SAMPLES ON FIRST PRESS** offers **STOP ALL** (default), **STOP LOOPS** (one-shots ring) and **PLAY ON**.
+  Turn **FIRST PRESS CUTS REPEAT** off to keep REPEAT going. Turn **FIRST PRESS CUTS ALL** on to cut effects too.
+  DriftOS remembers these choices on the machine. The sample and REPEAT choices also
   apply when a FOLLOW ACTION's STOP, the song's end, an Ableton Link stop or MIDI CLOCK LOSS set to STOP stops the
   transport. A MIDI Stop only pauses, so loops and REPEAT keep playing.
-- **PLAY pauses as on the stock unit**: PLAY during playback fades looping samples, whatever FIRST PRESS CUTS LOOPS
-  says. After the next PLAY they stay silent until their next step or pad hit, while a LOOP AFTER REC take resumes
+- **PLAY pauses as on the stock unit**: PLAY during playback fades looping samples, regardless of the STOP settings.
+  After the next PLAY they stay silent until their next step or pad hit, while a LOOP AFTER REC take resumes
   its position in the phrase. One-shots, effect tails and the touch strip's REPEAT go on as before.
 - **GATE PLAY**, the DJS-1000's STOP/GATE played like a CDJ's CUE: from stop, hold STOP and press PLAY to play from
   step 1 at once, without the count-in, for as long as PLAY stays down. Let go of STOP first and the song plays on
@@ -1451,9 +1458,9 @@ which program opens what. [The release ZIP](docs/release-zip.md) says how to mak
 
 What you make goes to the USB stick. That is so too when a start menu installed DriftOS on the SP-16's internal storage.
 **UTILITY › SYSTEM › SAVE TO** changes it to **INTERNAL**: new projects, recordings, samples, slices, renders, scenes and
-presets then go to `sp16boot/` on the internal storage, in the same folders as on a stick. DriftOS saves nothing in the
-stock software's own folder there; only FILES works in it, when you do. The row is shown when a start menu started DriftOS
-and the internal storage can be written.
+presets then go to `sp16boot/` on the internal storage, in the same folders as on a stick. **STOCK SP-16** packages
+go in the stock folder beside `sp16boot/`. Export an older misplaced package again to put it there.
+When a computer has the internal disk, SAVE TO stays visible. Choose USB STICK until INTERNAL is writable again.
 
 - Projects, samples and presets from both places are always listed. A project stays where it is, and SAVE writes it there.
 - SAVE copies samples from either place into the project. With COPY SAMPLES INTO PROJECT OFF, those on the stick are
@@ -1905,7 +1912,8 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-All plug-ins are in `Plugins/` at the root of the stick. The launcher installs twenty-two plug-ins.
+All plug-ins are in `Plugins/` at the root of the stick. The launcher installs 23 plug-ins.
+Palette 0.1.1 joins them in 0.0.8-fix1. Play its six built-in Studies or load a SoundFont or SFZ instrument.
 Cirrus works as a granular effect and as an instrument you can play from the pads.
 re:encode cuts the last bars into eight steps and repeats, swaps or reverses them, with clear or rough echoes.
 Projects saved with re:encode 0.2.0 do not open in 0.1.0.
@@ -1944,7 +1952,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Cortex Filter | [0.5.1](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.5.1) | Stereo filter effect |
 | Echelon | [0.4.14](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.14) | Synth and sequencer |
 | Fonic | [0.2.2](https://github.com/hdslave/Fonic/releases/tag/v0.2.2) | Monophonic drum synth with Morph and 462 presets |
-| Foundry | [0.8.0-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.4) | 16-voice 808/909/606 drum machine with WAV playback |
+| Foundry | [0.8.0-sp16.5](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.5) | 16-voice drum machine with WAV playback and per-drum step editing |
 | Kerf | [0.7.0](https://github.com/hdslave/kerf/releases/tag/v0.7.0) | Monophonic subtractive synth with stereo unison and 50 presets |
 | Late Night FM | [0.2.4](https://github.com/hdslave/LateNightFM/releases/tag/v0.2.4) | Eight-voice, four-operator FM synth with 1991 Bass |
 | Machine | [0.2.18-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.18-sp16.1) | 18-engine synthesizer and drum kit |
@@ -1953,6 +1961,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Mystik | [0.4.3-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.3-sp16.1) | Hand percussion synth |
 | Necronomicon | [0.3.3-sp16.8](https://github.com/hdslave/hdslave-Necronomicon-Synth/releases/tag/sp16-v0.3.3-sp16.8) | Subharmonic synth with two four-step sequencers |
 | Nexus | [0.1.12-sp16.2](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.12-sp16.2) | Macro oscillator synth |
+| Palette | [0.1.1](https://github.com/hdslave/Palette/releases/tag/v0.1.1) | SoundFont and SFZ instrument with six built-in Studies |
 | PRO1 | [1.3.0](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.3.0) | Mono synth with up to four voices |
 | Psychic | [0.3.5-sp16.2](https://github.com/hdslave/hdslave-Psychic-Synth/releases/tag/sp16-v0.3.5-sp16.2) | Generative synth with two eight-step sequencers |
 | re-encode | [0.2.0](https://github.com/hdslave/hdslave-re-encode/releases/tag/v0.2.0) | Rhythmic echo and beat cutter |
@@ -2218,7 +2227,7 @@ build, an SDK build, and the unit package. On a version tag or a manual run it r
 ARM programs under QEMU (`scripts/armel-check.sh`). A matching version tag creates a draft release with four files: the
 DriftOS ZIP, the manuals' ZIP, the exact tagged source archive and their SHA-256 checksums. Keep both versions of the
 [Quest manual](docs/quest/README.md) current.
-Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
+Tags ending in `-alpha`, `-experimental` or `-fix1` create draft prereleases. The app and package filenames carry
 the tag's version. To reproduce an alpha package locally, check out its tag and export
 `SP16_RELEASE_SUFFIX=-alpha` before running the unit build and stick packager. The base version comes from
 `CMakeLists.txt`. The stick uses the `driftos` executable and paths.

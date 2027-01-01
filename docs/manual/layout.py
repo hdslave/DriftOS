@@ -269,7 +269,8 @@ def plugin_rows():
              "Machine":"Multi-engine synthesizer and kit", "Mist":"Eight-voice Super Saw", "MoonBass":"Kick synth",
              "Mystik":"Hand percussion",
              "Necronomicon":"Subharmonic sequencer synth",
-             "Nexus":"Macro oscillator synth", "PRO1":"Mono synth with up to four voices",
+             "Nexus":"Macro oscillator synth", "Palette":"SoundFont and SFZ player",
+             "PRO1":"Mono synth with up to four voices",
              "Psychic":"Synth with two eight-step sequencers",
              "re-encode":"Rhythmic echo and beat cutter",
              "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
@@ -461,7 +462,7 @@ if __name__ == "__main__":
     pdf.setTitle("DriftOS User Manual")
     pdf.setCreator("DriftOS manual layout")
     pdf.setAuthor("DriftOS documentation")
-    pdf.setSubject("DriftOS 0.0.8 release " + REVISION)
+    pdf.setSubject("DriftOS 0.0.8-fix1 release " + REVISION)
     render(pdf)
     pdf.save()
     print(f"{len(pages)} topics, {toc_pages} contents pages")

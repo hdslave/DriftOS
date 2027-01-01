@@ -136,8 +136,14 @@ public:
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            const int step = host_->state().shift ? kColumns : 1;
-            focus_ = std::clamp(focus_ + e.value * step, 0, kCount - 1);
+            if (host_->state().shift)
+            {
+                const int column = focus_ % kColumns;
+                const int row = std::clamp(focus_ / kColumns + e.value, 0, (kCount - 1 - column) / kColumns);
+                focus_ = row * kColumns + column;
+            }
+            else
+                focus_ = std::clamp(focus_ + e.value, 0, kCount - 1);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)

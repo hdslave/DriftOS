@@ -1067,6 +1067,39 @@ TEST_CASE("plugin page: a plug-in's own page reads and writes the steps that pla
         CHECK(lamps()[hal::step(1)].mode == Mode::Off);
         CHECK_FALSE(steps.info()); // even before the next frame the previous instance has lost its steps
     }
+    SECTION("a focused hit on an empty step starts fresh without reviving old locks")
+    {
+        auto old = pattern();
+        old.cells[0][6] = {model::Trig::Off, 3, -35, 4};
+        old.setLock({6, 0, Slot::Pitch, 1});
+        old.setLock({6, 0, Slot::Probability, 0});
+        old.setLock({6, 0, Slot::Offset, -24});
+        old.setLock({7, 0, Slot::Pan, -8});
+        old.cells[0][7].trig = model::Trig::Param;
+        REQUIRE(rig.bus->execute(edit::makeExchange("PATTERN", edit::patternSlot(base::SceneIndex {0}, base::PatternIndex {0}),
+                                                    std::make_unique<model::Pattern>(old))));
+        fx.focusKey = 36;
+        const auto tap = [&](int n) {
+            gui.control({hal::ControlEvent::Kind::Press, hal::step(n)}, now += 10);
+            gui.control({hal::ControlEvent::Kind::Release, hal::step(n)}, now += 10);
+        };
+        tap(7);
+        const auto hit = steps.read(6);
+        REQUIRE(hit);
+        REQUIRE(hit->count == 1);
+        CHECK(hit->notes[0].key == 36);
+        CHECK(hit->notes[0].start == 0);
+        CHECK(hit->chance == 1);
+        CHECK(hit->repeats == 1);
+        CHECK_FALSE(pattern().lock(6, 0, Slot::Pitch));
+        CHECK_FALSE(pattern().lock(6, 0, Slot::Probability));
+        REQUIRE(rig.bus->undo());
+        CHECK(pattern() == old);
+        tap(8);
+        REQUIRE(steps.read(7)->count == 1);
+        REQUIRE(pattern().lock(7, 0, Slot::Pan));
+        CHECK(pattern().lock(7, 0, Slot::Pan)->value == -8);
+    }
     SECTION("a tap toggles only the selected part and a hold cannot clear a different part")
     {
         using Kind = hal::ControlEvent::Kind;

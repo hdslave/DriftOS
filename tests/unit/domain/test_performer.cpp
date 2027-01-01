@@ -233,20 +233,21 @@ struct StopRig : StopSources, Rig
 };
 } // namespace
 
-TEST_CASE("STOP: the first press stops the sequence and cuts loops, the second cuts ringing one-shots; a toggle pad "
-          "can play again",
-          "[stop-tails]")
+TEST_CASE("STOP: first press fades sequenced and live samples by default, loops only when selected", "[stop-tails]")
 {
+    const bool loopsOnly = GENERATE(false, true);
     StopRig r;
-    CHECK(r.engine->stopCutsLoops()); // FIRST PRESS CUTS LOOPS: ON by default
+    CHECK(r.engine->stopSamples() == engine::Engine::StopSamples::All);
+    if (loopsOnly)
+        REQUIRE(r.bridge.control(engine::bridge::ControlId::StopSamples, 1.0f));
     CHECK_FALSE(r.perf.stopCutsAll()); // FIRST PRESS CUTS ALL: OFF by default
     r.playAll();
 
     r.perf.stop();
     r.settle();
     REQUIRE_FALSE(r.engine->uiFeed().playing);
-    CHECK(r.peak(0) > 0.01f); // the one-shots ring on
-    CHECK(r.peak(2) > 0.01f);
+    for (int t : {0, 2})
+        CHECK((loopsOnly ? r.peak(t) > 0.01f : r.peak(t) == 0.0f));
     CHECK(r.peak(1) == 0.0f); // the loop faded
 
     REQUIRE(r.perf.padPress(1, 100) > 0); // its TOGGLE pad starts the loop again (no toggle off of a silent note)
@@ -264,10 +265,10 @@ TEST_CASE("STOP: the first press stops the sequence and cuts loops, the second c
     CHECK(r.peak(1) > 0.01f);
 }
 
-TEST_CASE("STOP: with FIRST PRESS CUTS LOOPS off, loops play on until the second press", "[stop-tails]")
+TEST_CASE("STOP: with PLAY ON, loops play on until the second press", "[stop-tails]")
 {
     StopRig r;
-    REQUIRE(r.bridge.control(engine::bridge::ControlId::StopCutsLoops, 0.0f, false));
+    REQUIRE(r.bridge.control(engine::bridge::ControlId::StopSamples, 0.0f));
     r.settle();
     REQUIRE_FALSE(r.engine->stopCutsLoops());
     r.playAll();
@@ -338,14 +339,14 @@ TEST_CASE("STOP: PLAY during the count-in cancels it without cutting loops", "[s
     CHECK(r.peak(1) > 0.01f);
 }
 
-TEST_CASE("PLAY: a pause fades loops whatever FIRST PRESS CUTS LOOPS says; after CONTINUE they stay silent until a "
+TEST_CASE("PLAY: a pause fades loops whatever SAMPLES ON FIRST PRESS says; after CONTINUE they stay silent until a "
           "new hit; one-shots ring on",
           "[stop-tails]")
 {
     const bool cutsLoops = GENERATE(true, false);
     CAPTURE(cutsLoops);
     StopRig r;
-    REQUIRE(r.bridge.control(engine::bridge::ControlId::StopCutsLoops, 0.0f, cutsLoops));
+    REQUIRE(r.bridge.control(engine::bridge::ControlId::StopSamples, cutsLoops ? 2.0f : 0.0f));
     r.settle();
     REQUIRE(r.engine->stopCutsLoops() == cutsLoops);
     r.playAll();
@@ -456,6 +457,7 @@ TEST_CASE("GATE PLAY: from stop it plays from step 1 with no count-in until its 
 TEST_CASE("GATE PLAY: a run another PLAY or STOP ended is not stopped again by the gate's end", "[gate-play]")
 {
     StopRig r;
+    r.engine->setStopSamples(engine::Engine::StopSamples::Loops); // keep the one-shot as a probe
     REQUIRE(r.perf.gateStart());
     r.settle();
     r.perf.stop(); // the first STOP
@@ -482,6 +484,7 @@ TEST_CASE("GATE PLAY: a run the engine stopped by itself before the feed showed 
           "[gate-play]")
 {
     StopRig r;
+    r.engine->setStopSamples(engine::Engine::StopSamples::Loops); // keep the one-shot as a probe
     REQUIRE(r.perf.gateStart());
     r.settle(64);
     REQUIRE(r.peak(0) > 0.01f);
@@ -502,6 +505,7 @@ TEST_CASE("GATE PLAY: a run that stopped or paused by itself while PLAY was held
     const double stop = GENERATE(1.0, 0.0); // a FOLLOW ACTION's STOP; a MIDI Stop's pause (IN START/STOP)
     CAPTURE(stop);
     StopRig r;
+    r.engine->setStopSamples(engine::Engine::StopSamples::Loops); // keep the one-shot as a probe
     REQUIRE(r.perf.gateStart());
     r.settle(64);
     REQUIRE(r.perf.padPress(1, 100) > 0); // the TOGGLE loop
@@ -552,6 +556,7 @@ TEST_CASE("STOP: with FIRST PRESS CUTS REPEAT off, REPEAT goes on after the firs
     REQUIRE(sample);
     std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
     Rig r;
+    r.engine->setStopSamples(engine::Engine::StopSamples::Loops); // isolate REPEAT from the sample cut
     REQUIRE(r.bridge.control(engine::bridge::ControlId::StopCutsRepeat, 0.0f, false));
     r.perf.setPadMode(PadMode::Play);
     r.perf.setSelected(1);
@@ -626,13 +631,13 @@ TEST_CASE("STOP: the first press stops held REPEAT until a new hit (FIRST PRESS 
     CHECK(ribbon.repeating());
 }
 
-TEST_CASE("STOP twice clears a reverb tail after its sample finishes", "[stop-tails]")
+TEST_CASE("STOP fades a playing sample but keeps its reverb until the second press", "[stop-tails]")
 {
     using namespace engine::fxbank;
     const auto [slot, meter] = GENERATE(table<int, int>(
         {{insertSlot(0, 0), 0}, {kSendSlot, engine::mix::kMeterSend}, {kMasterSlot, engine::mix::kMeterMaster}}));
     CAPTURE(slot);
-    constexpr int frames = 2048;
+    constexpr int frames = 44100;
     std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
     REQUIRE(sample);
     std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
@@ -653,10 +658,11 @@ TEST_CASE("STOP twice clears a reverb tail after its sample finishes", "[stop-ta
     r.settle();
     REQUIRE(r.engine->uiFeed().position[0] >= 0.0f);
     r.settle(76);
-    REQUIRE(r.engine->uiFeed().position[0] < 0.0f);
+    REQUIRE(r.engine->uiFeed().position[0] >= 0.0f);
 
     r.perf.stop();
-    r.settle();
+    r.settle(16);
+    REQUIRE(r.engine->uiFeed().position[0] < 0.0f);
     REQUIRE(r.engine->uiFeed().peak[meter][0] > 0.001f);
 
     r.perf.stop();

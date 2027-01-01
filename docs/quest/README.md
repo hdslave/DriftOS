@@ -14,7 +14,7 @@ The **TORAIZ SP-16** ships with Pioneer DJ's stock software. **DriftOS** is an o
 
 > On this page, *stock* means Pioneer DJ firmware 1.60 (October 2019). Pictures marked *illustration* are drawings of an idea. Pictures marked *screenshot* show DriftOS itself, most of them in its SP-16 CLASSIC theme.
 
-Quest covers the [DriftOS 0.0.8 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8). Check UTILITY › INFORMATION › Version No. on the sampler. Where a control is new or changed, the text names 0.0.8 and says how 0.0.7 did it. For the manual that shipped with 0.0.7, see [Quest at v0.0.7](https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/quest/README.md). If you installed **0.0.6-alpha** from Releases, use the [manual for that release](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
+Quest covers the [DriftOS 0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1). Check UTILITY › INFORMATION › Version No. on the sampler. Where a control is new or changed, the text names 0.0.8 and says how 0.0.7 did it. For the manual that shipped with 0.0.7, see [Quest at v0.0.7](https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/quest/README.md). If you installed **0.0.6-alpha** from Releases, use the [manual for that release](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
 
 For the animated web manual, extract the [repository ZIP](https://github.com/hdslave/DriftOS/archive/refs/heads/main.zip) and open [`docs/quest/index.html`](index.html) from the extracted folder. Use its switch to compare the stock and DriftOS numbers.
 
@@ -54,7 +54,7 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 
 **Try it · Prepare the stick**
 
-1. Download [driftos-0.0.8.zip](https://github.com/hdslave/DriftOS/releases/download/v0.0.8/driftos-0.0.8.zip) from the [0.0.8 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8).
+1. Download [driftos-0.0.8-fix1.zip](https://github.com/hdslave/DriftOS/releases/download/v0.0.8-fix1/driftos-0.0.8-fix1.zip) from the [0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1).
 2. Format a USB flash drive as **FAT32** with one partition. This **erases the drive**, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32 [with one partition](../../README.md#check-that-the-stick-has-one-partition): DriftOS goes beside what is on it.
 
    | Computer | How to format |
@@ -110,7 +110,7 @@ Add samples from a computer: put a folder or a ZIP of WAV, AIFF, FLAC or MP3 fil
 - **Apps side by side.** Every program has its own folder in `apps/` and its own projects and settings, so DriftOS and EMBER16 share one stick and one menu. To add EMBER16, drop its ZIP, unopened, into `updates/` on the stick. You keep the menu you have. See [programs, plug-ins and samples](../../README.md#programs-plug-ins-and-samples).
 - **Coming from hdslaveOS-SP16.** Back up the stick before updating. The launcher can reuse your old library and settings. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
 - **Updates.** Back up the whole stick, then drop the new ZIP, unopened, into `updates/` on it. The launcher installs it at the next start and keeps the version before until the new one is complete. Nothing of yours is in the way: settings, projects, samples and your own plug-ins stay. A stick from 0.0.7 or earlier has no `updates` folder: make it, put the ZIP in it, and copy only the `autoexec.bin` from inside the ZIP to the top of the stick. Never unpack a ZIP onto a stick that is in use. Follow the [update steps](../../README.md#update-a-stick).
-- **Plug-ins on the stick.** Since 0.0.8, Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals bring the total to twenty-two plug-ins. The updated 0.0.7 stick includes fourteen. Chapter 05 shows which six also ship with 0.0.6-alpha. They are in `Plugins/` with the ones you add. An update brings its own copies up to date and leaves yours alone. To add one made for the SP-16, drop its ZIP, unopened, into `updates/`: the launcher puts it in `Plugins/` at the next start. If the ZIP has no `package.txt` in it, extract it and copy its `.clap` file or whole `.lv2` bundle into `Plugins/` by hand. If a plug-in's ZIP holds a `Plugins` folder, copy what is *inside* it: a Mac would replace your whole `Plugins/` with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
+- **Plug-ins on the stick.** Palette joins the 22 plug-ins from 0.0.8, bringing the total to 23 in 0.0.8-fix1. The updated 0.0.7 stick includes fourteen. Chapter 05 shows which six also ship with 0.0.6-alpha. They are in `Plugins/` with the ones you add. An update brings its own copies up to date and leaves yours alone. To add one made for the SP-16, drop its ZIP, unopened, into `updates/`: the launcher puts it in `Plugins/` at the next start. If the ZIP has no `package.txt` in it, extract it and copy its `.clap` file or whole `.lv2` bundle into `Plugins/` by hand. If a plug-in's ZIP holds a `Plugins` folder, copy what is *inside* it: a Mac would replace your whole `Plugins/` with it. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
 - **Stock work comes along.** FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.
 - **No auto standby with the stick in.** The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.
 - **Keep a spare.** Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.
@@ -400,6 +400,7 @@ Since 0.0.8, put **Cirrus** in a track effect slot to capture a loop, or load it
 | **Mystik** | Hand percussion synth |
 | **Necronomicon** | Subharmonic synth with two four-step sequencers (new in 0.0.8) |
 | **Nexus** | Macro oscillator synth |
+| **Palette** | SoundFont and SFZ instrument with six built-in Studies (new in 0.0.8-fix1) |
 | **PRO1** | Mono synth with up to four voices (new in 0.0.8) |
 | **Psychic** | Generative synth with two eight-step sequencers (new in 0.0.8) |
 | **re-encode** | Rhythmic echo and beat cutter (new in 0.0.8) |
@@ -730,7 +731,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 
 - **Sync to a drum machine’s audio.** In UTILITY › SYNC, choose AUDIO IN under SYNC SOURCE SELECT and set AUDIO IN SOURCE. Play a steady beat. When BPM/QUANTIZE shows the tempo, tap BEAT 1 on a downbeat. Use AUDIO IN OFFSET to move DriftOS earlier (−) or later (+) by up to 50 ms.
 - **USB OUT.** Send a track to a channel or pair on a USB audio interface, in MIXER › OUTPUT SETTING.
-- **Projects that keep their samples.** Since 0.0.8, SAVE copies the samples a project uses into its folder, so you can move that folder to another stick. If a sample is missing or does not fit, SAVE still saves the rest and names it. Set UTILITY › SYSTEM › COPY SAMPLES INTO PROJECT to OFF to leave samples where they are.
+- **Projects that keep their samples.** Since 0.0.8, SAVE copies the samples a project uses into its folder, so you can move that folder to another stick. A resume copy can restore patterns without their audio. Each SAVE and SAVE AS checks for missing samples first. Choose CANCEL to reconnect them or SAVE ANYWAY to keep the references. Set UTILITY › SYSTEM › COPY SAMPLES INTO PROJECT to OFF to leave samples where they are.
 - **SAVE TO USB in the DriftOS format.** As in stock, SAVE TO USB saves the project to a stick. In DriftOS it writes a native project. Choose it on the first SAVE or in SAVE AS. The project on the stick is then the open one, so later SAVEs go there, since 0.0.8 without a question. The DriftOS boot stick is a valid destination. OPEN lists the copy under the stick’s label. For a stock package, use SAVE AS PACKAGE instead.
 - **Move a project to another DriftOS machine.** Since 0.0.8, choose PROJECT › SAVE AS PACKAGE › DRIFTOS. One `.driftos` file holds the whole project: every scene, the samples it plays, frozen tracks, and the plug-ins it uses with their settings. If something cannot be found, DriftOS names it before it saves. Copy the file to a `Projects` folder on the other machine's stick and choose it in OPEN. DriftOS asks before it installs a plug-in from the package, says if it is not from a DriftOS release, and never replaces one you have.
 - **RENDER AUDIO with plug-ins.** Stock renders sample tracks only. In DriftOS, PROJECT › RENDER AUDIO includes PLUGIN tracks too. Choose stereo outputs, OUT1-2 to OUT7-8, and individual tracks. Output pairs use the scene routing, and individual tracks include their own inserts. Since 0.0.8, individual tracks follow RENDER MODE: with ARRANGEMENT each one plays the whole song, with the song's mutes and solos. In 0.0.7 they render the current pattern in either mode. Since 0.0.8, DESTINATION <kbd>EXTERNAL</kbd> writes the files to `PIONEER DJ SAMPLER/RenderedAudio/` on a USB stick and asks which one if several are connected. In 0.0.7, EXTERNAL is on the page but always refuses.
@@ -759,7 +760,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 
 **Know before you export to stock**
 
-- **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, then STOCK SP-16, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. Since 0.0.8, the `.tpkg` goes to `PIONEER DJ SAMPLER/Projects/` on that stick, where the stock software lists it. In 0.0.7 it goes at the root of the stick: move it to that folder yourself, and create the folders if they are missing. Your original project stays open. Since 0.0.8, it also writes your unsaved changes to the recovery copy. With RESUME on, the project is open again when you put the stick back, even if you have never saved it.
+- **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, then STOCK SP-16. Name the package and tap SAVE TO USB or SAVE TO INTERNAL. Confirm any replacement and wait for SAVING PACKAGE to finish. From 0.0.8-fix1 the `.tpkg` goes to `PIONEER DJ SAMPLER/Projects/` at the root of either disk. Export older internal packages again so stock can find them. In 0.0.7 it goes at the root of the stick: move it to that folder yourself, and create the folders if they are missing. Your original project stays open. Since 0.0.8, it also writes your unsaved changes to the recovery copy. With RESUME on, the project is open again when you put the stick back, even if you have never saved it.
 - **Chords and strum.** The stock MIDI format has four note fields per step, with one velocity and one length. The stock software plays the first four notes. Save a native `.sixteen` project to keep all eight pitches and strum timing. Since 0.0.8, it also keeps each note’s own velocity and length.
 - **Stock plays the first four bars.** DriftOS keeps bars 5 to 8 in the package, including their steps and locks.
 - **TWO BAND becomes MASTER TEMPO.** DriftOS builds with TWO BAND can restore it when they reopen a matching package.
@@ -796,7 +797,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **Pick a track without a sound.** In UTILITY › PADS & STRIP › TRACK MODE, choose SILENT to select with a pad in TRACK mode or with TRACK + pad from any mode. Choose SHIFT+PAD to select silently only when you hold SHIFT in TRACK mode.
 - **Timing Correct.** Tap the tempo to open BPM/QUANTIZE. Choose a grid and TIMING CORRECT (in 0.0.7, leave LIVE QNT off). Pads play immediately. REC places the note on the nearest line. An early hit plays once, then comes back on the next loop. QUANTIZE OFF keeps your timing.
 - **LIVE QNT.** On BPM/QUANTIZE, choose LIVE QNT and a QUANTIZE grid. With playback running, a short tap between lines plays at the next line even if you lift early. A hit up to 25 ms after a line plays immediately. The window is shorter on fine grids. LIVE QNT needs a QUANTIZE grid other than OFF.
-- **STOP BUTTON.** In UTILITY › PLAYBACK, choose what the first STOP press cuts. By default it stops the sequence, looping samples and the touch strip's REPEAT, while one-shots and effect tails ring on until the second press. Turn FIRST PRESS CUTS LOOPS or FIRST PRESS CUTS REPEAT off to keep either going, or FIRST PRESS CUTS ALL on to cut everything with one press.
+- **STOP BUTTON.** By default the first STOP cuts all samples, including one-shots, and plug-in instruments. Only effect tails ring until the second STOP. Under UTILITY › PLAYBACK, set SAMPLES ON FIRST PRESS to STOP LOOPS to let one-shots finish, or PLAY ON to keep loops too. Turn FIRST PRESS CUTS REPEAT off to keep strip repeats going. FIRST PRESS CUTS ALL cuts effects on the first press as well.
 - **GATE PLAY and PAUSE.** From stop, hold STOP and press PLAY to cue from step 1 without a count-in. Release PLAY to cut voices and tails and return to step 1. Release STOP first and the song plays on. Keep STOP held to cue again with held XY FX. A second STOP clears the effect. During normal playback PLAY pauses loops. On resume, LOOP AFTER REC takes rejoin in phase. Other loops wait for a trigger.
 - **Settings that now work.** Since 0.0.8, these UTILITY settings do what they say: PATTERN SWITCH, SCENE BPM, SONG END, the metronome's MONITOR and INPUT LATENCY. In 0.0.7 you can change them, but nothing happens. SCENE BPM starts at APPLY, which takes a scene's own tempo. ASK lets you choose first and IGNORE keeps the current tempo. UI SCALE and OUTPUT LATENCY never did anything and are gone.
 
@@ -850,7 +851,7 @@ The ten chapters and selected smaller changes in one table.
 | Steps in a pattern | 64 (four bars) | **128** (eight bars) |
 | Insert effects on a track | 2 (FX1, FX2) | **6** devices in a rack |
 | Effect types | The stock set | The stock set **plus 19 more** |
-| Plug-ins | None | **CLAP and LV2** instruments and effects. Since 0.0.8, Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals bring the total to twenty-two plug-ins. The updated 0.0.7 stick includes thirteen instruments and one effect. |
+| Plug-ins | None | **CLAP and LV2** instruments and effects. Palette joins the 22 plug-ins from 0.0.8, bringing the total to 23 in 0.0.8-fix1. The updated 0.0.7 stick includes thirteen instruments and one effect. |
 | MIDI notes per step | 4 | **8** with adjustable strum, Chord Mode and a piano roll |
 | Track types | SAMPLE, THRU, MIDI, TORAIZ AS-1 | SAMPLE, THRU, MIDI, **EXTERNAL SYNTH** (with an AS-1 preset), **PLUGIN**, **DECK** (a whole song). Since 0.0.8, **EXTERNAL MIDI** replaces MIDI and EXTERNAL SYNTH |
 | TIME STRETCH modes | OFF, RESAMPLE, MASTER TEMPO | Those plus **GRAIN**, **WAVE** and **TWO BAND** |
@@ -872,9 +873,9 @@ The ten chapters and selected smaller changes in one table.
 
 ## Get DriftOS
 
-Get the ZIP from the [DriftOS 0.0.8 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8).
+Get the ZIP from the [DriftOS 0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1).
 
-[Get DriftOS](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8) ·
+[Get DriftOS](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1) ·
 [Stick setup](../../README.md#run-on-the-sp-16) ·
 [Full README](../../README.md) ·
 [Report a bug](https://github.com/hdslave/DriftOS/issues)
@@ -890,7 +891,7 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 
 ## Where these facts come from
 
-- The [source at v0.0.8](https://github.com/hdslave/DriftOS/tree/v0.0.8) covers the controls described here. The [bundled plug-in list](https://github.com/hdslave/DriftOS/blob/main/tools/bundled-plugins.tsv) names the plug-ins on the stick.
+- The [source at v0.0.8-fix1](https://github.com/hdslave/DriftOS/tree/v0.0.8-fix1) covers the controls described here. The [bundled plug-in list](https://github.com/hdslave/DriftOS/blob/main/tools/bundled-plugins.tsv) names the plug-ins on the stick.
 - The [single-track editor](index.html#generate) and [eight-track listening lab](generator.html) illustrate GENERATE in the browser. Use DriftOS to check the timing and sound of your project.
 - The stock comparison draws on DriftOS’s import and export code, Pioneer DJ’s operating instructions and the [firmware 1.60 addendum](https://www.bhphotovideo.com/lit_files/775211.pdf) (PDF hosted by B&H). See page 13 for sync sources.
 - Smaller changes: the same source code, and freesp16's list of what is [new compared to the stock software](https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx).

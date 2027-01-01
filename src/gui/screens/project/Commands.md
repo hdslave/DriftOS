@@ -12,8 +12,9 @@ OPEN, DELETE and IMPORT SCENE request a background listing. A late result is ign
 Tap NAME, TIME, SIZE, SCENES or LOCATION to sort, tap again to reverse it, or drag to scroll. TIME starts with the newest save.
 SCENES counts named scenes, loaded tracks and populated patterns once per scene. A dash means the count is unavailable.
 The selection follows the path across sorts and refreshes. OPEN exposes the selector shortcut's actions on the touchscreen.
-SAVE writes the open project without a question. Without a file it asks for a name and a place, as SAVE AS does, and asks
-again only where a project of that name is in the way. A save copies the samples the project uses into it (setting
+Without a file SAVE asks for a name and a place, as SAVE AS does, and confirms replacements.
+Each SAVE and SAVE AS checks the samples in use before writing. Missing files offer CANCEL or SAVE ANYWAY.
+A save copies the samples the project uses into it (setting
 `storage.copySamples`), and its message names those not found and says when some did not fit. A file that is another
 recording than the project's, as another stick can have by the same name, counts as not found.
 CREATE NEW opens an untitled project at once and writes nothing. It asks first only when there are unsaved changes.
@@ -45,7 +46,7 @@ a DriftOS release. An installed plug-in is never replaced, whatever its version.
 the player's own are not in the package.
 CANCEL while a package is saved leaves no package. While plug-ins are installed, it keeps those that are done.
 
-**STOCK SP-16** offers SAVE TO USB for a `.tpkg` in `PIONEER DJ SAMPLER/Projects/` on the selected stick, where the
-stock software lists it. Both accept the boot stick.
+**STOCK SP-16** offers the same destinations. SAVE TO USB and SAVE TO INTERNAL put the `.tpkg` in
+`PIONEER DJ SAMPLER/Projects/` at the root of that disk so the stock software can list it.
 After changing sticks, tap REFRESH. A row from an earlier scan cannot open, rename, duplicate or delete
 a native project on a replacement stick.

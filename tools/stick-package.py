@@ -66,8 +66,8 @@ def identity() -> dict:
         raise SystemExit(2)
     name, version = project.groups()
     suffix = os.environ.get("SP16_RELEASE_SUFFIX", "")
-    if suffix not in ("", "-alpha", "-experimental"):
-        raise Refused("SP16_RELEASE_SUFFIX must be empty, -alpha or -experimental")
+    if suffix not in ("", "-alpha", "-experimental", "-fix1"):
+        raise Refused("SP16_RELEASE_SUFFIX must be empty, -alpha, -experimental or -fix1")
     return {"NAME": name, "DISPLAY_NAME": display[1], "VERSION": version + suffix, "APP_ID": app_id[1]}
 
 
@@ -521,7 +521,7 @@ NOTICES = {
     "NUNITO-LICENSE.txt": "resources/fonts/NUNITO-LICENSE.txt",
     "JETBRAINSMONO-LICENSE.txt": "resources/fonts/JETBRAINSMONO-LICENSE.txt",
 }
-LICENSE_NAME = re.compile(r"(^|/)(licen[sc]e|copying|notice|ofl|third_party)", re.I)
+LICENSE_NAME = re.compile(r"(^|/)(licen[sc]e|copying|notice|ofl|third_party|mit(?:-0)?-.*\.txt$)", re.I)
 
 
 def licenses_text(ident: dict, docs: dict[str, tuple[bytes, int]]) -> str:
@@ -661,6 +661,11 @@ It stays only at some starts: the stick may have a second, hidden partition, as 
 The ZIP is still in updates: the menu says why. Download it again, or free some space.
 Something is wrong with an update: data/bootmenu/replaced has the version before.
 Still stuck? Report it at {REPOSITORY}/issues with the file data/bootmenu/log.txt from your stick.
+
+
+SOURCE CODE
+
+{source_url(ident) or REPOSITORY}
 """
 
 

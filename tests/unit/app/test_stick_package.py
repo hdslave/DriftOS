@@ -495,6 +495,9 @@ class PackageTest(unittest.TestCase):
     def test_experimental_package_matches_its_executable_and_release_tag(self):
         self.check_prerelease_package("-experimental")
 
+    def test_fix1_package_matches_its_executable_and_release_tag(self):
+        self.check_prerelease_package("-fix1")
+
     def test_alpha_package_matches_its_executable_and_release_tag(self):
         self.check_prerelease_package("-alpha")
 
@@ -518,6 +521,8 @@ class PackageTest(unittest.TestCase):
             licenses = archive.read(LICENSES).decode()
             self.assertIn(f"\nversion={version}\n", archive.read(LIST).decode())
             self.assertIn(f"/releases/download/v{version}/{stem}-source.tar.gz", licenses)
+        with zipfile.ZipFile(self.output / f"{stem}-docs.zip") as docs:
+            self.assertIn(f"/releases/download/v{version}/{stem}-source.tar.gz", docs.read("INSTALL.txt").decode())
 
     def test_rejects_wrong_executable(self):
         for label, app, message in [
@@ -650,6 +655,19 @@ class PackageTest(unittest.TestCase):
         shared_license = "plug-ins/Test" + self.license_path[len("Plugins/Test-docs"):]
         self.assertEqual(docs[shared_license], self.license_text)
         self.assertIn(shared_license, docs["PLUGINS.txt"].decode().splitlines())
+
+    def test_individual_mit_notices_reach_the_stick_and_the_manuals(self):
+        notices = {"MIT-CLAP.txt": b"CLAP notice", "MIT-0-dr-flac.txt": b"Decoder notice"}
+        self.set_release(extra=[("PluginDocs/Test-docs/" + name, body) for name, body in notices.items()],
+                         docs_folder="Test-docs", docs_root="PluginDocs")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        docs = self.documents()
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            licenses = archive.read(LICENSES)
+        for name, body in notices.items():
+            self.assertIn(body, licenses)
+            self.assertEqual(docs["plug-ins/Test/" + name], body)
 
     def test_pinned_release_notices(self):
         path = "PluginDocs/Test-docs/LICENSES.txt"

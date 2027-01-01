@@ -18,7 +18,7 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 **Tap** the display. **Press** a physical button. **SHIFT + BACK** means hold SHIFT, press and release BACK, then release SHIFT. In a menu path like **PROJECT > SAVE**, choose the items in order. Number the six knobs below the screen from left to right.
 
-> **About this edition.** This guide covers DriftOS 0.0.8. The screenshots show SP-16 CLASSIC shortly before that release, at revision 0c5ecb8e, so a detail can look different on your sampler. Check **UTILITY > INFORMATION > Version No.** on your sampler.
+> **About this edition.** This guide covers DriftOS 0.0.8-fix1. The screenshots show SP-16 CLASSIC at revision 0c5ecb8e, so a detail can look different on your sampler. Check **UTILITY > INFORMATION > Version No.** on your sampler.
 
 ## Prepare the stick {install}
 
@@ -55,7 +55,7 @@ Your work is in one folder, and it is the one the original SP-16 software uses. 
 
 ### Save inside the SP-16
 
-What you make goes to the stick, also when DriftOS itself is installed inside. Set **UTILITY › SYSTEM › SAVE TO** to **INTERNAL** to keep new work on the internal storage. Projects and samples from both are listed, and a project stays where it is. Without the stick, SAVE offers INTERNAL.
+New work goes to USB by default. For internal storage, choose **INTERNAL** under **UTILITY › SYSTEM › SAVE TO**. Projects stay where you save them. While a computer has the internal disk, choose USB STICK.
 
 ### Samples from a computer
 
@@ -259,10 +259,10 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 
 ## Play, pause, stop and cue {transport}
 
-A sequencer can be stopped while a cymbal decays. The second STOP is the quickest way to establish silence before your next test.
+A reverb can ring after the samples stop. The second STOP is the quickest way to establish silence before your next test.
 
 | PLAY in motion | Pauses and fades ordinary loops. On resume they wait for a new trigger. A LOOP AFTER REC take follows the phrase. One-shots, tails and strip REPEAT can continue. |
-| First STOP | Ends the run. By default loops fade, strip REPEAT stops and DECK tracks stop. A fresh pad hit restarts repeat. One-shots and effect tails can finish naturally. |
+| First STOP | Stops one-shots, loops, plug-in instruments, strip REPEAT and DECK tracks by default. Only effects ring out. A pad hit restarts repeat. |
 | Second STOP | Cuts voices and tails. Use this after testing a long delay or a latched effect. |
 | GATE PLAY | From stop, hold STOP and press PLAY on the same device. Hear step 1 immediately, without count-in. Release PLAY to cut and return to the start. Release STOP first instead and the song plays on. |
 
@@ -270,7 +270,7 @@ A sequencer can be stopped while a cymbal decays. The second STOP is the quickes
 
 Hold STOP and tap PLAY repeatedly. Try releasing on the third kick. When a cue lands well, let go of STOP before PLAY to keep it running. A held XY gesture or its HOLD latch can carry across these cues. A second STOP clears it.
 
-**UTILITY > PLAYBACK > STOP BUTTON** remembers three machine preferences. Disable FIRST PRESS CUTS LOOPS or REPEAT to let that part continue. Enable FIRST PRESS CUTS ALL for a hard first stop. A received MIDI Stop behaves like a pause and can leave loops and repeats running.
+In **UTILITY > PLAYBACK > STOP BUTTON**, set SAMPLES ON FIRST PRESS to STOP ALL (default), STOP LOOPS or PLAY ON. Disable FIRST PRESS CUTS REPEAT to keep repeats going. FIRST PRESS CUTS ALL cuts effects too. A received MIDI Stop behaves like a pause and can leave loops and repeats running.
 
 > PAD STARTS SEQUENCE in PLAYBACK lets a pad launch the run. Turn it off when you want to audition sounds from silence.
 
@@ -1042,7 +1042,7 @@ Create **Chords/User.tsv** in the active library before launch. Save it as UTF-8
 | 9 | The pitch class of the root, A. Use -1 to detect it automatically. |
 | 57,60,64 | The MIDI note numbers for A, C and E. Use each note once. |
 
-Up to 512 sets fit within a 1 MiB file. See the [format example at this revision](https://github.com/hdslave/DriftOS/blob/v0.0.8/docs/chords.md).
+Up to 512 sets fit within a 1 MiB file. See the [format example at this revision](https://github.com/hdslave/DriftOS/blob/v0.0.8-fix1/docs/chords.md).
 
 ### Voice limits
 
@@ -1140,7 +1140,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-**Plugins/** has twenty-two plug-ins. Their guides are in the ZIP that ends in **-docs.zip**. Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals are new in 0.0.8.
+**Plugins/** has 23 plug-ins, including Palette in 0.0.8-fix1. Find their guides in **-docs.zip**.
 
 @bundle
 
@@ -1589,12 +1589,12 @@ VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and
 
 A project is one folder with the music and the samples it uses. Copy the folder to move it.
 
-1. Tap the paper icon for **PROJECT**. The first **SAVE** asks for a name and place. Later ones update the project at once. **SAVE AS** goes on in a new copy. **SAVE TO USB** writes in **PIONEER DJ SAMPLER/Projects/** on the stick. **CREATE NEW** opens an empty project.
+1. Tap the paper icon for **PROJECT**. The first **SAVE** asks for a name and place. Later ones update the same project. **SAVE AS** goes on in a new copy. **SAVE TO USB** writes in **PIONEER DJ SAMPLER/Projects/** on the stick. **CREATE NEW** opens an empty project.
 2. **OPEN** scans storage in the background. Sort by NAME, SIZE, SCENES, LOCATION or TIME. SCENES counts populated scenes. Tap a heading again to reverse it. Tap a project to select it, again to open it. **ACTIONS** renames, duplicates or deletes.
 3. After changing a stick, tap **REFRESH**. CANCEL stops waiting, but an import that is already writing finishes in the background.
 4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit it. Leave the DriftOS stick in: without it DriftOS closes, and unsaved edits can be lost. SAVE once that stick can be written, or SAVE TO USB on another.
 5. **PROJECT IMPORTED** names settings of another app that DriftOS does not use. They stay in the original file and in packages saved from the project.
-6. SAVE names samples and plug-ins' files it could not find or fit. **UTILITY > SYSTEM > COPY SAMPLES INTO PROJECT** on OFF leaves samples in place. **MISSING SAMPLES** lists files that Sample tracks still need in any scene. Put one back at its old path or reassign it.
+6. A resume copy keeps patterns and sample names without audio or plug-in states. Each SAVE checks for missing samples. Choose **CANCEL** to reconnect them or **SAVE ANYWAY**. Turn **COPY SAMPLES INTO PROJECT** off in UTILITY > SYSTEM to leave samples in place.
 
 ### Recovery and undo
 
@@ -1636,7 +1636,7 @@ Keep a native **.sixteen** project as the working master. Export a package to mo
 
 | OPEN stock | Reads stock projects, packages and supported sidecars. A stock project opens even if its DriftOS copy cannot be saved. Check sample links, routing and an arrangement transition after import. An ambiguous missing path stays missing. |
 | SAVE AS PACKAGE > DRIFTOS | Puts the project, its samples, frozen tracks and plug-ins into one **.driftos** file for another machine with DriftOS. It names what it cannot find before it saves. OPEN makes a project of the file and asks before it installs plug-ins. Yours are never replaced. WAVs, SoundFonts and SFZ instruments that plug-ins play go along. |
-| SAVE AS PACKAGE > STOCK SP-16 | Exports a stock-compatible **.tpkg** without plug-ins. SAVE TO USB writes to PIONEER DJ SAMPLER/Projects/ on the stick, where stock lists its packages. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
+| SAVE AS PACKAGE > STOCK SP-16 | Exports a **.tpkg** without plug-ins. Choose USB or INTERNAL. Stock lists it in PIONEER DJ SAMPLER/Projects/ at the disk root. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |
 | IMPORT TO TRACK | Select a MIDI file in UTILITY > SYSTEM > FILES and insert it on the selected track. Check the destination, then inspect events in SEQUENCE or ROLL. |
 
@@ -1799,7 +1799,7 @@ A row marked CONFIG is set at launch. Review **driftos.conf** before changing a 
 
 ## Edition and credits {edition}
 
-This edition describes the [DriftOS 0.0.8 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8).
+This edition describes the [DriftOS 0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1).
 
 ### The instrument
 
