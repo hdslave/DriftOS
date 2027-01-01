@@ -1878,6 +1878,106 @@ TEST_CASE("surface in the app: two TRACK SETTING taps move track data and steps"
     CHECK(sc.patterns[0].cells[1][8].trig == model::Trig::Full);
 }
 
+TEST_CASE("SCENE MANAGER PATTERN overwrite reaches the engine stopped, playing and queued", "[scene-manager]")
+{
+    enum class Phase { Stopped, Playing, Queued };
+    const auto phase = GENERATE(Phase::Stopped, Phase::Playing, Phase::Queued);
+    CAPTURE(static_cast<int>(phase));
+    auto project = model::newProject();
+    project->settings.tempo = 120;
+    auto& patterns = project->scenes[0].patterns;
+    patterns[0].cells[3][0].trig = model::Trig::Full;
+    patterns[0].setLock({0, 3, model::LockSlot::Volume, 40.0});
+    patterns[1].cells[1][0].trig = model::Trig::Full;
+    patterns[1].setLock({0, 1, model::LockSlot::Volume, 50.0});
+    const auto original = patterns[1];
+    edit::CommandBus bus;
+    bus.replaceProject(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    engine.sync().installProject(bus.project());
+    app::GuiHost host(bus, &engine, {});
+    auto& shell = host.shell();
+    gui::DrawList dl;
+    double now = 1000;
+    const auto frame = [&](int blocks) {
+        engine.engine().process({.frames = blocks * engine::kBlockFrames});
+        engine.collect();
+        bus.flush();
+        const auto feed = engine.feed();
+        app::fillUiState(shell.state(), bus.project(), &feed);
+        now += blocks * 64000.0 / 44100.0;
+        host.surface().frame(now, &feed);
+        host.router().frame(now);
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto tap = [&](float x, float y) {
+        for (auto edge : {gui::touch::kDown, gui::touch::kUp})
+        {
+            hal::ControlEvent e;
+            e.kind = Kind::Touch;
+            e.control = Control::Screen;
+            e.x = static_cast<std::int16_t>(x / gui::touch::kToCanvas);
+            e.y = static_cast<std::int16_t>(y / gui::touch::kToCanvas);
+            e.value = static_cast<std::int16_t>(edge);
+            host.control(e, now);
+            frame(12);
+        }
+    };
+    const auto drew = [&](std::string_view text) {
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
+                return true;
+        return false;
+    };
+    const auto play = [&] {
+        REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+        frame(32);
+    };
+    frame(16);
+    REQUIRE(shell.open("sceneManager"));
+    frame(16);
+    tap(100, 200); // PATTERN
+    tap(264, 364); // pattern 1
+    tap(320, 568); // COPY
+    if (phase == Phase::Queued)
+        play();
+    tap(328, 364); // pattern 2
+    if (phase == Phase::Playing)
+        play();
+    if (phase == Phase::Queued)
+        REQUIRE(engine.feed().pendingPattern == 1);
+    else
+        REQUIRE(engine.feed().pattern == 1);
+    tap(520, 568); // PASTE
+    REQUIRE(shell.popupOpen());
+    REQUIRE(patterns[1] == original);
+    tap(864, 442); // OVERWRITE
+    REQUIRE_FALSE(shell.popupOpen());
+    CHECK(drew("Pattern 2 pasted to scene 1"));
+    REQUIRE(patterns[1] == patterns[0]);
+    const auto before = engine.feed().trackHits;
+    if (phase == Phase::Stopped)
+        play();
+    for (int i = 0; i < 100; ++i)
+        frame(16); // cross a full bar and check the actual note router
+    REQUIRE(engine.feed().pattern == 1);
+    CHECK(engine.feed().trackHits[3] > before[3]);
+    CHECK(engine.feed().trackHits[1] == before[1]);
+    tap(520, 568); // identical repeat
+    REQUIRE(shell.popupOpen());
+    tap(864, 442);
+    CHECK(drew("Pattern unchanged"));
+    REQUIRE(bus.undo());
+    CHECK(patterns[1] == original);
+    const auto restored = engine.feed().trackHits;
+    for (int i = 0; i < 100; ++i)
+        frame(16);
+    CHECK(engine.feed().trackHits[1] > restored[1]);
+    CHECK(engine.feed().trackHits[3] == restored[3]);
+}
+
 TEST_CASE("surface in the app: ARRANGER knobs append and edit the focused song row", "[arranger]")
 {
     Rig r;
