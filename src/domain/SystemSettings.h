@@ -37,6 +37,10 @@ enum class MidiField : unsigned char
     XyY,
     XyTouch,
     XyInvert,
+    PadX,
+    PadY,
+    PadTouch,
+    PadInvert,
     PluginThru,
     PluginCapture,
     ProgramPerPattern, // OUT only
@@ -46,7 +50,7 @@ struct MidiTarget
 {
     bool output = false;
     MidiField field = MidiField::Clock;
-    int track = 0; // Channel only
+    int track = 0; // channel, track pad and plug-in destinations
 };
 
 int midiValue(const model::Project& p, const MidiTarget& t) noexcept;

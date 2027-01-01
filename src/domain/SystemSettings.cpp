@@ -48,6 +48,10 @@ int clampMidi(const MidiTarget& t, int v) noexcept
         return std::clamp(v, -1, 119);
     if (t.field == MidiField::XyInvert)
         return std::clamp(v, 0, 3);
+    if (t.field == MidiField::PadX || t.field == MidiField::PadY || t.field == MidiField::PadTouch)
+        return std::clamp(v, -1, 119);
+    if (t.field == MidiField::PadInvert)
+        return std::clamp(v, 0, 3);
     if (t.field == MidiField::PluginThru)
         return std::clamp(v, 0, 32);
     if (t.field == MidiField::PluginCapture)
@@ -67,6 +71,10 @@ void writeMidi(model::Project& p, const MidiTarget& t, int v) noexcept
     case MidiField::XyY: port.xyY = v; break;
     case MidiField::XyTouch: port.xyTouch = v; break;
     case MidiField::XyInvert: port.xyInvert = v; break;
+    case MidiField::PadX: port.padX[static_cast<std::size_t>(trackOf(t.track))] = v; break;
+    case MidiField::PadY: port.padY[static_cast<std::size_t>(trackOf(t.track))] = v; break;
+    case MidiField::PadTouch: port.padTouch[static_cast<std::size_t>(trackOf(t.track))] = v; break;
+    case MidiField::PadInvert: port.padInvert[static_cast<std::size_t>(trackOf(t.track))] = v; break;
     case MidiField::PluginThru: port.pluginThru[static_cast<std::size_t>(trackOf(t.track))] = v; break;
     case MidiField::PluginCapture: port.pluginCapture[static_cast<std::size_t>(trackOf(t.track))] = v; break;
     case MidiField::Clock: port.clock = v != 0; break;
@@ -263,6 +271,10 @@ constexpr KeyRow kMidiKeys[] = {
     {"midi.out.xyY", true, MidiField::XyY},
     {"midi.out.xyTouch", true, MidiField::XyTouch},
     {"midi.out.xyInvert", true, MidiField::XyInvert},
+    {"midi.out.padX", true, MidiField::PadX},
+    {"midi.out.padY", true, MidiField::PadY},
+    {"midi.out.padTouch", true, MidiField::PadTouch},
+    {"midi.out.padInvert", true, MidiField::PadInvert},
     {"midi.out.pluginThru", true, MidiField::PluginThru},
     {"midi.out.pluginCapture", true, MidiField::PluginCapture},
     {"midi.out.programScope", true, MidiField::ProgramPerPattern},
@@ -289,6 +301,10 @@ int midiValue(const model::Project& p, const MidiTarget& t) noexcept
     case MidiField::XyY: return port.xyY;
     case MidiField::XyTouch: return port.xyTouch;
     case MidiField::XyInvert: return port.xyInvert;
+    case MidiField::PadX: return port.padX[static_cast<std::size_t>(trackOf(t.track))];
+    case MidiField::PadY: return port.padY[static_cast<std::size_t>(trackOf(t.track))];
+    case MidiField::PadTouch: return port.padTouch[static_cast<std::size_t>(trackOf(t.track))];
+    case MidiField::PadInvert: return port.padInvert[static_cast<std::size_t>(trackOf(t.track))];
     case MidiField::PluginThru: return port.pluginThru[static_cast<std::size_t>(trackOf(t.track))];
     case MidiField::PluginCapture: return port.pluginCapture[static_cast<std::size_t>(trackOf(t.track))];
     case MidiField::Clock: return port.clock ? 1 : 0;

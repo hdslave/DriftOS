@@ -126,10 +126,16 @@ void MidiStage::performanceOut(const BlockContext& ctx, std::uint32_t ports) noe
     if (loadingPrograms_ || !out_[static_cast<unsigned>(Enable::NoteCc)])
         ports = 0;
     const auto& xy = engine_->xyFx();
-    xyMidi_.process(ports, xy.held() || xy.engaged(), xy.x(), xy.y(), ctx.frames, static_cast<int>(ctx.sampleRate / 100.0),
-                    [this](auto mask, int channel, int cc, int value) {
-                        sendCc(mask, channel, cc, value, blockStart_);
-                    });
+    const auto send = [this](auto mask, int channel, int cc, int value) {
+        sendCc(mask, channel, cc, value, blockStart_);
+    };
+    const int interval = static_cast<int>(ctx.sampleRate / 100.0);
+    xyMidi_.process(ports, xy.held() || xy.engaged(), xy.x(), xy.y(), ctx.frames, interval, send);
+    const int track = trackPad_.track - 1;
+    const int scene = engine_->router().scene();
+    const bool valid = track >= 0 && track < base::kTracks && scene == trackPad_.scene &&
+                       model::isExternalMidi(engine_->router().settings(scene, track).type);
+    trackPad_.process(padMidi_, ports, valid ? outChannel(track) : 0, ctx.frames, interval, send);
     for (int t = 0; t < base::kTracks; ++t)
     {
         auto& state = pluginRoutes_.generated_[static_cast<unsigned>(t)];

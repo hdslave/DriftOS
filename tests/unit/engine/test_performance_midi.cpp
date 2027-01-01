@@ -114,3 +114,27 @@ TEST_CASE("Plugin output plays a different track while REC captures notes and du
     block();
     CHECK(r.of(seqtest::NoteKind::Off, 2).size() == 2);
 }
+
+TEST_CASE("Track XY follows the external channel and releases its touch gate", "[midi]")
+{
+    using namespace engine::midi_rt;
+    XyMidi midi;
+    TrackPad pad {10, 91, 80, 74, 71, 85, 2, 0};
+    std::vector<std::array<int, 3>> messages;
+    const auto send = [&](auto, int ch, int cc, int v) { messages.push_back({ch + 1, cc, v}); };
+    pad.process(midi, 1, 3, 64, 480, send);
+    REQUIRE(messages.size() == 3);
+    CHECK(messages[0] == std::array<int, 3>{3, 85, 127});
+    CHECK(messages[1] == std::array<int, 3>{3, 74, 91});
+    CHECK(messages[2] == std::array<int, 3>{3, 71, 47});
+    pad.process(midi, 1, 3, 64, 480, send);
+    CHECK(messages.size() == 3);
+    pad.process(midi, 1, 8, 64, 480, send);
+    REQUIRE(messages.size() == 7);
+    CHECK(messages[3] == std::array<int, 3>{3, 85, 0});
+    CHECK(messages[4] == std::array<int, 3>{8, 85, 127});
+    TrackPad {}.process(midi, 1, 0, 64, 480, send);
+    CHECK(messages.back() == std::array<int, 3>{8, 85, 0});
+    pad.process(midi, 0, 8, 64, 480, send);
+    CHECK(messages.size() == 8);
+}

@@ -200,3 +200,25 @@ TEST_CASE("system settings: AT RELEASE of the project and of an AFTERTOUCH SETTI
     CHECK(bus.undo());
     CHECK(p.ribbon.aftertouch[3].release == 7);
 }
+
+TEST_CASE("External MIDI XY mappings follow track numbers across scenes and undo independently", "[midi]")
+{
+    edit::CommandBus bus;
+    const auto& out = bus.project().midi.output;
+    CHECK(out.padX[2] == 85);
+    CHECK(out.padY[2] == 86);
+    CHECK(out.padTouch[2] == -1);
+    REQUIRE(sys::setProjectSetting(bus, "midi.out.padX", 18, 74));
+    CHECK(sys::projectSetting(bus.project(), "midi.out.padX", 2) == 74);
+    CHECK(out.padX[1] == 85);
+    CHECK(out.xyX == 85);
+    CHECK(out.padY[2] == 86);
+    CHECK(out.padTouch[2] == -1);
+    CHECK(out.padInvert[2] == 0);
+    CHECK(out.pluginThru[2] == 0);
+    REQUIRE(sys::setProjectSetting(bus, "midi.out.padTouch", 2, 120));
+    CHECK(out.padTouch[2] == 119);
+    CHECK(bus.undo());
+    CHECK(out.padTouch[2] == -1);
+    CHECK(out.padX[2] == 74);
+}

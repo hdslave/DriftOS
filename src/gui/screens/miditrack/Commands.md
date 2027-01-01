@@ -16,3 +16,9 @@ Pad uses a positive velocity for a physical press and zero for touch. Release id
 −1 for touch. The hardware command `chords.pad` carries the pad index, source and velocity (zero on release).
 The surface reads `chords.locked` to capture pads on other screens. MenuTurn adjusts the NOTE card's six
 controls, with zero detents on the first column toggling Chord Lock. AutoBuild toggles automatic page selection for filled steps in this session.
+
+## External MIDI XY
+
+The MIDI XY tile below the mixer opens `track.midiXy`. The page sends `midi.xy` with the packed track scope in a and two 7-bit positions in b and c. A negative a releases the pad. The page also releases it before leaving, changing tracks or opening a popup. The audio thread applies axis reversal and uses the track’s current output channel.
+
+The controls write `midi.out.channel`, `midi.out.padX`, `midi.out.padY`, `midi.out.padTouch` and `midi.out.padInvert` through the project settings store, scoped by zero-based track number. The shared XY FX pad retains its own output mapping.

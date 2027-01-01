@@ -21,6 +21,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/miditrack/MidiXy.h"
 #include "gui/screens/miditrack/MidiCcStrip.h"
 #include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/widgets/TrackTile.h"
@@ -491,6 +492,17 @@ void registerMidiTrack(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     bodies.add("PianoKeyboard", &makeNote);
     bodies.add("CcCards", &makeCc);
+    bodies.add("MidiXy", +[](const ScreenSpec&, const BodyArgs& a) -> std::unique_ptr<Widget> {
+        return std::make_unique<MidiXy>(a.host);
+    });
+    screens.add(ScreenSpec {.id = "track.midiXy",
+                            .title = "MIDI XY",
+                            .parent = "track.menu",
+                            .body = BodyTemplate::Full,
+                            .contextBar = ContextBarKind::TrackContext,
+                            .rail = {},
+                            .bodyComponent = "MidiXy",
+                            .strip = MidiXy::strip});
     screens.add(ScreenSpec {.id = "track.note",
                             .title = "MIDI NOTE",
                             .parent = "track.menu",

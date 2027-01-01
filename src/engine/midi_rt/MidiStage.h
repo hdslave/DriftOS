@@ -118,6 +118,7 @@ public:
         return (output ? out_ : in_)[static_cast<std::size_t>(which)];
     }
     void setInChannel(int track, int channel) noexcept;  // 0 = OFF, 1–16
+    void setTrackPad(TrackPad pad) noexcept { trackPad_ = pad; }
     void setXyMidi(int index, int value) noexcept;
     void setPluginMidi(int source, int route, int capture) noexcept;
     void collectPluginNotes(const BlockContext& ctx) noexcept;
@@ -285,6 +286,8 @@ private:
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
     void sendCc(std::uint32_t ports, int ch, int cc, int value, std::int64_t at) noexcept;
 
+    TrackPad trackPad_ {};
+    XyMidi padMidi_;
     XyMidi xyMidi_;
     PluginRouting pluginRoutes_;
     void performanceOut(const BlockContext& ctx, std::uint32_t ports) noexcept;

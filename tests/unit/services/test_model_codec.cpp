@@ -1392,6 +1392,10 @@ TEST_CASE("Project saves a grid groove, XY mapping and per-track plug-in routing
     auto& m = p->midi.output;
     m.pluginThru[5] = 24;
     m.pluginCapture[5] = 17;
+    m.padX[5] = 74;
+    m.padY[5] = 71;
+    m.padTouch[5] = 85;
+    m.padInvert[5] = 2;
     m.xyChannel = 14;
     m.xyX = -1;
     m.xyTouch = 73;

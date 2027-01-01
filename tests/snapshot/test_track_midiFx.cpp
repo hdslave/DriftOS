@@ -279,3 +279,48 @@ TEST_CASE("midi fx: the page's rail, the strip's SHIFT layer, FREEZE TO PATTERN 
     fx.settle();
     CHECK(fx.sent.back() == "midiFx.freeze 1 0 0"); // nothing queued: the shown pattern itself
 }
+
+TEST_CASE("External MIDI has a playable XY page below its compact mixer", "[snapshot][midi-xy]")
+{
+    MidiFxFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    CHECK(fx.drew("MIDI MIXER"));
+    CHECK(fx.drew("MIDI XY"));
+    fx.tap({912, 356, 112, 80});
+    REQUIRE(fx.shell->current().id == "track.midiXy");
+    CHECK(fx.drew("TOUCH CC"));
+    CHECK(fx.drew("REVERSE"));
+    REQUIRE(fx.column(1).spec);
+    fx.send(hal::Control::Knob2, Kind::Turn, 1);
+    CHECK(fx.values.get("midi.out.padX", 0) == 86);
+    CHECK(fx.values.get("midi.out.padX", 1) == 85);
+    CHECK(fx.values.get("midi.out.xyX", 0) == 85);
+    fx.touch(32, 164, gui::touch::kDown);
+    CHECK(fx.drew("TOUCH ON"));
+    fx.touch(820, 620, gui::touch::kDrag);
+    CHECK(fx.sentAny("midi.xy 0 127 0"));
+    fx.touch(820, 620, gui::touch::kUp);
+    CHECK(fx.drew("TOUCH OFF"));
+    CHECK(fx.sentAny("midi.xy -1 0 0"));
+    fx.tap({848, 307, 416, 76});
+    REQUIRE(fx.list() != nullptr);
+    fx.send(hal::Control::Selector, Kind::Turn, -1);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    CHECK(fx.values.get("midi.out.padX", 0) == 85);
+
+    fx.values.set("track.type", 1, 2);
+    fx.touch(240, 260, gui::touch::kDown);
+    fx.sent.clear();
+    fx.shell->selectTrack(2);
+    fx.settle();
+    CHECK(fx.sentAny("midi.xy -1 0 0"));
+    fx.send(hal::Control::Knob3, Kind::Turn, 1);
+    CHECK(fx.values.get("midi.out.padY", 0) == 86);
+    CHECK(fx.values.get("midi.out.padY", 1) == 87);
+    fx.touch(200, 350, gui::touch::kDown);
+    fx.sent.clear();
+    fx.send(hal::Control::Back, Kind::Press);
+    CHECK(fx.sentAny("midi.xy -1 0 0"));
+    CHECK(fx.shell->current().id == "track.menu");
+}

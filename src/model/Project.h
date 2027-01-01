@@ -103,6 +103,13 @@ struct RibbonSettings // RibbonData
 
 inline constexpr std::array<int, base::kTracks> kDefaultChannels {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 
+constexpr std::array<int, base::kTracks> padDefaults(int cc)
+{
+    std::array<int, base::kTracks> values {};
+    values.fill(cc);
+    return values;
+}
+
 struct MidiPortSettings // MidiSettingData Input / Output
 {
     bool clock = true, startStop = true, noteCc = true, songPosition = true;
@@ -111,6 +118,9 @@ struct MidiPortSettings // MidiSettingData Input / Output
     int xyY = 86;
     int xyTouch = -1;
     int xyInvert = 0;
+    // MIDI XY follows the same track-number scope as the outgoing channel map.
+    std::array<int, base::kTracks> padX = padDefaults(85), padY = padDefaults(86);
+    std::array<int, base::kTracks> padTouch = padDefaults(-1), padInvert {};
     std::array<int, base::kTracks> pluginThru {};
     std::array<int, base::kTracks> pluginCapture {};
     bool programPerPattern = false; // output only

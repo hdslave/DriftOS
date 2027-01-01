@@ -71,6 +71,24 @@ struct XyMidi
     }
 };
 
+// One finger controls the selected external instrument. Its track and controller numbers travel
+// with the coordinates, so a busy UI cannot queue stale moves after a release or a change of track.
+struct TrackPad
+{
+    std::uint8_t track = 0, x = 0, y = 0; // 1-based track, zero on release
+    std::int8_t xCc = -1, yCc = -1, touchCc = -1;
+    std::uint8_t reverse = 0, scene = 0;
+
+    template<class Send>
+    void process(XyMidi& midi, std::uint32_t ports, int channel, int frames, int interval, Send send) const noexcept
+    {
+        const bool down = track > 0 && track <= base::kTracks && channel > 0 && channel <= base::kMidiChannels;
+        if (down)
+            midi.map = {channel, xCc, yCc, touchCc, reverse};
+        midi.process(ports, down, x / 127.0f, y / 127.0f, frames, interval, send);
+    }
+};
+
 struct PluginRouting
 {
     struct Generated
