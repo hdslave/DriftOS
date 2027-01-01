@@ -51,8 +51,8 @@ public:
     // <dir>/<fileName(scale)>; when that file is missing, the copy built into the program for that scale (embedded()).
     bool loadFrom(std::string_view dir, float scale, std::string& error);
     // The atlas built into the program for `scale` (empty: none). The unit's build carries its 0.625 atlas, so it draws
-    // text wherever it is started from (a boot menu runs it from a RAM disk, far from resources/).
-    static std::span<const unsigned char> embedded(float scale) noexcept;
+    // text wherever it is started from (a boot menu runs it from a RAM disk, far from resources/). It is unpacked here.
+    static std::vector<unsigned char> embedded(float scale);
     static std::string fileName(float scale); // "atlas-inter-4.1-0.625.bin"
     // The scales resources/atlas carries, ascending.
     static constexpr float kScales[] = {0.625f, 1.0f};

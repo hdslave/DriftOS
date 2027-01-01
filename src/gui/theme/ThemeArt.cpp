@@ -4,6 +4,7 @@
 #include "gui/theme/ThemeArt.h"
 
 #include "gui/core/Layout.h"
+#include "gui/render/Packed.h"
 #include "gui/theme/CloudPop.h"
 #include "gui/theme/Theme.h"
 
@@ -12,6 +13,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 // The labels are global and hidden, so the code addresses them directly (as local labels, reached through the GOT,
@@ -27,8 +29,8 @@ asm(".section .rodata\n"
     ".hidden freesp16_flare_end\n"
     "freesp16_flare_end:\n"
     ".previous\n");
-extern "C" __attribute__((visibility("hidden"))) const std::uint32_t freesp16_flare_begin[];
-extern "C" __attribute__((visibility("hidden"))) const std::uint32_t freesp16_flare_end[];
+extern "C" __attribute__((visibility("hidden"))) const unsigned char freesp16_flare_begin[];
+extern "C" __attribute__((visibility("hidden"))) const unsigned char freesp16_flare_end[];
 #endif
 
 #if defined(APP_CLOUD_POP)
@@ -38,13 +40,17 @@ asm(".section .rodata\n"
     ".hidden driftos_cloud_pop\n"
     "driftos_cloud_pop:\n"
     ".incbin \"" APP_CLOUD_POP "\"\n"
+    ".globl driftos_cloud_pop_end\n"
+    ".hidden driftos_cloud_pop_end\n"
+    "driftos_cloud_pop_end:\n"
     ".balign 16\n"
     ".globl driftos_cloud_beats\n"
     ".hidden driftos_cloud_beats\n"
     "driftos_cloud_beats:\n"
     ".incbin \"" APP_CLOUD_BEATS "\"\n"
     ".previous\n");
-extern "C" __attribute__((visibility("hidden"))) const std::uint32_t driftos_cloud_pop[];
+extern "C" __attribute__((visibility("hidden"))) const unsigned char driftos_cloud_pop[];
+extern "C" __attribute__((visibility("hidden"))) const unsigned char driftos_cloud_pop_end[];
 extern "C" __attribute__((visibility("hidden"))) const std::uint32_t driftos_cloud_beats[];
 #endif
 
@@ -59,7 +65,29 @@ constexpr float kPanelScale = 800.0f / 1280.0f; // lint-ok: canvas lpx → panel
 constexpr int kPrintW = 800, kPrintH = 160, kPrintMiddle = 43;
 constexpr int kWashW = kPanelW, kWashH = static_cast<int>(tk::sizeKnobStrip * kPanelScale);
 
+[[maybe_unused]] std::vector<std::uint32_t> backdrop(std::span<const unsigned char> packed)
+{
+    constexpr auto count = std::size_t {kPanelW} * kPanelH;
+    auto pixels = unpackPicture(packed, count);
+    pixels.resize(count, 0xff000000u); // black in place of a damaged one
+    return pixels;
+}
+
+#if defined(APP_DRIFTOS_FLARE)
+const std::vector<std::uint32_t>& flarePixels()
+{
+    static const auto pixels = backdrop({freesp16_flare_begin, freesp16_flare_end});
+    return pixels;
+}
+#endif
+
 #if defined(APP_CLOUD_POP)
+const std::vector<std::uint32_t>& skyPixels()
+{
+    static const auto pixels = backdrop({driftos_cloud_pop, driftos_cloud_pop_end});
+    return pixels;
+}
+
 // Diffuse the sky once on a quarter-size grid. Each cell covers a 4 × 4 patch of the
 // original. The final horizontal pass lets red and blue travel half a cell apart from
 // green, so the bright contours of bubbles scatter into colour inside the glass.
@@ -69,6 +97,8 @@ class FrostedSky
     std::vector<std::uint32_t> pixels;
 
 public:
+    const std::uint32_t* const original = skyPixels().data(); // the clear sky, kPanelW × kPanelH
+
     FrostedSky() : pixels(w * h)
     {
         for (int y = 0; y < h; ++y)
@@ -78,7 +108,7 @@ public:
                 for (int j = 0; j < scale; ++j)
                     for (int i = 0; i < scale; ++i)
                     {
-                        const auto pixel = driftos_cloud_pop[(y * scale + j) * kPanelW + x * scale + i];
+                        const auto pixel = original[(y * scale + j) * kPanelW + x * scale + i];
                         r += (pixel >> 16) & 255u;
                         g += (pixel >> 8) & 255u;
                         b += pixel & 255u;
@@ -116,7 +146,7 @@ public:
         const int ix = std::min(static_cast<int>(x), stride - 2);
         const int iy = std::min(static_cast<int>(y), rows - 2);
         const float fx = x - static_cast<float>(ix), fy = y - static_cast<float>(iy);
-        const auto* s = (clear ? driftos_cloud_pop : pixels.data()) + iy * stride + ix;
+        const auto* s = (clear ? original : pixels.data()) + iy * stride + ix;
         return mix(mix(s[0], s[1], fx), mix(s[stride], s[stride + 1], fx), fy);
     }
 };
@@ -166,7 +196,7 @@ struct LensPoint
     {
         const float sx = static_cast<float>(x) + 0.5f - nx * bend * depth;
         const float sy = static_cast<float>(y) + 0.5f - ny * bend * depth;
-        auto direct = bend > 0 ? frost.sample(sx, sy, true) : driftos_cloud_pop[y * kPanelW + x];
+        auto direct = bend > 0 ? frost.sample(sx, sy, true) : frost.original[y * kPanelW + x];
         if (dispersion > 0.1f)
         {
             const auto red = frost.sample(sx - nx * dispersion, sy - ny * dispersion, true);
@@ -187,7 +217,7 @@ struct CloudLenses
     static constexpr int width = cloud::padW;
     static constexpr int height = cloud::padH;
     FrostedSky frost;
-    std::vector<std::uint32_t> sky {driftos_cloud_pop, driftos_cloud_pop + kPanelW * kPanelH};
+    std::vector<std::uint32_t> sky = skyPixels();
     std::array<std::uint32_t, width * height> rim {}, focus {};
     std::array<float, base::kTracks> loadedOpacity {}, selectedOpacity {};
     static constexpr int headerW = kPanelW / 4;
@@ -620,15 +650,20 @@ struct PrintCrops
 };
 } // namespace
 
+void unpackBackdrops()
+{
+#if defined(APP_DRIFTOS_FLARE)
+    (void) flarePixels();
+#endif
+#if defined(APP_CLOUD_POP)
+    (void) skyPixels();
+#endif
+}
+
 void drawFlare(DrawList& dl, RectF bounds)
 {
 #if defined(APP_DRIFTOS_FLARE)
-    static const Image flare = [] {
-        const auto words = static_cast<std::size_t>(freesp16_flare_end - freesp16_flare_begin);
-        if (words != static_cast<std::size_t>(kPanelW) * kPanelH)
-            return Image {};
-        return Image {freesp16_flare_begin, kPanelW, kPanelH, kPanelW, 1, {}, true};
-    }();
+    static const Image flare {flarePixels().data(), kPanelW, kPanelH, kPanelW, 1, {}, true};
     dl.image(bounds, flare);
 #else
     (void) dl;
@@ -640,7 +675,7 @@ void drawCloudPop(DrawList& dl, RectF bounds, bool grid)
 {
 #if defined(APP_CLOUD_POP)
     // gen_image checks the dimensions at build time.
-    static const Image sky {driftos_cloud_pop, kPanelW, kPanelH, kPanelW, 1, {}, true};
+    static const Image sky {skyPixels().data(), kPanelW, kPanelH, kPanelW, 1, {}, true};
     if (grid)
     {
         static const Image glass {cloudLenses().sky.data(), kPanelW, kPanelH, kPanelW, 1, {}, true};

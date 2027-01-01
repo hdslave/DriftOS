@@ -3,6 +3,7 @@
 // (gui/render/Charset.h) with '?' for code points outside it; text metrics are sane.
 #include "unit/gui/RenderFixtures.h"
 
+#include "base/os/Thread.h"
 #include "gui/render/Charset.h"
 #include "gui/render/GlyphAtlas.h"
 
@@ -217,6 +218,17 @@ TEST_CASE("atlas: loadBytes reads an atlas from memory; a desktop build carries 
     REQUIRE(a.loadBytes(bytes, 0.625f, "memory", error));
     CHECK(a.scale() == 0.625f);
     CHECK(a.find(gui::TextStyleId::Body, U'A') != nullptr);
+    // The start loads it on a worker thread, which has a small stack.
+    gui::GlyphAtlas onWorker;
+    bool loaded = false;
+    auto worker = base::os::Thread::start({}, [&] {
+        std::string workerError;
+        loaded = onWorker.loadBytes(bytes, 0.625f, "memory", workerError);
+    });
+    REQUIRE(worker);
+    worker.value().join();
+    CHECK(loaded);
+    CHECK(onWorker.glyphCount() == a.glyphCount());
     gui::GlyphAtlas b;
     CHECK_FALSE(b.loadBytes(std::span(bytes).first(bytes.size() - 1), 0.625f, "memory", error)); // truncated
     CHECK(gui::GlyphAtlas::embedded(1.0f).empty());

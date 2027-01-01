@@ -9,6 +9,8 @@
 
 namespace gui::theme
 {
+// The backdrops are packed inside the program. Each is unpacked when it is first drawn, or by this, on any thread.
+void unpackBackdrops();
 // Static backdrops at panel resolution.
 void drawFlare(DrawList&, RectF bounds);
 void drawCloudPop(DrawList&, RectF bounds, bool grid);
