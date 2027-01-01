@@ -283,7 +283,9 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
             else if (st == 0xb0)
             {
                 ++gInfo.midiCcs;
-                if (m->data[1] == 120) // All Sound Off
+                if (m->data[1] == 123) // All Notes Off
+                    noteOff();
+                else if (m->data[1] == 120) // All Sound Off
                 {
                     s.held = false;
                     s.release = 0;

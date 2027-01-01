@@ -51,9 +51,8 @@ bool PluginInstrument::renderWithInput(const engine::BlockContext& ctx, engine::
     if (! bypass_.load(std::memory_order_acquire))
     {
         choked_ = false;
-        // STOP cuts the instrument, including a held note or a long release. An ordinary pause
-        // releases notes normally. FX slots receive their own silence request on the second STOP.
-        if (ctx.cutInstrumentsThisBlock)
+        // Let notes release on STOP or PAUSE. A second STOP cuts the release and the FX tails.
+        if (ctx.hardStopThisBlock)
         {
             if (instance_->noteDialect() == clap::NoteDialect::None)
                 instance_->resetNow();
@@ -64,7 +63,7 @@ bool PluginInstrument::renderWithInput(const engine::BlockContext& ctx, engine::
                 instance_->pushNote(choke);
             }
         }
-        else if (ctx.stoppedThisBlock)
+        else if (ctx.stoppedThisBlock || ctx.releaseInstrumentsThisBlock)
             allNotesOff(0);
         return instance_->process(ctx, input.left, input.right, l, r, input.tracks);
     }

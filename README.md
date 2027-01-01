@@ -46,7 +46,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 ## New in 0.0.8
 
-**0.0.8-fix1** stops all samples and plug-in instruments on the first STOP by default. Only effects ring until the second.
+**0.0.8-fix1** stops all samples on the first STOP by default. Live synth notes release and effects ring out until the second STOP.
 It puts stock packages where the stock player can find them on either disk. SAVE TO stays visible with a computer
 connected. Classic HOME uses the same size for deck and sample names. The PROJECT icon and page captions stay
 consistent across themes. In UTILITY, hold SHIFT and turn the selector to move vertically within a column.
@@ -1086,11 +1086,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped,
   and REC and STOP keep a dim light while they are off; TRACKS goes back to HOME from any other screen.
 - **STOP BUTTON** (UTILITY › PLAYBACK) controls the first STOP. By default it stops the sequence, all samples
-  including one-shots, plug-in instruments and touch strip REPEAT. Only effect tails ring until the second press,
-  which cuts everything.
+  including one-shots, and touch strip REPEAT. Live synths and plug-ins receive note-off so their releases
+  and effect tails ring out. The second press cuts everything.
   A LOOP AFTER REC take starts again with PLAY. A new pad hit restarts REPEAT.
   **SAMPLES ON FIRST PRESS** offers **STOP ALL** (default), **STOP LOOPS** (one-shots ring) and **PLAY ON**.
-  Turn **FIRST PRESS CUTS REPEAT** off to keep REPEAT going. Turn **FIRST PRESS CUTS ALL** on to cut effects too.
+  Turn **FIRST PRESS CUTS REPEAT** off to keep REPEAT going. Turn **FIRST PRESS CUTS ALL** on to cut releases and effects too.
   DriftOS remembers these choices on the machine. The sample and REPEAT choices also
   apply when a FOLLOW ACTION's STOP, the song's end, an Ableton Link stop or MIDI CLOCK LOSS set to STOP stops the
   transport. A MIDI Stop only pauses, so loops and REPEAT keep playing.

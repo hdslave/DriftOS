@@ -161,7 +161,7 @@ TEST_CASE("plugin track: the bridge's destructor releases an installed instrumen
     node->release();
 }
 
-TEST_CASE("First STOP cuts a plug-in instrument even during a long release", "[plugin][engine][stop-tails]")
+TEST_CASE("First STOP lets a plug-in release ring and the second cuts it", "[plugin][engine][stop-tails]")
 {
     DsoRegistry reg;
     EngineRig rig;
@@ -216,6 +216,18 @@ TEST_CASE("First STOP cuts a plug-in instrument even during a long release", "[p
         REQUIRE(rig.block() > 0.1f);
         CHECK(seen.chokes == 0);
     }
+    REQUIRE(rig.bridge->transport(Kind::Stop, 1));
+    rig.block();
+    CHECK(seen.chokes == 0);
+    if (midi)
+        CHECK(seen.lastMidiData1 == 123);
+    else
+    {
+        CHECK(seen.noteOffs > 0);
+        CHECK(seen.lastOffKey == -1);
+        CHECK(seen.lastOffNoteId == -1);
+    }
+    REQUIRE(rig.block() > 0.01f);
     REQUIRE(rig.bridge->transport(Kind::Stop, 1));
     rig.block();
     if (midi)

@@ -1153,7 +1153,7 @@ void Engine::stepTransport() noexcept
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     transport_.process(ctx_, b);
-    ctx_.cutInstrumentsThisBlock = ctx_.hardStopThisBlock;
+    ctx_.releaseInstrumentsThisBlock = false;
     if (ctx_.stoppedThisBlock || ctx_.hardStopThisBlock)
         router_.cancelAttacks();
     if (ctx_.hardStopThisBlock)
@@ -1179,7 +1179,7 @@ void Engine::stepTransport() noexcept
     {
         // The first STOP, before this block's notes are routed. A restart leaves loops and REPEAT going: a Stop(1)
         // and a PLAY in one drain, or a MIDI Start while playing (following a clock, it waits stopped for a tick).
-        ctx_.cutInstrumentsThisBlock = true;
+        ctx_.releaseInstrumentsThisBlock = true;
         if (stopSamples_ != StopSamples::PlayOn)
             fadeSamples(stopSamples_);
         if (stopSamples_ == StopSamples::All)
