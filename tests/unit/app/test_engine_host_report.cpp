@@ -3,7 +3,6 @@
 #include "app/EngineHost.h"
 
 #include "base/Log.h"
-#include "base/os/Time.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/notes/NoteRouter.h"
@@ -84,38 +83,16 @@ TEST_CASE("app: the exit report's bridge line, only when the engine was timed", 
                " blocks_at_limit=" + std::to_string(b.blocksAtLimit()) + " limit=512" +
                " slowest_drain_at_block=" + std::to_string(e.dspTiming().slowestDrainAtBlock);
     };
-    // The bridge's drain, and 3 ms more in one chosen block: the slowest drain is then a quiet block, not the busiest.
-    struct Slowed
-    {
-        engine::bridge::EngineBridge* bridge;
-        std::uint64_t at;
-    };
-    Slowed slowed {&bridge, ~std::uint64_t {0}};
-    host.engine().setDrainHook(
-        [](void* user, engine::Engine& e) noexcept
-        {
-            auto* w = static_cast<Slowed*>(user);
-            w->bridge->drain(e);
-            if (e.blocks() == w->at)
-            {
-                const auto start = base::os::monotonicNs();
-                while (base::os::monotonicNs() - start < 3'000'000)
-                {
-                }
-            }
-        },
-        &slowed);
-
-    // Timed, short of the limit, with every field of the line a different number, so no two can swap unseen: 300
-    // edits and 9 that change nothing in one block, 290 live notes for a queue of 256 (the rest dropped; the router
-    // takes 48 a block, so the others wait), and the slowest drain in the sixth block, which applies only live notes.
+    // Keep the bridge counters distinct: 300 edits and 9 ignored ones in the first block, then 290 live notes
+    // for a queue of 256 (the router takes 48 per block). Time only the sixth block so the drain line and the
+    // busiest block have distinct indices regardless of scheduling or QEMU overhead. The engine's bridge.stats
+    // tests cover selecting the maximum across multiple drains.
     REQUIRE(bridge.blocksAtLimit() == 0u);
-    host.engine().setDspTiming(true);
     for (int i = 0; i < 300; ++i)
         REQUIRE(bridge.setParam(params::ParamId::TrackVolume, scope, static_cast<float>(i & 127)));
     for (int i = 0; i < 9; ++i)
         REQUIRE(bridge.setParam(params::ParamId::TrackColour, scope, 1.0f));
-    slowed.at = host.engine().blocks() + 5;
+    const auto measured = host.engine().blocks() + 5;
     engine::notes::LiveNote note;
     note.pad = 3;
     note.track = 3;
@@ -123,12 +100,19 @@ TEST_CASE("app: the exit report's bridge line, only when the engine was timed", 
     int refused = 0;
     for (int i = 0; i < 290; ++i)
         refused += bridge.postNote(note) ? 0 : 1;
-    run(8);
+    io.frames = engine::kBlockFrames;
+    run(5);
+    REQUIRE(host.engine().blocks() == measured);
+    host.engine().setDspTiming(true);
+    run(1);
     host.engine().setDspTiming(false);
+    run(26); // 32 blocks in all, as in eight ordinary periods
+    io.frames = 256;
+    REQUIRE(host.engine().dspTiming().drain.count() == 1);
     REQUIRE(refused > 0);
     REQUIRE(bridge.mostInOneBlock() >= 309u);
     REQUIRE(bridge.mostInOneBlock() < 512u);
-    REQUIRE(host.engine().dspTiming().slowestDrainAtBlock == slowed.at);
+    REQUIRE(host.engine().dspTiming().slowestDrainAtBlock == measured);
     const std::uint64_t fields[] = {bridge.applied(),
                                     bridge.deferred(),
                                     bridge.ignored(),
