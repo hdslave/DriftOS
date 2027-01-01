@@ -661,6 +661,11 @@ It stays only at some starts: the stick may have a second, hidden partition, as 
 The ZIP is still in updates: the menu says why. Download it again, or free some space.
 Something is wrong with an update: data/bootmenu/replaced has the version before.
 Still stuck? Report it at {REPOSITORY}/issues with the file data/bootmenu/log.txt from your stick.
+
+
+SOURCE CODE
+
+{source_url(ident) or REPOSITORY}
 """
 
 

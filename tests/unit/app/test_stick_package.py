@@ -521,6 +521,8 @@ class PackageTest(unittest.TestCase):
             licenses = archive.read(LICENSES).decode()
             self.assertIn(f"\nversion={version}\n", archive.read(LIST).decode())
             self.assertIn(f"/releases/download/v{version}/{stem}-source.tar.gz", licenses)
+        with zipfile.ZipFile(self.output / f"{stem}-docs.zip") as docs:
+            self.assertIn(f"/releases/download/v{version}/{stem}-source.tar.gz", docs.read("INSTALL.txt").decode())
 
     def test_rejects_wrong_executable(self):
         for label, app, message in [
