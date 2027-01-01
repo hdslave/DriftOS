@@ -270,9 +270,15 @@ bool PluginSteps::toggle(const sixteen_step_focus_t& focus, bool ownTranspose, i
     const int track = sh_.track();
     if (step < 0 || step >= sh_.playedSteps(pat.length))
         return false;
-    const int shift = pitchLock(pat, track, step) + (ownTranspose ? 0 : tr.seq.transpose);
-    auto chord = domain::chordOf(pat, tr, track, step, tr.seq.offset);
-    if (chord.count && ! domain::strikes(pat, track, step))
+    auto next = pat;
+    auto& cell = next.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)];
+    // An unlit step can retain timing and locks from an older pattern. Drop them before
+    // choosing the new hit's stored pitch and start. A parameter-only step keeps its locks.
+    if (cell.empty())
+        domain::clearSteps(next, track, base::stepBit(step));
+    const int shift = pitchLock(next, track, step) + (ownTranspose ? 0 : tr.seq.transpose);
+    auto chord = domain::chordOf(next, tr, track, step, tr.seq.offset);
+    if (chord.count && ! domain::strikes(next, track, step))
     {
         sh_.toast("STEP MUTED");
         return false; // a silent step can still hold other parts
@@ -297,9 +303,9 @@ bool PluginSteps::toggle(const sixteen_step_focus_t& focus, bool ownTranspose, i
                 return false;
             }
         }
-        double start = static_cast<double>(domain::playedOffset(pat, track, step, tr.seq.offset)) /
+        double start = static_cast<double>(domain::playedOffset(next, track, step, tr.seq.offset)) /
                        model::musictime::kOffsetsPerStep;
-        if (domain::opensLoop(pat, track, step))
+        if (domain::opensLoop(next, track, step))
             start = std::max(0.0, start);
         if (! chord.add({pitch, -1, start, 100.0, tr.midi.length}))
         {
@@ -307,12 +313,10 @@ bool PluginSteps::toggle(const sixteen_step_focus_t& focus, bool ownTranspose, i
             return false;
         }
     }
-    auto next = pat;
     if (chord.count == 0)
         domain::clearSteps(next, track, base::stepBit(step));
     else
     {
-        auto& cell = next.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)];
         if (cell.empty() || cell.trig == model::Trig::Param)
         {
             cell.trig = entry == static_cast<int>(model::Trig::Half) ? model::Trig::Half : model::Trig::Full;
