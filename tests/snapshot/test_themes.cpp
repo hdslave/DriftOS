@@ -125,12 +125,14 @@ TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept
     CHECK(textCmd(fx.settle(), "SP-16 CLASSIC") != nullptr);
 }
 
-TEST_CASE("snapshot.theme: DISPLAY has one left-aligned footer in every theme", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: DISPLAY stays at the same footer position in every theme", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("utility.display"));
+    constexpr float labelY = L::stripY + L::tabH / 2 + gui::capMidAboveCentre(gui::TextStyleId::Label);
     for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop})
     {
+        CAPTURE(static_cast<int>(skin));
         fx.shell->state().skin = skin;
         const auto& dl = fx.settle();
         int labels = 0;
@@ -139,8 +141,9 @@ TEST_CASE("snapshot.theme: DISPLAY has one left-aligned footer in every theme", 
             {
                 ++labels;
                 CHECK(d.align == gui::Align::Left);
+                CHECK(gui::baseTextStyle(d.style) == gui::TextStyleId::Label);
                 CHECK(d.rect.x == gui::tokens::space[4]);
-                CHECK(d.rect.y < L::stripY + L::tabH);
+                CHECK(d.rect.y == labelY);
             }
         CHECK(labels == 1);
     }

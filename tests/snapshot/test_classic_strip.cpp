@@ -67,12 +67,16 @@ TEST_CASE("snapshot.classic strip: every screen's tab joins the strip's divider,
             if (spec.id != "home" && ! fx.shell->open(spec.id))
                 continue; // a screen that needs a context the fixture lacks
             const auto& dl = fx.settle();
-            const bool lifted = skin == Skin::Classic;
-            const auto& p = lifted ? classic : gui::tokens::dark;
-            const float y = lifted ? tabY : L::stripY;
+            const bool isClassic = skin == Skin::Classic;
+            const auto& p = isClassic ? classic : gui::tokens::dark;
+            const auto& strip = fx.shell->strip().model();
+            const bool caption = ! strip.tab.empty() && strip.stepHeld <= 0 &&
+                                 std::none_of(strip.columns.begin(), strip.columns.end(),
+                                              [](const auto& c) { return c.spec != nullptr; });
+            const float y = isClassic && ! caption ? tabY : L::stripY;
             const bool tab = hasFill(dl, {0, y, L::tabTopW, L::tabH}, p.surface2);
-            const bool divider = hasFill(dl, {0, (lifted ? y + L::tabH : y) - 0.5f, L::canvasW, 1},
-                                         lifted ? p.surface2 : p.border);
+            const bool divider = hasFill(dl, {0, (isClassic ? y + L::tabH : y) - 0.5f, L::canvasW, 1},
+                                         isClassic ? p.surface2 : p.border);
             if (spec.id == "utility.touchCalibration")
             {
                 CHECK(hasFill(dl, L::canvas, p.bg));

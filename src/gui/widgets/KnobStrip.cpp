@@ -31,12 +31,13 @@ RectF KnobStrip::bounds() const noexcept
 void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
-    const float tabY = bounds().y;
-    // A page name without knobs is a caption. Keep its position fixed as the player tries themes.
     const bool noControls = model_.stepHeld <= 0 && std::none_of(model_.columns.begin(), model_.columns.end(),
                                                                 [](const auto& c) { return c.spec != nullptr; });
     if (p.cloudPop && noControls && model_.tab.empty())
         return;
+    // Only live readouts need CLASSIC's extra clearance. Keep a page caption and its tab together across themes.
+    const bool pageCaption = noControls && ! model_.tab.empty();
+    const float tabY = pageCaption ? L::stripY : bounds().y;
     if (p.driftos) // one continuous wash behind all six readouts
         theme::drawKnobWash(dl, L::knobStrip);
     else if (p.cloudPop && ! noControls)
@@ -66,7 +67,7 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
     }
     // On plain strips the label sits directly on the surface.
     constexpr float room = L::tabTopW - 2 * tk::space[4];
-    if (noControls && ! label.empty())
+    if (pageCaption)
     {
         const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, room);
         dl.text(tk::space[4], CapMid{tabY + L::tabH / 2}, Align::Left, style, p.text1, label,
