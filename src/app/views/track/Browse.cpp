@@ -526,9 +526,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         std::vector<std::string> aliases;
         if (saved && sh.ctx.settings)
             aliases = sh.ctx.settings->list(text == "@favorites" ? favorites : recent);
-        scan("SEARCHING", text, [text, saved, aliases = std::move(aliases)](Scan& task) {
+        scan("SEARCHING", text, [text, saved, savedAliases = std::move(aliases)](Scan& task) {
             if (saved)
-                task.collection(text, aliases);
+                task.collection(text, savedAliases);
             else
                 task.read(text, true);
         },

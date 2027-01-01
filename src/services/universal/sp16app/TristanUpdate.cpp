@@ -842,7 +842,7 @@ void Update::pattern(Node& node, std::string_view scene, const model::Scene& toS
             writeTrackRules(node, to);
             return true;
         }, [&] { erase(node, "sp16xFollowTracks"); });
-    const auto mask = [&](const char* key, const auto& after, const auto& before) {
+    const auto updateTrackMask = [&](const char* key, const auto& after, const auto& before) {
         if (!has(&node, key))
             return;
         group(after == before, "pattern mute/solo", where + " › " + key, [&] {
@@ -854,8 +854,8 @@ void Update::pattern(Node& node, std::string_view scene, const model::Scene& toS
             return true;
         }, [&] { erase(node, key); });
     };
-    mask("sp16appMutes", to.trackMutes, from.trackMutes);
-    mask("sp16appSolos", to.trackSolos, from.trackSolos);
+    updateTrackMask("sp16appMutes", to.trackMutes, from.trackMutes);
+    updateTrackMask("sp16appSolos", to.trackSolos, from.trackSolos);
     if (has(&node, "sp16appMfxOff"))
         group(to.midiFxOff == from.midiFxOff, "MIDI FX OFF", where + " › sp16appMfxOff", [&] {
             int mask = 0;
