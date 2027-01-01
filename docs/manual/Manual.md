@@ -457,7 +457,7 @@ With no note selected, knob 1 moves the pads' AREA through the scale and knob 4 
 Use SCENE MANAGER when you need to move a larger piece of music. Make a second pattern now, before building a song.
 
 1. Press **SHIFT + SCENE** or tap the scene and pattern display. Open **PATTERN**. Turn to the current scene and push to enter its patterns. Focus pattern 1. Choose **COPY**.
-2. Focus an unused pattern 2 and choose **PASTE**. Check the destination first. Push to select it for playback. With touch, tap once for focus and again to enter or commit. A blinking choice is waiting for its boundary.
+2. Focus an unused pattern 2 and choose **PASTE**. Check the destination first. Push to select it for playback. With touch, tap a scene to see its patterns, then tap a pattern once to switch to it. A blinking choice is waiting for its boundary.
 3. Return HOME and change the last beat of pattern 2. Switch back to pattern 1 to check the original. The two beats share the scene's sounds.
 
 ### What the clipboard carries
@@ -1602,7 +1602,7 @@ RESUME can reopen the working session. With RESUME OFF, each start is a new proj
 
 Every finished recording is a file in **Recordings** at once, whether or not you tapped SAVE. OPEN and CREATE NEW never remove it, but they drop the project's unsaved changes, including which pad plays it. After a restart, RESUME reopens the last project you opened or saved, with the unsaved changes its recovery copy holds. A project you have never saved comes back from its recovery copy too. SAVE AS PACKAGE and EXPORT SCENE write that copy before they finish, so you can take the stick out then. If you pull it at any other time, you lose the changes since the last recovery copy. If DriftOS stops twice within a minute of starting, it opens a new project and says so. One you had never saved is then in the project list as **Recovered**.
 
-**SHIFT + BACK** undoes up to four recent edits. SHIFT + HOME redoes. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
+**SHIFT + BACK** undoes the last 16 edits, SHIFT + HOME redoes them, SHIFT + UTILITY lists them. Some relinks clear undo history. Save temporary takes first if an operation is blocked.
 
 ## Library and USB storage {storage}
 
@@ -1747,6 +1747,7 @@ Hold the first button, then press the next. For **SHIFT + BACK**, the length of 
 
 | Gesture | Action |
 | SHIFT + tap BACK / HOME | Undo or redo. |
+| SHIFT + touch the UTILITY key | UNDO / REDO: list the steps. Pick one and push the selector to go there. |
 | SHIFT + REC | Undo last recording pass outside the samplers. |
 | SHIFT + SCENE / TRACK | Scene Manager / Live Sampling. |
 | SHIFT + PATTERN once / twice | Pattern length / track loop length. BACK leaves. |

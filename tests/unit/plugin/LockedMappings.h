@@ -1,6 +1,9 @@
 // What /proc/self/smaps says of the mappings of one file (or of every file under a folder, for a prefix ending in
 // '/'): how many there are, and their resident and locked kibibytes. Checks that a plug-in library's pages are locked
 // while it is loaded. A count of zero mappings makes a zero sum meaningless: check the count first.
+//
+// The locked ones are counted by each mapping's flags. The "Locked:" line is a share: it halves for a page that is mapped
+// twice, by another test that has the library loaded or by two segments that share a page of the file.
 #pragma once
 
 #include <cstdlib>
@@ -39,6 +42,7 @@ inline LockedMappings lockedMappings(const std::string& pathOrFolder)
     std::ifstream smaps("/proc/self/smaps");
     std::string line;
     bool mine = false;
+    long resident = 0; // of the mapping being read
     while (std::getline(smaps, line))
     {
         // A mapping's header: "start-end perms offset dev inode [path]"; its fields: "Name:   value kB".
@@ -56,12 +60,15 @@ inline LockedMappings lockedMappings(const std::string& pathOrFolder)
         if (! mine)
             continue;
         std::istringstream fields(line.substr(colon + 1));
-        long kib = 0;
-        fields >> kib;
         if (line.starts_with("Rss:"))
-            out.rssKiB += kib;
-        else if (line.starts_with("Locked:"))
-            out.lockedKiB += kib;
+        {
+            fields >> resident;
+            out.rssKiB += resident;
+        }
+        else if (line.starts_with("VmFlags:")) // the mapping's last line
+            for (std::string flag; fields >> flag;)
+                if (flag == "lo")
+                    out.lockedKiB += resident;
     }
     return out;
 }

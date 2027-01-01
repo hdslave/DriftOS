@@ -1199,7 +1199,8 @@ TEST_CASE("store: the file system type picks the FAT variant", "[services][store
     CHECK(w.mode() == Mode::Posix);
 }
 
-TEST_CASE("store: SIGKILL at any moment of a save loop keeps a complete bundle, old or new", "[services][store]")
+TEST_CASE("store: SIGKILL at any moment of a save loop keeps a complete bundle, old or new",
+          "[services][store][serial]")
 {
     const char* env = std::getenv("RELIABILITY_KILLS");
     const int kills = env != nullptr ? std::max(1, std::atoi(env)) : 40;

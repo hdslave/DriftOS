@@ -494,7 +494,8 @@ TEST_CASE("forkjoin.wake: coalesced early notifications preserve every job acros
     CHECK(exactlyOnce);
 }
 
-TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track", "[engine][forkjoin]")
+TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track",
+          "[engine][forkjoin][serial]")
 {
     struct State
     {
@@ -547,7 +548,8 @@ TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishe
         CHECK(count.load() == 1);
 }
 
-TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across active and empty tracks", "[engine][forkjoin]")
+TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across active and empty tracks",
+          "[engine][forkjoin][serial]")
 {
     struct ProbeInstrument final : engine::sources::InstrumentSource
     {
@@ -833,7 +835,7 @@ TEST_CASE("forkjoin.tracks: a fixed partition still keeps a hosted instrument on
 }
 
 TEST_CASE("forkjoin.share: pinned work renders in one call on one thread, the shared bits go to whichever is free",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // Every bit rendered once per call; the pinned bits never split (so never on both threads in one fork); the
     // caller's own bit never on the helper. The caller's own work waits (up to 2 s, for a busy machine) until the
@@ -915,7 +917,7 @@ TEST_CASE("forkjoin.share: pinned work renders in one call on one thread, the sh
 }
 
 TEST_CASE("forkjoin.share: the caller renders pinned work the helper has not started, all of it in one call",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // Only pinned work: the caller has nothing else, so a helper still waking up finds the work gone. Whichever thread
     // renders it renders all of it, once per fork.
@@ -990,7 +992,7 @@ TEST_CASE("forkjoin.share: the caller takes the pinned work only while every bit
 
 #if defined(__linux__)
 TEST_CASE("forkjoin.share: the caller waits for the helper's work through signals that end its sleep",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // A signal handler installed without SA_RESTART ends a futex wait with EINTR: join must wait again until the
     // helper is done. The caller's own work waits until the helper has started the pinned work (20 ms), so the caller
@@ -1169,7 +1171,7 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
 }
 
 TEST_CASE("forkjoin.tracks: the busy tracks go to the helper while a quiet plug-in suddenly costs a lot",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // A plug-in that has cost a few µs for many blocks strikes (5 ms in one block). Its estimate was made before the
     // strike, but the other busy tracks are shared: the helper renders all of them while the audio thread is held up.
@@ -1498,7 +1500,7 @@ TEST_CASE("forkjoin.tracks: plug-ins without a key are one unit", "[engine][fork
 }
 
 TEST_CASE("forkjoin.tracks: a unit on the helper stays there until another home is 0.1 ms better",
-          "[engine][forkjoin]")
+          "[engine][forkjoin][serial]")
 {
     // A (1 ms) on the audio thread, B (300 µs) on the helper. B then costs 1.1 ms: swapping the two would gain only
     // 50 µs (1.15 ms against 1.1 ms), so B stays on the helper.

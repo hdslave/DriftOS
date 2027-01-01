@@ -1,6 +1,7 @@
 // The undo history (v1 core/commands/UndoStack, ported; plan §4.3): two stacks of small inverse commands — never model
-// snapshots — with a memory cap (256 MB), coalescing (the same target within 1 s) and a save checkpoint for the dirty
-// state. Message thread only; the CommandBus is its only writer.
+// snapshots — with a cap on what they hold (256 MB with recordings' files; in the app also 16 steps and 64 MB in RAM),
+// coalescing (the same target within 1 s) and a save checkpoint for the dirty state. Message thread only; the
+// CommandBus is its only writer.
 //
 // Undo is "execute the inverse": undo()/redo() hand the entry to a runner (the bus applies it, publishes the changes
 // and returns the inverse of what it just did), and the runner's result becomes the opposite stack's entry.
@@ -28,7 +29,10 @@ class UndoStack
 {
 public:
     static constexpr std::size_t kDefaultCapBytes = std::size_t {256} << 20;
-    static constexpr std::size_t kAppMaxEntries = 4;
+    static constexpr std::size_t kAppMaxEntries = 16;
+    // What the app's steps may hold in RAM. A whole scene is 0.25 MB, one with eight locks on every step of every track
+    // 6.5 MB: only steps like that are fewer than kAppMaxEntries.
+    static constexpr std::size_t kAppMaxMemory = std::size_t {64} << 20;
     static constexpr double kCoalesceWindowMs = 1000.0;
     static constexpr std::uint64_t kUnclean = std::numeric_limits<std::uint64_t>::max();
 
@@ -56,6 +60,18 @@ public:
     // The entry undo() / redo() would run next (null: none).
     const Command* nextUndo() const noexcept { return undo_.empty() ? nullptr : undo_.back().cmd.get(); }
     const Command* nextRedo() const noexcept { return redo_.empty() ? nullptr : redo_.back().cmd.get(); }
+    // Any of them, 0 = the next one (UNDO / REDO's list).
+    const Command& undoAt(std::size_t i) const noexcept { return *undo_[undo_.size() - 1 - i].cmd; }
+    const Command& redoAt(std::size_t i) const noexcept { return *redo_[redo_.size() - 1 - i].cmd; }
+    // Which entry that is, as long as no other edit joins it. One that is undone or redone comes back as another.
+    struct Id
+    {
+        std::uint64_t number = 0; // mark() when it was recorded
+        std::uint32_t joined = 0; // the later edits it took in
+        friend bool operator== (const Id&, const Id&) = default;
+    };
+    Id undoId(std::size_t i) const noexcept { return undo_[undo_.size() - 1 - i].id; }
+    Id redoId(std::size_t i) const noexcept { return redo_[redo_.size() - 1 - i].id; }
     std::string_view undoLabel() const noexcept; // "" when empty
     std::string_view redoLabel() const noexcept;
     std::size_t undoDepth() const noexcept { return undo_.size(); }
@@ -63,7 +79,7 @@ public:
     // Entries are numbered as either stack records them: mark() is the next number. redoSince(mark): the entry redo()
     // would run next was recorded since then (an undo made since `mark`, which a new edit would drop).
     std::uint64_t mark() const noexcept { return nextEntry_; }
-    bool redoSince(std::uint64_t mark) const noexcept { return ! redo_.empty() && redo_.back().number >= mark; }
+    bool redoSince(std::uint64_t mark) const noexcept { return ! redo_.empty() && redo_.back().id.number >= mark; }
 
     void clear();     // both stacks (project open); dirty() unchanged
     void clearRedo(); // a new edit that bypasses push() (an open group)
@@ -93,6 +109,12 @@ public:
     void setCapBytes(std::size_t cap); // evicts at once when lowered
     std::size_t maxEntries() const noexcept { return maxEntries_; }
     void setMaxEntries(std::size_t maxEntries); // 0 = unlimited; evicts oldest beyond maxEntries
+    void setMaxMemory(std::size_t bytes);       // the entries' memory alone, without files; 0 = capBytes() only
+    void setAppLimits()
+    {
+        setMaxMemory(kAppMaxMemory);
+        setMaxEntries(kAppMaxEntries);
+    }
     std::uint64_t evicted() const noexcept { return evicted_; }
 
 private:
@@ -103,13 +125,13 @@ private:
         std::uint64_t restores = 0; // the state id the model is in after running cmd
         double lastMs = 0;          // recorded or last merged
         bool sealed = false;        // never coalesces again (undo/redo/checkpoint boundary)
-        std::uint64_t number = 0;   // mark() when it was recorded
+        Id id {};
     };
 
     // A working file an entry holds (edit::HeldFile, collected when the entry is recorded).
     struct Held
     {
-        std::uint64_t entry = 0; // Entry::number
+        std::uint64_t entry = 0; // Entry::id's number
         const void* key = nullptr;
         std::weak_ptr<const std::string> file;
         std::uint64_t bytes = 0;
@@ -126,8 +148,9 @@ private:
     std::deque<Entry> undo_, redo_; // back() = next to undo / redo
     std::size_t cap_;
     std::size_t maxEntries_ = 0; // 0 = unlimited
-    std::size_t bytes_ = 0;  // the entries' memory
-    std::vector<Held> held_; // the working files the entries hold
+    std::size_t maxMemory_ = 0;  // 0 = unlimited
+    std::size_t bytes_ = 0;      // the entries' memory
+    std::vector<Held> held_;     // the working files the entries hold, by key
     std::uint64_t state_ = 0, clean_ = 0, nextState_ = 1;
     std::uint64_t nextEntry_ = 0;
     std::uint64_t evicted_ = 0;

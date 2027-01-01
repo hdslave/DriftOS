@@ -834,7 +834,7 @@ TEST_CASE("PluginHost: remembered track and FX plug-ins need DSP admission when 
     }
 }
 
-TEST_CASE("PluginHost: SAVE and RENDER capture a Worker response before the next UI frame")
+TEST_CASE("PluginHost: SAVE and RENDER capture a Worker response before the next UI frame", "[serial]")
 {
     FxRig rig;
     constexpr auto kGain = "lv2:urn:hdslave:test:gain";
@@ -1909,6 +1909,37 @@ TEST_CASE("reordered copies of a plug-in keep separate XY mappings and sounds on
         CHECK(order[1] == 0);
         host.detach(document);
     }
+}
+
+TEST_CASE("PluginHost: an undo step that would lose a sound it cannot keep is refused and says why", "[device-rack][undo]")
+{
+    FxRig rig;
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.stereo"));
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                         [&] { return rig.bundle; }, rig.options());
+    std::vector<std::string> said;
+    host.setNotice([&](const std::string& text) { said.push_back(text); });
+    auto other = std::make_unique<model::Track>(rig.bus.project().scenes[0].tracks[0]);
+    other->volume = 11;
+    REQUIRE(rig.bus.execute(edit::makeExchange(
+        "PASTE TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {0}), std::move(other))));
+    host.frame(0, 0, -1);
+    auto* controls = host.fx().controls(0, 0);
+    REQUIRE(controls);
+    controls->movePad({42, CLAP_INVALID_ID}, {91, 0});
+    controls->releasePad();
+
+    const fs::path session = rig.options().sessionFolder;
+    fs::remove_all(session);
+    REQUIRE(plugin::clap::writeFileAtomically(session.string(), {})); // a file: no sound can be kept there
+    CHECK_FALSE(rig.bus.undo());
+    CHECK(rig.bus.project().scenes[0].tracks[0].volume == 11);
+    REQUIRE(said.size() == 1);
+    CHECK_FALSE(said[0].empty());
+    fs::remove(session);
+    CHECK(rig.bus.undo());
+    CHECK(rig.bus.project().scenes[0].tracks[0].volume != 11);
+    CHECK(said.size() == 1);
 }
 
 TEST_CASE("Plugin XY: saving immediately after a preset undo keeps the restored sound", "[device-rack][plugin-xy]")

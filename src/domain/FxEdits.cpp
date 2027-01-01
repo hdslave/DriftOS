@@ -121,6 +121,13 @@ public:
     }
     void collectChanges(edit::ChangeSet& c) const override { c.add(slot_.where); }
     std::size_t sizeBytes() const override { return sizeof(*this) + edit::heapBytes(value_); }
+    static const SetEffectSlot* of(const edit::Command& c) noexcept
+    {
+        return c.kind() == edit::CommandKind::SetValue && static_cast<const SetValueBase&>(c).type() == &kTag
+                   ? static_cast<const SetEffectSlot*>(&c)
+                   : nullptr;
+    }
+    HeldFxSlot held() const noexcept { return {&value_, slot_.where}; }
 
 private:
     static constexpr char kTag = 0;
@@ -254,6 +261,12 @@ private:
 void applyFxDefaults(model::EffectSlot& s, model::EffectType type, int slot)
 {
     applyDefaults(s, type, fxSlotBit(slot));
+}
+
+HeldFxSlot heldFxSlot(const edit::Command& step)
+{
+    const auto* slot = SetEffectSlot::of(step);
+    return slot != nullptr ? slot->held() : HeldFxSlot {};
 }
 
 bool commitFxSlot(edit::CommandBus& bus, int slot, int scene, int track, model::EffectSlot next, std::string_view label)
