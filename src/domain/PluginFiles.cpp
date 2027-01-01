@@ -1,6 +1,7 @@
 #include "domain/PluginFiles.h"
 
 #include "base/Log.h"
+#include "base/os/Fat.h"
 #include "base/os/File.h"
 #include "plugin/clap/StateFiles.h"
 #include "services/library/Locations.h"
@@ -333,6 +334,8 @@ private:
                 return r;
             Pace::point(2 * n);
         }
+        if (auto r = base::os::syncTable(to.parent_path().string()); ! r) // as for the samples
+            return r;
         if (auto r = out->sync(); ! r)
             return r;
         out->dropCache();

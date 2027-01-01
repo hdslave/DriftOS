@@ -1,4 +1,5 @@
 #include "base/os/File.h"
+#include "base/os/Fat.h"
 
 #include <algorithm>
 #include <array>
@@ -99,12 +100,16 @@ Result<bool> overwriteFileSynced(const std::string& path, std::span<const std::b
     if (fd < 0)
         return false;
     struct stat info {};
-    if (::fstat(fd, &info) != 0 || ! S_ISREG(info.st_mode) || info.st_size != static_cast<off_t>(bytes.size()))
+    constexpr off_t kSectorBytes = 512;
+    const auto length = static_cast<off_t>(bytes.size());
+    if (::fstat(fd, &info) != 0 || ! S_ISREG(info.st_mode) || info.st_size == 0 || info.st_size > kSectorBytes ||
+        length == 0 || length > kSectorBytes)
     {
         ::close(fd);
         return false;
     }
-    const bool ok = writeAll(fd, bytes.data(), bytes.size()) && ::fdatasync(fd) == 0;
+    const bool ok = writeAll(fd, bytes.data(), bytes.size()) && (info.st_size <= length || ::ftruncate(fd, length) == 0) &&
+                    ::fdatasync(fd) == 0;
     const int e = errno;
     ::close(fd);
     errno = e;
@@ -246,16 +251,13 @@ Result<void> syncDirectory(const std::string& path)
     return ioError("Could not save to the medium", path);
 }
 
-namespace
-{
-constexpr long kFat = 0x4d44; // MSDOS_SUPER_MAGIC
+static constexpr long kFat = 0x4d44; // MSDOS_SUPER_MAGIC
 
 bool onFat(const std::string& path)
 {
     struct statfs info {};
     return ::statfs(path.c_str(), &info) == 0 && static_cast<long>(info.f_type) == kFat;
 }
-} // namespace
 
 bool canWriteOut(const std::string& path)
 {

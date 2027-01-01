@@ -21,8 +21,9 @@ namespace base::os
 std::string systemReason(int code, std::string_view disk = "the disk");
 // Writes `bytes` to `path` (created or truncated) and syncs its data to the medium before returning.
 Result<void> writeFileSynced(const std::string& path, std::span<const std::byte> bytes);
-// The same for a file that is there with this very length: its bytes are replaced where they are, so that only they go to
-// the medium. A cut leaves the old bytes or the new ones when all are in one sector of 512. False: not such a file.
+// The same for a file that is there, when neither it nor `bytes` is empty or longer than a sector of 512: they are replaced
+// where they are, so that only they go to the medium, and on FAT the file keeps its cluster. A cut leaves the old bytes or
+// the new ones, and the old length or the new one: with the old one, zeros can follow the new bytes. False: not such a file.
 Result<bool> overwriteFileSynced(const std::string& path, std::span<const std::byte> bytes);
 Result<std::vector<std::byte>> readFile(const std::string& path, std::size_t maxBytes = SIZE_MAX);
 // Copies `from` into `to` (created or truncated) through ordinary reads and writes. Not synced. `between`, if any, runs

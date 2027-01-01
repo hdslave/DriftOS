@@ -4,6 +4,7 @@
 // (RELIABILITY_KILLS=<n>, default 40; the deep run is 1000).
 #include "services/store/AtomicWriter.h"
 
+#include "base/os/Fat.h"
 #include "base/os/File.h"
 #include "unit/services/FileSizeLimit.h"
 
@@ -550,6 +551,25 @@ TEST_CASE("store: a sample with both names after a torn move is deleted under ne
     CHECK(leftovers(dir, "Song.sixteen", true) == 1); // never deleted
 }
 
+TEST_CASE("store: a sample whose new name came without its data is moved again", "[services][store]")
+{
+    const auto dir = scratch("in-place-empty");
+    const auto bundle = bundleWithSamples(dir);
+    const std::string added = GENERATE(kNew, kAgain);
+    CAPTURE(added);
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, added).ok());
+    if (added == kNew) // the folder moves whole
+        fs::create_directory(bundle / "samples");
+    else
+        writeText(bundle / "samples" / "kick.wav", "");
+    const auto recovery = AtomicWriter::recover(bundle);
+    CHECK_FALSE(recovery.needsDiskCheck);
+    checkWhole(bundle, 2);
+    CHECK(readText(bundle / "samples" / kNew) == (added == kNew ? kNew : ""));
+    CHECK(leftovers(dir, "Song.sixteen", false) == 0);
+    CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+}
+
 TEST_CASE("store: a recovery that is cut off after a torn rename still brings every sample", "[services][store]")
 {
     const auto dir = scratch("in-place-torn-twice");
@@ -558,7 +578,12 @@ TEST_CASE("store: a recovery that is cut off after a torn rename still brings ev
     REQUIRE_FALSE(saveInPlace(2, bundle, Step::MoveOld, Fault::Torn, kNew).ok()); // B has both its names
     REQUIRE((fs::exists(bundle) && fs::exists(rest)));
     // What the recovery does first. Its next steps, up to the power cut:
-    writeText(AtomicWriter::journalOf(bundle), "move-old\ntorn");
+    // It is written in one sector, with empty lines, then the file gets short: a cut can leave zeros and the old length.
+    const std::size_t sector = GENERATE(std::size_t {0}, std::size_t {512});
+    const char filler = GENERATE('\n', '\0');
+    std::string journal = "move-old\ntorn";
+    journal.resize(std::max(journal.size(), sector), filler);
+    writeText(AtomicWriter::journalOf(bundle), journal);
     fs::rename(bundle, bundle.string() + ".orphan-1");
     const bool restored = GENERATE(false, true); // the next rename is torn too
     if (restored)
@@ -1090,6 +1115,57 @@ TEST_CASE("store: a hostile list of files to move leads nowhere outside the proj
     CHECK(leftovers(dir, "Song.sixteen", true) == 2); // what had the folder of the list: one of its files was nowhere
 }
 
+TEST_CASE("store: the previous version is deleted only when the project has all its samples", "[services][store]")
+{
+    const auto dir = scratch("in-place-rest-goes");
+    const auto bundle = bundleWithSamples(dir), rest = AtomicWriter::restOf(bundle);
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, kNew).ok());
+    REQUIRE(fs::exists(rest));
+    SECTION("a cut came while it was being deleted")
+    {
+        // All was moved, and the list stays until the last of it is gone.
+        const auto list = readText(bundle / AtomicWriter::kMoving);
+        REQUIRE_FALSE(list.empty());
+        AtomicWriter::recover(bundle);
+        checkWhole(bundle, 2);
+        writeText(bundle / AtomicWriter::kMoving, list);
+        SECTION("some is left")
+        {
+            writeText(rest / "chunk-3.cbor", chunk(1, 3, 64));
+        }
+        SECTION("nothing is left, and the next save drops the list")
+        {
+            CHECK_FALSE(AtomicWriter::recover(bundle).needsDiskCheck);
+            REQUIRE(saveInPlace(2, bundle).ok());
+        }
+        CHECK_FALSE(AtomicWriter::recover(bundle).needsDiskCheck);
+    }
+    SECTION("it has hundreds of files in folders of its own")
+    {
+        for (int i = 0; i < 300; ++i)
+            writeText(rest / "old" / std::to_string(i % 7) / (std::to_string(i) + ".wav"), "x");
+        AtomicWriter::recover(bundle);
+    }
+    SECTION("some of it cannot be deleted")
+    {
+        if (::geteuid() == 0)
+            SKIP("folder permissions do not stop root");
+        const auto backup = AtomicWriter::backupOf(bundle);
+        writeText(rest / "old" / "x.wav", "x");
+        fs::permissions(rest / "old", fs::perms::owner_read | fs::perms::owner_exec);
+        AtomicWriter::recover(bundle);
+        checkWhole(bundle, 2);
+        CHECK_FALSE(fs::exists(rest));
+        CHECK_FALSE(fs::exists(bundle / AtomicWriter::kMoving));
+        REQUIRE(fs::exists(backup / "old" / "x.wav"));
+        fs::permissions(backup / "old", fs::perms::owner_all);
+        AtomicWriter::recover(bundle);
+    }
+    checkWhole(bundle, 2);
+    CHECK_FALSE(fs::exists(bundle / AtomicWriter::kMoving));
+    CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+}
+
 TEST_CASE("store: torn renames are reported as needing a disk check", "[services][store]")
 {
     const auto dir = scratch("torn");
@@ -1357,35 +1433,49 @@ TEST_CASE("store: the steps of a FAT save are noted in one sector", "[services][
     CHECK(leftovers(dir, "Song.sixteen", true) == 0);
 }
 
+TEST_CASE("store: a journal that says no step yet stands for nothing", "[services][store]")
+{
+    // A FAT save makes it before the staged files are on the medium, and a cut can come then.
+    const auto dir = scratch("no-step");
+    const auto bundle = dir / "Song.sixteen", journal = AtomicWriter::journalOf(bundle);
+    REQUIRE(saveWithFault(1, bundle, Mode::Fat, Step::Seal, Fault::None).ok());
+    const auto text = GENERATE(std::string(512, '\n'), std::string());
+    writeText(journal, text);
+    writeText(dir / "Song.sixteen.tmp-12-0123abcd" / "chunk-0.cbor", "");
+    const auto recovery = AtomicWriter::recover(bundle);
+    CHECK_FALSE(recovery.needsDiskCheck);
+    CHECK(versionOf(bundle) == 1);
+    CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+    writeText(journal, text);
+    REQUIRE(saveWithFault(2, bundle, Mode::Fat, Step::Seal, Fault::None).ok());
+    CHECK(versionOf(bundle) == 2);
+    CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+}
+
 TEST_CASE("store: one file is picked from each sector of a new FAT folder", "[services][store]")
 {
-    using services::store::FolderEntry;
+    using base::os::FatEntry;
     CHECK(services::store::oneInEachSector({}).empty());
-    CHECK(services::store::oneInEachSector({{"samples", true}}).empty());
+    CHECK(services::store::oneInEachSector(std::vector<FatEntry> {{"samples", true, 0}}).empty());
     std::mt19937 rng(7);
     for (int round = 0; round < 2000; ++round)
     {
-        std::vector<FolderEntry> entries;
-        std::vector<std::size_t> at; // the slot of each entry itself, after those of its name
-        std::size_t slot = 2;
+        std::vector<FatEntry> entries;
+        std::set<std::int64_t> all, sectors;
         for (auto n = 1 + rng() % 40; n > 0; --n)
         {
-            entries.push_back({std::string(1 + rng() % 100, 'x'), rng() % 5 == 0});
-            const auto length = entries.back().name.size();
-            slot += length <= 8 ? 1 : 1 + (length + 12) / 13; // a short name takes no slot of its own
-            at.push_back(slot - 1);
+            entries.push_back({"x", rng() % 5 == 0, static_cast<std::int64_t>(rng() % 12)});
+            all.insert(entries.back().sector);
+            if (entries.back().folder) // synced itself
+                sectors.insert(entries.back().sector);
         }
-        std::set<std::size_t> sectors;
         for (const auto i : services::store::oneInEachSector(entries))
         {
             REQUIRE(i < entries.size());
             CHECK_FALSE(entries[i].folder);
-            sectors.insert(at[i] / 16);
+            CHECK(sectors.insert(entries[i].sector).second); // none twice
         }
-        for (std::size_t i = 0; i < entries.size(); ++i)
-            if (entries[i].folder) // synced itself
-                sectors.insert(at[i] / 16);
-        CHECK(sectors.size() == (slot - 1) / 16 + 1);
+        CHECK(sectors == all);
     }
 }
 

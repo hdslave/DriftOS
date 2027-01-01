@@ -26,18 +26,25 @@
 // sync of the folder it is in. The staged files are written together at seal where the kernel tells of every error then
 // (syncTogether): a sync of each of a project's 18 parts would write the sector that names them up to 8 times.
 //
+// What the kernel finds damaged there makes the whole disk read-only. So no cut of a save of a bundle should leave
+//   - a name whose clusters are free: what is deleted stays open until its name is off the medium (Erased), and the table
+//     of clusters is written before the names of a new journal and of the staged files (base::os::syncTable);
+//   - half a name, or one in a part of the folder that is not written yet: each new one gets its place in one sector first
+//     (base::os::RoomForName), and the samples that move have theirs written in order (base::os::moveInto).
+// The journal is made with empty lines before the staged files are written, and the table goes to the medium with these.
+//
 // FAT has no hard links either, and copying every sample of a project at each SAVE would take minutes on a stick. There a
 // save of a bundle over itself does not copy the files in its folders that stay as they are: the new bundle lists them
 // (kMoving; a folder that stays whole is one entry, and the new files for it wait in kAdding). Its step 2 comes first and
 // renames B to B.rest, and one step follows the install:
 //   3a. move:    rename each entry B.rest/x → B/x and sync it, then each new file B/.adding/x → B/x, sync the folders now
-//                and then, delete B/.adding, rename B.rest → B.bak, sync <parent>, delete the list, sync B
+//                and then, delete B/.adding, delete B.rest and B.commit, sync <parent>, delete the list, sync B
 // Until then B and B.rest are the project together.
-// B.rest has files that are nowhere else, so nothing deletes it: neither recover() nor an earlier version of the app,
-// which deletes a B.bak that has a B beside it. Such a version takes any B.new for a whole bundle and deletes the B that
+// B.rest can have files that are nowhere else, so nothing deletes it before the moves are done: neither recover() nor an
+// earlier version of the app, which deletes a B.bak that has a B beside it. Such a version takes any B.new for a whole bundle and deletes the B that
 // it replaces, so there is no B.new with a list while B has its name. recover() finishes the moves first, and so does a
 // writer before it writes over B or copies from it. When a file is found under both names or under none, B.rest becomes
-// an orphan (B/.adding, when it is a new file).
+// an orphan (B/.adding, when it is a new file). Only an empty new name beside a file that is not is moved over again.
 //
 // commitNew() puts a folder beside what the user has there, such as a sample folder, and recover() is not for such a place:
 // it would take their "Song.bak" for its own. With beginNew() before the first file, tidyNew() clears what a cut leaves,
@@ -56,6 +63,7 @@
 #pragma once
 
 #include "base/Result.h"
+#include "base/os/Fat.h"
 #include "base/os/File.h"
 
 #include <cstddef>
@@ -80,14 +88,8 @@ bool sameContent(const std::filesystem::path& a, const std::filesystem::path& b)
 // Across volumes and on FAT use buffered I/O, as for an independent bundle copy.
 base::Result<void> linkOrCopyFile(const std::filesystem::path& source, const std::filesystem::path& dest);
 
-// Of the entries of a new folder on FAT, in their order there: files (by index) of which one is in every sector that has
-// entries, unless a folder's entry is.
-struct FolderEntry
-{
-    std::string name;
-    bool folder = false;
-};
-std::vector<std::size_t> oneInEachSector(const std::vector<FolderEntry>& entries);
+// Of the entries of a new folder on FAT: the last file (by index) in each sector that has entries, unless a folder's is there.
+std::vector<std::size_t> oneInEachSector(std::span<const base::os::FatEntry> entries);
 
 class AtomicWriter
 {
@@ -206,6 +208,7 @@ private:
                                   Stage how);
     base::Result<void> addLater();
     std::set<std::string> moves() const; // kMoving's entries
+    base::Result<void> tableFirst(const Path& folder);
     base::Result<void> syncTree(const Path& folder);
     base::Result<void> syncTogether(const Path& folder, const std::vector<Path>& files, const std::vector<Path>& needed,
                                     const std::vector<Path>& folders);

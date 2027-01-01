@@ -5,6 +5,7 @@
 #include "services/library/Locations.h"
 
 #include "base/Log.h"
+#include "base/os/Fat.h"
 #include "base/os/File.h"
 #include "base/os/Process.h"
 
@@ -71,6 +72,7 @@ void erase(const fs::path& p)
 std::error_code renamePath(const fs::path& from, const fs::path& to)
 {
     std::error_code ec;
+    const base::os::RoomForName room(str(to));
     fs::rename(from, to, ec);
     return ec;
 }
@@ -191,29 +193,43 @@ const char* stepName(AtomicWriter::Step s)
 constexpr std::size_t kMostMoving = 16u << 20;  // of kMoving: far more names than a project has files
 constexpr std::uint64_t kRoomToMove = 256u << 10; // for the folders that get more names; a cluster is 64 KB at most
 
-
-// A FAT directory entry with a long name can lie in two sectors, and a file's own flush writes the one of them that has its
-// short name. So a journal that is new has its folder flushed before the rename that it is for.
-// It fills one sector, and the next step's goes where it is: one write in place of the four that a new file costs, and at
-// no time an empty one. After kTorn there is no more, which an earlier version of the app relies on: such a one is short.
+// The journal fills one sector, and the next step's goes where it is: one write in place of the five that a new file costs,
+// and at no time an empty one. After kTorn there is no more, which an earlier version of the app relies on: such a one is
+// short. It is cut off only when empty lines follow, so a power cut leaves no old letters behind kTorn.
+// A new one that holds something: its clusters are taken on the medium before its name is there (syncTable).
 constexpr std::size_t kSector = 512;
 
 Result<void> writeJournalFile(const fs::path& journal, std::string_view step)
 {
     std::string text(step);
-    if (text.size() < kSector && text.find('\n') == std::string::npos)
-    {
+    if (text.size() < kSector)
         text.resize(kSector, '\n');
-        const auto replaced = base::os::overwriteFileSynced(str(journal), bytesOf(text));
-        if (! replaced)
-            return replaced.error();
-        if (replaced.value())
-            return {};
+    const bool torn = step.find('\n') != std::string_view::npos;
+    auto replaced = base::os::overwriteFileSynced(str(journal), bytesOf(text));
+    if (torn)
+    {
+        text = step;
+        if (replaced && replaced.value())
+            replaced = base::os::overwriteFileSynced(str(journal), bytesOf(text));
     }
-    const bool made = ! present(journal);
-    if (auto r = base::os::writeFileSynced(str(journal), bytesOf(text)); ! r)
+    if (! replaced)
+        return replaced.error();
+    if (replaced.value())
+        return {};
+    auto file = [&]
+    {
+        const base::os::RoomForName room(str(journal));
+        return base::os::OutputFile::create(str(journal));
+    }();
+    if (! file)
+        return file.error();
+    if (auto r = file->write(0, bytesOf(text)); ! r)
         return r;
-    return made ? base::os::syncDirectory(str(journal.parent_path())) : Result<void> {};
+    if (auto r = base::os::syncTable(str(journal.parent_path())); ! r)
+        return r;
+    if (auto r = file->sync(); ! r)
+        return r;
+    return base::os::syncDirectory(str(journal.parent_path()));
 }
 
 std::string readSmallFile(const fs::path& p)
@@ -242,44 +258,87 @@ Journal readJournal(const fs::path& journal, const fs::path& bundle)
     const auto text = readSmallFile(journal);
     const auto line = text.substr(0, text.find('\n'));
     const auto space = std::min(line.find(' '), line.size());
-    Journal out {line.substr(0, space), line.substr(std::min(space + 1, line.size())),
-                 text.size() > line.size() && std::string_view(text).substr(line.size() + 1) == kTorn};
+    Journal out {line.substr(0, space), line.substr(std::min(space + 1, line.size()))};
+    if (auto more = std::string_view(text).substr(std::min(line.size() + 1, text.size())); ! more.empty())
+        out.torn = more.substr(0, more.find_first_of(std::string_view("\n\0", 2))) == kTorn; // zeros: a cut shortened it
     if (out.staged.find_first_of("/\\") != std::string::npos || tmpBase(out.staged) != bundle.filename().string())
         out.staged.clear();
     return out;
 }
 
 // FAT takes a name whose clusters are free for an error, and the kernel makes the disk read-only then. So the names go from
-// the medium first: a deleted file keeps its clusters for as long as it is open.
+// the medium first: what is deleted keeps its clusters for as long as it is open.
 class Erased
 {
 public:
-    explicit Erased(fs::path folder) : folder_(std::move(folder)) {}
-    ~Erased() { flush(); }
+    Erased() = default;
+    ~Erased() { static_cast<void>(flush()); }
     Erased(const Erased&) = delete;
     Erased& operator=(const Erased&) = delete;
 
-    void add(const fs::path& file)
+    // A file, or a folder with all that is in it.
+    void add(const fs::path& p)
     {
-        if (auto opened = base::os::InputFile::open(str(file)))
-            open_.push_back(std::move(opened.value()));
-        erase(file);
-        if (open_.size() >= kOpen)
-            flush();
+        if (! present(p))
+            return;
+        within_.push_back(p.parent_path());
+        remove(p, isFolder(p));
+        within_.pop_back();
+        touched_.insert(p.parent_path());
+    }
+
+    // The names go from the medium. Then the clusters are free, which the next sync on the disk writes.
+    Result<void> flush()
+    {
+        Result<void> out;
+        const auto sync = [&](const fs::path& folder)
+        {
+            if (auto r = base::os::syncDirectory(str(folder)); ! r && out)
+                out = r;
+        };
+        std::for_each(within_.rbegin(), within_.rend(), sync);
+        std::for_each(touched_.begin(), touched_.end(), sync);
+        touched_.clear();
+        held_.clear();
+        return out;
     }
 
 private:
     static constexpr std::size_t kOpen = 64;
 
-    void flush()
+    void remove(const fs::path& p, bool folder)
     {
-        syncFolder(folder_);
-        open_.clear();
+        std::error_code ec;
+        if (folder)
+        {
+            std::vector<std::pair<fs::path, bool>> inside;
+            for (auto it = fs::directory_iterator(p, ec); ! ec && it != fs::directory_iterator(); it.increment(ec))
+                inside.emplace_back(it->path(), isFolder(it->path()));
+            within_.push_back(p);
+            for (const auto& [one, inner] : inside)
+                remove(one, inner);
+            within_.pop_back();
+        }
+        if (auto open = base::os::HeldOpen::open(str(p)))
+            held_.push_back(std::move(*open));
+        fs::remove(p, ec);
+        if (held_.size() >= kOpen)
+            static_cast<void>(flush());
     }
 
-    fs::path folder_;
-    std::vector<base::os::InputFile> open_;
+    std::set<fs::path> touched_;   // the folders that had what was added
+    std::vector<fs::path> within_; // while one is deleted: the folder that has it, and those in it that are not empty yet
+    std::vector<base::os::HeldOpen> held_;
 };
+
+// What a cut leaves, or a save gave up. `fat`: as above.
+void erase(const fs::path& p, bool fat)
+{
+    if (fat && present(p))
+        Erased().add(p);
+    else
+        erase(p);
+}
 
 // The caller holds the lock on it, and with that its own clusters.
 void eraseStaged(const fs::path& staging)
@@ -289,7 +348,7 @@ void eraseStaged(const fs::path& staging)
     for (const auto& entry : fs::directory_iterator(staging, ec))
         files.push_back(entry.path());
     {
-        Erased erased(staging);
+        Erased erased;
         for (const auto& f : files)
         {
             erased.add(f);
@@ -301,8 +360,8 @@ void eraseStaged(const fs::path& staging)
 
 void eraseJournal(const fs::path& journal)
 {
-    if (present(journal))
-        Erased(journal.parent_path()).add(journal);
+    if (isPlainFile(journal))
+        Erased().add(journal);
 }
 
 // Takes the name from an empty folder or an empty file, and from nothing else.
@@ -404,14 +463,15 @@ Result<std::vector<fs::path>> entriesOf(const fs::path& bundle)
 }
 
 // Brings what `bundle` lists over from `rest`, then the new files that wait in kAdding. Any of it can be there already. The
-// list stays, and so does kAdding.
+// list stays, and so does kAdding. `restGoes`: unless it must be kept, `rest` is deleted next. So nobody waits for the old
+// names in it to go from the medium.
 struct Moves
 {
     std::string error;
     bool keep = false; // an entry has both names, which may share clusters, or none: `rest` must not be deleted
     bool keepAdded = false; // the same of a new file: kAdding must not be
 };
-Moves bringOver(const fs::path& bundle, const fs::path& rest)
+Moves bringOver(const fs::path& bundle, const fs::path& rest, bool restGoes)
 {
     Moves out;
     const auto entries = entriesOf(bundle), added = filesBelow(bundle / AtomicWriter::kAdding);
@@ -458,30 +518,35 @@ Moves bringOver(const fs::path& bundle, const fs::path& rest)
             out.error = cannotRead(there ? to : from);
             return false;
         }
+        std::error_code ec;
         touched(outOf, from.parent_path(), root);
         touched(into, to.parent_path(), bundle);
-        const bool gone = *there == fs::file_type::not_found, arrived = *here != fs::file_type::not_found;
-        if (gone && arrived)
-            return true; // by the save that was cut off
+        const bool gone = *there == fs::file_type::not_found;
+        bool arrived = *here != fs::file_type::not_found; // on FAT, a look for a name that is not there reads the whole folder
+        if (! gone && arrived && *there == *here && fs::is_empty(to, ec) && ! fs::is_empty(from, ec) && ! ec && ! isAlias(to))
+        {
+            removeEmpty(to); // the cut came after the new name and before what says where its data is
+            arrived = present(to);
+        }
+        const auto failed = [&](const base::Error& error)
+        {
+            out.error = error.detail;
+            return false;
+        };
+        if (gone && arrived) // by the save that was cut off, or one that failed since the start and could not sync it
+        {
+            const auto synced = base::os::syncRenamed(str(to));
+            return synced ? true : failed(synced.error());
+        }
         if (gone || arrived || (*there != fs::file_type::regular && *there != fs::file_type::directory))
         {
             keep = true;
             return true;
         }
-        std::error_code ec;
-        fs::create_directories(to.parent_path(), ec);
-        if (! ec)
-            ec = renamePath(from, to);
-        if (ec)
-        {
-            out.error = str(from) + ": " + ec.message();
-            return false;
-        }
-        if (const auto synced = base::os::syncRenamed(str(to)); ! synced)
-        {
-            out.error = synced.error().detail;
-            return false;
-        }
+        if (const auto made = base::os::makeDirectories(str(to.parent_path())); ! made)
+            return failed(made.error());
+        if (const auto renamed = base::os::moveInto(str(from), str(to)); ! renamed)
+            return failed(renamed.error());
         Pace::point();
         return ++moved % 16 != 0 || syncFolders(); // a cut leaves both names of no more than these
     };
@@ -491,6 +556,8 @@ Moves bringOver(const fs::path& bundle, const fs::path& rest)
     for (const auto& entry : added.value()) // the folders they go into are there now
         if (! bring(bundle / AtomicWriter::kAdding, entry, out.keepAdded))
             return out;
+    if (restGoes && ! out.keep)
+        std::erase_if(outOf, [&](const fs::path& folder) { return *folder.lexically_relative(rest).begin() != ".."; });
     static_cast<void>(syncFolders());
     return out;
 }
@@ -568,7 +635,7 @@ public:
                 r_.needsDiskCheck = true;
                 continue;
             }
-            erase(p);
+            erase(p, fat_);
             note("removed the incomplete staging " + str(p));
         }
 
@@ -582,7 +649,7 @@ public:
                 journal("seal"); // no rename is in flight
                 if (auto why = finishMoves(); ! why.empty())
                     return failed("bring over the files of " + str(b_), why);
-                erase(k_); // B is whole now, and the names are free
+                erase(k_, fat_); // B is whole now, and the names are free
             }
             const auto& old = *list == fs::file_type::regular ? rest_ : k_;
             if (present(b_) && present(old)) // impossible with atomic renames; a torn FAT rename without its journal
@@ -623,7 +690,7 @@ public:
                 orphan(k_);
             else if (present(b_))
             {
-                erase(k_);
+                erase(k_, fat_);
                 note("removed the previous version " + str(k_));
             }
             else if (auto why = restore(k_); ! why.empty())
@@ -631,14 +698,14 @@ public:
         }
         if (journaled || ! r_.actions.empty()) // else there was nothing to put right
         {
-            fs::remove(j_, ec);
+            eraseJournal(j_);
             syncFolder(parent_);
         }
         return r_;
     }
 
-    // What the bundle lists comes over from where restFor() says, and the list goes. B.rest is B.bak then, which can be
-    // deleted. "", or why not: nothing is lost then, and the next one goes on.
+    // What the bundle lists comes over from where restFor() says. Then B.rest goes, and after it the list. "", or why not:
+    // nothing is lost then, and the next one goes on.
     std::string finishMoves()
     {
         const auto list = b_ / AtomicWriter::kMoving;
@@ -648,9 +715,15 @@ public:
         const auto& rest = found.value();
         if (rest.empty())
             return {};
-        const auto moves = bringOver(b_, rest);
+        // B.bak beside B.rest is what an earlier version of the app saved over: that has the list too, and nothing that is
+        // needed. Without a list it can be B.rest itself, whose rename was torn.
+        const bool both = rest == rest_ && present(k_);
+        const bool twins = both && ! isPlainFile(k_ / AtomicWriter::kMoving);
+        const bool goes = rest == rest_ && ! torn_ && ! twins;
+        const auto moves = bringOver(b_, rest, goes);
         if (! moves.error.empty())
             return moves.error;
+        Erased gone; // of B: what it has no use for now
         if (const auto adding = b_ / AtomicWriter::kAdding; present(adding))
         {
             if (moves.keepAdded)
@@ -662,14 +735,10 @@ public:
                     return synced.error().detail;
             }
             else
-                erase(adding); // its folders: the files are where they belong
+                gone.add(adding); // its folders: the files are where they belong
             if (present(adding))
                 return "Cannot delete " + str(adding);
         }
-        // B.bak beside B.rest is what an earlier version of the app saved over: that has the list too, and nothing that is
-        // needed. Without a list it can be B.rest itself, whose rename was torn.
-        const bool both = rest == rest_ && present(k_);
-        const bool twins = both && ! isPlainFile(k_ / AtomicWriter::kMoving);
         if (moves.keep || torn_ || twins)
         {
             r_.needsDiskCheck = true;
@@ -678,19 +747,25 @@ public:
             if (const auto synced = base::os::syncDirectory(str(parent_)); ! synced)
                 return synced.error().detail;
         }
-        else if (rest == rest_)
+        else if (goes)
         {
+            // B has all that it lists, on the medium too. The list goes after B.rest: without it nobody could tell what that is.
             if (both)
-                erase(k_);
-            if (const auto e = renamePath(rest_, k_))
-                return str(rest_) + ": " + e.message();
-            if (const auto synced = syncMoved(k_); ! synced)
+                erase(k_, fat_);
+            Erased old;
+            old.add(rest_);
+            if (isPlainFile(j_)) // no rename is in flight
+                old.add(j_);
+            if (const auto synced = old.flush(); ! synced)
                 return synced.error().detail;
+            if (present(rest_)) // some of it cannot be deleted
+                if (auto why = giveUp(rest_); ! why.empty())
+                    return why;
         }
-        std::error_code ec;
-        if (! fs::remove(list, ec) || ec)
-            return str(list) + ": " + ec.message();
-        if (const auto synced = base::os::syncDirectory(str(b_)); ! synced)
+        gone.add(list);
+        if (present(list))
+            return "Cannot delete " + str(list);
+        if (const auto synced = gone.flush(); ! synced)
             return synced.error().detail;
         note("brought over the files that " + str(b_) + " keeps");
         return {};
@@ -710,6 +785,24 @@ private:
             phase += "\n" + std::string(kTorn);
         if (fat_)
             static_cast<void>(writeJournalFile(j_, phase));
+    }
+    // B.rest becomes B.bak, which every recovery tries to delete. None of its folders may still list a file that B has now.
+    std::string giveUp(const fs::path& rest) // "", or why not
+    {
+        std::vector<fs::path> folders {rest};
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(rest, ec), end; ! ec && it != end; it.increment(ec))
+            if (isFolder(it->path()))
+                folders.push_back(it->path());
+        if (ec)
+            return str(rest) + ": " + ec.message();
+        for (const auto& folder : folders)
+            if (const auto synced = base::os::syncDirectory(str(folder)); ! synced)
+                return synced.error().detail;
+        if (const auto e = renamePath(rest, k_))
+            return str(rest) + ": " + e.message();
+        const auto synced = syncMoved(k_);
+        return synced ? std::string {} : synced.error().detail;
     }
     std::string restore(const fs::path& previous) // "", or why not
     {
@@ -805,7 +898,7 @@ AtomicWriter::AtomicWriter(Path bundle, Mode mode) : bundle_(std::move(bundle)),
     for (const auto* left : {kMoving, kAdding}) // no save of this app left them without the files that the list names
         if (const auto there = bundle_ / left; isFolder(bundle_) && present(there))
         {
-            erase(there);
+            erase(there, mode_ == Mode::Fat);
             if (present(there))
             {
                 const auto why = "Cannot delete " + str(there);
@@ -816,7 +909,9 @@ AtomicWriter::AtomicWriter(Path bundle, Mode mode) : bundle_(std::move(bundle)),
         }
     together_ = mode_ == Mode::Fat && base::os::canWriteOut(str(parent));
     Pace::rest(); // the save was built in memory: from here on it writes
-    if (! fs::create_directory(staging_, ec) && ! ec)
+    if (mode_ == Mode::Fat)
+        base::os::roomAhead(str(parent), 16, 48); // for the next saves too
+    if (const base::os::RoomForName room(str(staging_)); ! fs::create_directory(staging_, ec) && ! ec)
         ec = std::make_error_code(std::errc::file_exists);
     Pace::rest();
     if (ec) // the staging folder is no name the user knows: its path is for the log
@@ -832,7 +927,7 @@ AtomicWriter::~AtomicWriter()
     if (atWork_)
         eraseStaged(staging_);
     else
-        erase(staging_);
+        erase(staging_, mode_ == Mode::Fat);
     if (atWork_ && mode_ == Mode::Fat)
         eraseJournal(journalOf(bundle_));
 }
@@ -1076,8 +1171,10 @@ Result<void> AtomicWriter::addLater()
         const auto later = kAdding / folder;
         if (auto r = makeFolders((staging_ / later).parent_path()); ! r)
             return r;
-        if (const auto e = renamePath(staging_ / folder, staging_ / later))
-            return failure("rename", staging_ / folder, e);
+        std::error_code ec; // not renamePath(): a cut leaves nothing of the staging folder
+        fs::rename(staging_ / folder, staging_ / later, ec);
+        if (ec)
+            return failure("rename", staging_ / folder, ec);
         for (const auto& file : added.value())
             if (synced_.erase(staging_ / folder / file) != 0)
                 synced_.insert(staging_ / later / file);
@@ -1122,24 +1219,16 @@ void AtomicWriter::flushed(const Path& folder)
             synced_.insert(it->path());
 }
 
-std::vector<std::size_t> oneInEachSector(const std::vector<FolderEntry>& entries)
+std::vector<std::size_t> oneInEachSector(std::span<const base::os::FatEntry> entries)
 {
-    constexpr std::size_t kApart = 12; // a sector has 16 slots; four fewer, since a renamed entry leaves some behind
-    std::vector<std::size_t> picked;
-    std::size_t slots = 2; // since the last entry that gets written: at first "." and ".."
+    std::map<std::int64_t, std::size_t> last, folders; // by sector
     for (std::size_t i = 0; i < entries.size(); ++i)
-    {
-        const auto own = 1 + (entries[i].name.size() + 12) / 13; // at most: its name in pieces of 13 letters, then itself
-        if (i > 0 && slots + own > kApart && ! entries[i - 1].folder)
-        {
-            picked.push_back(i - 1);
-            slots = 0;
-        }
-        slots = entries[i].folder ? 0 : slots + own;
-    }
-    if (! entries.empty() && ! entries.back().folder)
-        picked.push_back(entries.size() - 1);
-    return picked;
+        (entries[i].folder ? folders : last)[entries[i].sector] = i;
+    std::vector<std::size_t> out;
+    for (const auto& [sector, file] : last)
+        if (! folders.contains(sector))
+            out.push_back(file);
+    return out;
 }
 
 // writeOut() writes in the order of the disk's sectors, and a cut may come at any of them. So `folder` is whole before that,
@@ -1156,9 +1245,8 @@ Result<void> AtomicWriter::syncTogether(const Path& folder, const std::vector<Pa
             return r;
         Pace::point();
     }
-    if (atWork_)
-        if (auto r = base::os::syncDirectory(str(folder.parent_path())); ! r) // where nothing waits
-            return r;
+    if (auto r = tableFirst(folder); ! r)
+        return r;
     for (const auto& f : needed)
     {
         if (auto r = base::os::syncFile(str(f)); ! r)
@@ -1174,21 +1262,24 @@ Result<void> AtomicWriter::syncTogether(const Path& folder, const std::vector<Pa
     return base::os::syncDirectory(str(folder));
 }
 
+// The table of clusters before the staged files' entries. The kernel writes what waits for 30 s by itself, and the name of
+// `folder` can be on the medium with that.
+Result<void> AtomicWriter::tableFirst(const Path& folder)
+{
+    if (mode_ != Mode::Fat)
+        return {};
+    return atWork_ ? base::os::syncDirectory(str(folder.parent_path())) // where nothing waits
+                   : base::os::syncTable(str(folder.parent_path()));
+}
+
 Result<void> AtomicWriter::syncTree(const Path& folder)
 {
-    std::vector<Path> folders {folder}, files, top;
-    std::vector<FolderEntry> entries; // of `folder` itself
+    std::vector<Path> folders {folder}, files;
     std::error_code ec;
     for (auto it = fs::recursive_directory_iterator(folder, ec); ! ec && it != fs::recursive_directory_iterator();
          it.increment(ec))
     {
-        const bool inner = it->is_directory(ec);
-        if (it.depth() == 0)
-        {
-            entries.push_back({it->path().filename().string(), inner});
-            top.push_back(it->path());
-        }
-        if (inner)
+        if (it->is_directory(ec))
             folders.push_back(it->path());
         else if (! synced_.contains(it->path()))
             files.push_back(it->path());
@@ -1199,8 +1290,13 @@ Result<void> AtomicWriter::syncTree(const Path& folder)
     if (together_ && files.size() > 2 && base::os::littleWaits())
     {
         std::vector<Path> needed;
-        for (const auto i : begun ? std::vector<std::size_t> {} : oneInEachSector(entries))
-            needed.push_back(top[i]);
+        for (const auto& in : begun ? std::vector<Path> {} : folders)
+        {
+            const auto entries = base::os::fatEntries(str(in));
+            for (const auto i : oneInEachSector(entries))
+                if (auto one = in / entries[i].name; in == folder || ! synced_.contains(one)) // its own sync did it
+                    needed.push_back(std::move(one));
+        }
         if (auto r = syncTogether(folder, files, needed, folders); ! r)
         {
             static_cast<void>(base::os::writeOut(str(folder))); // else the next save would be told of this error again
@@ -1208,9 +1304,8 @@ Result<void> AtomicWriter::syncTree(const Path& folder)
         }
         return {};
     }
-    if (begun)
-        if (auto r = base::os::syncDirectory(str(folder.parent_path())); ! r) // nothing waits there: the table of clusters
-            return failure("flush", r.error());
+    if (auto r = tableFirst(folder); ! r)
+        return failure("flush", r.error());
     for (const auto& f : files)
     {
         if (auto r = base::os::syncFile(str(f)); ! r)
@@ -1254,7 +1349,11 @@ Result<void> AtomicWriter::beginNew(const std::vector<std::string>& files)
     if (mode_ != Mode::Fat)
         return lock();
     std::error_code ec;
-    auto file = base::os::OutputFile::createNew(journal); // the user can have a file of this name
+    auto file = [&]
+    {
+        const base::os::RoomForName room(journal);
+        return base::os::OutputFile::createNew(journal); // the user can have a file of this name
+    }();
     if (! file)
         return failure("write", file.error());
     fs::remove(staging_, ec); // once more, so that a cut leaves it whole or not at all
@@ -1297,7 +1396,7 @@ Result<void> AtomicWriter::commitNew()
         if (atWork_)
             removeEmpty(bundle_);
         else
-            fs::remove(journalOf(bundle_), ec);
+            eraseJournal(journalOf(bundle_));
     };
     if (mode_ == Mode::Fat && atWork_)
     {
@@ -1370,7 +1469,7 @@ Result<void> AtomicWriter::commitNewFile(const Path& name)
     if (auto synced = base::os::syncDirectory(str(bundle_.parent_path())); ! synced)
         return synced;
     syncFolder(staging_); // it has the file no more
-    erase(staging_);
+    erase(staging_, mode_ == Mode::Fat);
     return base::os::syncDirectory(str(bundle_.parent_path()));
 }
 
@@ -1476,9 +1575,8 @@ Result<void> AtomicWriter::commit()
             }
             static_cast<void>(syncMoved(bundle_));
         }
-        erase(staging_);
-        std::error_code ec;
-        fs::remove(journalOf(bundle_), ec);
+        erase(staging_, mode_ == Mode::Fat);
+        erase(journalOf(bundle_), mode_ == Mode::Fat);
         syncFolder(parent);
     };
 
@@ -1521,6 +1619,11 @@ Result<void> AtomicWriter::commit()
         done_ = true; // once installed, keep the old bundle and journal unless the rename is durable
         return synced(Step::Install, bundle_);
     };
+    // The journal's place is made before the staged files go to the medium: the table of clusters goes with these, and then the
+    // first step only has to be written there. Until then its lines are empty, and it is nobody's step.
+    if (const auto journal = journalOf(bundle_); together_ && ! present(journal) && base::os::RoomForName::fits(str(journal)))
+        if (auto file = base::os::OutputFile::create(str(journal)))
+            static_cast<void>(file->write(0, bytesOf(std::string(kSector, '\n'))));
     auto saved = syncTree(staging_);
     if (moving_.empty())
     {
@@ -1558,6 +1661,7 @@ Result<void> AtomicWriter::commit()
     held.reset();
 
     // 4. clean
+    Erased gone;
     if (aside)
     {
         const auto cleanFault = fault(Step::Clean); // no journal: recovery sees B and B.bak, and deletes B.bak
@@ -1567,10 +1671,14 @@ Result<void> AtomicWriter::commit()
             return Result<void>::failure("simulated crash before clean");
         }
         if (cleanFault == Fault::None)
-            erase(backup); // a failure only leaves B.bak for the next recovery
+            mode_ == Mode::Fat ? gone.add(backup) : erase(backup); // a failure only leaves B.bak for the next recovery
     }
-    std::error_code ec;
-    fs::remove(journalOf(bundle_), ec);
+    if (mode_ == Mode::Fat)
+    {
+        if (const auto journal = journalOf(bundle_); isPlainFile(journal))
+            gone.add(journal);
+        static_cast<void>(gone.flush());
+    }
     syncFolder(parent);
     return {};
 }
@@ -1695,7 +1803,7 @@ AtomicWriter::Recovery AtomicWriter::recoverLeftovers(const Path& folder, Mode m
     std::error_code ec;
     if (isFolder(folder / kPackageWork))
         if (const auto lock = base::os::FolderLock::acquire(str(folder)); lock) // else one is being written
-            erase(folder / kPackageWork);
+            erase(folder / kPackageWork, detectMode(folder) == Mode::Fat);
     for (const auto& entry : fs::directory_iterator(folder, ec))
     {
         const auto name = entry.path().filename().string();

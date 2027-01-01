@@ -2,6 +2,7 @@
 
 #include "base/Log.h"
 #include "base/Sha256.h"
+#include "base/os/Fat.h"
 #include "base/os/File.h"
 #include "domain/Render.h"
 #include "dsp/SampleBuffer.h"
@@ -374,6 +375,8 @@ private:
             {
                 auto r = base::os::copyFile(file.string(), to.string(), []() noexcept { Pace::point(64 * 1024); });
                 if (r)
+                    r = base::os::syncTable(folder_.parent_path().string());
+                if (r)
                     r = base::os::syncFile(to.string());
                 if (! r)
                 {
@@ -421,11 +424,24 @@ private:
             at += bytes.size();
             Pace::point(2 * bytes.size());
         }
+        std::optional<base::os::OutputFile> dat;
+        if (! tempo.empty())
+        {
+            auto made = base::os::OutputFile::create(file.string() + ".dat");
+            if (! made)
+                return failed(made.error());
+            dat = std::move(made.value());
+            if (auto r = dat->write(0, tempo); ! r)
+                return failed(r.error());
+        }
+        // The copies can take longer than the kernel lets a new folder's name wait, so a cut may find this one by it.
+        if (auto r = base::os::syncTable(folder_.parent_path().string()); ! r)
+            return failed(r.error());
         if (auto r = out->sync(); ! r)
             return failed(r.error());
         out->dropCache();
-        if (! tempo.empty())
-            if (auto r = base::os::writeFileSynced(file.string() + ".dat", tempo); ! r)
+        if (dat)
+            if (auto r = dat->sync(); ! r)
                 return failed(r.error());
         Pace::rest();
         names_.insert(lower(name));

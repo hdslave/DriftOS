@@ -2,6 +2,7 @@
 #include "base/os/Cpu.h"
 #include "base/os/DynLib.h"
 #include "base/os/Event.h"
+#include "base/os/Fat.h"
 #include "base/os/File.h"
 #include "base/os/Fpu.h"
 #include "base/os/Memory.h"
@@ -661,24 +662,33 @@ TEST_CASE("File: synced write, read back, atomic replace, free space, fs type, m
     REQUIRE_FALSE(readFile(scratch("missing").string()).ok());
 }
 
-TEST_CASE("File: bytes are replaced where they are only in a file of that very length")
+TEST_CASE("File: bytes are replaced where they are only in a file of one sector")
 {
     const auto path = scratch("in-place.bin").string(), link = scratch("in-place.link").string();
     REQUIRE(writeFileSynced(path, bytesOf("first")).ok());
     struct stat before {}, after {};
     REQUIRE(::stat(path.c_str(), &before) == 0);
-    const auto replaced = overwriteFileSynced(path, bytesOf("other"));
-    REQUIRE(replaced.ok());
-    CHECK(replaced.value());
-    REQUIRE(::stat(path.c_str(), &after) == 0);
-    CHECK(after.st_ino == before.st_ino);
-    CHECK(std::ranges::equal(readFile(path).value(), bytesOf("other")));
-    for (const auto* text : {"longer", "four", ""})
+    for (const auto& text : {std::string("other"), std::string("a longer one"), std::string(512, 'x'), std::string("other")})
     {
-        const auto kept = overwriteFileSynced(path, bytesOf(text));
+        const auto replaced = overwriteFileSynced(path, bytesOf(text));
+        REQUIRE(replaced.ok());
+        CHECK(replaced.value());
+        REQUIRE(::stat(path.c_str(), &after) == 0);
+        CHECK(after.st_ino == before.st_ino);
+        CHECK(std::ranges::equal(readFile(path).value(), bytesOf(text)));
+    }
+    const auto larger = scratch("in-place-larger.bin").string(), empty = scratch("in-place-empty.bin").string();
+    REQUIRE(writeFileSynced(larger, bytesOf(std::string(513, 'x'))).ok());
+    REQUIRE(writeFileSynced(empty, {}).ok());
+    for (const auto& [file, text] : {std::pair(path, std::string()), std::pair(path, std::string(513, 'y')),
+                                     std::pair(larger, std::string("x")), std::pair(empty, std::string("x"))})
+    {
+        const auto kept = overwriteFileSynced(file, bytesOf(text));
         REQUIRE(kept.ok());
         CHECK_FALSE(kept.value());
     }
+    CHECK(readFile(larger).value().size() == 513);
+    CHECK(readFile(empty).value().empty());
     ::unlink(link.c_str());
     REQUIRE(::symlink(path.c_str(), link.c_str()) == 0);
     for (const auto& none : {link, scratch("missing").string(), fs::path(path).parent_path().string()})
@@ -689,6 +699,81 @@ TEST_CASE("File: bytes are replaced where they are only in a file of that very l
     }
     CHECK(std::ranges::equal(readFile(path).value(), bytesOf("other")));
     CHECK_FALSE(fs::exists(scratch("missing")));
+}
+
+TEST_CASE("Fat: how many entries a name takes in a folder")
+{
+    for (const auto* one : {"A", "KICK01.WAV", "ABCDEFGH.XYZ", "~0123ABC", "A-B_C!#$.1", "NOEXT"})
+        CHECK(fatSlots(one) == 1);
+    for (const auto* two : {"a", "Kick.wav", ".A", "A.", "A.B.C", "A B", "A+B", "ABCDEFGHI", "A.WAVE", "1234567890123",
+                            "\xc3\xa4.WAV"})
+        CHECK(fatSlots(two) == 2);
+    CHECK(fatSlots("12345678901234") == 3);
+    CHECK(fatSlots(std::string(26, 'x')) == 3);
+    CHECK(fatSlots(std::string(27, 'x')) == 4);
+    std::string wide, pairs;
+    for (int i = 0; i < 13; ++i)
+    {
+        wide += "\xe3\x81\x82"; // one unit of UTF-16
+        pairs += "\xf0\x9f\x8e\xb9"; // two
+    }
+    CHECK(fatSlots(wide) == 2);
+    CHECK(fatSlots(pairs) == 3);
+}
+
+TEST_CASE("Fat: what a new name needs before it goes to the medium leaves nothing behind")
+{
+    const auto dir = scratch("fat-steps");
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto path = (dir / "a new name that is rather long, so that it takes some entries.txt").string();
+    CHECK(onFat(dir.string()) == (fileSystemType(dir.string()) == "vfat"));
+    roomAhead(dir.string(), 40, 8);
+    if (! onFat(dir.string()))
+        CHECK(RoomForName::fits(path));
+    {
+        const RoomForName room(path);
+        REQUIRE(writeFileSynced(path, bytesOf("data")).ok());
+    }
+    CHECK(syncTable(dir.string()).ok());
+    CHECK(std::ranges::equal(readFile(path).value(), bytesOf("data")));
+    CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator()) == 1);
+
+    fs::create_directories(dir / "in");
+    const auto moved = (dir / "in" / "a name of its own.txt").string();
+    REQUIRE(moveInto(path, moved).ok());
+    CHECK(std::ranges::equal(readFile(moved).value(), bytesOf("data")));
+    const auto none = moveInto(path, path + "-none");
+    REQUIRE_FALSE(none.ok());
+    CHECK(none.error().detail.starts_with(path + ": "));
+    REQUIRE(moveInto((dir / "in").string(), (dir / "out").string()).ok());
+    CHECK(fs::exists(dir / "out" / "a name of its own.txt"));
+    CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator()) == 1);
+}
+
+TEST_CASE("Fat: a deleted file or folder can be held open")
+{
+    const auto dir = scratch("held");
+    fs::remove_all(dir);
+    fs::create_directories(dir / "inner");
+    REQUIRE(writeFileSynced((dir / "file").string(), bytesOf("data")).ok());
+    fs::create_symlink(dir / "file", dir / "link");
+    CHECK_FALSE(HeldOpen::open((dir / "none").string()));
+    CHECK_FALSE(HeldOpen::open((dir / "link").string()));
+    const auto openFiles = [] { return std::distance(fs::directory_iterator("/proc/self/fd"), fs::directory_iterator()); };
+    const auto before = openFiles();
+    {
+        std::vector<HeldOpen> held;
+        for (const auto* name : {"file", "inner"})
+        {
+            auto one = HeldOpen::open((dir / name).string());
+            REQUIRE(one);
+            held.push_back(std::move(*one));
+            fs::remove(dir / name);
+        }
+        CHECK(openFiles() == before + 2);
+    }
+    CHECK(openFiles() == before);
 }
 
 TEST_CASE("File: all that waits for a disk is written at once on a FAT disk only")
