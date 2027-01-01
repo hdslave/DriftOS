@@ -31,6 +31,8 @@ inline bool assignable(Type t, int k) noexcept
         return k != gate::Mode;
     case Type::Pitch:
         return k != pitch::Scale;
+    case Type::Play: return k >= 2;
+    case Type::Grid:
     case Type::Shift:
     case Type::None:
         return false;

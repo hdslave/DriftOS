@@ -864,6 +864,9 @@ bool Instance::hearsTracks(const base::TrackInputs& tracks) noexcept
 bool Instance::process(const engine::BlockContext& ctx, const float* inL, const float* inR, float* outL, float* outR,
                        const base::TrackInputs& tracks) noexcept
 {
+    generated_.count = 0;
+    generated_.block = ctx.blockIndex;
+    generated_.reset = true;
     const auto frames = static_cast<std::uint32_t>(std::clamp(ctx.frames, 0, static_cast<int>(maxFrames_)));
     ScopedAudioCall callGuard(inAudioCall_);
     const std::uint8_t state = audio_.load(std::memory_order_seq_cst);
@@ -901,6 +904,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         }
         if (! wake)
         {
+            generated_.reset = false; // sleeping generators can still have keys down
             events_.clear();
             return false;
         }
@@ -1042,6 +1046,13 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
             continue; // do not learn an echo of the temporary value as the preset
         report(out_.param(k));
         pluginEdited_.store(true, std::memory_order_relaxed);
+    }
+    const auto& notes = out_.notes();
+    generated_.reset = notes.reset || st == CLAP_PROCESS_ERROR;
+    if (!generated_.reset)
+    {
+        generated_.count = notes.count;
+        std::copy_n(notes.events.begin(), notes.count, generated_.events.begin());
     }
     if (const auto ended = out_.noteEnds(); ended > 0)
     {

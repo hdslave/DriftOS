@@ -357,6 +357,7 @@ public:
     int tailFrames() const noexcept;
     NoteDialect noteDialect() const noexcept { return dialect_; }
     bool acceptsMidi() const noexcept { return midiToo_; }
+    bool generatesNotes() const noexcept { return generatesNotes_; }
     const PortLayout& ports() const noexcept { return ports_; }
     double sampleRate() const noexcept { return sampleRate_; }
 
@@ -396,6 +397,7 @@ public:
     bool onAudioThread() const noexcept;
 
     // ---- audio thread ----
+    const engine::notes::PluginNotes& generatedNotes() const noexcept { return generated_; }
     void pushNote(const engine::notes::NoteEvent& e) noexcept; // this block's notes, in frame order
     // One block of ctx.frames: in = the main input (null = silence), out = the main output (written). false = the
     // plug-in did not run (asleep, detached, inactive): out untouched. tracks = where the other inputs of a plug-in
@@ -630,6 +632,7 @@ private:
     double sampleRate_ = 0.0;
     std::uint32_t maxFrames_ = engine::kBlockFrames;
     PortLayout ports_;
+    bool generatesNotes_ = false;
     NoteDialect dialect_ = NoteDialect::None;
     bool midiToo_ = false;
     std::int16_t notePort_ = 0;
@@ -761,6 +764,7 @@ private:
     // Audio side (written by the audio thread only).
     InputEvents events_;
     OutputEvents out_;
+    engine::notes::PluginNotes generated_;
     std::array<std::int32_t, 64> heldIds_ {};
     int held_ = 0, heldMore_ = 0; // ids in heldIds_, and the notes held beyond them
     static constexpr std::uint32_t kOwed = 32, kMidiChannels = 16;

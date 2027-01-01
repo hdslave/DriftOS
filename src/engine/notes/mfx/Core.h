@@ -69,6 +69,8 @@ struct Ctx
     bool playing = false, started = false;
     int keyRoot = -1;          // MASTER KEY pitch class (−1 = off): scale-aware pitch steps
     bool keyMinor = false;
+    const int* groove = nullptr;
+    int gridLead = 0;
     std::uint32_t* nextId = nullptr;
     std::uint32_t newId() const noexcept { return ++*nextId; }
     double samplesPerMs() const noexcept { return sampleRate / 1000.0; }
@@ -110,7 +112,10 @@ struct Queue
     };
     Q q[kQueue];
     int n = 0, drops = 0;
-    void clear() noexcept { n = 0; }
+    struct Child { std::uint32_t owner, id; };
+    Child voices[kQueue] {};
+    int children = 0;
+    void clear() noexcept { n = children = 0; }
     void push(const Ev& e, double wait, bool synced, std::int64_t born = 0) noexcept
     {
         if (n >= kQueue)
@@ -182,6 +187,26 @@ public:
         else
             q_.push(e, s, true, c_.t0 + e.off);
     }
+    void child(const Ev& e, std::uint32_t owner) noexcept
+    {
+        if (e.len < 0)
+        {
+            if (q_.children == kQueue || n_ == cap_) { ++drops; return; }
+            q_.voices[q_.children++] = {owner, e.id};
+        }
+        now(e);
+    }
+    void releaseChildren(Ev e) noexcept
+    {
+        const auto owner = e.id;
+        for (int i = q_.children - 1; i >= 0; --i)
+            if (q_.voices[i].owner == owner)
+            {
+                e.id = q_.voices[i].id;
+                q_.voices[i] = q_.voices[--q_.children];
+                now(e);
+            }
+    }
     void now(const Ev& e) noexcept { put(e, e.off); }
     void put(const Ev& e, int off) noexcept
     {
@@ -249,6 +274,8 @@ struct Slot
 {
     const Kernel* kernel = nullptr;
     int values[kValues] {};
+    std::array<int, 64> groove {};
+    int gridLead = 0;
     Queue queue;
     Rng rng;
     std::uint32_t seed = 1;

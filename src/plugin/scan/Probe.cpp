@@ -167,7 +167,7 @@ base::Result<std::vector<ScannedPlugin>> probeBinary(const std::string& path)
         // Without note-ports the instance still sends CLAP notes to an instrument; trust the features then.
         const bool hasNotePorts = i.extension(CLAP_EXT_NOTE_PORTS) != nullptr;
         sp.notes = hasNotePorts ? i.noteDialect() != clap::NoteDialect::None : i.info().instrument;
-        sp.info.instrument = sp.outChannels > 0 && sp.notes;
+        sp.info.instrument = (sp.outChannels > 0 && sp.notes) || i.generatesNotes();
         // A live-input instrument can have a main input without offering an effect.
         const bool declaresLiveInput = i.extension(SIXTEEN_EXT_AUDIO_INPUT) != nullptr;
         sp.info.effect = sp.inChannels > 0 && sp.outChannels > 0 && (i.info().effect || ! declaresLiveInput);

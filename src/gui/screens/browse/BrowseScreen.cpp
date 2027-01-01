@@ -196,7 +196,10 @@ public:
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            activate(focus_);
+            if (host_->state().shift)
+                host_->command({"browse.favorite", focus_});
+            else
+                activate(focus_);
             return true;
         }
         if (! touch::isTouch(e))
@@ -521,6 +524,8 @@ private:
                              {"MOVE TO TRASH", {}, {}, 1, canTrash(v)},
                              {"OPEN IN CHOP", {}, {}, 2, v != nullptr && selectionVisible() &&
                                   focus_ < static_cast<int>(v->info.size()) && v->info[static_cast<std::size_t>(focus_)].loadable}};
+            request.items.push_back({"TOGGLE FAVORITE", {}, {}, 4, v && selectionVisible() &&
+                focus_ < static_cast<int>(v->info.size()) && v->info[static_cast<std::size_t>(focus_)].loadable});
             if (forPlugin_)
                 request.items.erase(request.items.begin()); // the track holds no sample to unload
             auto* host = host_;
@@ -532,6 +537,8 @@ private:
                     host->command({"browse.chop", selected, 0, 0});
                 else if (item.value == 3)
                     host->command({"browse.rename", selected, 0, 0});
+                else if (item.value == 4)
+                    host->command({"browse.favorite", selected});
                 else if (host->command({"browse.unload", t0, 0, 0}))
                     host->showToast("Unloaded");
             };

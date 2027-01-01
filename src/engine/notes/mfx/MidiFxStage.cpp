@@ -5,6 +5,7 @@
 #include "engine/mod/Ribbon.h"
 #include "engine/notes/mfx/effects/Shift.h"
 
+#include <algorithm>
 #include <bit>
 #include <utility>
 
@@ -65,6 +66,13 @@ void MidiFxStage::load(int scene, std::uint16_t noteTracks) noexcept
             const Kernel* k = takesNotes && ! im.bypass ? kernel(static_cast<fxp::Type>(im.type)) : nullptr;
             if (k != sl.kernel)
                 sl.setKernel(k);
+            if (k && k->type == fxp::Type::Grid)
+            {
+                sl.groove = im.groove;
+                sl.gridLead = 0;
+                for (std::size_t i = 1; i < sl.groove.size(); i += 4)
+                    sl.gridLead = std::max(sl.gridLead, -sl.groove[i]);
+            }
             for (int v = 0; v < kValues; ++v)
                 sl.values[v] = im.values[static_cast<std::size_t>(v)];
         }
@@ -143,6 +151,8 @@ void MidiFxStage::run(const mod::Ribbon* ribbon) noexcept
         for (auto& sl : chains_[ti(t)].slot)
         {
             Emit em(bufs[which], kBlockMax, sl.queue, ctx_);
+            ctx_.groove = sl.groove.data();
+            ctx_.gridLead = sl.gridLead;
             int w = 0; // the slot's due queue entries first
             for (int i = 0; i < sl.queue.n; ++i)
             {
@@ -170,6 +180,11 @@ void MidiFxStage::run(const mod::Ribbon* ribbon) noexcept
             else
                 for (int i = 0; i < nc; ++i)
                     em.now(cur[i]);
+            // Include children of an On earlier in this very block.
+            if (sl.queue.children)
+                for (int i = 0; i < nc; ++i)
+                    if (cur[i].kind == Off)
+                        em.releaseChildren(cur[i]);
             sortEvents(em.events(), em.count());
             int kept = 0; // a held note's release that overtook its own waiting start ends it there (Queue::adoptRelease)
             for (int i = 0; i < em.count(); ++i)
@@ -233,6 +248,15 @@ void MidiFxStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     pending_ = exchangeBits(pending_, a, b);
 }
 
+double MidiFxStage::stretch(int track) const noexcept
+{
+    if (routes(track))
+        for (const auto& sl : chains_[ti(track)].slot)
+            if (sl.kernel && sl.kernel->type == fxp::Type::Play)
+                return fxp::stretchRatios[static_cast<std::size_t>(std::clamp(sl.values[0], 0, 10))];
+    return 1.0;
+}
+
 double MidiFxStage::earlySteps(int track) const noexcept
 {
     if (! routes(track))
@@ -241,6 +265,10 @@ double MidiFxStage::earlySteps(int track) const noexcept
     for (const auto& sl : chains_[ti(track)].slot)
         if (sl.kernel != nullptr && sl.kernel->type == fxp::Type::Shift)
             s += shiftfx::earlySteps(sl.values, ctx_.sps, ctx_.sampleRate);
-    return s < -1.0 ? -1.0 : s;
+        else if (sl.kernel && sl.kernel->type == fxp::Type::Play)
+            s += std::min(0, sl.values[1]) / 120.0;
+        else if (sl.kernel && sl.kernel->type == fxp::Type::Grid)
+            s -= sl.gridLead / 120.0;
+    return std::max(-4.0, s);
 }
 } // namespace engine::notes::mfx

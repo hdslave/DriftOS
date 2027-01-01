@@ -4,7 +4,7 @@
 //   InputEvents    clap_input_events of one process()/flush() call; push keeps the list sorted by time (stable),
 //                  as CLAP requires. Full = the event is dropped and counted.
 //   OutputEvents   clap_output_events: keeps parameter values / gestures (the value cache, plan §10.2 "plugin output
-//                  events update the value cache") and note ends; everything else is accepted and ignored.
+//                  events update the value cache") and note ends, plus generated CLAP and MIDI 1.0 notes.
 //   NoteDialect    CLAP (note events with note ids, expressions) or MIDI (1.0 channel messages), from note-ports.
 //   pushNote()     one engine NoteEvent in the chosen dialect at its frame.
 //
@@ -12,6 +12,7 @@
 #pragma once
 
 #include "engine/notes/NoteEvent.h"
+#include "engine/notes/PluginNotes.h"
 
 #include <clap/events.h>
 
@@ -90,9 +91,12 @@ public:
     {
         params_ = 0;
         noteEnds_ = 0;
+        notes_.count = 0;
+        notes_.reset = false;
     }
     std::uint32_t paramCount() const noexcept { return params_; }
     const Param& param(std::uint32_t i) const noexcept { return param_[i]; }
+    const engine::notes::PluginNotes& notes() const noexcept { return notes_; }
     std::uint32_t noteEnds() const noexcept { return noteEnds_; }
     const clap_event_note_t& noteEnd(std::uint32_t i) const noexcept { return noteEnd_[i]; }
     std::uint64_t dropped() const noexcept { return dropped_; }
@@ -100,6 +104,7 @@ public:
 private:
     static bool tryPush(const clap_output_events_t* list, const clap_event_header_t* e) noexcept;
 
+    engine::notes::PluginNotes notes_;
     std::array<Param, kCapacity> param_ {};
     std::array<clap_event_note_t, kCapacity> noteEnd_ {};
     std::uint32_t params_ = 0, noteEnds_ = 0;

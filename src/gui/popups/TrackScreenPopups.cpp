@@ -251,7 +251,7 @@ void searchDialog(ScreenHost& h)
 {
     DialogRequest d;
     d.title = "Search samples";
-    d.prompt = "Search for:";
+    d.prompt = "Name, kind:, bpm:, key:, pack:, location:";
     d.buttons = {{"CANCEL", ButtonStyle::Plain}, {"GO", ButtonStyle::Primary}};
     d.onResult = [&h](int button, std::string_view text)
     {
@@ -267,7 +267,9 @@ std::unique_ptr<PopupWidget> makeFilterType(const PopupSpec& s, ScreenHost& h)
 {
     ListRequest req;
     req.title = s.title;
-    req.items = {{"FOLDER", {}, {}, 0}, {"TEXT", {}, {}, 1}};
+    req.items = {{"FOLDER", {}, {}, 0}, {"TEXT", {}, {}, 1}, {"FAVORITES", {}, {}, 2},
+                 {"RECENT", {}, {}, 3}, {"MATCH PROJECT BPM", {}, {}, 4}, {"MATCH BPM + KEY", {}, {}, 5},
+                 {"DRUMS", {}, {}, 6}, {"BASS", {}, {}, 7}, {"LOOPS", {}, {}, 8}, {"VOCALS", {}, {}, 9}};
     req.current = h.values().spec("browse.filterType") != nullptr && h.values().get("browse.filterType", 0) >= 0.5f;
     req.onChoose = [&h](int, const ListItem& it)
     {
@@ -276,8 +278,10 @@ std::unique_ptr<PopupWidget> makeFilterType(const PopupSpec& s, ScreenHost& h)
             h.values().set("browse.filterType", 0, 0.0f);
             h.command({"browse.setting", 0, 0});
         }
-        else
+        else if (it.value == 1)
             searchDialog(h);
+        else
+            h.command({"browse.collection", it.value});
     };
     return std::make_unique<ListPopup>(std::move(req));
 }

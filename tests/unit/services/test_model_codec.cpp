@@ -1385,3 +1385,25 @@ TEST_CASE("model codec: plug-in motion lanes leave the app's own lanes' bytes al
     CHECK(back == expected);
     CHECK(report.warnings.empty());
 }
+
+TEST_CASE("Project saves a grid groove, XY mapping and per-track plug-in routing", "[services][codec][midifx]")
+{
+    auto p = model::newProject();
+    auto& m = p->midi.output;
+    m.pluginThru[5] = 24;
+    m.pluginCapture[5] = 17;
+    m.xyChannel = 14;
+    m.xyX = -1;
+    m.xyTouch = 73;
+    m.xyInvert = 3;
+    auto& slot = p->scenes[0].tracks[5].midiFx[2];
+    slot.type = 17;
+    slot.values[0] = 1;
+    slot.groove[61] = -17;
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    REQUIRE(back);
+    CHECK(report.warnings.empty());
+    CHECK(back->midi.output == m);
+    CHECK(back->scenes[0].tracks[5].midiFx[2] == slot);
+}

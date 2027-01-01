@@ -1,4 +1,5 @@
 #include "engine/seq/Sequencer.h"
+#include "engine/notes/PluginNotes.h"
 
 #include "base/IntMath.h"
 #include "base/NearMath.h"
@@ -1352,8 +1353,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         return;
     }
     const unsigned voiced = pd->tracksWithSteps | pd->clipTracks | gen;
-    const unsigned ownTracks = pd->ownGridMask & voiced;
-    const unsigned mainTracks = voiced & ~(pd->ownGridMask | sources);
+    const unsigned ownTracks = (pd->ownGridMask | stretchMask(w)) & voiced;
+    const unsigned mainTracks = voiced & ~(ownTracks | sources);
     const double scanHi = zeroLockScanEnd(b, kEpsPpq, (pd->zeroVelocityTracks & mainTracks) != 0);
     const auto dryTracks = midiFxOff_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(w.pattern)];
     // MIDI FX SHIFT: each track's steps from where the segment before took them to (decided_), when this one continues it.
@@ -1364,12 +1365,14 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     // or until playback catches up with points sounded early before the shift was removed.
     const unsigned previous = carry ? aheadTracks_ : 0;
     unsigned ahead = 0, movedTracks = 0;
+    double early = 0.0;
     for (unsigned pending = earlyTracks_ | previous; pending != 0; pending &= pending - 1)
     {
         const int t = std::countr_zero(pending);
         const auto i = static_cast<std::size_t>(t);
         const auto bit = 1u << t;
         shift[i] = shiftOf(w, t);
+        early = std::max(early, -shift[i]);
         const double from = a - shift[i];
         const double last = (previous & bit) != 0 ? decided_[i] : decidedEnd_;
         const bool moved = carry && decidedSrc_[i] == src_[i] && std::fabs(last - from) > kEpsPpq;
@@ -1387,7 +1390,6 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     decidedSrc_ = src_;
     // Grid steps that can land in [lo, hi): a step fires less than 1 step early (offset −47/48) and less than swing +
     // 1 step late.
-    const double early = earlyTracks_ != 0 ? kStepPpq : 0.0; // MIDI FX SHIFT: up to one more step early
     int nLo = static_cast<int>(base::ceilExact((lo - w.start - swing_ - kStepPpq) / kStepPpq));
     int nHi = static_cast<int>(base::ceilExact((scanHi - w.start + kStepPpq + early) / kStepPpq)); // exclusive
     const int nMin = w.first ? 0 : -len; // nothing fires before the run's first pass; else the previous pass's tail
@@ -1673,6 +1675,9 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
 
 void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
 {
+    // Plug-in thru is for monitoring. Capture has its own destination and records exactly once.
+    if (e.source == notes::NoteSource::Midi && e.port >= notes::kPluginPort)
+        return;
     if (! armed_ || e.kind != notes::NoteKind::On)
         return;
     const bool repeat = e.source == notes::NoteSource::Repeat;
@@ -1820,7 +1825,7 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
                       RecordPitch pitch) noexcept
 {
     const PatternData* pd = installed(w.scene, w.pattern);
-    if (ownGrid(pd, track))
+    if (ownGrid(pd, track) || (stretchMask(w) & (1u << track)))
         return recordOwn(track, velocity, hitPpq, w, *pd, current, origin, pitch); // POLYMETER
     const int len = pd != nullptr && pd->length > 0 ? pd->length : kDefaultLength;
     const double steps = (hitPpq - w.start) / kStepPpq;

@@ -32,6 +32,13 @@ enum class MidiField : unsigned char
     NoteCc,
     SongPosition,
     Channel, // per track: IN 0 = OFF / 1–16, OUT 1–16 (A p.48: no OFF)
+    XyChannel,
+    XyX,
+    XyY,
+    XyTouch,
+    XyInvert,
+    PluginThru,
+    PluginCapture,
     ProgramPerPattern, // OUT only
 };
 

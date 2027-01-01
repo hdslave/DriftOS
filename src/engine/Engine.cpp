@@ -1309,6 +1309,7 @@ std::uint16_t Engine::stepProducers() noexcept
         drums_.sendEnds(router_);
     }
     sequencer_.collect(ctx_, b.timing, router_);
+    midi_.collectPluginNotes(ctx_);
     slots_.wakeForNotes(router_.pendingEvents()); // the helper wakes while they are routed and prepared
     const auto top = sequencer_.top();
     sources_.handOver(top.frame, top.ppq, top.wrap, top.midPass, ctx_); // UNFREEZE: from the print to the plug-in

@@ -286,7 +286,7 @@ bool sameMotion(const model::Scene& a, const model::Scene& b, int pattern)
 // The lanes of sp16appMotion that this app has no lane for, as they are. Nothing: the data is not what is expected.
 std::optional<Bytes> otherLanes(const Bytes& in)
 {
-    if (in.size() < 2 || in[0] != std::byte {'M'} || in[1] != std::byte {1})
+    if (in.size() < 2 || in[0] != std::byte {'M'} || (in[1] != std::byte {1} && in[1] != std::byte {2}))
         return std::nullopt;
     const auto read = [&](std::size_t at, unsigned count) {
         std::uint32_t v = 0;
@@ -324,7 +324,9 @@ std::optional<Bytes> otherLanes(const Bytes& in)
 // `kept`: otherLanes.
 void writeMotion(Node& node, const model::Scene& scene, int pattern, const Bytes& kept)
 {
-    Bytes out {std::byte {'M'}, std::byte {1}};
+    // Version 2 reorders EQ destinations. Keep the source header with its untouched lanes.
+    const auto* source = property(&node, "sp16appMotion");
+    Bytes out {std::byte {'M'}, source && source->bin.size() >= 2 ? source->bin[1] : std::byte {1}};
     for (std::size_t t = 0; t < scene.tracks.size(); ++t)
         for (const int id : kMotionIds)
         {
@@ -549,6 +551,18 @@ void Update::aftertouch(Node& ribbon)
 
 void Update::project()
 {
+    if (has(&tree, "sp16appXyOut"))
+    {
+        const auto& a = now.midi.output;
+        const auto& b = read.midi.output;
+        const bool same = a.xyChannel == b.xyChannel && a.xyX == b.xyX && a.xyY == b.xyY && a.xyTouch == b.xyTouch;
+        group(same, "XY MIDI", "Project.sp16appXyOut", [&] {
+            set(tree, "sp16appXyOut", Var::ofString(std::string(a.xyChannel ? "on=1;ch=" : "on=0;ch=") +
+                std::to_string(std::max(0, a.xyChannel - 1)) + ";x=" + std::to_string(a.xyX) +
+                ";y=" + std::to_string(a.xyY) + ";t=" + std::to_string(a.xyTouch)));
+            return true;
+        }, [&] { erase(tree, "sp16appXyOut"); });
+    }
     if (has(&tree, "masterKey"))
         group(now.settings.masterKey == read.settings.masterKey, "master key", "Project.masterKey", [&] {
             const int key = now.settings.masterKey; // 1 = 1A, 2 = 1B, 3 = 2A
@@ -589,6 +603,16 @@ void Update::scene(Node& node, int index)
         if (indexed(c, "TrackData", base::kTracks))
         {
             const int t = *splitSuffix(c.type).second;
+            if (has(&c, "sp16xPluginThru"))
+            {
+                const auto i = static_cast<std::size_t>(t);
+                const int dest = now.midi.output.pluginThru[i];
+                group(dest == read.midi.output.pluginThru[i], "Note Thru", trackPath(index, t), [&] {
+                    set(c, "sp16xPluginThru", Var::ofString(dest == 0 ? "" :
+                        dest <= base::kTracks ? "T" + std::to_string(dest) : "M" + std::to_string(dest - base::kTracks)));
+                    return true;
+                }, [&] { erase(c, "sp16xPluginThru"); });
+            }
             track(c, to.tracks[static_cast<std::size_t>(t)], from.tracks[static_cast<std::size_t>(t)], trackPath(index, t));
         }
         else if (indexed(c, "PatternData", base::kPatterns))
@@ -791,7 +815,7 @@ void Update::track(Node& node, const model::Track& to, const model::Track& from,
             };
             group(is.type == was.type && is.values == was.values && is.bypass == was.bypass, "MIDI FX", where + " › Sp16MidiFx", [&] {
                 const auto* d = is.type == 0 ? nullptr : params::midifx::def(static_cast<params::midifx::Type>(is.type));
-                if (d == nullptr || d->treeName.empty())
+                if (d == nullptr || d->type > params::midifx::Type::Chance || d->treeName.empty())
                     return false;
                 drop();
                 Node slot {"Slot", {{"index", Var::ofInt(s)}, {"type", Var::ofString(std::string(d->treeName))}}, {}};
@@ -827,6 +851,20 @@ void Update::pattern(Node& node, std::string_view scene, const model::Scene& toS
             writeTrackRules(node, to);
             return true;
         }, [&] { erase(node, "sp16xFollowTracks"); });
+    const auto mask = [&](const char* key, const auto& after, const auto& before) {
+        if (!has(&node, key))
+            return;
+        group(after == before, "pattern mute/solo", where + " › " + key, [&] {
+            int bits = 0x10000;
+            for (std::size_t j = 0; j < after.size(); ++j)
+                if (after[j])
+                    bits |= 1 << j;
+            set(node, key, bits);
+            return true;
+        }, [&] { erase(node, key); });
+    };
+    mask("sp16appMutes", to.trackMutes, from.trackMutes);
+    mask("sp16appSolos", to.trackSolos, from.trackSolos);
     if (has(&node, "sp16appMfxOff"))
         group(to.midiFxOff == from.midiFxOff, "MIDI FX OFF", where + " › sp16appMfxOff", [&] {
             int mask = 0;

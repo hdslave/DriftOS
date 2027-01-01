@@ -129,6 +129,8 @@ void Engine::stepMidiFxBegin() noexcept
     }
     mfxChained_ = chained;
     sources_.setNoteDivert(chained);
+    for (int t = 0; t < base::kTracks; ++t)
+        sequencer_.setStretch(t, mfx_.stretch(t));
     // Include lanes leaving SHIFT so their final zero reaches the sequencer before it runs.
     for (auto left = sequencer_.earlyShiftTracks() | routed; left != 0; left &= left - 1)
     {

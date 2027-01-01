@@ -1,0 +1,116 @@
+#include "SeqRig.h"
+#include "engine/notes/PluginNotes.h"
+#include "engine/midi_rt/PerformanceMidi.h"
+#include <catch_amalgamated.hpp>
+#include <vector>
+
+TEST_CASE("XY sends one gate per gesture, throttles motion and releases the old controller on remap", "[midi]")
+{
+    engine::midi_rt::XyMidi xy;
+    using Message = std::array<int, 4>;
+    std::vector<Message> output;
+    const auto tick = [&](bool down, float x, unsigned ports = 3) {
+        xy.process(ports, down, x, 1, 64, 128, [&](auto mask, int ch, int cc, int v) {
+            output.push_back({static_cast<int>(mask), ch, cc, v});
+        });
+    };
+    tick(true, 0);
+    CHECK(output.empty());
+    xy.map = {16, 70, 71, 72, 2};
+    tick(false, 0);
+    CHECK(output.empty());
+    tick(true, 0);
+    REQUIRE(output.size() == 3);
+    CHECK(output[0] == Message{3, 15, 72, 127});
+    CHECK(output[1] == Message{3, 15, 70, 0});
+    CHECK(output[2] == Message{3, 15, 71, 0});
+    tick(true, 0.5f);
+    CHECK(output.size() == 3);
+    tick(true, 0.5f);
+    REQUIRE(output.size() == 4);
+    CHECK(output.back() == Message{3, 15, 70, 64});
+    tick(true, 0.5f);
+    tick(true, 0.5f);
+    CHECK(output.size() == 4);
+    xy.map = {2, 28, -1, 29, 1};
+    tick(true, 1);
+    REQUIRE(output.size() == 7);
+    CHECK(output[4] == Message{3, 15, 72, 0});
+    CHECK(output[5] == Message{3, 1, 29, 127});
+    CHECK(output.back() == Message{3, 1, 28, 0});
+    tick(false, 1);
+    CHECK(output.back() == Message{3, 1, 29, 0});
+    tick(false, 0);
+    CHECK(output.size() == 8);
+}
+
+TEST_CASE("Plugin routes are cycle free and capture can split by source channel", "[midi]")
+{
+    engine::midi_rt::PluginRouting r;
+    CHECK(r.route(0) == 0);
+    r.thru[0] = 1;
+    CHECK(r.route(0) == 0);
+    r.thru[0] = 2;
+    r.thru[1] = 16;
+    r.thru[15] = 1;
+    CHECK(r.route(1) == 0);
+    CHECK(r.route(0) == 0);
+    r.thru[15] = 32;
+    CHECK(r.route(0) == 2);
+    CHECK(r.route(15) == 32);
+    CHECK(r.destination(0, 11) == -1);
+    r.capture[0] = 3;
+    CHECK(r.destination(0, 11) == 2);
+    r.capture[0] = 17;
+    CHECK(r.destination(0, 11) == 11);
+}
+
+TEST_CASE("Plugin output plays a different track while REC captures notes and durations only once", "[midi][seq]")
+{
+    seqtest::Rig r;
+    r.setPattern(0, 0, seqtest::pattern(16, 0, {})); // lint-ok: one bar
+    r.seq.setGateSteps(0, 5, 1.0f); // note tracks have LENGTH, one-shot sample tracks do not
+    r.seq.setRecordArmed(true);
+    r.clock.play();
+    r.step();
+    engine::midi_rt::PluginRouting routing;
+    routing.thru[0] = 3;
+    routing.capture[0] = 17;
+    engine::notes::PluginNotes notes;
+    const auto block = [&] {
+        auto ctx = r.clock.next();
+        ctx.blockIndex = notes.block + 1;
+        r.sw.process(ctx, r.timing, r.transport, r.mixer, r.switchEvents);
+        r.seq.collect(ctx, r.timing, r.router);
+        routing.collect(0, &notes, &notes, ctx, r.router, r.seq);
+        for (const auto& e : r.router.pendingEvents())
+            r.hits.push_back({e.frame, e});
+        r.router.process();
+        ++notes.block;
+        notes.count = 0;
+    };
+    REQUIRE(notes.add({13, 5, 67, 97, true, 22}));
+    REQUIRE(notes.add({28, 5, 69, 87, false, 23}));
+    block();
+    const auto ons = r.of(seqtest::NoteKind::On, 2);
+    REQUIRE(ons.size() == 2);
+    CHECK(ons[0].e.frame == 13);
+    CHECK(ons[0].e.velocity == 97);
+    const auto hits = r.events.of(engine::EngineEvent::Kind::RecordedHit);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].track == 5);
+    CHECK(hits[0].semitones == 7);
+    for (int i = 0; i < 90; ++i)
+        block();
+    REQUIRE(notes.add({13, 5, 67, 0, true, 22}));
+    block();
+    const auto lengths = r.events.of(engine::EngineEvent::Kind::RecordedLength);
+    REQUIRE(lengths.size() == 1);
+    CHECK(lengths[0].track == 5);
+    CHECK(lengths[0].amount > 1.0f);
+    CHECK(lengths[0].amount < 1.1f);
+    CHECK(r.of(seqtest::NoteKind::Off, 2).size() == 1);
+    routing.thru[0] = 0;
+    block();
+    CHECK(r.of(seqtest::NoteKind::Off, 2).size() == 2);
+}

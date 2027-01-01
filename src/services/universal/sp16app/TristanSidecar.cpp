@@ -348,12 +348,12 @@ std::optional<Unread> unread(std::string_view name)
     static constexpr std::string_view kRead[] = {
         "sp16BusFx", "Sp16BusFx", "sp16Params", "sp16SendMode", "sp16DrumOn", "sp16DrumMap", "sp16DrumGuide", "Sp16MidiMix",
         "Sp16MidiFx", "Sp16MidiCc3Data", "Sp16MidiCc4Data", "sp16appLength", "sp16appStart", "sp16appRate", "sp16appReset",
-        "sp16appMfxOff", "sp16appLockModes", "sp16appMotion", "sp16xFollow", "sp16xFollowTracks", "sp16appPatternLength",
+        "sp16appXyOut", "sp16xPluginThru", "sp16appMutes", "sp16appSolos", "sp16appMfxOff", "sp16appLockModes", "sp16appMotion", "sp16xFollow", "sp16xFollowTracks", "sp16appPatternLength",
         "sp16appSteps", "sp16xPlugin", "sp16xPluginFile", "sp16xPluginName", "sp16xPluginState"};
     if (! ownName(name) || std::ranges::find(kRead, name) != std::end(kRead))
         return std::nullopt;
     static constexpr Unread kUnread[] = {
-        {"sp16appMutes", "pattern mutes"},      {"sp16appSolos", "pattern solos"},   {"sp16appEuclid", "Euclid"},
+        {"sp16appEuclid", "Euclid"},
         {"sp16appGen", "generated steps"},      {"sp16appSeed", "generated steps"},  {"sp16appRhythm", "own rhythms"},
         {"sp16appMixLocks", "MIDI mixer locks"}, {"sp16appMod", "MOD matrix"},       {"sp16appXyRoute", "XY pad routes"},
         {"sp16appChords", "chords"},            {"sp16appPadChords", "chords"},      {"sp16Target", "strip targets"},
@@ -634,8 +634,12 @@ int restoreMixMotion(const Node& pattern, model::Scene& scene, int index, int* s
     if (raw == nullptr || raw->t != Var::T::Binary)
         return 0;
     const auto& bytes = raw->bin;
-    if (bytes.size() < 2 || bytes[0] != std::byte{'M'} || bytes[1] != std::byte{1})
+    if (bytes.size() < 2 || bytes[0] != std::byte{'M'} || (bytes[1] != std::byte{1} && bytes[1] != std::byte{2}))
+    {
+        if (skipped)
+            ++*skipped;
         return 0;
+    }
     constexpr unsigned kSubsteps = 8, kNativeSlots = kSubsteps * base::kStepsPerPattern;
     constexpr std::size_t kMaxLanes = 64; // lint-ok: the v1 format's pattern lane limit
     std::size_t at = 2;
@@ -805,7 +809,7 @@ int midiFx(const Node* node, model::Track& track)
     {
         const int s = integer(&slot, "index", -1);
         const auto* d = slot.type == "Slot" ? fxp::byTreeName(string(&slot, "type")) : nullptr;
-        if (d == nullptr || s < 0 || s >= model::kMidiFxSlots)
+        if (d == nullptr || d->type > fxp::Type::Chance || s < 0 || s >= model::kMidiFxSlots)
             continue;
         auto& out = track.midiFx[static_cast<std::size_t>(s)];
         out = {};
@@ -1053,6 +1057,43 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
     if (report)
         noteUnsupported(stock, p, *report);
     int applied = restoreTristanSequence(stock, p), motionLeft = 0;
+    auto& output = p.midi.output;
+    const auto decimal = [](std::string_view text, int fallback) {
+        if (text.empty())
+            return fallback;
+        int value = 0;
+        const auto end = text.data() + text.size();
+        const auto r = std::from_chars(text.data(), end, value);
+        return r.ec == std::errc{} && r.ptr == end ? value : fallback;
+    };
+    if (auto xy = string(&stock, "sp16appXyOut"); !xy.empty())
+    {
+        int on = 0, channel = 0, x = 85, y = 86, touch = -1;
+        while (!xy.empty())
+        {
+            const auto sep = xy.find(';');
+            const auto part = xy.substr(0, sep);
+            if (part.starts_with("on="))
+                on = decimal(part.substr(3), 0);
+            else if (part.starts_with("ch="))
+                channel = decimal(part.substr(3), -1);
+            else if (part.starts_with("x="))
+                x = decimal(part.substr(2), 85);
+            else if (part.starts_with("y="))
+                y = decimal(part.substr(2), 86);
+            else if (part.starts_with("t="))
+                touch = decimal(part.substr(2), -1);
+            if (sep == xy.npos)
+                break;
+            xy.remove_prefix(sep + 1);
+        }
+        output.xyChannel = on == 1 && channel >= 0 && channel < base::kMidiChannels ? channel + 1 : 0;
+        output.xyX = x >= -1 && x <= 119 ? x : 85;
+        output.xyY = y >= -1 && y <= 119 ? y : 86;
+        output.xyTouch = touch >= -1 && touch <= 119 ? touch : -1;
+        ++applied;
+    }
+    std::array<bool, base::kTracks> seenRoute {};
     const bool bothBuses = string(&stock, "sp16BusFx") == "BOTH";
     if (bothBuses)
     {
@@ -1143,6 +1184,22 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
             if (indexed(t, "PatternData", base::kPatterns))
             {
                 const int index = *splitSuffix(t.type).second;
+                // The validity bit distinguishes an explicit all-off mask from an unsaved one.
+                auto& pat = scene.patterns[static_cast<std::size_t>(index)];
+                const auto mask = [&](std::string_view key, auto& flags) {
+                    const auto* saved = property(&t, key);
+                    if (!saved || !saved->isNumber() || !std::isfinite(saved->number()) ||
+                        saved->number() < 65536 || saved->number() > 131071)
+                        return;
+                    const auto bits = static_cast<unsigned>(saved->number());
+                    if (!(bits & 0x10000u))
+                        return;
+                    for (std::size_t j = 0; j < flags.size(); ++j)
+                        flags[j] = (bits & (1u << j)) != 0;
+                    ++applied;
+                };
+                mask("sp16appMutes", pat.trackMutes);
+                mask("sp16appSolos", pat.trackSolos);
                 applied += restoreMixMotion(t, scene, index, &motionLeft);
                 applied += restoreTrackLoops(t, scene.patterns[static_cast<std::size_t>(index)]);
                 applied += restoreFollow(t, scene.patterns[static_cast<std::size_t>(index)].follow, report);
@@ -1155,6 +1212,23 @@ int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* 
                 continue;
             const int trackIndex = *splitSuffix(t.type).second;
             auto& track = scene.tracks[static_cast<std::size_t>(trackIndex)];
+            if (property(&t, "sp16xPluginThru"))
+            {
+                const auto dest = string(&t, "sp16xPluginThru");
+                const int n = dest.empty() ? 0 : decimal(dest.substr(1), 0);
+                const bool valid = dest.empty() || ((dest.front() == 'M' || dest.front() == 'T') && n >= 1 && n <= base::kTracks);
+                const int route = valid && n ? n + (dest.front() == 'M' ? base::kTracks : 0) : 0;
+                const auto i = static_cast<std::size_t>(trackIndex);
+                if (!valid || (seenRoute[i] && output.pluginThru[i] != route))
+                    note(report, Severity::Lost, sceneWhere + " › Track " + std::to_string(trackIndex + 1),
+                         "sp16xPluginThru", std::string(dest), "one project-wide Note Thru destination per track");
+                if (valid && (!seenRoute[i] || sceneIndex == p.settings.currentScene))
+                {
+                    output.pluginThru[i] = route;
+                    seenRoute[i] = true;
+                    ++applied;
+                }
+            }
             if (const auto tap = string(child(&t, "SendData"), "sp16SendMode"); tap == "PRE" || tap == "POST")
             {
                 track.send.postFader = tap == "POST";

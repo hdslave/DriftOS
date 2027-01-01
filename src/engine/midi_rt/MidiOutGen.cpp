@@ -1236,6 +1236,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     if (! ctx.playing && s.clock && s.whileStopped && following_ && follower_.locked())
         clockCtx.bpm = follower_.tempo();
     clockOut_.process(clockCtx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
+    performanceOut(ctx, ports & hub_.outputMask());
     trackOut(ctx, ports);
     if (arp.fired() && ! arp.plugin() && ! loadingPrograms_ && out_[static_cast<std::size_t>(Enable::NoteCc)])
     {

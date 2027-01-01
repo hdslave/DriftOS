@@ -215,16 +215,30 @@ public:
         stockMidiGateTiming_[static_cast<std::size_t>(scene & kSceneMask)] = enabled;
     }
     // MIDI FX (engine/notes/mfx): the tracks whose MIDI FX a pattern turns OFF (their steps leave as NoteEvent::dry),
-    // and a track's negative SHIFT (−1…0 steps; the steps of the other patterns play that much early, as a negative
+    // and a track's negative SHIFT (−4…0 steps; the steps of the other patterns play that much early, as a negative
     // OFF SET does: a step that would sound before PLAY waits for the next pass). Set every block by the MIDI FX stage.
     void setMidiFxOff(int scene, int pattern, std::uint16_t tracks) noexcept
     {
         midiFxOff_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)] = tracks;
     }
     std::uint32_t earlyShiftTracks() const noexcept { return earlyTracks_; }
+    void setStretch(int track, double ratio) noexcept
+    {
+        const auto t = static_cast<std::size_t>(track & kTrackMask);
+        if (stretch_[t] == ratio)
+            return;
+        stretch_[t] = ratio;
+        if (ratio == 1.0)
+            stretched_ &= ~(1u << t);
+        else
+            stretched_ |= 1u << t;
+        lull_.holds = false;
+        lull_.ownUntil[t] = 0.0;
+        decidedValid_ = false;
+    }
     void setEarlyShift(int track, double steps) noexcept
     {
-        const double ppq = (steps < -1.0 ? -1.0 : (steps > 0.0 ? 0.0 : steps)) * kStepPpq;
+        const double ppq = (steps < -4.0 ? -4.0 : (steps > 0.0 ? 0.0 : steps)) * kStepPpq;
         const auto t = static_cast<std::size_t>(track & kTrackMask);
         early_[t] = ppq;
         const auto bit = 1u << t;
@@ -518,7 +532,7 @@ private:
         Playing playing{};
         double end = 0.0, until = 0.0;
         std::array<double, kTracks> ownUntil{}; // the same for each track on its own grid
-        std::array<Row, 8> rows{};              // lint-ok: more steps than a segment looks at, a power of two
+        std::array<Row, 16> rows{};              // lint-ok: more steps than a segment looks at, a power of two
         // The tracks whose decision for step `next`, and whose place in the kit on the step after it, are still to be
         // worked out: one a block, so they do not all fall into the block that plays the step.
         int next = 0;
@@ -655,6 +669,22 @@ private:
     double swing_ = 0.0; // in PPQ
     std::uint8_t swingPercent_ = 0; // as set
     std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern
+    std::array<double, kTracks> stretch_ {};
+    unsigned stretched_ = 0;
+    unsigned stretchMask(const Where& w) const noexcept
+    {
+        return stretched_ & ~static_cast<unsigned>(midiFxOff_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(w.pattern)]);
+    }
+    model::trackloop::Grid rateGrid(model::trackloop::Grid g, std::size_t t, int scene, int pat) const noexcept
+    {
+        if ((stretched_ & (1u << t)) && !mfxOff(scene, pat, static_cast<int>(t)))
+        {
+            g.independent = true;
+            g.step *= stretch_[t];
+            g.points = model::trackloop::pointsIn(g.period, g.step);
+        }
+        return g;
+    }
     std::array<double, kTracks> early_ {}; // negative MIDI FX SHIFT per track, PPQ (≤ 0)
     std::uint32_t earlyTracks_ = 0; // bit t: early_[t] < 0
     std::uint16_t aheadTracks_ = 0; // tracks with steps already decided past the last segment end

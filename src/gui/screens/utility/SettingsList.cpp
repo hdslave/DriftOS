@@ -168,6 +168,12 @@ constexpr RowSpec kMidiOut[] = {
     {kValue, "SONG POSITION", "midi.out.songPosition"},
     {kAction, "CHANNEL MAPPING", {}, "utility.channelMapOut"}, // MID-011, appended
     {kValue, "PROGRAM CHANGE", "midi.out.programScope"},
+    {kAction, "PLUGIN MIDI", {}, "utility.pluginMidi"},
+    {kValue, "XY MIDI CHANNEL", "midi.out.xyChannel"},
+    {kValue, "XY X CC", "midi.out.xyX"},
+    {kValue, "XY Y CC", "midi.out.xyY"},
+    {kValue, "XY TOUCH CC", "midi.out.xyTouch"},
+    {kValue, "XY REVERSE", "midi.out.xyInvert"},
 };
 constexpr RowSpec kMidiConnections[] = {
     {kValue, "MIDI OUT MODE (DIN)", "settings.midiOutModeDin"},
@@ -651,6 +657,18 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
 std::vector<SettingsRow> buildRows(std::string_view page, ParamSource& values, const UtilityView* view)
 {
     std::vector<SettingsRow> out;
+    if (page == "utility.pluginMidi")
+    {
+        for (int t = 0; t < base::kTracks; ++t)
+            for (bool capture : {false, true})
+            {
+                auto r = valueRow("T" + std::to_string(t + 1) + (capture ? " CAPTURE" : " NOTE THRU"),
+                                  capture ? "midi.out.pluginCapture" : "midi.out.pluginThru", values);
+                r.bind.scope = static_cast<std::uint16_t>(t);
+                out.push_back(std::move(r));
+            }
+        return out;
+    }
     if (page == "utility.channelMapIn" || page == "utility.channelMapOut")
     {
         const bool in = page == "utility.channelMapIn";
@@ -1815,6 +1833,7 @@ void registerUtility(ScreenRegistry& screens, BodyRegistry& bodies)
     for (const auto& c : utility::kCategories)
         screens.add(utility::page(c.id, c.title, c.title));
     screens.add(utility::page("utility.channelMapIn", "CHANNEL MAPPING (MIDI IN)", "CHANNEL MAPPING", "utility.midi"));
+    screens.add(utility::page("utility.pluginMidi", "PLUGIN MIDI", "PLUGIN MIDI", "utility.midi"));
     screens.add(utility::page("utility.channelMapOut", "CHANNEL MAPPING (MIDI OUT)", "CHANNEL MAPPING", "utility.midi"));
     screens.add(utility::page("utility.midiPorts", "MIDI PORTS", "MIDI PORTS", "utility.midi"));
     screens.add(utility::page("utility.audioDevice", "AUDIO DEVICE", "AUDIO DEVICE", "utility.audio"));

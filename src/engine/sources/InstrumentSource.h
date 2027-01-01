@@ -17,6 +17,7 @@
 
 #include "engine/BlockContext.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/notes/PluginNotes.h"
 
 namespace engine::sources
 {
@@ -31,6 +32,8 @@ struct LineInput
 class InstrumentSource : public notes::NoteSink
 {
 public:
+    virtual const notes::PluginNotes* generatedNotes() const noexcept { return nullptr; }
+
     // One block (ctx.frames frames) into l/r (overwritten). The notes pushed since the last render are this block's,
     // in frame order. false = silent block (l/r untouched).
     virtual bool render(const BlockContext& ctx, float* l, float* r) noexcept = 0;

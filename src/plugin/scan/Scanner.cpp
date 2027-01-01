@@ -29,8 +29,8 @@ namespace fs = std::filesystem;
 
 std::string cacheHeader(const AbiPolicy& abi)
 {
-    // Version 3 classifies live-input instruments separately from effects.
-    return std::string(kCacheMagic) + "\t3\t" + std::to_string(abi.unit) + "\t" +
+    // Version 4 recognizes note generators with no audio output.
+    return std::string(kCacheMagic) + "\t4\t" + std::to_string(abi.unit) + "\t" +
            std::to_string(abi.maxGlibcMajor) + "." + std::to_string(abi.maxGlibcMinor);
 }
 

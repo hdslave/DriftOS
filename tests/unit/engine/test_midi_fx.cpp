@@ -125,15 +125,15 @@ struct Rig
 };
 } // namespace
 
-TEST_CASE("MIDI FX definitions: eight types, defaults inside their ranges, stored numbers fixed", "[midifx]")
+TEST_CASE("MIDI FX definitions: extended types, defaults inside their ranges, stored numbers fixed", "[midifx]")
 {
-    REQUIRE(fxp::all().size() == 8);
+    REQUIRE(fxp::all().size() == 17);
     CHECK(fxp::def(fxp::Type::Gate)->name == "GATE");
     CHECK(fxp::def(4)->name == "NOTE ECHO");
     CHECK(fxp::def(4)->rowName == "ECHO");
     CHECK(fxp::def(5)->treeName == "Arp");
     CHECK(fxp::def(0) == nullptr);
-    CHECK(fxp::def(9) == nullptr);
+    CHECK(fxp::def(18) == nullptr);
     CHECK(fxp::byTreeName("Ratchet")->type == fxp::Type::Ratchet);
     for (const auto& d : fxp::all())
         for (int k = 0; k < d.count; ++k)
@@ -662,4 +662,103 @@ TEST_CASE("MIDI FX: queued echoes age off route and follow a live exchange until
     CHECK(r.stage->routed() == 0);
     r.steps(8.0);
     CHECK(r.ons().size() == 2);
+}
+
+TEST_CASE("Extended MIDI effects keep releases, time and pitch", "[midifx]")
+{
+    using T = fxp::Type;
+    Rig r;
+    SECTION("Harmonizer and stack release every live voice even after a parameter edit")
+    {
+        for (auto type : {T::Harmonize, T::Stack})
+        {
+            Rig chord;
+            chord.slot(0, type);
+            chord.on(0, 60, -1, 999);
+            chord.block();
+            const auto n = chord.out.size();
+            REQUIRE(n == (type == T::Stack ? 2u : 3u));
+            chord.slot(0, T::Pitch);
+            chord.off(kN, 999);
+            chord.block();
+            REQUIRE(chord.out.size() == 2 * n);
+            for (std::size_t i = 0; i < n; ++i)
+                CHECK(std::any_of(chord.out.begin() + static_cast<std::ptrdiff_t>(n), chord.out.end(),
+                                  [&](const Note& a) { return a.e.id == chord.out[i].e.id && a.e.kind == engine::notes::mfx::Off; }));
+        }
+    }
+    SECTION("A short harmony releases inside the same block")
+    {
+        r.slot(0, T::Harmonize);
+        r.on(1, 60, -1, 901);
+        r.off(12, 901);
+        r.block();
+        REQUIRE(r.out.size() == 6);
+        for (std::size_t i = 3; i < r.out.size(); ++i)
+        {
+            CHECK(r.out[i].e.kind == engine::notes::mfx::Off);
+            CHECK(r.out[i].at == 12);
+        }
+    }
+    SECTION("Key quantizer and every second note")
+    {
+        r.slot(0, T::Quantize, {{0,1},{1,1}});
+        r.slot(1, T::Chance, {{0,100},{1,2}});
+        for (int i = 0; i < 3; ++i)
+            r.on(i, 61 + i, 90, 20 + i);
+        r.block();
+        REQUIRE(r.out.size() == 2);
+        CHECK(r.out[0].e.key == 60);
+        CHECK(r.out[1].e.key == 62);
+    }
+    SECTION("Strum delays the higher note across blocks")
+    {
+        r.slot(0, T::Strum, {{0,10}});
+        r.on(0, 67, 44, 42);
+        r.on(0, 60, 44, 43);
+        r.blocks(8);
+        REQUIRE(r.out.size() == 2);
+        CHECK(r.out[0].e.key == 60);
+        CHECK(r.out[1].at == 441);
+    }
+    SECTION("Delay feedback changes interval and note")
+    {
+        r.slot(0, T::Delay, {{0,120},{2,2},{4,2},{6,60}});
+        r.on(0, 60, 50, 9);
+        r.blocks(230);
+        REQUIRE(r.out.size() == 3);
+        CHECK(r.out.back().at == 13781);
+        CHECK(r.out.back().e.key == 64);
+    }
+    SECTION("Play FX scales lengths and the sequencer rate")
+    {
+        r.slot(0, T::Play, {{0,8},{2,75}});
+        r.on(0, 60, 100, 3);
+        r.block();
+        CHECK(r.stage->stretch(0) == 2.0);
+        REQUIRE(r.out.size() == 1);
+        CHECK(r.out[0].e.len == 150);
+    }
+    SECTION("Grid offsets are per cell")
+    {
+        r.slot(0, T::Grid);
+        auto image = r.stage->trackSettings(0,0);
+        image[0].groove[0] = 7;
+        r.stage->setTrack(0,0,image);
+        r.on(0,60,100,1);
+        r.on(5513,60,100,2);
+        r.blocks(88);
+        REQUIRE(r.out.size() == 2);
+        CHECK(r.out[0].e.key == 67);
+        CHECK(r.out[1].e.key == 60);
+    }
+    SECTION("Humanize stays inside the selected ranges")
+    {
+        r.slot(0, T::Humanize);
+        r.on(0,60,100,1);
+        r.blocks(8);
+        REQUIRE(r.out.size() == 1);
+        CHECK(r.out.front().at <= 353);
+        CHECK(std::abs(r.out.front().e.vel - 100) <= 10);
+    }
 }

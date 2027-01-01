@@ -199,6 +199,59 @@ bool OutputEvents::tryPush(const clap_output_events_t* list, const clap_event_he
             self.param_[self.params_++] = p;
             return true;
         }
+        case CLAP_EVENT_MIDI:
+        case CLAP_EVENT_NOTE_ON:
+        case CLAP_EVENT_NOTE_OFF:
+        case CLAP_EVENT_NOTE_CHOKE:
+        {
+            engine::notes::PluginNotes::Event note {e->time, 0, 0, 0, !(e->flags & CLAP_EVENT_DONT_RECORD)};
+            if (e->type == CLAP_EVENT_MIDI)
+            {
+                clap_event_midi_t midi {};
+                if (e->size < sizeof midi)
+                    return false;
+                std::memcpy(&midi, e, sizeof midi);
+                const int type = midi.data[0] & 0xf0;
+                if (type == 0xb0 && (midi.data[1] == 120 || midi.data[1] == 123))
+                    self.notes_.reset = true;
+                if (type != 0x80 && type != 0x90)
+                    return true;
+                if (midi.data[1] > 127 || midi.data[2] > 127)
+                    return false;
+                note.channel = midi.data[0] & 0x0f; // lint-ok: MIDI channel nibble
+                note.key = midi.data[1];
+                note.velocity = type == 0x90 ? midi.data[2] : 0;
+            }
+            else
+            {
+                clap_event_note_t n {};
+                if (e->size < sizeof n)
+                    return false;
+                std::memcpy(&n, e, sizeof n);
+                if (n.key < 0 || n.channel < 0)
+                {
+                    if (e->type == CLAP_EVENT_NOTE_ON)
+                        return false;
+                    self.notes_.reset = true;
+                    return true;
+                }
+                if (n.key > 127 || n.channel > 15)
+                    return false;
+                note.id = n.note_id;
+                note.channel = static_cast<std::uint8_t>(n.channel);
+                note.key = static_cast<std::uint8_t>(n.key);
+                if (e->type == CLAP_EVENT_NOTE_ON)
+                {
+                    if (!std::isfinite(n.velocity))
+                        return false;
+                    note.velocity = static_cast<std::uint8_t>(std::max(1L, std::lround(std::clamp(n.velocity, 0.0, 1.0) * 127.0)));
+                }
+            }
+            if (self.notes_.add(note))
+                return true;
+            ++self.dropped_;
+            return false;
+        }
         case CLAP_EVENT_NOTE_END:
             if (e->size < sizeof(clap_event_note_t))
                 return false;

@@ -681,8 +681,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   that choice alone. Old machine-wide PAD VELOCITY settings are ignored. PAD CURVE still shapes the pads.
 - **EXTERNAL MIDI velocity** defaults to 100 for pads and steps. Set the track's NOTE velocity to OFF
   to follow the pad or step velocity. Set a step's own VELOCITY lock to OFF to silence its notes.
-- **MIDI FX** from tristantinus's EMBER16: three slots in series on EXTERNAL MIDI
-  and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
+- **[MIDI FX and plug-in routing](docs/performance-midi.md)**. EXTERNAL MIDI and PLUGIN tracks have three
+  slots in series per scene. The 17 effects include HARMONIZER, QUANTIZER, STRUM, HUMANIZE, CHANCE, UNISON,
+  PLAY FX, MIDI DELAY and GRID GROOVE. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
   SELECT FX, BYPASS, PATTERN OFF and FREEZE TO PATTERN. Hold SHIFT for values past the sixth. PATTERN OFF plays the
   current pattern's steps dry. FREEZE TO PATTERN (EXTERNAL MIDI tracks) writes what the effects play into the next
@@ -1676,6 +1677,8 @@ It opens the matching release source archive or the exact commit for a developme
 
 When a text field opens, type or paste directly from your computer. For example,
 choose **BROWSE › FILTER TYPE › TEXT**, type a sample name and press **Enter** to search.
+Press **SHIFT + selector** on a file to favorite it. **FILTER TYPE** also opens favorites, recent loads,
+instrument groups and project matches. See [sample search and matching](docs/performance-midi.md#sample-search).
 **Escape** cancels. You can still click the on-screen keyboard.
 
 One browser tab controls the screen at a time. The physical touch panel takes priority.

@@ -331,7 +331,8 @@ base::Result<void> Instance::queryPorts()
         p.mainIn = -1;
         p.inChannels = 0;
     }
-    if (p.outChannels < 1 || p.outChannels > 2)
+    const bool noteOnly = role_ == Role::Instrument && generatesNotes_ && p.outputs.empty();
+    if (!noteOnly && (p.outChannels < 1 || p.outChannels > 2))
         return base::Result<void>::failure("The plug-in needs a mono or stereo main output", info_.id);
     if (role_ == Role::Effect && (p.inChannels < 1 || p.inChannels > 2))
         return base::Result<void>::failure("The effect needs a mono or stereo main input", info_.id);
@@ -371,6 +372,7 @@ void Instance::readNoteNames()
 void Instance::queryNotePorts()
 {
     checkMain("note_ports");
+    generatesNotes_ = false;
     dialect_ = NoteDialect::None;
     midiToo_ = false;
     notePort_ = 0;
@@ -380,6 +382,17 @@ void Instance::queryNotePorts()
         if (role_ == Role::Instrument)
             dialect_ = NoteDialect::Clap;
         return;
+    }
+    const auto outputs = notePortsExt_->count(plugin_, false);
+    for (std::uint32_t k = 0; k < outputs && k <= INT16_MAX; ++k)
+    {
+        clap_note_port_info_t out {};
+        if (notePortsExt_->get(plugin_, k, false, &out) &&
+            (out.supported_dialects & (CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI)))
+        {
+            generatesNotes_ = true;
+            break;
+        }
     }
     const std::uint32_t n = notePortsExt_->count(plugin_, true);
     for (std::uint32_t k = 0; k < n && k <= INT16_MAX; ++k)

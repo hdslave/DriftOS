@@ -59,6 +59,10 @@ public:
     // ---- audio thread ----
     void push(const engine::notes::NoteEvent& e) noexcept override;
     void allNotesOff(int frame) noexcept override;
+    const engine::notes::PluginNotes* generatedNotes() const noexcept override
+    {
+        return bypass_.load(std::memory_order_acquire) ? nullptr : &instance_->generatedNotes();
+    }
     bool render(const engine::BlockContext& ctx, float* l, float* r) noexcept override;
     bool renderWithInput(const engine::BlockContext& ctx, engine::sources::LineInput input, float* l,
                          float* r) noexcept override;

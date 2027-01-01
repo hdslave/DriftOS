@@ -888,6 +888,8 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
                 e.midi().setEnable(m.id == ControlId::MidiOutEnable, static_cast<midi_rt::Enable>(m.a), m.flag);
             break;
         case ControlId::MidiInChannel: e.midi().setInChannel(m.a, v); break;
+        case ControlId::XyMidi: e.midi().setXyMidi(m.a, v); break;
+        case ControlId::PluginMidi: e.midi().setPluginMidi(m.a, v, m.b); break;
         case ControlId::MidiOutChannel: e.midi().setOutChannel(m.a, v); break;
         case ControlId::MidiSyncSource:
             e.midi().setSyncSource(static_cast<midi_rt::SyncSource>(v < 0 ? 0 : (v > 5 ? 5 : v)));

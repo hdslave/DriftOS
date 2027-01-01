@@ -106,6 +106,13 @@ inline constexpr std::array<int, base::kTracks> kDefaultChannels {1, 2, 3, 4, 5,
 struct MidiPortSettings // MidiSettingData Input / Output
 {
     bool clock = true, startStop = true, noteCc = true, songPosition = true;
+    int xyChannel = 0;
+    int xyX = 85;
+    int xyY = 86;
+    int xyTouch = -1;
+    int xyInvert = 0;
+    std::array<int, base::kTracks> pluginThru {};
+    std::array<int, base::kTracks> pluginCapture {};
     bool programPerPattern = false; // output only
     std::array<int, base::kTracks> channels = kDefaultChannels; // per track: 1–16 (IN: 0 = OFF)
     Unknown unknown {};

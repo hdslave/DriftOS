@@ -361,7 +361,10 @@ TEST_CASE("EMBER16: every setting that is not used is reported once, and named f
     MigrationReport report;
     for (int pass = 0; pass < 2; ++pass)
         restoreTristanInline(stock, *project, &report);
-    for (const auto* key : {"sp16appMutes", "sp16appSolos", "sp16appEuclid", "sp16appGen", "sp16appSeed", "sp16appRhythm",
+    CHECK(project->scenes[0].patterns[0].trackMutes[0]);
+    CHECK(project->scenes[0].patterns[0].trackSolos[1]);
+    CHECK_FALSE(reported(report, Severity::Lost, "sp16appMutes"));
+    for (const auto* key : {"sp16appEuclid", "sp16appGen", "sp16appSeed", "sp16appRhythm",
                             "sp16appMixLocks", "sp16appMod", "sp16appChords", "sp16appPadChords", "sp16appXyRoute", "sp16Target",
                             "sp16xBanks", "Sp16xSceneData", "Sp16xPatternData", "sp16xPluginFx", "sp16ParamBind",
                             "sp16appNewThing"})
@@ -474,4 +477,69 @@ TEST_CASE("EMBER16: motion and follow actions without a place here are reported"
     REQUIRE(report.notices().size() == 1);
     CHECK(report.notices()[0].find("some recorded motion") != std::string::npos);
     CHECK(report.notices()[0].find("follow actions to banks B–D") != std::string::npos);
+}
+
+TEST_CASE("EMBER16: v2 EQ motion does not hide the volume fade in the same pattern", "[universal][sp16app]")
+{
+    std::vector<std::byte> data {std::byte{'M'}, std::byte{2}};
+    for (int id : {111, 30})
+        for (int b : {0, id, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 128, 63, 0, 0, 0, 0})
+            data.push_back(static_cast<std::byte>(b));
+    const auto tree = project({{"PatternData0", {{"sp16appMotion", Var::ofBinary(data)}}, {}}});
+    auto imported = importTree(tree);
+    REQUIRE(imported);
+    MigrationReport report;
+    restoreTristanInline(tree, *imported->project, &report);
+    const auto& lanes = imported->project->scenes[0].tracks[0].motion;
+    REQUIRE(lanes.size() == 1);
+    CHECK(lanes[0].points.size() == 2);
+    CHECK(reported(report, Severity::Lost, "sp16appMotion"));
+}
+
+TEST_CASE("EMBER16 edits survive a package round trip", "[universal][sp16app]")
+{
+    Node slot {"Slot", {{"index", Var::ofInt(0)}, {"type", Var::ofString("Harmonize")}, {"p0", Var::ofInt(-3)}}, {}};
+    Node track {"TrackData0", {{"sp16xPluginThru", Var::ofString("T5")}}, {{"Sp16MidiFx", {}, {slot}}}};
+    std::vector<std::byte> motion {std::byte{'M'}, std::byte{2}};
+    for (int id : {111, 30})
+        for (int b : {0, id, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 128, 63})
+            motion.push_back(static_cast<std::byte>(b));
+    Node pattern {"PatternData0", {{"sp16appMutes", Var::ofInt(0x18000)}, {"sp16appSolos", Var::ofInt(0x10000)},
+                                    {"sp16appMotion", Var::ofBinary(motion)}}, {}};
+    auto tree = project({track, pattern});
+    tree.props.emplace_back("sp16appXyOut", Var::ofString("on=1;ch=2;x=70;y=71;t=72"));
+    auto imported = importTree(tree);
+    REQUIRE(imported);
+    auto& p = *imported->project;
+    restoreTristanInline(tree, p);
+    auto& output = p.midi.output;
+    REQUIRE(output.xyChannel == 3);
+    CHECK(output.xyX == 70);
+    CHECK(output.xyTouch == 72);
+    CHECK(output.pluginThru[0] == 5);
+    auto& first = p.scenes[0].tracks[0];
+    CHECK(first.midiFx[0].type == 9);
+    CHECK(first.midiFx[0].values[0] == -3);
+    REQUIRE(p.scenes[0].patterns[0].trackMutes[15]);
+    p.scenes[0].patterns[0].trackMutes[15] = false;
+    p.scenes[0].patterns[0].trackSolos[2] = true;
+    output.xyChannel = 16;
+    output.pluginThru[0] = 18;
+    REQUIRE(first.motion.size() == 1);
+    first.motion[0].points[0].value = 70;
+    MigrationReport report;
+    REQUIRE(updateTristanExtras(tree, p, report));
+    const auto* prop = tree.children[0].children[1].prop("sp16appMotion");
+    REQUIRE(prop);
+    REQUIRE(prop->bin.size() == motion.size());
+    CHECK(prop->bin[1] == std::byte{2});
+    CHECK(std::search(prop->bin.begin(), prop->bin.end(), motion.begin() + 2, motion.begin() + 17) != prop->bin.end());
+    auto reloaded = model::newProject();
+    restoreTristanInline(tree, *reloaded);
+    CHECK(reloaded->midi.output.xyChannel == 16);
+    CHECK(reloaded->midi.output.pluginThru[0] == 18);
+    CHECK_FALSE(reloaded->scenes[0].patterns[0].trackMutes[15]);
+    CHECK(reloaded->scenes[0].patterns[0].trackSolos[2]);
+    REQUIRE(reloaded->scenes[0].tracks[0].motion.size() == 1);
+    CHECK(reloaded->scenes[0].tracks[0].motion[0].points[0].value == 70);
 }
