@@ -7,7 +7,7 @@
 
 DriftOS, formerly hdslaveOS-SP16, is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16
 and Linux. The application and its artwork are AGPL-3.0-only. On the SP-16 it runs from a USB stick through
-the [bundled launcher](https://github.com/hdslave/sp16-bootloader). It continues the v2 code from
+the [bundled launcher](https://github.com/PimpMySP16/sp16-bootloader). It continues the v2 code from
 hdslaveOS-16 and [freesp16](https://github.com/freesp16/freesp16).
 [hdslave](https://github.com/hdslave) built and maintains DriftOS, porting and combining features from freesp16,
 LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
@@ -19,7 +19,7 @@ LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 [LiveSP16 core tracking](UPSTREAM.md) · [DriftOS Quest](docs/quest/README.md) · [User Manual (PDF)](docs/manual/DriftOS%20User%20Manual.pdf)
 
 The i.MX6 build also has an experimental DJS-1000 profile, and the bundled launcher starts it there. This launcher
-[has not been tried on a DJS-1000 yet](https://github.com/hdslave/sp16-bootloader#the-djs-1000). The
+[has not been tried on a DJS-1000 yet](https://github.com/PimpMySP16/sp16-bootloader#the-djs-1000). The
 [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) has, and starts DriftOS too. The profile uses stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
 
 ![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP](.github/screenshots/home-themes.gif)
@@ -1068,6 +1068,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   project they imported is corrected when it opens, also one that was changed since. A speed you set yourself stays,
   and so does one that DriftOS cannot trace to the stock file, such as on a step you shifted, on a MIDI track you
   moved or copied, or in a scene from IMPORT SCENE. The next SAVE keeps the correction.
+- **Early stock projects.** OPEN reads uncompressed and compressed SP-16 project files from internal storage
+  and USB. Both `TORAIZ/SP-16 Projects` and `PIONEER DJ SAMPLER/Projects` are searched. SAVE writes a
+  separate DriftOS project. Keep the original samples available. A project file alone
+  can refer to audio on another disk. FILES allows copies of stock projects, packages, scenes and sidecars
+  and protects the originals against moves, renames and Trash. Use a new name when exporting a package.
 - **A stock project opens on a full or read-only stick too.** PROJECT NOT SAVED says why DriftOS could not save its
   copy, and the first SAVE writes it with the original stock file.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
@@ -1159,7 +1164,7 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   handoff, and return to the boot menu, adapted for DriftOS.
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **EMBER16's boot launcher**: starts DriftOS, EMBER16 and the stock software from one stick, installs the ZIPs that you
-  drop into `updates/`, and gives each program its own start screen. [The launcher](https://github.com/hdslave/sp16-bootloader)
+  drop into `updates/`, and gives each program its own start screen. [The launcher](https://github.com/PimpMySP16/sp16-bootloader)
 - **Shutdown through the launcher**: rear POWER saves the open project for the next start and lets the launcher
   unmount the stick before cutting power. It always switches off ([below](#run-on-the-sp-16)).
 - **VHS launch transition**: DriftOS's own start animation. The launcher plays rolling VHS tracking and static, then
@@ -1436,8 +1441,8 @@ USB stick/
 ```
 
 You only ever need `updates/`. A folder that isn't needed yet isn't there. `kernel/` is for programs that bring
-[Linux 6.12](https://github.com/hdslave/sp16-bootloader#linux-612), as EMBER16 can. DriftOS runs on the SP-16's own Linux and doesn't need it. Two files
-can be added at the top: `bootmenu.conf` with settings for the [launcher](https://github.com/hdslave/sp16-bootloader#what-starts) and `driftos.conf` with
+[Linux 6.12](https://github.com/PimpMySP16/sp16-bootloader#linux-612), as EMBER16 can. DriftOS runs on the SP-16's own Linux and doesn't need it. Two files
+can be added at the top: `bootmenu.conf` with settings for the [launcher](https://github.com/PimpMySP16/sp16-bootloader#what-starts) and `driftos.conf` with
 launch settings for DriftOS.
 
 **`PIONEER DJ SAMPLER` is the stock software's folder.** DriftOS and EMBER16 save there too, so all three find the same
@@ -1451,7 +1456,7 @@ that is where its own launcher looks for them. If another start menu starts Drif
 settings and your own chord sets and MIDI guides to `data/driftos/` once, and opens the projects, scenes and samples in
 the old data folder where they are.
 
-The [SP-16 stick layout](https://github.com/hdslave/sp16plugins/blob/main/STICK.md) says where every kind of file goes and
+The [SP-16 stick layout](https://github.com/PimpMySP16/sp16plugins/blob/main/STICK.md) says where every kind of file goes and
 which program opens what. [The release ZIP](docs/release-zip.md) says how to make a ZIP for `updates/`.
 
 ### Save on the stick or inside the SP-16
@@ -1480,18 +1485,18 @@ animation. A program that says nothing gets its icon with a loading bar. DriftOS
 one, delete the line `animation=vhs` in `apps/driftos/app.ini` on the computer. The next update brings the VHS tape back.
 
 The menu can have your own pictures, colors and words, from a folder on the stick, `data/bootmenu/theme/`
-([how to make one](https://github.com/hdslave/sp16-bootloader#how-the-menu-looks)). No update touches it.
+([how to make one](https://github.com/PimpMySP16/sp16-bootloader#how-the-menu-looks)). No update touches it.
 
 A program's folder name is its ID, so programs can sit side by side with their own projects and settings. The launcher reads
 `driftos.conf` as `key=value` lines and passes those settings as `DRIFTOS_<KEY>` environment variables. The
-[launcher's guide](https://github.com/hdslave/sp16-bootloader) has its settings, how to add a program, and how the image is built.
+[launcher's guide](https://github.com/PimpMySP16/sp16-bootloader) has its settings, how to add a program, and how the image is built.
 
 Use rear **POWER** to shut down. DriftOS first writes unsaved changes to its recovery copy and notes the open project,
 so with RESUME on (the default) the next start reopens it as you left it. SAVE still updates the project file.
 SAVE AS PACKAGE and EXPORT SCENE write the recovery copy too, before they finish. You can then take the stick to a
 computer, and the project is open again at the next start, even if you have never saved it.
 Leave the stick connected while DriftOS writes and the launcher unmounts it.
-The [launcher](https://github.com/hdslave/sp16-bootloader#power-off)
+The [launcher](https://github.com/PimpMySP16/sp16-bootloader#power-off)
 keeps the panel link running and checks POWER again before requesting standby. POWER always switches the unit off, without
 a message: a write that fails is logged, and a stick that cannot be unmounted is written out first. Only switching POWER
 back on keeps the unit on. The boot stick counts as a connected USB device, so **AUTO STANDBY** is inhibited while the
@@ -2208,8 +2213,8 @@ Build and package for the SP-16 with the cross-toolchain image described in [too
 If the image is absent, build it once with `docker build -t sp16-toolchain:v2-gcc13 toolchain`.
 The [packager](tools/README.md) fetches the pinned plug-ins and writes the DriftOS ZIP, the manuals' ZIP and
 checksums to `deliverables/package/`. It takes the launcher from `boot/autoexec.bin`. `boot/` is the
-[SP-16 bootloader](https://github.com/hdslave/sp16-bootloader), a submodule, so fetch it once first. If that file is older than its source, add
-`--without-launcher` for a ZIP to test with ([how to make it](https://github.com/hdslave/sp16-bootloader#build-autoexecbin)).
+[SP-16 bootloader](https://github.com/PimpMySP16/sp16-bootloader), a submodule, so fetch it once first. If that file is older than its source, add
+`--without-launcher` for a ZIP to test with ([how to make it](https://github.com/PimpMySP16/sp16-bootloader#build-autoexecbin)).
 
 ```bash
 git submodule update --init
@@ -2288,7 +2293,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
   its [network audio protocol](https://github.com/hdslave/DriftNet-protocol), the bundled hdslave CLAP plug-ins, the DRIFTOS
   theme and the original app artwork. hdslave also started freesp16's
   [`feat/plugin-tracks`](https://github.com/freesp16/freesp16/tree/feat/plugin-tracks) branch, which the
-  [sp16plugins](https://github.com/hdslave/sp16plugins) plug-in standard was based on. It brought CLAP instrument
+  [sp16plugins](https://github.com/PimpMySP16/sp16plugins) plug-in standard was based on. It brought CLAP instrument
   tracks, CLAP effects in FX slots, plug-in presets, the shared plug-in folder and the first `org.sixteen.screen`
   plug-in screen extension to freesp16, which merged it into main on November 30, 2026. hdslave's other freesp16
   work on main includes the delays' TAPE mode, live-take protection during track swaps, checked storage before

@@ -2263,6 +2263,10 @@ private:
                         if (const auto candidate = root / folder; fs::is_directory(candidate, ec))
                             c.nativeRoots.push_back(candidate);
                 c.stockRoots.push_back(root);
+                if (volume.removable)
+                    c.removableVolumes.push_back(root);
+                else
+                    c.internalVolume = root;
             }
         return c;
     }
@@ -2491,6 +2495,7 @@ private:
                     return ctx_.host->showToast("A source or destination is no longer writable");
                 const auto mounted = catalog();
                 if (mounted.nativeRoots != scan.nativeRoots || mounted.stockRoots != scan.stockRoots ||
+                    mounted.internalVolume != scan.internalVolume || mounted.removableVolumes != scan.removableVolumes ||
                     mounted.roots.externals != scan.roots.externals ||
                     mounted.roots.olderExternals != scan.roots.olderExternals)
                     return ctx_.host->showToast("Storage changed. Review the move again.");

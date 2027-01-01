@@ -245,6 +245,28 @@ TEST_CASE("stock disk: the projects and the resume file; hidden staging copies a
     CHECK_FALSE(findStockProjects(disk / "nope", StockScan::References));
 }
 
+TEST_CASE("stock disk: both generations of project folders are listed together", "[services][interop]")
+{
+    namespace fs = std::filesystem;
+    const auto disk = interop_test::runDir() / "scan-early";
+    const auto early = disk / "TORAIZ" / "sp-16 PROJECTS";
+    const auto current = disk / "PIONEER DJ SAMPLER" / "Projects";
+    fs::remove_all(disk);
+    fs::create_directories(early / "sub");
+    fs::create_directories(current);
+    std::ofstream(early / "sub" / "OLD.PRJ") << "x";
+    std::ofstream(early / "._OLD.PRJ") << "metadata";
+    std::ofstream(early / "KIT.TPKG") << "x";
+    std::ofstream(current / "New.prj") << "x";
+    const auto listed = findStockProjects(disk, StockScan::ProjectBrowser);
+    REQUIRE(listed);
+    CHECK(listed->projects == std::vector<fs::path>{current / "New.prj", early / "KIT.TPKG",
+                                                   early / "sub" / "OLD.PRJ"});
+    CHECK(inferDiskRoot(early / "sub" / "OLD.PRJ") == disk / "TORAIZ");
+    CHECK(inferDiskRoot(disk / "Backup" / "SP-16 Projects" / "Old.prj") == disk / "Backup");
+    fs::remove_all(disk);
+}
+
 TEST_CASE("stock disk: a TORAIZ folder and a bare backup folder are disks too", "[services][interop]")
 {
     namespace fs = std::filesystem;

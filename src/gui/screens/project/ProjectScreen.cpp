@@ -849,6 +849,8 @@ public:
     {
         if (shell_ == nullptr)
             return false;
+        if (removing_)
+            return true;
         if (projectSource(shell_).revision() != seen_)
             refresh();
         if (listing_)
@@ -1121,14 +1123,28 @@ private:
                 {{"CANCEL", ButtonStyle::Plain}, {"DELETE", ButtonStyle::Destructive}}, 0,
                 [this, entry](int b)
                 {
-                    if (b != 1)
+                    if (b != 1 || removing_)
                         return;
-                    std::string why;
-                    if (! projectSource(shell_).remove(entry, why))
-                        error(*shell_, why);
-                    else
-                        toast(*shell_, entry.name + " moved to the Trash");
-                    refresh();
+                    removing_ = std::make_shared<bool>(true);
+                    auto* progress = shell_->showProgress({"MOVING TO TRASH", entry.name, false, {}});
+                    if (progress)
+                    {
+                        progress->setIndeterminate();
+                        progress->showImmediately();
+                    }
+                    projectSource(shell_).requestRemove(entry,
+                        [this, ticket = std::weak_ptr<bool>(removing_), progress, name = entry.name](bool ok, std::string why) {
+                            if (ticket.expired())
+                                return;
+                            removing_.reset();
+                            if (progress)
+                                progress->done();
+                            if (ok)
+                                toast(*shell_, name + " moved to the Trash");
+                            else
+                                error(*shell_, std::move(why));
+                            refresh();
+                        });
                 });
     }
 
@@ -1202,7 +1218,7 @@ private:
     std::uint32_t seen_ = 0;
     LoadingWave wave_ {280, 96};
     bool scanCancelled_ = false;
-    std::shared_ptr<bool> listing_;
+    std::shared_ptr<bool> listing_, removing_;
     mutable FixedText<64> summary_;
     mutable FixedText<8> scenes_;
 };

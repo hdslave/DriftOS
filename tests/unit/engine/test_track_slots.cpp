@@ -69,10 +69,10 @@ struct Side
             rig->mixer.setStrip(0, t, p, 0);
         }
     }
-    void block(int index)
+    void block(int index, int firstTrack = 0)
     {
         // The same notes on both sides: a few tracks start in every block, at different frames and velocities.
-        for (int t = 0; t < engine::kTracks; ++t)
+        for (int t = firstTrack; t < engine::kTracks; ++t)
             if ((t + index) % 5 == 0)
                 rig->router.push(Rig::event(t, engine::notes::NoteKind::On, (t * 7 + index) % engine::kBlockFrames,
                                             engine::notes::NoteSource::Sequencer, 40 + (t * 5) % 80));
@@ -1110,6 +1110,11 @@ struct TimedInstrument final : engine::sources::InstrumentSource
     bool keyless = false; // a plug-in without a key (an LV2 plug-in): library() is null
 };
 
+// First measure placement with only the two plug-in units. Then repeat the full mixed workload and check
+// grouping and audio throughout. Busy sample tracks can legitimately fill the helper on their own.
+constexpr int kPlacementBlocks = 120;
+constexpr int kMixedBlocks = 120;
+
 // Track t's home in the last block's plan: 1 on the helper.
 unsigned homeOf(const TrackSlots& slots, int t) { return (slots.helperHomes() >> t) & 1u; }
 } // namespace
@@ -1146,12 +1151,13 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
     two.slots.setForkJoin(&fj);
     two.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
     int apart = 0, aTogether = 0, together = 0;
-    constexpr int kBlocks = 120;
+    constexpr int kBlocks = kPlacementBlocks + kMixedBlocks;
     for (int block = 0; block < kBlocks; ++block)
     {
-        one.block(block);
+        const int firstTrack = block < kPlacementBlocks ? 13 : 0;
+        one.block(block, firstTrack);
         two.slots.wakeHelper();
-        two.block(block);
+        two.block(block, firstTrack);
         INFO("block " << block);
         REQUIRE(one.b->activeTracks == two.b->activeTracks);
         REQUIRE(same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus));
@@ -1161,7 +1167,8 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
                              sizeof(engine::StereoBlock)));
         if (block >= 10)
         {
-            apart += homeOf(two.slots, 13) != homeOf(two.slots, 14) ? 1 : 0;
+            if (block < kPlacementBlocks)
+                apart += homeOf(two.slots, 13) != homeOf(two.slots, 14) ? 1 : 0;
             aTogether += homeOf(two.slots, 13) == homeOf(two.slots, 15) ? 1 : 0;
             together += a1.lastThread.load() == a2.lastThread.load() ? 1 : 0;
         }
@@ -1172,10 +1179,7 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
     CHECK_FALSE(binB.overlapped.load());
     CHECK(together == kBlocks - 10);
     CHECK(aTogether == kBlocks - 10);
-    // A and B planned for different threads (which one goes is timing: usually A, the heavier, stays on the audio
-    // thread). Not in every block on a busy machine: a timing spike on a sample track weighs the shared pool, which
-    // can fill the helper by itself for a few blocks.
-    CHECK(apart >= (kBlocks - 10) * 9 / 10);
+    CHECK(apart >= (kPlacementBlocks - 10) * 9 / 10);
     CHECK(a1.calls.load() == kBlocks);
     CHECK(a2.calls.load() == kBlocks);
     CHECK(fj.pinnedForks() >= static_cast<std::uint64_t>(apart));
@@ -1278,12 +1282,13 @@ TEST_CASE("forkjoin.tracks: an insert plug-in joins its binary's unit", "[engine
     two.slots.setForkJoin(&fj);
     two.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
     int cWithA = 0, apart = 0;
-    constexpr int kBlocks = 120;
+    constexpr int kBlocks = kPlacementBlocks + kMixedBlocks;
     for (int block = 0; block < kBlocks; ++block)
     {
-        one.block(block);
+        const int firstTrack = block < kPlacementBlocks ? 13 : 0;
+        one.block(block, firstTrack);
         two.slots.wakeHelper();
-        two.block(block);
+        two.block(block, firstTrack);
         INFO("block " << block);
         REQUIRE(one.b->activeTracks == two.b->activeTracks);
         REQUIRE(same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus));
@@ -1291,13 +1296,14 @@ TEST_CASE("forkjoin.tracks: an insert plug-in joins its binary's unit", "[engine
         {
             const bool sameHome = homeOf(two.slots, 15) == homeOf(two.slots, 13);
             cWithA += c.lastThread.load() == a.lastThread.load() && sameHome ? 1 : 0;
-            apart += homeOf(two.slots, 13) != homeOf(two.slots, 14) ? 1 : 0;
+            if (block < kPlacementBlocks)
+                apart += homeOf(two.slots, 13) != homeOf(two.slots, 14) ? 1 : 0;
         }
     }
     fj.stop();
     helper.join();
     CHECK(cWithA == kBlocks - 10);
-    CHECK(apart >= (kBlocks - 10) * 9 / 10); // planned apart (see the test before)
+    CHECK(apart >= (kPlacementBlocks - 10) * 9 / 10); // planned apart (see the test before)
     bankOne.clearPlugins();
     bankTwo.clearPlugins();
 }

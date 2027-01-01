@@ -225,7 +225,7 @@ Result<StockPackage> readPackage(std::span<const std::byte> bytes)
     {
         if (! haveProject && endsWithNoCase(e.name, ".prj"))
         {
-            auto tree = readContainer(e.data);
+            auto tree = readProjectContainer(e.data);
             if (! tree)
                 return Result<StockPackage>::failure("The package's project cannot be read", tree.error().message);
             if (tree.value().type != "ProjectData")
@@ -932,7 +932,7 @@ Result<Unpacked> unpackFile(const fs::path& file, const fs::path& diskRoot, Stre
             auto data = reader->readEntry(i, kMaxPrjBytes);
             if (! data)
                 return data.error();
-            auto tree = readContainer(data.value());
+            auto tree = readProjectContainer(data.value());
             if (! tree)
                 return Result<Unpacked>::failure("The package's project cannot be read", tree.error().message);
             if (tree.value().type != "ProjectData")

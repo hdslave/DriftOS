@@ -122,6 +122,42 @@ TEST_CASE("prj tree: limits and damage are errors, never a crash or a short tree
     CHECK_FALSE(decodeTree(b({'E', 0, 1, 'x', 0, 1, 0x0b, 0})));
 }
 
+TEST_CASE("Only complete project trees can open without the normal wrapper", "[services][interop]")
+{
+    Node project;
+    project.type = "ProjectData";
+    project.props = {{"versionNo", Var::ofInt(1)}};
+    const auto raw = encodeTree(project);
+    // The same tree compressed independently with gzip.
+    const auto gzip = b({31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 11, 40, 202, 207, 74, 77, 46, 113, 73, 44, 73, 100, 96,
+                         100, 44, 75, 45, 42, 206, 204, 207, 243, 203, 103, 96, 100, 101, 100, 100, 0, 2, 0, 185, 146,
+                         4, 253, 32, 0, 0, 0});
+    for (const auto& data : {raw, deflateZlib(raw, 6), gzip})
+    {
+        CHECK_FALSE(readContainer(data)); // no change to sidecars and metadata
+        const auto parsed = readProjectContainer(data);
+        REQUIRE(parsed);
+        CHECK(parsed.value() == project);
+        CHECK_FALSE(readProjectContainer(data, {.maxInflated = raw.size() - 1}));
+        CHECK_FALSE(readProjectContainer(std::span(data).first(data.size() - 1)));
+        auto extra = data;
+        extra.insert(extra.end(), data.end() - 4, data.end());
+        CHECK_FALSE(readProjectContainer(extra));
+    }
+    auto bad = gzip;
+    bad[bad.size() - 8] ^= std::byte {1};
+    CHECK_FALSE(readProjectContainer(bad));
+    CHECK_FALSE(readProjectContainer({}));
+    CHECK_FALSE(readProjectContainer(encodeTree(sample())));
+    CHECK_FALSE(readProjectContainer(deflateZlib(encodeTree(sample()), 1)));
+    auto prefixed = raw;
+    prefixed.insert(prefixed.begin(), std::byte {0});
+    CHECK_FALSE(readProjectContainer(prefixed));
+    auto broken = writeContainer(project);
+    broken.back() ^= std::byte {1};
+    CHECK_FALSE(readProjectContainer(broken));
+}
+
 TEST_CASE("prj container: zlib header, checksum and size cap", "[services][interop]")
 {
     const Node n = sample();

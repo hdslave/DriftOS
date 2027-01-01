@@ -40,6 +40,15 @@ fs::path normalized(const fs::path& p)
     return ec ? p.lexically_normal() : canonical;
 }
 
+bool stockSource(const fs::path& p)
+{
+    return projects::extensionIs(p, ".prj") || projects::extensionIs(p, ".tpkg") ||
+           projects::extensionIs(p, ".scn") || projects::extensionIs(p, ".rsm") ||
+           projects::extensionIs(p, sp::kProjectSidecarSuffix);
+}
+
+constexpr std::string_view kReadOnly = "Stock files are protected. Copy the file or save a new project.";
+
 std::string_view sidecar(const fs::path& p)
 {
     if (projects::extensionIs(p, ".prj"))
@@ -366,12 +375,30 @@ void stockUrls(const sp::Node& node, std::set<std::string>& urls)
         stockUrls(child, urls);
 }
 
-Result<Paths> stockSamples(const fs::path& p)
+// Protect each possible mounted target. A project on a backup drive also retains
+// its own relative lookup, and two sticks can each contain the same sample path.
+using StockDisks = std::vector<std::pair<std::string_view, sp::StockDisk>>;
+
+StockDisks stockDisks(const Catalog& catalog)
+{
+    StockDisks disks;
+    const auto add = [&](std::string_view volume, const fs::path& mount) {
+        for (const auto& root : sp::stockDiskRoots(mount))
+            disks.emplace_back(volume, sp::StockDisk({root, {}, false}));
+    };
+    if (! catalog.internalVolume.empty())
+        add("$Int0", catalog.internalVolume);
+    for (const auto& usb : catalog.removableVolumes)
+        add("$Ext0", usb);
+    return disks;
+}
+
+Result<Paths> stockSamples(const fs::path& p, StockDisks& disks)
 {
     auto b = base::os::readFile(p.string(), sp::kMaxPrjBytes);
     if (! b)
         return b.error();
-    auto tree = sp::readContainer(b.value());
+    auto tree = sp::readProjectContainer(b.value());
     if (! tree)
         return Result<Paths>::failure("Could not check stock references in " + p.filename().string());
     std::set<std::string> urls;
@@ -403,8 +430,14 @@ Result<Paths> stockSamples(const fs::path& p)
     Paths used;
     // Protect paths named by extensions, including ones this app does not play.
     for (const auto& url : urls)
+    {
         if (const auto sample = disk.locate(url, report))
             used.insert(normalized(sample->file));
+        for (auto& [volume, mounted] : disks)
+            if (url.starts_with(volume))
+                if (const auto sample = mounted.locate(url, report))
+                    used.insert(normalized(sample->file));
+    }
     return used;
 }
 
@@ -450,6 +483,8 @@ Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path&
     for (const auto& part : relative)
         if (services::store::AtomicWriter::isOrphan(part.string()))
             return {WriteLock::Tree, "May share data with a project. Check the drive on a computer"};
+    if (source.empty() && stockSource(path))
+        return {WriteLock::Tree, kReadOnly};
     const auto lower = [](const fs::path& part) {
         auto name = part.string();
         for (auto& c : name)
@@ -469,7 +504,8 @@ Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path&
         const auto name = sampler ? lower(*it++) : first;
         if (name == "system" || name.starts_with('.'))
             return {WriteLock::Tree, "Sampler settings and recovery data"};
-        if (it == relative.end() && (name == "samples" || name == "projects" || name == "midi" || name == "scenes" ||
+        if (it == relative.end() && (name == "samples" || name == "projects" || name == "sp-16 projects" ||
+                                     name == "midi" || name == "scenes" ||
                                      name == "renderedaudio"))
             return {WriteLock::Item, "The sampler expects this folder here"};
         return {};
@@ -555,6 +591,8 @@ Result<References> references(const Catalog& catalog, std::span<const Change> ch
     References found;
     for (const auto& change : changes)
     {
+        if (stockSource(change.source))
+            return Result<References>::failure(std::string(kReadOnly));
         if (change.target.empty()) // Trash checks its own stamp.
             continue;
         auto source = inspectSource(change.source);
@@ -605,9 +643,10 @@ Result<References> references(const Catalog& catalog, std::span<const Change> ch
     auto stock = stockProjects(catalog);
     if (! stock)
         return stock.error();
+    auto disks = stockDisks(catalog);
     for (const auto& path : stock.value())
     {
-        const auto used = stockSamples(path);
+        const auto used = stockSamples(path, disks);
         if (! used)
             return used.error();
         if (contains(used.value(), changes))
@@ -731,6 +770,8 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
 Result<TrashSource> inspectTrashSource(const fs::path& root, const fs::path& file)
 {
     using R = Result<TrashSource>;
+    if (stockSource(file))
+        return R::failure(std::string(kReadOnly));
     if (! safeOrigin(root, file))
         return R::failure("This file is outside its library location");
     auto inspected = inspectSource(file);
@@ -972,9 +1013,10 @@ Result<std::vector<fs::path>> unused(const Catalog& catalog, const fs::path& fol
     auto stock = stockProjects(catalog);
     if (! stock)
         return stock.error();
+    auto disks = stockDisks(catalog);
     for (const auto& path : stock.value())
     {
-        const auto samples = stockSamples(path);
+        const auto samples = stockSamples(path, disks);
         if (! samples)
             return samples.error();
         used.insert(samples.value().begin(), samples.value().end());

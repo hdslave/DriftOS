@@ -457,6 +457,10 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
         r.engine->stretchBank().select(job.stretchBackend);
         r.engine->stretchBank().setOffline();
         r.engine->prepare(config);
+        // A song ends with a transport stop. Tail renders must end loops but let the final one-shots
+        // and effects decay, independently of the live STOP button's sample policy.
+        if (job_.remainder != Remainder::Cut)
+            r.engine->setStopSamples(Engine::StopSamples::Loops);
         if (! printing)
             holdEffects(*r.engine, *r.project, job);
     }

@@ -423,7 +423,8 @@ public:
             return done(false, std::move(why), {});
         if (samples_ && ! samples_->workers().threads())
             return done(false, "No project worker available", {});
-        const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
+        const bool needsVolumes = entry.v1 || (entry.foreign &&
+            (pj::extensionIs(entry.path, ".prj") || pj::extensionIs(entry.path, sp::kPackageExtension)));
         std::string noPlace; // why there is none for the copy that an import makes
         Place place;
         if (entry.foreign || entry.v1)
@@ -1176,25 +1177,65 @@ public:
             });
     }
 
-    bool remove(const ProjectEntry& entry, std::string& error) override
+    // Validate on the message thread. Only the captured paths and identities go to the worker.
+    using Removal = std::function<base::Result<void>()>;
+    std::string prepareRemoval(const ProjectEntry& entry, Removal& job) const
     {
         if (auto why = fileBusy(); ! why.empty())
-            return fail(error, std::move(why));
+            return why;
         if (auto why = unavailable(entry, true); ! why.empty())
-            return fail(error, std::move(why));
+            return why;
         const fs::path path = pathOf(entry);
         if (path == doc_.bundle() || doc_.isCurrentBundle(path))
-            return fail(error, "The open project cannot be deleted");
-        // Into the Trash of its own disk, where FILES lists it: never a copy across disks.
+            return "The open project cannot be deleted";
+        if (! pj::extensionIs(path, pj::kExtension))
+            return "This project is read-only";
         const auto& inside = doc_.place().inside();
         const auto disk = entry.external ? fs::path(entry.mount)
                           : ! doc_.place().startedInside() && Document::isIn(path, {base::stick::player(inside, base::stick::kProjects)})
                               ? base::stick::listed(inside, base::stick::kPlayer)
                               : fs::path {};
-        const auto r = disk.empty() ? pj::remove(path, doc_.systemDir() / "trash")
-                                    : domain::libraryFiles::trashProject(disk, path);
+        job = [entry, path, disk, trash = doc_.systemDir() / "trash",
+               seen = entry.external ? entry.seen : Document::seenAt(path)]() -> base::Result<void> {
+            const auto move = [&](const fs::path& root, const fs::path& file) -> base::Result<void> {
+                std::error_code ec;
+                if (seen.empty() || ! fs::is_directory(fs::symlink_status(file, ec)) || Document::seenAt(file) != seen)
+                    return base::Result<void>::failure("The project changed. Refresh the project list.");
+                return root.empty() ? pj::remove(file, trash) : domain::libraryFiles::trashProject(root, file);
+            };
+            if (! entry.external)
+                return move(disk, path);
+            auto held = base::os::OpenDirectory::open(entry.mount);
+            if (! held)
+                return held.error();
+            const auto id = held->identity();
+            if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
+                return base::Result<void>::failure(kChanged);
+            // The original drive stays pinned across the rename, including the Trash destination.
+            const fs::path root(held->path());
+            return move(root, root / path.lexically_relative(disk));
+        };
+        return {};
+    }
+    bool remove(const ProjectEntry& entry, std::string& error) override
+    {
+        Removal job;
+        if (auto why = prepareRemoval(entry, job); ! why.empty())
+            return fail(error, std::move(why));
+        const auto result = job();
         ++revision_;
-        return r ? true : fail(error, r.error().message);
+        return result ? true : fail(error, result.error().message);
+    }
+    void requestRemove(const ProjectEntry& entry, std::function<void(bool, std::string)> done) override
+    {
+        Removal job;
+        if (auto why = prepareRemoval(entry, job); ! why.empty())
+            return done(false, std::move(why));
+        runFileJob<void>("Could not move the project to the Trash", std::move(job),
+            [done = std::move(done)](DocumentProjects& self, base::Result<void> result) {
+                ++self.revision_;
+                done(result.ok(), result ? std::string() : result.error().message);
+            });
     }
     bool rename(const ProjectEntry& entry, const std::string& name, std::string& error) override
     {
@@ -1718,6 +1759,22 @@ private:
         return fs::path(temp) / ("import-" + std::to_string(base::os::processId()) + "-" + std::to_string(++imports_));
     }
 
+    // A renamed stock package can have a .prj suffix. Check the selected file on the
+    // open worker, never every file while listing the disk. Keep ZIPs on the streamed path.
+    static bool stockPackage(const fs::path& path, bool byName)
+    {
+        auto file = base::os::InputFile::open(path.string());
+        if (! file)
+            return byName;
+        file->keepCache();
+        char prefix[sp::kContainerMagic.size()] {};
+        const auto n = file->read(0, prefix, sizeof(prefix));
+        const std::string_view start(prefix, n);
+        if (start.starts_with("PK\003\004"))
+            return true;
+        return byName && start != sp::kContainerMagic;
+    }
+
     static base::Result<fs::path> projectToRead(const ProjectEntry& entry, const std::vector<fs::path>& folders,
                                                const fs::path& projectsDir, const std::vector<hal::Volume>& volumes,
                                                const services::library::SampleRoots& roots, const fs::path& disk,
@@ -1740,9 +1797,13 @@ private:
                 return stock.error();
             return importStock(stock.value(), bundle, volumes, unsaved);
         }
-        if (! unsaved.why.empty() && ! pj::extensionIs(path, ".prj")) // these bring files that need a place
+        const bool package = pj::extensionIs(path, sp::kPackageExtension);
+        const bool stock = package || pj::extensionIs(path, ".prj");
+        if (stock && ! stockPackage(path, package))
+            return importStock(path, bundle, volumes, unsaved);
+        if (! unsaved.why.empty()) // packages bring files that need a place
             return base::Result<fs::path>::failure(unsaved.why);
-        if (pj::extensionIs(path, sp::kPackageExtension))
+        if (stock)
         {
             const auto imported = sp::openPackageFile(path, disk, bundle);
             if (! imported)
@@ -1763,8 +1824,6 @@ private:
                                              Document::seenAt(bundle)};
             return bundle;
         }
-        if (pj::extensionIs(path, ".prj"))
-            return importStock(path, bundle, volumes, unsaved);
         if (pj::extensionIs(path, services::store::AtomicWriter::kBundleExtension))
         {
             services::universal::ImportOptions options;

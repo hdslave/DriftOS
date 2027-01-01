@@ -752,7 +752,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 
 | Going in | Coming back |
 | --- | --- |
-| DriftOS opens the projects and samples you made with the stock software. Arranger rows come across too. | SAVE AS PACKAGE carries forward unfamiliar fields from the imported project. In 0.0.7, DriftOS restores supported extras when the saved data still matches the stock project. Since 0.0.8, they can also come back after edits in stock. |
+| OPEN reads early and newer stock projects. SAVE writes a DriftOS copy. Keep the original samples connected. | SAVE AS PACKAGE carries forward unfamiliar fields from the imported project. In 0.0.7, DriftOS restores supported extras when the saved data still matches the stock project. Since 0.0.8, they can also come back after edits in stock. |
 
 **Try it.** <kbd>PROJECT</kbd> › <kbd>OPEN</kbd> lists stock projects and supported freesp16 v2 and LiveSP16 projects. OPEN makes a converted copy in DriftOS's Projects folder and leaves the source project in place. Since 0.0.8, if that copy cannot be saved, for example on a full or read-only stick, a stock project opens unsaved until you use SAVE. For freesp16 v1, use the original stock project or export a stock .prj from v1. <kbd>PROJECT</kbd> › <kbd>SAVE AS PACKAGE</kbd> writes a package the stock software can open, and reports what the stock format could not hold. If a sample that a track plays is missing from its folder, OPEN lists it under MISSING SAMPLES. Samples the project no longer plays are left out of that list.
 

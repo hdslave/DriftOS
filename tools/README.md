@@ -12,7 +12,7 @@ run everything from the repository root.
 | `universal-drift.py` | UNIVERSAL PROJECT LOADING: what changed in freesp16, LiveSP16 and EMBER16 since the revisions in `src/services/universal/upstreams.tsv` (`--fetch`, `--bump APP`; [guide](../src/services/universal/README.md#when-another-app-changes)) |
 | `quick-tests.py` | the quick check: builds and runs only the tests a change touches (`--list` shows which, `--help` how they are chosen); the full suite stays `ctest --preset <preset>` |
 | [`driftos-setup/`](driftos-setup/README.md) | source of the desktop installer that shipped up to 0.0.7; no longer built or released |
-| `stick-package.py`, `bundled-plugins.tsv`, `shipped-plugins.tsv`, `retired-plugins.tsv` | package the unit executable, the [launcher](https://github.com/hdslave/sp16-bootloader) and the pinned CLAP releases and write checksums through `scripts/stick-package.sh` |
+| `stick-package.py`, `bundled-plugins.tsv`, `shipped-plugins.tsv`, `retired-plugins.tsv` | package the unit executable, the [launcher](https://github.com/PimpMySP16/sp16-bootloader) and the pinned CLAP releases and write checksums through `scripts/stick-package.sh` |
 
 ## The release ZIPs
 
@@ -60,6 +60,6 @@ and the earlier versions it may replace, as `old` lines. These come from two lis
 The packager puts `boot/autoexec.bin` at the root of the ZIP. `boot/` is a submodule, which
 `git submodule update --init` fetches. The packager refuses one that is missing, that differs from the
 checksum in `boot/autoexec.txt`, or that was made from another state of `boot/`
-([how to make it](https://github.com/hdslave/sp16-bootloader#build-autoexecbin)). `LAUNCHER_FROM` names another folder with both files.
+([how to make it](https://github.com/PimpMySP16/sp16-bootloader#build-autoexecbin)). `LAUNCHER_FROM` names another folder with both files.
 `--without-launcher` makes `driftos-<version>-without-launcher.zip` for tests: CI does that for a branch, never for a
 tag. It only updates a stick that has the launcher already, and `--check-zip` refuses it as a release.

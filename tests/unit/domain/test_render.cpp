@@ -508,6 +508,7 @@ TEST_CASE("render: a song's tail stays at its end, WRAP or not", "[render][song]
     job.remainder = Remainder::Leave;
     const auto leave = run(*p, job, b);
     REQUIRE(leave.left.size() > cut.left.size() + 5000);
+    CHECK(peak(leave.left, cut.left.size() + 4000, cut.left.size() + 5000) > 0.05f);
     job.remainder = Remainder::Wrap;
     const auto wrap = run(*p, job, b);
     CHECK(wrap.left == leave.left);
@@ -600,6 +601,7 @@ TEST_CASE("render: a track of a song plays all of it, silent where the song has 
     job.remainder = Remainder::Leave;
     const auto leave = render(job);
     CHECK(leave.left.size() > cut.left.size() + 5000);
+    CHECK(peak(leave.left, cut.left.size() + 4000, cut.left.size() + 5000) > 0.05f);
     job.remainder = Remainder::Wrap;
     CHECK(render(job).left == leave.left);
 

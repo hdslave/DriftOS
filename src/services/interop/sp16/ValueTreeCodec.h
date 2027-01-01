@@ -99,6 +99,9 @@ std::vector<std::byte> encodeTree(const Node&); // minimal compressed ints, stri
 bool hasContainerMagic(std::span<const std::byte> bytes) noexcept;
 Result<Node> readContainer(std::span<const std::byte> bytes, const Limits& = {}, DecodeInfo* = nullptr,
                            std::size_t* inflatedSize = nullptr);
+// Project files can also be the bare ProjectData tree or its complete compressed stream.
+// Other ValueTree files (sample metadata, settings and package IDs) still need the normal wrapper.
+Result<Node> readProjectContainer(std::span<const std::byte> bytes, const Limits& = {});
 std::vector<std::byte> writeContainer(const Node&); // magic + zlib level 1
 
 // zlib (RFC 1950) through the vendored zlib (third_party/zlib, the copy JUCE bundles): inflate the whole of `in` (header checked, Adler-32 verified, at most
