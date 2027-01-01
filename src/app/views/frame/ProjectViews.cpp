@@ -29,6 +29,7 @@
 #include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
 #include "domain/Performer.h"
+#include "domain/ProjectSamples.h"
 #include "domain/Projects.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -516,7 +517,7 @@ public:
             if (auto r = self.doc_.applyOpen(std::move(loaded->prepared)); ! r)
                 return fail(r.error().message);
 
-            self.told_ = {bus.generation(), loaded->missing, 0}; // the screen names them now
+            self.told_ = {bus.generation(), {}, 0};
             self.package_ = std::move(loaded->package);
             if (self.package_ && self.context_.plugins != nullptr)
                 self.context_.plugins->requestScan(); // for packagePlugins(), if there was none yet
@@ -560,6 +561,40 @@ public:
                     finish(*self, std::move(loaded->value()));
             }
         });
+    }
+
+    void checkSaveSamples(SampleCheck done) override
+    {
+        told_.missing.clear();
+        if (auto why = fileBusy(); ! why.empty())
+            return done(std::move(why), {});
+        const auto& project = doc_.bus().project();
+        if (! samples_ || project.samples.empty())
+            return done({}, {});
+        auto ids = domain::projectSamples::played(project);
+        if (ids.empty())
+            return done({}, {});
+        auto held = doc_.holdSourceBundle();
+        // SAVE AS to INTERNAL is still possible with the original stick out. Only loaded audio
+        // can stand in for files that were in that bundle.
+        auto check = [refs = project.samples, ids = std::move(ids), sources = samples_->sources(project, {}),
+                      source = held ? std::move(held).value() : Document::Held {}]()
+                      -> base::Result<std::vector<std::string>> {
+            return domain::projectSamples::notFound(refs, ids, sources, source.bundle);
+        };
+        runFileJob<std::vector<std::string>>("Could not check the project's samples", std::move(check),
+            [done = std::move(done), generation = doc_.bus().generation(), state = doc_.bus().history().state()](
+                DocumentProjects& self, base::Result<std::vector<std::string>> result) {
+                if (! result)
+                    return done(result.error().message, {});
+                if (self.doc_.bus().generation() != generation || self.doc_.bus().history().state() != state)
+                    return done("The project changed. Save again.", {});
+                // The dialog names these now. Still report a file lost between this check and the write.
+                if (self.told_.project != generation)
+                    self.told_ = {generation, {}, 0};
+                self.told_.missing = result.value();
+                done({}, std::move(result).value());
+            });
     }
 
     // In the background (Document::saveInBackground): the SAVING popup stays up and the UI keeps running until the
@@ -614,15 +649,14 @@ public:
                               std::move(volume));
     }
 
-    // What the player should know of the save that has just worked. A sample it could not take is named once: a SAVE
-    // that says the same every time is one more thing to press away.
+    // Report omissions the confirmation did not cover. The next manual save checks all files afresh.
     std::string savedMessage(std::string_view disk)
     {
         if (told_.project != doc_.bus().generation())
             told_ = {doc_.bus().generation(), {}, 0};
         auto missing = doc_.missingInLastSave();
         std::erase_if(missing, [this](const auto& name) { return std::ranges::count(told_.missing, name) != 0; });
-        told_.missing.insert(told_.missing.end(), missing.begin(), missing.end());
+        told_.missing.clear();
         const int before = std::exchange(told_.left, doc_.withoutRoomInLastSave());
         const auto samples = samplesMessage(missing, doc_.olderInLastSave(), told_.left > before ? told_.left : 0, disk);
         auto text = doc_.leftByLastSave() ? std::string("Saved without the files that only the missing USB stick has.")
@@ -1941,7 +1975,7 @@ private:
                (! stick || asked->stick->identity == stick->identity);
     }
     std::optional<Asked> replaceOn_; // until the next save
-    struct Told // the samples of `project` (CommandBus::generation) that the player knows are not in it
+    struct Told // sample names checked for this save and space warnings for this project
     {
         std::uint64_t project = 0;
         std::vector<std::string> missing;

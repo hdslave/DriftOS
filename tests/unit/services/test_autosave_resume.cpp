@@ -381,6 +381,7 @@ TEST_CASE("resume: unsaved changes are offered while the project's stick is out,
     out();
     auto d = resume.atStartup(true);
     CHECK(d.source == resume.copyBundle());
+    CHECK(d.message.find("no sample audio") != std::string::npos);
     CHECK(d.newerAutosave == copy);
 
     Autosave without(bus, {.folder = config.autosaveDir}); // a session that has only the resume copy

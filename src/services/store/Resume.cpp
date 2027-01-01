@@ -194,8 +194,9 @@ StartupDecision Resume::atStartup(bool resumeEnabled, const std::vector<fs::path
              (rec->manifestId.empty() || bundleManifestId(copyBundle()) == rec->manifestId))
     {
         d.source = copyBundle();
-        d.message = "The last project is unavailable at " + rec->project.string() +
-                    ": it was reopened from its resume copy. Save it to keep it.";
+        d.message = "The last project is unavailable. Its resume copy restored patterns and sample references, "
+                    "but contains no sample audio or plug-in states. Reconnect the original files before saving. "
+                    "Project location: " + rec->project.string();
     }
     else
     {

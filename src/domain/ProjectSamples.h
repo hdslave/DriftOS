@@ -63,6 +63,10 @@ std::set<std::string> played(const model::Project&);
 // Before a copy, without reading any audio: the names of the samples that it will not find. `bundle`: the project's own.
 std::vector<std::string> notFound(const model::Project&, const Sources&, const std::filesystem::path& bundle);
 
+// A worker can check the same references without copying all the patterns and scenes.
+std::vector<std::string> notFound(const std::vector<model::SampleRef>& refs, const std::set<std::string>& ids,
+                                  const Sources&, const std::filesystem::path& bundle);
+
 // Copies into `staging`, the bundle that a save is building. `kept`: the bundle whose samples/ it carries over ({}: none;
 // what is there already is in `staging`). On the thread that saves, at its pace (services/store/Pace.h). Once `stop` is
 // true no more is copied, nor the rest of the file at hand.

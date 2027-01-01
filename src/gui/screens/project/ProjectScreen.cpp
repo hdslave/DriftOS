@@ -134,8 +134,10 @@ void nameDialog(ScreenHost& shell, std::string title, std::string prompt, std::s
     shell.showDialog(std::move(r));
 }
 
-// Runs a save with the blocking Progress and the result Toast (UID-857).
-void runSave(ScreenHost& shell, SaveTarget target, const std::string& name)
+std::string named(const std::vector<std::string>& names);
+
+// Keep the progress popup up during the check and write. Only SAVE ANYWAY skips the check.
+void runSave(ScreenHost& shell, SaveTarget target, const std::string& name, bool anyway = false)
 {
     ProgressRequest pr;
     pr.title = "SAVING";
@@ -144,25 +146,46 @@ void runSave(ScreenHost& shell, SaveTarget target, const std::string& name)
     if (progress != nullptr)
         progress->setIndeterminate(); // the writer currently only reports start and finish
     auto live = std::make_shared<Progress*>(progress);
-    projectSource(&shell).save(
-        target, name,
-        [live](float f)
-        {
-            if (*live != nullptr)
-                (*live)->set(f);
-        },
-        [&shell, live](bool ok, std::string text)
-        {
+    const auto write = [&shell, target, name, live] {
+        projectSource(&shell).save(
+            target, name,
+            [live](float f)
+            {
+                if (*live != nullptr)
+                    (*live)->set(f);
+            },
+            [&shell, live](bool ok, std::string text)
+            {
+                if (*live != nullptr)
+                    (*live)->done();
+                *live = nullptr;
+                if (! ok)
+                    error(shell, std::move(text));
+                else if (! text.empty()) // saved, with what changed (parameters a newer version wrote)
+                    message(shell, glyph::Kind::Caution, "SAVE", {"Saved.", std::move(text)},
+                            {{"OK", ButtonStyle::Primary}}, -1, {});
+                else
+                    toast(shell, "Saved " + projectSource(&shell).currentName());
+            });
+    };
+    if (anyway)
+        return write();
+    projectSource(&shell).checkSaveSamples(
+        [&shell, target, name, live, write](std::string why, std::vector<std::string> missing) {
+            if (why.empty() && missing.empty())
+                return write();
             if (*live != nullptr)
                 (*live)->done();
             *live = nullptr;
-            if (! ok)
-                error(shell, std::move(text));
-            else if (! text.empty()) // saved, with what changed (parameters a newer version wrote)
-                message(shell, glyph::Kind::Caution, "SAVE", {"Saved.", std::move(text)},
-                        {{"OK", ButtonStyle::Primary}}, -1, {});
-            else
-                toast(shell, "Saved " + projectSource(&shell).currentName());
+            if (! why.empty())
+                return error(shell, std::move(why));
+            message(shell, glyph::Kind::Caution, "MISSING SAMPLES",
+                    {"Not found: " + named(missing) + ".", "Save the project without this audio?"},
+                    {{"CANCEL", ButtonStyle::Plain}, {"SAVE ANYWAY", ButtonStyle::Primary}}, 0,
+                    [&shell, target, name](int choice) {
+                        if (choice == 1)
+                            runSave(shell, target, name, true);
+                    });
         });
 }
 

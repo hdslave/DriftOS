@@ -132,6 +132,7 @@ public:
     std::string running;         // why the project may not change
     mutable int askedScene = -2; // importBlocked's last scene
     bool takes = false;
+    void checkSaveSamples(SampleCheck done) override { done({}, notFound); }
     void save(scr::SaveTarget target, const std::string& name, std::function<void(float)>,
               std::function<void(bool, std::string)> done) override
     {
@@ -598,6 +599,30 @@ TEST_CASE("SAVE of a project with a file asks nothing", "[file-workflows]")
     CHECK((screen.fx.shell->popupDepth() == 0) == source.notice.empty());
     if (! source.notice.empty())
         push(screen.fx); // OK
+}
+
+TEST_CASE("Manual SAVE checks for missing audio before any write and defaults to Cancel", "[file-workflows][save-to]")
+{
+    FakeSource source;
+    const bool saveAs = GENERATE(false, true);
+    const bool proceed = GENERATE(false, true);
+    source.notFound = {"kick.wav", "snare.wav"};
+    SaveScreen screen(source, saveAs ? kSaveAsRow : kSaveRow);
+    auto& fx = screen.fx;
+    if (saveAs)
+        screen.button(1);
+    REQUIRE(source.saves == 0);
+    CHECK(shows(fx, "MISSING SAMPLES"));
+    CHECK(shows(fx, "kick.wav, snare.wav"));
+    REQUIRE(shows(fx, "SAVE ANYWAY"));
+    if (proceed)
+        turn(fx, 1);
+    push(fx);
+    fx.settle();
+    CHECK(source.saves == (proceed ? 1 : 0));
+    CHECK(fx.shell->popupDepth() == 0);
+    if (proceed)
+        CHECK(source.destination == (saveAs ? scr::SaveTarget::SaveAs : scr::SaveTarget::Save));
 }
 
 TEST_CASE("The first SAVE and SAVE AS can go straight to a USB stick by touch", "[file-workflows]")

@@ -170,8 +170,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   then tap it again to open it or use
   **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
 - **SAVE** keeps a project and its samples together. The first SAVE asks for a name and a place, and later ones update the
-  project without a question. Samples the project uses are copied into its folder, so the folder can move to another
-  stick as it is. A sample that is missing or does not fit is named, and the rest is saved. To leave samples where they
+  same project. Each SAVE and SAVE AS checks the samples in use. If audio is missing, choose **CANCEL** to reconnect
+  the files or **SAVE ANYWAY** to keep the references without the audio. A resume copy can restore patterns and sample
+  names without the sample files or plug-in states. SAVE reports files that do not fit. To leave samples where they
   are, set **UTILITY › SYSTEM › COPY SAMPLES INTO PROJECT** to **OFF**. The first SAVE of an older project takes longer
   because of the copying. **CREATE NEW** opens an empty project at once, and its first SAVE names it.
 - **What plug-ins play is saved too**: the WAV files on Foundry's drums, and Palette's SoundFont, or its SFZ instrument

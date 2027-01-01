@@ -1589,12 +1589,12 @@ VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and
 
 A project is one folder with the music and the samples it uses. Copy the folder to move it.
 
-1. Tap the paper icon for **PROJECT**. The first **SAVE** asks for a name and place. Later ones update the project at once. **SAVE AS** goes on in a new copy. **SAVE TO USB** writes in **PIONEER DJ SAMPLER/Projects/** on the stick. **CREATE NEW** opens an empty project.
+1. Tap the paper icon for **PROJECT**. The first **SAVE** asks for a name and place. Later ones update the same project. **SAVE AS** goes on in a new copy. **SAVE TO USB** writes in **PIONEER DJ SAMPLER/Projects/** on the stick. **CREATE NEW** opens an empty project.
 2. **OPEN** scans storage in the background. Sort by NAME, SIZE, SCENES, LOCATION or TIME. SCENES counts populated scenes. Tap a heading again to reverse it. Tap a project to select it, again to open it. **ACTIONS** renames, duplicates or deletes.
 3. After changing a stick, tap **REFRESH**. CANCEL stops waiting, but an import that is already writing finishes in the background.
 4. **PROJECT NOT SAVED** after opening a stock project means its DriftOS copy could not be written. You can play and edit it. Leave the DriftOS stick in: without it DriftOS closes, and unsaved edits can be lost. SAVE once that stick can be written, or SAVE TO USB on another.
 5. **PROJECT IMPORTED** names settings of another app that DriftOS does not use. They stay in the original file and in packages saved from the project.
-6. SAVE names samples and plug-ins' files it could not find or fit. **UTILITY > SYSTEM > COPY SAMPLES INTO PROJECT** on OFF leaves samples in place. **MISSING SAMPLES** lists files that Sample tracks still need in any scene. Put one back at its old path or reassign it.
+6. A resume copy keeps patterns and sample names without audio or plug-in states. Each SAVE checks for missing samples. Choose **CANCEL** to reconnect them or **SAVE ANYWAY**. Turn **COPY SAMPLES INTO PROJECT** off in UTILITY > SYSTEM to leave samples in place.
 
 ### Recovery and undo
 

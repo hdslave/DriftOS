@@ -12,8 +12,9 @@ OPEN, DELETE and IMPORT SCENE request a background listing. A late result is ign
 Tap NAME, TIME, SIZE, SCENES or LOCATION to sort, tap again to reverse it, or drag to scroll. TIME starts with the newest save.
 SCENES counts named scenes, loaded tracks and populated patterns once per scene. A dash means the count is unavailable.
 The selection follows the path across sorts and refreshes. OPEN exposes the selector shortcut's actions on the touchscreen.
-SAVE writes the open project without a question. Without a file it asks for a name and a place, as SAVE AS does, and asks
-again only where a project of that name is in the way. A save copies the samples the project uses into it (setting
+Without a file SAVE asks for a name and a place, as SAVE AS does, and confirms replacements.
+Each SAVE and SAVE AS checks the samples in use before writing. Missing files offer CANCEL or SAVE ANYWAY.
+A save copies the samples the project uses into it (setting
 `storage.copySamples`), and its message names those not found and says when some did not fit. A file that is another
 recording than the project's, as another stick can have by the same name, counts as not found.
 CREATE NEW opens an untitled project at once and writes nothing. It asks first only when there are unsaved changes.

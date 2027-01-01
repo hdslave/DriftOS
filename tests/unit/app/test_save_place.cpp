@@ -875,6 +875,62 @@ TEST_CASE("SAVE TO: the last project comes back from either place", "[save-to]")
     CHECK(rig.ok);
 }
 
+TEST_CASE("SAVE checks a resume copy's missing WAVs again after another track is added", "[save-to][resume]")
+{
+    PlaceRig rig("resume-without-audio");
+    rig.start(false, true);
+    auto project = model::newProject();
+    project->samples.push_back({"kick", "$Bundle/Kick.wav", "Kick", {}});
+    project->samples.push_back({"hat", "$Bundle/Hat.wav", "Hat", {}});
+    project->scenes[0].tracks[0].playback.sample = "kick";
+    project->scenes[0].tracks[1].playback.sample = "hat";
+    rig.doc->bus().replaceProject(std::move(project));
+    rig.save("Live");
+    REQUIRE(rig.ok);
+    const auto bundle = rig.doc->bundle();
+    fs::create_directories(bundle / "samples");
+    writeWav(bundle / "samples/Kick.wav", 512);
+    writeWav(bundle / "samples/Hat.wav", 1024);
+    const auto check = [&]() {
+        std::vector<std::string> names;
+        bool called = false;
+        rig.src->checkSaveSamples([&](std::string error, std::vector<std::string> missing) {
+            CHECK(error.empty());
+            names = std::move(missing);
+            called = true;
+        });
+        rig.samples->workers().drain();
+        REQUIRE(called);
+        return names;
+    };
+    CHECK(check().empty());
+    REQUIRE(rig.doc->prepareStandby());
+    rig.stop();
+    fs::rename(bundle, rig.dir / "removed.sixteen");
+    rig.start(false, true);
+    rig.follow();
+    REQUIRE(rig.doc->startNotice().find("no sample audio") != std::string::npos);
+    const std::vector<std::string> missing {"Kick", "Hat"};
+    CHECK(check() == missing);
+    CHECK_FALSE(fs::exists(bundle)); // the check did not recreate anything
+    rig.save({}, SaveTarget::Save); // SAVE ANYWAY
+    INFO(rig.why);
+    REQUIRE(rig.ok);
+    CHECK(rig.doc->missingInLastSave() == missing);
+    CHECK(check() == missing);
+    auto changed = std::make_unique<model::Project>(rig.doc->bus().project());
+    changed->samples.push_back({"clap", "$Bundle/Clap.wav", "Clap", {}});
+    changed->scenes[0].tracks[2].playback.sample = "clap";
+    rig.doc->bus().replaceProject(std::move(changed));
+    fs::create_directories(bundle / "samples");
+    writeWav(bundle / "samples/Clap.wav", 512);
+    CHECK(check() == missing);
+    writeWav(bundle / "samples/Kick.wav", 512);
+    CHECK(check() == std::vector<std::string> {"Hat"});
+    writeWav(bundle / "samples/Hat.wav", 1024);
+    CHECK(check().empty());
+}
+
 TEST_CASE("SAVE TO: unsaved changes survive a start without the project's stick", "[save-to]")
 {
     PlaceRig rig("unsaved-without");

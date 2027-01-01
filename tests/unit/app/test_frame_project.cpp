@@ -1085,7 +1085,7 @@ TEST_CASE("Frame area: a stale USB row cannot open or change the replacement sti
     CHECK(fs::is_regular_file(bundle.parent_path() / "Renamed.sixteen" / "manifest.cbor"));
 }
 
-TEST_CASE("Frame area: SAVE names the samples it could not take once")
+TEST_CASE("Frame area: SAVE reports missing samples again unless the dialog just named them")
 {
     UsbRig rig("save-missing-samples", {});
     const auto library = rig.dir / "Lib";
@@ -1116,11 +1116,11 @@ TEST_CASE("Frame area: SAVE names the samples it could not take once")
     using gui::screens::SaveTarget;
     use(1);
     CHECK(save(SaveTarget::SaveAs, "One") == "Not found, so not in the project: s1. ");
-    CHECK(save(SaveTarget::Save, "").empty()); // the player knows
-    CHECK(save(SaveTarget::SaveAs, "One more").empty());
+    CHECK(save(SaveTarget::Save, "") == "Not found, so not in the project: s1. ");
+    CHECK(save(SaveTarget::SaveAs, "One more") == "Not found, so not in the project: s1. ");
     use(5);
     CHECK(save(SaveTarget::SaveAs, "Five") == "Not found, so not in the project: s1, s2, s3 and 2 more. ");
-    CHECK(save(SaveTarget::Save, "").empty());
+    CHECK(save(SaveTarget::Save, "") == "Not found, so not in the project: s1, s2, s3 and 2 more. ");
     // One of them is back, and too large for the disk.
     fs::create_directories(library);
     std::ofstream(library / "s1.wav") << "RIFF";
@@ -1129,9 +1129,9 @@ TEST_CASE("Frame area: SAVE names the samples it could not take once")
     if (! ec)
     {
         const auto said = save(SaveTarget::Save, "");
-        CHECK(said.starts_with("1 sample does not fit on "));
+        CHECK(said.find("1 sample does not fit on ") != std::string::npos);
         CHECK(said.ends_with(". The project plays it from where it is."));
-        CHECK(save(SaveTarget::Save, "").empty());
+        CHECK(save(SaveTarget::Save, "") == "Not found, so not in the project: s2, s3, s4 and 1 more. ");
     }
     fs::remove(library / "s1.wav");
     rig.doc->setSamples({});

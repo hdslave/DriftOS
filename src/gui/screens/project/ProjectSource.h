@@ -133,6 +133,9 @@ public:
     virtual std::string createNew() = 0;
     virtual void open(const ProjectEntry&, std::function<void(float)> progress,
                       std::function<void(bool ok, std::string message, std::vector<std::string> missing)> done) = 0;
+    // Before each manual SAVE or SAVE AS. The scan finishes on the UI thread, before any file is written.
+    using SampleCheck = std::function<void(std::string error, std::vector<std::string> missing)>;
+    virtual void checkSaveSamples(SampleCheck done) { done({}, {}); }
     // `done`: why it failed, or, when it saved, what the user should know (empty: nothing; the screen shows "Saved").
     virtual void save(SaveTarget, const std::string& name, std::function<void(float)> progress,
                       std::function<void(bool ok, std::string message)> done) = 0;
