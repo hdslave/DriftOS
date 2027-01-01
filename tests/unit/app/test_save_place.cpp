@@ -486,7 +486,14 @@ TEST_CASE("SAVE TO: a USB default can export to INTERNAL without replacing a dif
     std::ofstream(folder / "Set.tpkg") << "newer";
     save(PackageTarget::ReplaceInternal);
     CHECK_FALSE(rig.ok);
+    CHECK(rig.why == "The package to replace changed. Try again.");
     REQUIRE(fs::file_size(folder / "Set.tpkg") == 5);
+    REQUIRE(rig.src->wouldReplacePackage(PackageTarget::Internal, "Set"));
+    save(PackageTarget::ReplaceInternal);
+    CHECK_FALSE(rig.ok); // even with consent, an unreadable package cannot be safely replaced
+    CHECK(fs::file_size(folder / "Set.tpkg") == 5);
+    fs::rename(folder / "Set.tpkg", folder / "Unreadable.tpkg");
+    fs::rename(folder / "Earlier.tpkg", folder / "Set.tpkg");
     REQUIRE(rig.src->wouldReplacePackage(PackageTarget::Internal, "Set"));
     save(PackageTarget::ReplaceInternal);
     INFO(rig.why);
