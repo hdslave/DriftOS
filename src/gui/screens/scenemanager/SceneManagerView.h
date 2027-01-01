@@ -65,6 +65,9 @@ struct SceneManagerView
     int playStep = -1;                          // the step heard in it (0-based); stopped: where PLAY starts, step 0
     bool queueHandled = false;                  // a commit while playing is queued by the engine (else applied now)
     std::uint32_t revision = 0;                  // bumped when the scene data is refreshed
+    // PASTE checks the full stored destination on demand. A negative pattern means the entire scene.
+    std::function<bool(int scene0, int pattern0)> occupied;
+    std::uint64_t copyNumber = 0; // invalidate an open overwrite question if the clipboard changes
     // SCENE NAME (text, which a UiCommand cannot carry): renames scene `scene0`, one undo step.
     std::function<void(int scene0, std::string_view name)> setName;
 };

@@ -48,7 +48,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 **0.0.8-fix2** adds a choice when you paste onto a row in ARRANGER. INSERT adds a row before it. OVERWRITE
 replaces that row's scene, pattern, repeat and BPM without changing the patterns. CANCEL is selected first.
-Paste at END OF ARRANGEMENT to append.
+Paste at END OF ARRANGEMENT to append. SCENE MANAGER also asks before pasting over an existing scene or pattern,
+including one with hidden steps or automation. One undo restores the previous contents.
 
 **0.0.8-fix1** stops all samples on the first STOP by default. Live synth notes release and effects ring out until the second STOP.
 It puts stock packages where the stock player can find them on either disk. SAVE TO stays visible with a computer

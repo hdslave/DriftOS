@@ -889,6 +889,33 @@ private:
         }
     }
 
+    void pasteSlot(int scene, int pattern, std::string feedback)
+    {
+        const auto& data = view();
+        const auto* dst = slot(data, scene);
+        const bool whole = pattern < 0;
+        const auto go = [h = shell_, scene, pattern, whole, copy = data.copyNumber,
+                         revision = dst ? dst->revision : 0, feedback = std::move(feedback)] {
+            const auto* now = h->viewAs<SceneManagerView>("sceneManager");
+            const auto* current = now ? slot(*now, scene) : nullptr;
+            if (! current || current->revision != revision || now->copyNumber != copy ||
+                now->clipboard.kind != (whole ? ClipKind::Scene : ClipKind::Pattern))
+                return toast(*h, "Data changed. Paste again.");
+            const bool ok = whole ? h->command({"scene.paste", scene})
+                                  : h->command({"pattern.paste", scene, pattern});
+            if (ok)
+                toast(*h, feedback);
+            else
+                toast(*h, whole ? "Scene unchanged" : "Pattern unchanged");
+        };
+        if (data.occupied && ! data.occupied(scene, pattern))
+            return go();
+        const auto target = whole ? "Scene " + std::to_string(scene + 1)
+                                  : "Pattern " + std::to_string(pattern + 1) + " in scene " + std::to_string(scene + 1);
+        confirm(*shell_, whole ? "PASTE SCENE" : "PASTE PATTERN",
+                target + " already has data. Overwrite it?", "OVERWRITE", go);
+    }
+
     void paste()
     {
         const auto clip = view().clipboard;
@@ -903,7 +930,7 @@ private:
                 return;
             }
             std::snprintf(text, sizeof text, "Scene %d pasted to scene %d", clip.scene + 1, focusScene_);
-            apply({"scene.paste", focusScene_ - 1}, text);
+            pasteSlot(focusScene_ - 1, -1, text);
             return;
         case ClipKind::Pattern:
             if (state_->shift)
@@ -913,7 +940,7 @@ private:
                 return;
             }
             std::snprintf(text, sizeof text, "Pattern %d pasted to scene %d", focusPattern_, focusScene_);
-            apply({"pattern.paste", focusScene_ - 1, focusPattern_ - 1}, text);
+            pasteSlot(focusScene_ - 1, focusPattern_ - 1, text);
             return;
         case ClipKind::Sequence:
         {

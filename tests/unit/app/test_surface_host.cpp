@@ -1906,6 +1906,129 @@ TEST_CASE("surface in the app: ARRANGER knobs append and edit the focused song r
     CHECK(r.bus.project().settings.playArrangement);
 }
 
+TEST_CASE("surface in the app: SCENE MANAGER confirms occupied scenes and patterns and restores them with undo",
+          "[scene-manager]")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& source = p->scenes[0];
+    source.name = "Original";
+    source.patterns[0].cells[3][4].trig = model::Trig::Full;
+    source.patterns[0].length = 32;
+    source.patterns[1].cells[5][90].trig = model::Trig::Param; // hidden beyond the current length
+    source.tracks[4].motion.push_back({.param = "pitch", .pattern = 2});
+    p->scenes[1].bpm = 103.5; // no hits or sample on this scene
+    p->scenes[3].patterns[5].cells[2][2].trig = model::Trig::Half;
+    r.bus.replaceProject(std::move(p));
+    r.frame();
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("sceneManager"));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+    r.touch(100, 200); // PATTERN tab regardless of the previous visit
+    const auto& scenes = r.bus.project().scenes;
+    const auto accept = [&] {
+        REQUIRE(shell.popupOpen());
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.tap(Control::SelectorPush);
+        REQUIRE_FALSE(shell.popupOpen());
+    };
+
+    SECTION("a scene with only BPM set, a populated scene, and an unused scene")
+    {
+        r.touch(320, 568); // COPY scene 1
+        r.touch(328, 228); // scene 2
+        r.touch(520, 568); // PASTE
+        REQUIRE(shell.popupOpen());
+        r.tap(Control::SelectorPush); // default CANCEL
+        REQUIRE_FALSE(shell.popupOpen());
+        CHECK(scenes[1].name.empty());
+        CHECK(scenes[1].bpm == 103.5);
+        CHECK_FALSE(r.bus.canUndo());
+        r.touch(520, 568);
+        accept();
+        CHECK(scenes[1] == scenes[0]);
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[1].name.empty());
+        CHECK(scenes[1].bpm == 103.5);
+        CHECK_FALSE(r.bus.canUndo());
+        REQUIRE(r.bus.redo());
+        CHECK(scenes[1] == scenes[0]);
+        r.touch(456, 228); // scene 4
+        r.tap(Control::ExtPaste);
+        accept();
+        CHECK(scenes[3] == scenes[0]);
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[3].patterns[5].cells[2][2].trig == model::Trig::Half);
+        r.touch(392, 228); // empty scene 3
+        r.touch(520, 568);
+        CHECK_FALSE(shell.popupOpen());
+        CHECK(scenes[2] == scenes[0]);
+    }
+    SECTION("pattern overwrite, automation, empty slot, and cross-scene paste")
+    {
+        r.touch(264, 364); // pattern 1
+        r.touch(320, 568);
+        r.touch(328, 364); // pattern 2
+        r.touch(520, 568);
+        REQUIRE(shell.popupOpen());
+        r.tap(Control::Back);
+        REQUIRE_FALSE(shell.popupOpen());
+        const auto& pat = scenes[0].patterns;
+        CHECK(pat[1].cells[5][90].trig == model::Trig::Param);
+        r.touch(520, 568);
+        accept();
+        CHECK(pat[1] == pat[0]);
+        REQUIRE(r.bus.undo());
+        CHECK(pat[1].cells[5][90].trig == model::Trig::Param);
+        CHECK(pat[1].length == 16);
+        REQUIRE(r.bus.redo());
+        CHECK(pat[1] == pat[0]);
+        r.touch(392, 364); // pattern 3 has motion only
+        r.tap(Control::ExtPaste);
+        accept();
+        CHECK(scenes[0].tracks[4].motion.empty());
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[0].tracks[4].motion.size() == 1);
+        r.touch(456, 364); // empty pattern 4
+        r.touch(520, 568);
+        CHECK_FALSE(shell.popupOpen());
+        CHECK(pat[3] == pat[0]);
+        r.touch(456, 228); // scene 4
+        r.touch(584, 364); // pattern 6
+        r.touch(520, 568);
+        accept();
+        CHECK(scenes[3].patterns[5] == pat[0]);
+        CHECK(scenes[3].name.empty());
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[3].patterns[5].cells[2][2].trig == model::Trig::Half);
+        CHECK(pat[0].cells[3][4].trig == model::Trig::Full);
+    }
+    SECTION("a stale question never applies another copy")
+    {
+        r.tap(Control::ExtCopy);
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.tap(Control::ExtPaste);
+        REQUIRE(shell.popupOpen());
+        REQUIRE(shell.command({"scene.copy", 3}));
+        accept();
+        CHECK(scenes[1].bpm == 103.5);
+        CHECK_FALSE(r.bus.canUndo());
+    }
+    SECTION("SHIFT paste swaps instead of replacing the destination")
+    {
+        r.tap(Control::SelectorPush); // focus patterns
+        r.tap(Control::ExtCopy);
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.shiftTap(Control::ExtPaste);
+        CHECK_FALSE(shell.popupOpen());
+        CHECK(scenes[0].patterns[0].cells[5][90].trig == model::Trig::Param);
+        CHECK(scenes[0].patterns[1].cells[3][4].trig == model::Trig::Full);
+        REQUIRE(r.bus.undo());
+        CHECK(scenes[0].patterns[0].cells[3][4].trig == model::Trig::Full);
+    }
+}
+
 TEST_CASE("surface in the app: ARRANGER paste asks before replacing a row and appends directly at END", "[arranger]")
 {
     Rig r;
