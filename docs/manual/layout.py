@@ -461,7 +461,7 @@ if __name__ == "__main__":
     pdf.setTitle("DriftOS User Manual")
     pdf.setCreator("DriftOS manual layout")
     pdf.setAuthor("DriftOS documentation")
-    pdf.setSubject("DriftOS 0.0.8 release " + REVISION)
+    pdf.setSubject("DriftOS 0.0.8-fix1 release " + REVISION)
     render(pdf)
     pdf.save()
     print(f"{len(pages)} topics, {toc_pages} contents pages")

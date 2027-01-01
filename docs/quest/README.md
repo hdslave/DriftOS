@@ -14,7 +14,7 @@ The **TORAIZ SP-16** ships with Pioneer DJ's stock software. **DriftOS** is an o
 
 > On this page, *stock* means Pioneer DJ firmware 1.60 (October 2019). Pictures marked *illustration* are drawings of an idea. Pictures marked *screenshot* show DriftOS itself, most of them in its SP-16 CLASSIC theme.
 
-Quest covers the [DriftOS 0.0.8 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8). Check UTILITY › INFORMATION › Version No. on the sampler. Where a control is new or changed, the text names 0.0.8 and says how 0.0.7 did it. For the manual that shipped with 0.0.7, see [Quest at v0.0.7](https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/quest/README.md). If you installed **0.0.6-alpha** from Releases, use the [manual for that release](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
+Quest covers the [DriftOS 0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1). Check UTILITY › INFORMATION › Version No. on the sampler. Where a control is new or changed, the text names 0.0.8 and says how 0.0.7 did it. For the manual that shipped with 0.0.7, see [Quest at v0.0.7](https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/quest/README.md). If you installed **0.0.6-alpha** from Releases, use the [manual for that release](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
 
 For the animated web manual, extract the [repository ZIP](https://github.com/hdslave/DriftOS/archive/refs/heads/main.zip) and open [`docs/quest/index.html`](index.html) from the extracted folder. Use its switch to compare the stock and DriftOS numbers.
 
@@ -54,7 +54,7 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 
 **Try it · Prepare the stick**
 
-1. Download [driftos-0.0.8.zip](https://github.com/hdslave/DriftOS/releases/download/v0.0.8/driftos-0.0.8.zip) from the [0.0.8 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8).
+1. Download [driftos-0.0.8-fix1.zip](https://github.com/hdslave/DriftOS/releases/download/v0.0.8-fix1/driftos-0.0.8-fix1.zip) from the [0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1).
 2. Format a USB flash drive as **FAT32** with one partition. This **erases the drive**, so copy off anything you need first. A drive of 32 GB or less is the easiest choice. Skip this step if the stick is already FAT32 [with one partition](../../README.md#check-that-the-stick-has-one-partition): DriftOS goes beside what is on it.
 
    | Computer | How to format |
@@ -759,7 +759,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 
 **Know before you export to stock**
 
-- **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, then STOCK SP-16, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. Since 0.0.8, the `.tpkg` goes to `PIONEER DJ SAMPLER/Projects/` on that stick, where the stock software lists it. In 0.0.7 it goes at the root of the stick: move it to that folder yourself, and create the folders if they are missing. Your original project stays open. Since 0.0.8, it also writes your unsaved changes to the recovery copy. With RESUME on, the project is open again when you put the stick back, even if you have never saved it.
+- **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, then STOCK SP-16. Name the package and tap SAVE TO USB or SAVE TO INTERNAL. Confirm any replacement and wait for SAVING PACKAGE to finish. From 0.0.8-fix1 the `.tpkg` goes to `PIONEER DJ SAMPLER/Projects/` at the root of either disk. Export older internal packages again so stock can find them. In 0.0.7 it goes at the root of the stick: move it to that folder yourself, and create the folders if they are missing. Your original project stays open. Since 0.0.8, it also writes your unsaved changes to the recovery copy. With RESUME on, the project is open again when you put the stick back, even if you have never saved it.
 - **Chords and strum.** The stock MIDI format has four note fields per step, with one velocity and one length. The stock software plays the first four notes. Save a native `.sixteen` project to keep all eight pitches and strum timing. Since 0.0.8, it also keeps each note’s own velocity and length.
 - **Stock plays the first four bars.** DriftOS keeps bars 5 to 8 in the package, including their steps and locks.
 - **TWO BAND becomes MASTER TEMPO.** DriftOS builds with TWO BAND can restore it when they reopen a matching package.
@@ -796,7 +796,7 @@ Use a trusted wired network. Network audio is unencrypted, and the dry input can
 - **Pick a track without a sound.** In UTILITY › PADS & STRIP › TRACK MODE, choose SILENT to select with a pad in TRACK mode or with TRACK + pad from any mode. Choose SHIFT+PAD to select silently only when you hold SHIFT in TRACK mode.
 - **Timing Correct.** Tap the tempo to open BPM/QUANTIZE. Choose a grid and TIMING CORRECT (in 0.0.7, leave LIVE QNT off). Pads play immediately. REC places the note on the nearest line. An early hit plays once, then comes back on the next loop. QUANTIZE OFF keeps your timing.
 - **LIVE QNT.** On BPM/QUANTIZE, choose LIVE QNT and a QUANTIZE grid. With playback running, a short tap between lines plays at the next line even if you lift early. A hit up to 25 ms after a line plays immediately. The window is shorter on fine grids. LIVE QNT needs a QUANTIZE grid other than OFF.
-- **STOP BUTTON.** In UTILITY › PLAYBACK, choose what the first STOP press cuts. By default it stops the sequence, looping samples and the touch strip's REPEAT, while one-shots and effect tails ring on until the second press. Turn FIRST PRESS CUTS LOOPS or FIRST PRESS CUTS REPEAT off to keep either going, or FIRST PRESS CUTS ALL on to cut everything with one press.
+- **STOP BUTTON.** The first STOP cuts all samples by default, including one-shots. The second clears effect tails. Under UTILITY › PLAYBACK, set SAMPLES ON FIRST PRESS to STOP LOOPS to let one-shots finish, or PLAY ON to keep loops too. Turn FIRST PRESS CUTS REPEAT off to keep strip repeats going. FIRST PRESS CUTS ALL cuts effects on the first press as well.
 - **GATE PLAY and PAUSE.** From stop, hold STOP and press PLAY to cue from step 1 without a count-in. Release PLAY to cut voices and tails and return to step 1. Release STOP first and the song plays on. Keep STOP held to cue again with held XY FX. A second STOP clears the effect. During normal playback PLAY pauses loops. On resume, LOOP AFTER REC takes rejoin in phase. Other loops wait for a trigger.
 - **Settings that now work.** Since 0.0.8, these UTILITY settings do what they say: PATTERN SWITCH, SCENE BPM, SONG END, the metronome's MONITOR and INPUT LATENCY. In 0.0.7 you can change them, but nothing happens. SCENE BPM starts at APPLY, which takes a scene's own tempo. ASK lets you choose first and IGNORE keeps the current tempo. UI SCALE and OUTPUT LATENCY never did anything and are gone.
 
@@ -872,9 +872,9 @@ The ten chapters and selected smaller changes in one table.
 
 ## Get DriftOS
 
-Get the ZIP from the [DriftOS 0.0.8 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8).
+Get the ZIP from the [DriftOS 0.0.8-fix1 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1).
 
-[Get DriftOS](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8) ·
+[Get DriftOS](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1) ·
 [Stick setup](../../README.md#run-on-the-sp-16) ·
 [Full README](../../README.md) ·
 [Report a bug](https://github.com/hdslave/DriftOS/issues)
@@ -890,7 +890,7 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 
 ## Where these facts come from
 
-- The [source at v0.0.8](https://github.com/hdslave/DriftOS/tree/v0.0.8) covers the controls described here. The [bundled plug-in list](https://github.com/hdslave/DriftOS/blob/main/tools/bundled-plugins.tsv) names the plug-ins on the stick.
+- The [source at v0.0.8-fix1](https://github.com/hdslave/DriftOS/tree/v0.0.8-fix1) covers the controls described here. The [bundled plug-in list](https://github.com/hdslave/DriftOS/blob/main/tools/bundled-plugins.tsv) names the plug-ins on the stick.
 - The [single-track editor](index.html#generate) and [eight-track listening lab](generator.html) illustrate GENERATE in the browser. Use DriftOS to check the timing and sound of your project.
 - The stock comparison draws on DriftOS’s import and export code, Pioneer DJ’s operating instructions and the [firmware 1.60 addendum](https://www.bhphotovideo.com/lit_files/775211.pdf) (PDF hosted by B&H). See page 13 for sync sources.
 - Smaller changes: the same source code, and freesp16's list of what is [new compared to the stock software](https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx).

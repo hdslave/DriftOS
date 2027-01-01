@@ -495,6 +495,9 @@ class PackageTest(unittest.TestCase):
     def test_experimental_package_matches_its_executable_and_release_tag(self):
         self.check_prerelease_package("-experimental")
 
+    def test_fix1_package_matches_its_executable_and_release_tag(self):
+        self.check_prerelease_package("-fix1")
+
     def test_alpha_package_matches_its_executable_and_release_tag(self):
         self.check_prerelease_package("-alpha")
 

@@ -66,8 +66,8 @@ def identity() -> dict:
         raise SystemExit(2)
     name, version = project.groups()
     suffix = os.environ.get("SP16_RELEASE_SUFFIX", "")
-    if suffix not in ("", "-alpha", "-experimental"):
-        raise Refused("SP16_RELEASE_SUFFIX must be empty, -alpha or -experimental")
+    if suffix not in ("", "-alpha", "-experimental", "-fix1"):
+        raise Refused("SP16_RELEASE_SUFFIX must be empty, -alpha, -experimental or -fix1")
     return {"NAME": name, "DISPLAY_NAME": display[1], "VERSION": version + suffix, "APP_ID": app_id[1]}
 
 
