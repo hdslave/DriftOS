@@ -8,4 +8,8 @@
    subject to change. Applications should only use zlib.h.
  */
 
+/* Changed for DriftOS: what inflate_fast() needs for a round of its loop (see there). */
+#define INFLATE_FAST_MIN_INPUT 13
+#define INFLATE_FAST_MIN_OUTPUT 259
+
 void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start);

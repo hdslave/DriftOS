@@ -4,8 +4,14 @@
 #include "InteropFixtures.h"
 
 #include <catch_amalgamated.hpp>
+#include <zlib.h>
 
+#include <algorithm>
+#include <bit>
 #include <functional>
+#include <span>
+#include <utility>
+#include <vector>
 
 using namespace services::interop::sp16;
 
@@ -143,6 +149,96 @@ TEST_CASE("prj container: zlib header, checksum and size cap", "[services][inter
     REQUIRE_FALSE(capped);
     CHECK(capped.error().message.find("expands") != std::string::npos);
     CHECK(deflateZlib(asBytes("x"), 6)[1] == std::byte {0x9c});
+}
+
+namespace
+{
+struct Inflated
+{
+    std::vector<std::byte> bytes;
+    int result = Z_OK;
+    bool operator== (const Inflated&) const = default;
+};
+
+// A raw deflate stream, given in pieces of up to `in` bytes and taken in pieces of up to `out`. Each piece is a block of
+// its own, so that the sanitizer builds see a step past its end.
+Inflated inflated(std::span<const std::byte> stream, std::size_t in, std::size_t out)
+{
+    Inflated all;
+    z_stream z {};
+    REQUIRE(inflateInit2(&z, -MAX_WBITS) == Z_OK);
+    while (all.result == Z_OK && all.bytes.size() < (1u << 20))
+    {
+        std::vector<std::byte> piece(stream.begin(), stream.begin() + static_cast<std::ptrdiff_t>(std::min(in, stream.size())));
+        std::vector<std::byte> room(out);
+        z.next_in = reinterpret_cast<Bytef*>(piece.data());
+        z.avail_in = static_cast<uInt>(piece.size());
+        z.next_out = reinterpret_cast<Bytef*>(room.data());
+        z.avail_out = static_cast<uInt>(room.size());
+        all.result = inflate(&z, Z_NO_FLUSH);
+        stream = stream.subspan(piece.size() - z.avail_in);
+        all.bytes.insert(all.bytes.end(), room.begin(), room.end() - static_cast<std::ptrdiff_t>(z.avail_out));
+    }
+    inflateEnd(&z);
+    return all;
+}
+} // namespace
+
+// zlib's fast loop is changed (third_party/zlib/inffast.c). Given one byte at a time it never runs, and zlib's own code
+// for that is the measure.
+TEST_CASE("zlib: the fast loop gives what the careful one does, for whole and for broken streams", "[services][interop]")
+{
+    std::uint32_t seed = 20270101;
+    const auto next = [&](std::uint32_t below) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) % below;
+    };
+    int whole = 0, broken = 0;
+    for (int round = 0; round < 600; ++round)
+    {
+        const auto kind = round % 6;
+        std::vector<std::byte> data(1 + next(round % 5 == 0 ? 600 : 12'000) + (kind == 5 ? 34'000 : 0));
+        int level = 0; // of a wave
+        for (std::size_t i = 0; i < data.size(); ++i)
+        {
+            auto value = next(256);
+            if (kind == 1) // few values: short codes, three literals in a round
+                value = next(5);
+            else if (kind == 2 && i > 700 && next(8) != 0) // matches, near
+                value = static_cast<std::uint32_t>(data[i - 1 - next(700)]);
+            else if (kind == 3) // a 16-bit sound
+                value = static_cast<std::uint32_t>((i % 2 == 0 ? level += static_cast<int>(next(801)) - 400 : level >> 8) & 0xff);
+            else if (kind == 4) // some values far rarer than others: codes of up to 15 bits
+                value = static_cast<std::uint32_t>(std::countl_zero(next(1u << 20) | 1u)) * 9 + next(2);
+            else if (kind == 5) // long matches, from far back
+                value = i > 33'000 ? static_cast<std::uint32_t>(data[i - 32'768]) : i > 300 && i % 400 > 20 ? 7 : value;
+            data[i] = static_cast<std::byte>(value);
+        }
+        z_stream z {};
+        REQUIRE(deflateInit2(&z, 1 + round % 9, Z_DEFLATED, -MAX_WBITS, 8, round % 4 == 3 ? Z_FIXED : Z_DEFAULT_STRATEGY) == Z_OK);
+        std::vector<std::byte> stream(deflateBound(&z, static_cast<uLong>(data.size())));
+        z.next_in = reinterpret_cast<Bytef*>(data.data());
+        z.avail_in = static_cast<uInt>(data.size());
+        z.next_out = reinterpret_cast<Bytef*>(stream.data());
+        z.avail_out = static_cast<uInt>(stream.size());
+        REQUIRE(deflate(&z, Z_FINISH) == Z_STREAM_END);
+        stream.resize(stream.size() - z.avail_out);
+        deflateEnd(&z);
+        const bool breaks = round % 3 == 2;
+        if (breaks) // in the codes' lengths, or anywhere
+            stream[next(static_cast<std::uint32_t>(round % 2 == 0 ? std::min<std::size_t>(stream.size(), 90) : stream.size()))] ^=
+                static_cast<std::byte>(1u << next(8));
+        const auto careful = inflated(stream, 1, 1000);
+        INFO("round " << round << ", " << data.size() << " bytes");
+        if (! breaks)
+            REQUIRE(careful.bytes == data);
+        constexpr std::pair<std::size_t, std::size_t> kPieces[] {{64 * 1024, 64 * 1024}, {64 * 1024, 300}, {14, 700}, {1000, 259}};
+        for (const auto& [in, out] : kPieces)
+            CHECK(inflated(stream, in, out) == careful);
+        ++(careful.result == Z_STREAM_END ? whole : broken);
+    }
+    CHECK(whole >= 400);
+    CHECK(broken >= 40);
 }
 
 TEST_CASE("prj container: synthetic projects round-trip byte-identical (FMT-043)", "[services][interop]")

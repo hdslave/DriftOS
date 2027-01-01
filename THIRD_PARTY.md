@@ -5,7 +5,7 @@ new dependency and its license to this list when it is added to the project.
 
 | Component | Version / pin | Licence | Where | Used for |
 |---|---|---|---|---|
-| zlib | 1.3.2, the copy the stock firmware deflates with (so exports are byte-identical); library sources only (no `gz*`, `infback.c`, minizip); unchanged except include guards in `inflate.h` / `inftrees.h` | zlib licence (`third_party/zlib/LICENSE`) | `third_party/zlib` → linked | stock `.prj` container and step/section blobs (inflate on import, deflate byte-identical on export) |
+| zlib | 1.3.2, the copy the stock firmware deflates with (so exports are byte-identical); library sources only (no `gz*`, `infback.c`, minizip); unchanged except include guards in `inflate.h` / `inftrees.h`, and a faster loop in `inffast.c` that inflates to the same bytes | zlib licence (`third_party/zlib/LICENSE`) | `third_party/zlib` → linked | stock `.prj` container and step/section blobs (inflate on import, deflate byte-identical on export) |
 | CLAP C headers | 1.2.9 (`include/clap/**`, unchanged; taken from the PR #16 vendoring) | MIT (`third_party/clap/LICENSE`) | `third_party/clap/include` (header-only) | the PLUGIN track's plug-in ABI (`src/plugin/clap`), the SDK example and the test fixtures |
 | LV2 C headers | [1.18.10](https://github.com/lv2/lv2/tree/v1.18.10), selected extensions | ISC (`third_party/lv2/LICENSE`) | `third_party/lv2/include` (header-only) | LV2 instance, Atom/MIDI, options, state and worker ABI |
 | Serd | [0.32.4](https://github.com/drobilla/serd/tree/v0.32.4), library sources | ISC (`third_party/serd/LICENSE`) | `third_party/serd` → linked | Read LV2 Turtle metadata without loading plug-in code |
