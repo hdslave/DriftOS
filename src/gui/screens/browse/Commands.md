@@ -17,6 +17,11 @@
 
 - `browse.search.<text>` — the search dialog's GO: FILTER TYPE = TEXT, the hits of `<text>` over every location (the text rides on the id: UiCommand carries none; an empty text = back to FOLDER).
 
-Popup ids opened: `browse.filterType` (FILTER TYPE list FOLDER / TEXT; TEXT opens `browse.search`, the "Search samples" text dialog with CANCEL / GO whose result lists the hits with the title `TEXT: "<query>"`, or one row `No samples match "<query>"`), `browse.setting` (SETTING: PREVIEW MONITOR MASTER + HEADPHONES / HEADPHONES, PREVIEW VOLUME 0–127).
+- `browse.collection` opens FAVORITES (2), RECENT (3), MATCH PROJECT BPM (4), MATCH BPM + KEY (5), DRUMS (6), BASS (7), LOOPS (8) or VOCALS (9).
+- `browse.favorite` toggles the selected sample in FAVORITES. Use SHIFT with selector push or choose TOGGLE FAVORITE in SAMPLE ACTIONS.
+
+The `browse.filterType` popup offers FOLDER, TEXT and the collection filters. Typing T selects TEXT. Pressing Enter opens the Search samples dialog with CANCEL and GO. The result title is `TEXT: "<query>"`. An empty result shows `No samples match "<query>"`.
+
+The `browse.setting` popup offers PREVIEW MONITOR (MASTER + HEADPHONES or HEADPHONES) and PREVIEW VOLUME (0–127).
 
 View read: `browse` (BrowseView.h).
