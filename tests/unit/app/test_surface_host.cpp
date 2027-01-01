@@ -1906,6 +1906,117 @@ TEST_CASE("surface in the app: ARRANGER knobs append and edit the focused song r
     CHECK(r.bus.project().settings.playArrangement);
 }
 
+TEST_CASE("surface in the app: ARRANGER paste asks before replacing a row and appends directly at END", "[arranger]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->arrangement.sections = {{2, 3, 5, 125.5, {}}, {1, 6, 2, {}, {}}};
+    p->scenes[1].patterns[6].cells[0][1].trig = model::Trig::Full;
+    r.bus.replaceProject(std::move(p));
+    r.frame();
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("arranger"));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+    const auto rail = [&](int i) {
+        const auto button = gui::layout::railItem(i);
+        r.touch(button.x + button.w / 2, button.y + button.h / 2);
+        shell.frame(dl, ++r.now);
+    };
+    const auto& rows = r.bus.project().arrangement.sections;
+    const auto before = rows;
+    r.touch(500, 223);
+    rail(1); // COPY
+    r.touch(500, 267);
+    rail(2); // PASTE
+    REQUIRE(shell.popupOpen());
+    CHECK(rows == before);
+    r.tap(Control::SelectorPush); // default CANCEL
+    REQUIRE_FALSE(shell.popupOpen());
+    CHECK_FALSE(r.bus.canUndo());
+    CHECK(rows == before);
+    r.tap(Control::ExtPaste);
+    REQUIRE(shell.popupOpen());
+    r.tap(Control::Back);
+    REQUIRE_FALSE(shell.popupOpen());
+    CHECK(rows == before);
+    rail(2);
+    REQUIRE(shell.popupOpen());
+    SECTION("overwrite in place and restore the complete row")
+    {
+        r.ev(Kind::Turn, Control::Selector, 2);
+        r.tap(Control::SelectorPush);
+        REQUIRE_FALSE(shell.popupOpen());
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0] == before[0]);
+        CHECK(rows[1] == before[0]);
+        CHECK(r.bus.project().scenes[1].patterns[6].cells[0][1].trig == model::Trig::Full);
+        REQUIRE(r.bus.undo());
+        CHECK(rows == before);
+        CHECK_FALSE(r.bus.canUndo());
+        REQUIRE(r.bus.redo());
+        CHECK(rows[1] == before[0]);
+    }
+    SECTION("insert before the selected row and append at END")
+    {
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.tap(Control::SelectorPush);
+        REQUIRE(rows.size() == 3);
+        CHECK(rows[1] == before[0]);
+        CHECK(rows[2] == before[1]);
+        REQUIRE(r.bus.undo());
+        CHECK(rows == before);
+        r.touch(500, 311);
+        rail(2);
+        CHECK_FALSE(shell.popupOpen());
+        REQUIRE(rows.size() == 3);
+        CHECK(rows[1] == before[1]);
+        CHECK(rows[2] == before[0]);
+    }
+    SECTION("the destination changes while the question is open")
+    {
+        REQUIRE(shell.command({"arranger.delete", 0}));
+        r.ev(Kind::Turn, Control::Selector, 2);
+        r.tap(Control::SelectorPush);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0] == before[1]);
+    }
+    SECTION("a different row is copied while the question is open")
+    {
+        REQUIRE(shell.command({"arranger.copy", 1}));
+        r.ev(Kind::Turn, Control::Selector, 1);
+        r.tap(Control::SelectorPush);
+        CHECK(rows == before);
+    }
+}
+
+TEST_CASE("surface in the app: a full ARRANGER still offers confirmed overwrite", "[arranger]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->arrangement.sections.resize(base::kArrangerRows);
+    p->arrangement.sections[0].pattern = 4;
+    r.bus.replaceProject(std::move(p));
+    r.frame();
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("arranger"));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+    r.touch(500, 223);
+    r.tap(Control::ExtCopy);
+    r.touch(500, 267);
+    r.tap(Control::ExtPaste);
+    REQUIRE(shell.popupOpen());
+    r.ev(Kind::Turn, Control::Selector, 1); // CANCEL, OVERWRITE only
+    r.tap(Control::SelectorPush);
+    REQUIRE_FALSE(shell.popupOpen());
+    const auto& rows = r.bus.project().arrangement.sections;
+    REQUIRE(rows.size() == base::kArrangerRows);
+    CHECK(rows[1].pattern == 4);
+    REQUIRE(r.bus.undo());
+    CHECK(rows[1].pattern == 0);
+}
+
 TEST_CASE("surface in the app: SHIFT + selector starts or queues the focused arranger row", "[arranger]")
 {
     enum class StartState { Stopped, Paused, PauseQueued, Playing };

@@ -5,7 +5,10 @@
   its pass count wherever this or another edit puts the row.
 - `arranger.duplicate` — a = row: duplicate the row directly after itself (SHIFT + COPY).
 - `arranger.copy` — a = row: copy the row to the arrangement clipboard (ARR-012).
-- `arranger.paste` — a = row: insert the clipboard's row before row a (UI-304).
+- `arranger.paste` inserts the copied row before row a, or appends at END OF ARRANGEMENT.
+- `arranger.overwrite` replaces the scene, pattern, repeat and BPM of row a in one undo step. It leaves the
+  referenced patterns intact. PASTE on an occupied row defaults to CANCEL and offers INSERT when space permits.
+  Only OVERWRITE sends this command.
 - `arranger.delete` — a = row: delete it (undoable, EDT-007). The row that plays finishes its pass, with no row marked;
   then the row now in its place starts, or the song ends. `edit.undo` before that lets it play on. A list left empty
   keeps the pattern looping, and its `edit.undo` starts the song at row 1.

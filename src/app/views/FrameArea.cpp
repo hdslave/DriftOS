@@ -433,6 +433,7 @@ struct FrameState
                 arranger.playing = feed.arrangerRow;
         }
         arranger.clipboardHasRow = rows.hasRow();
+        arranger.changes = ctx.bus->changes();
         return &arranger;
     }
 
@@ -618,7 +619,13 @@ void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
     });
     r.addCommand("arranger.move", [s](const UiCommand& c) { return s->run(arr::moveRow(s->project(), c.a, c.b)); });
     r.addCommand("arranger.duplicate", [s](const UiCommand& c) { return s->run(arr::duplicateRow(s->project(), c.a)); });
-    r.addCommand("arranger.copy", [s](const UiCommand& c) { return s->rows.copy(s->project(), c.a); });
+    r.addCommand("arranger.copy", [s](const UiCommand& c) {
+        if (! s->rows.copy(s->project(), c.a))
+            return false;
+        ++s->arranger.copyNumber;
+        return true;
+    });
+    r.addCommand("arranger.overwrite", [s](const UiCommand& c) { return s->run(s->rows.pasteOver(s->project(), c.a)); });
     r.addCommand("arranger.paste", [s](const UiCommand& c) { return s->run(s->rows.pasteBefore(s->project(), c.a)); });
     r.addCommand("arranger.delete", [s](const UiCommand& c) { return s->run(arr::deleteRow(s->project(), c.a)); });
     r.addCommand("arranger.clear", [s](const UiCommand&) { return s->run(arr::clear(s->project())); });
