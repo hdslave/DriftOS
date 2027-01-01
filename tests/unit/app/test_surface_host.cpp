@@ -2231,9 +2231,31 @@ TEST_CASE("surface in the app: ARRANGER's song goes on with its row when the lis
         focus(1);
         press(Control::ExtCopy);
         press(Control::ExtPaste);
+        REQUIRE(gui.shell().popupOpen());
+        send(Kind::Turn, Control::Selector, 1); // INSERT
+        press(Control::SelectorPush);
         CHECK(song() == "3: pattern 2, 3 / 4");
         run(2 * kPass);
         CHECK(song() == "2: pattern 1, 1 / 1");
+    }
+    SECTION("overwrite the next row during playback without disturbing the current pass")
+    {
+        focus(1);
+        press(Control::ExtCopy);
+        focus(3);
+        press(Control::ExtPaste);
+        REQUIRE(gui.shell().popupOpen());
+        CHECK(song() == "2: pattern 2, 3 / 4");
+        send(Kind::Turn, Control::Selector, 2); // OVERWRITE
+        press(Control::SelectorPush);
+        REQUIRE(bus.project().arrangement.sections.size() == 3);
+        CHECK(bus.project().arrangement.sections[2] == bus.project().arrangement.sections[0]);
+        CHECK(song() == "2: pattern 2, 3 / 4");
+        press(Control::ExtUndo);
+        CHECK(bus.project().arrangement.sections[2].pattern == 2);
+        press(Control::ExtRedo);
+        run(2 * kPass);
+        CHECK(song() == "3: pattern 1, 1 / 1");
     }
     SECTION("DELETE on the row above it")
     {
@@ -2248,6 +2270,9 @@ TEST_CASE("surface in the app: ARRANGER's song goes on with its row when the lis
         focus(2);
         press(Control::ExtCopy);
         press(Control::ExtPaste);
+        REQUIRE(gui.shell().popupOpen());
+        send(Kind::Turn, Control::Selector, 1); // INSERT
+        press(Control::SelectorPush);
         REQUIRE(bus.project().arrangement.sections.size() == 4);
         REQUIRE(bus.project().arrangement.sections[1] == bus.project().arrangement.sections[2]);
         CHECK(song() == "3: pattern 2, 3 / 4");
