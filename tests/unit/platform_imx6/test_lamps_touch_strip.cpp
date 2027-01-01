@@ -262,14 +262,15 @@ TEST_CASE("imx6 touch: Down after 4 stable samples, Move, Up after 2 samples out
     std::tie(rx, ry) = paneltest::rawTouch(410, 250);
     f.touch(rx, ry);
     f.finish();
-    REQUIRE(d.decode(f.b.data(), 5, e));
+    CHECK_FALSE(d.decode(f.b.data(), 5, e)); // out of nowhere: a second sample confirms it
+    REQUIRE(d.decode(f.b.data(), 6, e));
     CHECK(e.kind == hal::TouchEvent::Kind::Move);
     CHECK(e.x == 410);
     CHECK(e.y == 250);
     f.touch(0, 0);
     f.finish();
-    CHECK_FALSE(d.decode(f.b.data(), 6, e));
-    REQUIRE(d.decode(f.b.data(), 7, e));
+    CHECK_FALSE(d.decode(f.b.data(), 7, e));
+    REQUIRE(d.decode(f.b.data(), 8, e));
     CHECK(e.kind == hal::TouchEvent::Kind::Up);
     CHECK(e.x == 410);
 }
@@ -294,6 +295,48 @@ TEST_CASE("imx6 touch: jumps and single glitches never touch")
     f.finish();
     CHECK_FALSE(d.decode(f.b.data(), k++, e));
     CHECK_FALSE(d.down());
+}
+
+TEST_CASE("imx6 touch: the leap of a finger that lifts is not its place, one that goes on counts a sample later")
+{
+    paneltest::RxFrame f;
+    TouchDecoder d;
+    hal::TouchEvent e;
+    int k = 0;
+    const auto at = [&](int x, int y) {
+        const auto [rx, ry] = x < 0 ? std::pair {0, 0} : paneltest::rawTouch(x, y);
+        f.touch(rx, ry);
+        f.finish();
+        return d.decode(f.b.data(), k++, e);
+    };
+    for (int i = 0; i < 3; ++i)
+        CHECK_FALSE(at(74, 360));
+    REQUIRE(at(74, 360));
+    // A tap on a unit: it wanders, and leaps 22 px as it lifts.
+    CHECK(at(76, 362));
+    CHECK(at(79, 362));
+    CHECK(at(82, 365));
+    CHECK_FALSE(at(104, 365));
+    CHECK_FALSE(at(-1, 0));
+    REQUIRE(at(-1, 0));
+    CHECK(e.kind == hal::TouchEvent::Kind::Up);
+    CHECK(e.x == 82);
+    CHECK(e.y == 365);
+
+    for (int i = 0; i < 4; ++i)
+        (void) at(200, 200);
+    REQUIRE(d.down());
+    CHECK_FALSE(at(220, 200)); // it stays there: the finger's own
+    REQUIRE(at(221, 200));
+    CHECK(e.x == 221);
+    CHECK_FALSE(at(241, 200)); // a stray sample in between
+    CHECK_FALSE(at(221, 200));
+    for (int x = 224; x < 400; x += 3 + (x - 221) / 4) // setting off, up to jumpMax: every sample is reported
+    {
+        CAPTURE(x);
+        REQUIRE(at(x, 200));
+        CHECK(e.x == x);
+    }
 }
 
 TEST_CASE("imx6 touch: the factory map matches v1's, setCalibration's affine map replaces it")

@@ -17,11 +17,13 @@
 // thread only.
 #pragma once
 
+#include "base/DeckLoop.h"
 #include "base/Limits.h"
 #include "base/Result.h"
 #include "base/threads/ThreadMap.h"
 #include "domain/Performer.h"
 #include "edit/CommandBus.h"
+#include "engine/notes/NoteRouter.h"
 #include "hal/Audio.h"
 #include "services/decks/DeckStreamer.h"
 #include "services/decks/SongStore.h"
@@ -74,6 +76,7 @@ struct DeckStatus
     bool cueing = false; // it plays only as long as CUE is held
     bool held = false;   // a hand is on it
     bool padActive = false; // its XY pad's effect plays
+    base::DeckLoop<std::int64_t> loop {};
     std::int64_t position = 0, frames = 0; // the file's frames
     double sampleRate = 0;
     double tempo = 0;                      // TEMPO, percent
@@ -81,6 +84,7 @@ struct DeckStatus
     double bend = 0;  // … and what a nudge adds to it
     int key = 0;      // semitones
     dsp::BeatGrid grid {}; // its beats, if they are known
+    bool markedBar = false; // … and beat one is where markBeatOne put it
     bool analysed = false; // the whole song has been looked at
     const dsp::SongPeaks* peaks = nullptr; // the song's picture; until the next follow()
     double seconds(std::int64_t frame) const noexcept
@@ -127,6 +131,12 @@ public:
     void seek(int scene, int track, std::int64_t frame);
     void cue(int scene, int track, bool down);
     void hotCue(int scene, int track, int i); // plays from it, or sets it here
+    void endHotCue(); // the finger on it is gone: with SLIP the song is back where it would be
+    void loop(int scene, int track, base::LoopAction action, int eighths); // `eighths` of a beat, for Auto
+    void jumpBeats(int scene, int track, int beats); // back below 0; the song stays on its beat
+    // The beat nearest to the song's place is the first of a bar from now on, or `reset`: as the analysis has it. Kept
+    // with the song's data, for every deck and project. False: no beats are known, or none is there.
+    bool markBeatOne(int scene, int track, bool reset);
     void clearHotCue(int scene, int track, int i);
     void setKey(int scene, int track, int semitones);
     // SYNC. Off, the song goes on at the speed it has: TEMPO takes it over, in the same undo step.
@@ -302,6 +312,8 @@ private:
     std::array<int, 2> hands_ {-1, -1}; // the deck that each Hand holds
     std::int64_t inputNs_ = 0;          // inputAt
     int cueTrack_ = -1;                 // the one whose CUE is held
+    engine::notes::LiveNote heldCue_ {}; // the hot cue a finger is on (deckCueScene −1: none) …
+    bool cueEnds_ = false;               // … and its end has still to be sent
     std::shared_ptr<int> alive_ = std::make_shared<int>(0); // a worker's completion after this host is gone does nothing
 };
 } // namespace app

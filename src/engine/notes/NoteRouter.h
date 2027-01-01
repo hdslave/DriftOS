@@ -68,7 +68,7 @@ struct LiveNote
     std::int8_t auditionScene = -1; // touchscreen audition: reject a press aimed at a different scene
     std::int8_t auditionSemitones = 0; // sample SCALE pitch, relative to the sample
     std::int8_t auditionSlice = -1;    // ≥ 0: a SAMPLE track plays this slice, as a SLICE pad does
-    std::int8_t deckCueScene = -1; // a touch on the DECK screen, independent of pad mode
+    std::int8_t deckCueScene = -1; // a touch on the DECK screen, independent of pad mode, and its lift
     bool auditionHeld = false;         // the release ends it in ONE SHOT too: a loop would play on for good
 };
 
@@ -309,6 +309,7 @@ private:
         std::int32_t noteId = kNoNote;
         std::uint8_t pressure = 0;
         bool toggle = false;
+        bool deckCue = false; // a DECK track's hot cue: no note, only its release counts
     };
     std::array<HeldPad, base::kPads> heldPads_ {};
     std::array<HeldMidi, kMaxHeldMidi> heldMidi_ {};

@@ -26,12 +26,14 @@ namespace
 static_assert(gui::screens::DeckView::Wave::kWhole == dsp::SongPeaks::kOverview);
 static_assert(gui::screens::kDeckDevices == model::DeckTrack::kMaxDevices);
 constexpr double kSeekCoarse = 1.0, kSeekFine = 0.05; // seconds a detent
+constexpr int kMostBeats = 64; // of a jump
 
 struct DeckPart
 {
     explicit DeckPart(Shared& s) : sh(s) {}
     Shared& sh;
     gui::screens::DeckView view;
+    bool loopKeys = false; // which keys the DECK page has, on every deck
 
     DeckStatus status() const
     {
@@ -59,6 +61,10 @@ struct DeckPart
         view.beat = s.sampleRate > 0 ? s.grid.beat / s.sampleRate : 0.0;
         view.downbeat = s.sampleRate > 0 ? s.grid.downbeat / s.sampleRate : 0.0;
         view.searching = ! s.grid.known() && ! s.analysed;
+        view.markedBar = s.markedBar;
+        const auto place = [&s](std::int64_t frame) { return frame < 0 ? -1.0 : s.seconds(frame); };
+        view.loop = {place(s.loop.in), place(s.loop.out), place(s.loop.returning), s.loop.active, s.loop.slip, s.loop.error};
+        view.loopKeys = loopKeys;
         view.hotCues.fill(gui::screens::DeckView::kNoCue);
         const auto& scene = sh.ctx.bus->project().scenes[static_cast<std::size_t>(sh.scene())];
         const auto& deck = scene.tracks[static_cast<std::size_t>(sh.track())].deck;
@@ -214,6 +220,22 @@ void registerDeck(UiRouter& r, Shared& sh)
     r.addCommand(screens::kDeckHotCue, part->with([](DeckHost& d, int scene, int track, const Command& c) {
         c.b != 0 ? d.clearHotCue(scene, track, c.a) : d.hotCue(scene, track, c.a);
     }));
+    r.addCommand(screens::kDeckHotCueUp, part->held([](DeckHost& d, int, int, bool) { d.endHotCue(); }));
+    r.addCommand(screens::kDeckLoop, part->with([](DeckHost& d, int scene, int track, const Command& c) {
+        if (c.a >= 0 && c.a <= static_cast<int>(base::LoopAction::Auto))
+            d.loop(scene, track, static_cast<base::LoopAction>(c.a), c.b);
+    }));
+    r.addCommand(screens::kDeckJump, part->with([](DeckHost& d, int scene, int track, const Command& c) {
+        d.jumpBeats(scene, track, std::clamp(c.a, -kMostBeats, kMostBeats));
+    }));
+    r.addCommand(screens::kDeckBeatOne, [part](const Command& c) {
+        return part->sh.ctx.decks != nullptr &&
+               part->sh.ctx.decks->markBeatOne(part->sh.scene(), part->sh.track(), c.a != 0);
+    });
+    r.addCommand(screens::kDeckBank, [part](const Command& c) {
+        part->loopKeys = c.a != 0;
+        return true;
+    });
     r.addCommand(screens::kDeckKey, part->with([](DeckHost& d, int scene, int track, const Command& c) {
         d.setKey(scene, track, c.a);
     }));

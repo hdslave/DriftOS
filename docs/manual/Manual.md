@@ -262,7 +262,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 A sequencer can be stopped while a cymbal decays. The second STOP is the quickest way to establish silence before your next test.
 
 | PLAY in motion | Pauses and fades ordinary loops. On resume they wait for a new trigger. A LOOP AFTER REC take follows the phrase. One-shots, tails and strip REPEAT can continue. |
-| First STOP | Ends the run. By default loops fade and strip REPEAT stops. A fresh pad hit restarts repeat. One-shots and effect tails can finish naturally. |
+| First STOP | Ends the run. By default loops fade, strip REPEAT stops and DECK tracks stop. A fresh pad hit restarts repeat. One-shots and effect tails can finish naturally. |
 | Second STOP | Cuts voices and tails. Use this after testing a long delay or a latched effect. |
 | GATE PLAY | From stop, hold STOP and press PLAY on the same device. Hear step 1 immediately, without count-in. Release PLAY to cut and return to the start. Release STOP first instead and the song plays on. |
 
@@ -1253,29 +1253,31 @@ A DECK plays a song from the stick. The pattern can trigger hot cues. Plain step
 
 1. Choose **DECK** in TRACK TYPE, then tap **BROWSE** and load a WAV, AIFF, FLAC or MP3 file. The song waits at its start.
 2. Tap **PLAY** in TRACK MENU or strike the track's pad. The same action pauses it.
-3. Put a finger on the large waveform and move it to scratch, or to nudge the song with JOG on NUDGE. On the small waveform of the whole song, slide to the place you want and lift to jump there. **SEEK** moves one second at a time, or a twentieth with SHIFT.
+3. Put a finger on the large waveform and move it to scratch, or to nudge the song with JOG on NUDGE. A short tap leaves the song alone. On the small waveform of the whole song, tap a place to jump there, or slide to it and lift. **SEEK** moves one second at a time, or a twentieth with SHIFT.
 4. Turn **TEMPO** for up to 50% slower or faster. Pitch follows the speed. **KEY** changes the pitch alone, up to 12 semitones either way.
 5. Tap the large waveform to select it. Tap it again to open the full **DECK** page.
 
 The line in the middle shows what you hear now. The next beats are on the right. Dark shades show bass and light shades show highs. You can play while the waveform, BPM and downbeats load over roughly a quarter of the song's length.
 
-**Sequence a hot cue.** Set a cue in **SLICE** mode. Hold **step 1** and hit the lit pad to start there on the first beat of the bar. On the full DECK page you can also hold a step and tap a cue. Tap **SEQUENCE** to see the cue numbers. Each pass jumps back to the cue.
+**Sequence a hot cue.** Set a cue in **SLICE** mode. Hold **step 1** and hit the lit pad to start there on the first beat of the bar. On the full DECK page you can also hold a step and tap a cue. **SEQUENCE** in TRACK MENU shows the cue numbers. Each pass jumps back to the cue.
 
 Arm **REC** and tap lit SLICE pads or on-screen cues. The piano roll records cues **1–16** as MIDI notes **36–51**. The same notes on the deck’s MIDI IN channel play and record those cues.
 
 The song goes through the track's effects, sends, mute and fader like any other track. A deck's DEVICE CHAIN takes three devices. Two decks can be open in a scene. A third one says so and stays silent. The song plays on into a scene that has the same song on the same track, and pauses in one that does not.
 
+**STOP and a deck.** STOP stops the song where it is. PLAY does not start it again: a hot cue in the sequence does, or you do. To let a deck play on over STOP, tap **STOP** under MUTE in its TRACK MENU, twice the first time, until it says OFF. Each deck has its own setting, saved with the project.
+
 > RENDER leaves DECK tracks out. To print a song with the mix, record it with RESAMPLE.
 
 ## Cue, sync, nudge and scratch a deck {deckplay}
 
-The full DECK page has the same song with more keys. The tab at the top right shows the scene's other deck and switches to it.
+The full DECK page adds more keys. The key with the other deck's number and song switches to it. For loops, see [[deckloop]].
 
 | CUE | While the song plays: back to the cue point and pause. Paused somewhere else: the cue point moves here. Paused on it: plays for as long as you hold the key. Tap PLAY meanwhile to keep it playing. |
 | RESTART | Back to the start, playing on or paused as it was. |
 | SYNC | The song follows DriftOS's tempo and beats. It needs the song's BPM first. Switched off, the song keeps the speed it has. |
 | QUANTIZE | Cues and jumps land on the beat. |
-| JOG | What a finger on the large waveform does. SCRATCH: the song follows it like a record under a hand. NUDGE: the song plays on, a little faster while the finger moves the song forward, a little slower while it holds it back. |
+| JOG | What a finger on the large waveform does. SCRATCH: the song follows it like a record under a hand, and stops while the finger rests on it. NUDGE: the song plays on, a little faster while the finger moves the song forward, a little slower while it holds it back. |
 | STRIP | Hands the touch strip to this deck. SEARCH moves through the whole song, SCRATCH or NUDGE does what JOG says, RIBBON gives the strip back. |
 
 1. Turn SLICE mode on: the sixteen pads are the song's **hot cues**. Strike an empty pad to set one where the song is, a lit one to play from it. The same cues are on the DECK page. Hold SHIFT with the pad, or tap it there with SHIFT, to remove one.
@@ -1286,6 +1288,26 @@ The full DECK page has the same song with more keys. The tab at the top right sh
 Cues are saved with the project. DriftOS also keeps them for the song itself, with its waveform and BPM, so another project that loads the song has them at once.
 
 **Clean up.** UTILITY > SYSTEM > **SONG DATA** lists kept songs. Tap rows or SELECT NOT FOUND, then DELETE; song files and project cues stay (unplugged sticks count as not found).
+
+## Loop a song and jump by beats {deckloop}
+
+On the full DECK page, tap **LOOPS**. The sixteen hot-cue keys turn into loop keys, and the key now says HOT CUES to bring the cues back. The SLICE pads stay hot cues all the time.
+
+| 1/4 BEAT to 32 BEATS | Auto loop. It starts on the beat nearest to what you hear, or right there with QUANTIZE off, and repeats that many beats. Tap another length to change a running loop. |
+| LOOP IN, LOOP OUT | Set the start, then the end, by ear. With QUANTIZE on, both land on the beat. |
+| HALVE, DOUBLE | Make the running loop half or twice as long. Its start stays. |
+| EXIT, RELOOP | Leave the loop and play on. The same key then starts the last loop again. |
+| SLIP | The song keeps running silently while you loop, scratch, pause or hold a hot cue. Then it goes on where it would have been by now. After a long loop or a distant cue it can take a moment to load, and still comes back on time. |
+| -4, +4 | On the large waveform, with the hot cues too: jump four beats back or ahead. With SHIFT, sixteen. |
+
+1. Play the song and tap **4 BEATS**. The key lights up, the loop shows as a band on both waveforms, and LOOP 4 stands above the time left.
+2. Tap **HALVE** a few times for a build-up, then **EXIT** on the one.
+3. Turn **SLIP** on and do the same again. A second line on the waveform shows where the song will return. Turn SLIP off before you leave the loop to stay where you are.
+4. With SLIP on, hold a lit hot cue on a pad or on the page. It plays for as long as you hold it. With SLIP off, a tap plays on from the cue.
+
+Auto loops and beat jumps need the song's BPM. Until it is found, those keys are dim, and LOOP IN, LOOP OUT and SLIP work. Jumping, cueing or scratching ends a loop. A loop can last about 23 seconds in a 44.1 kHz file and 10 in a 96 kHz file. The page says TOO LONG or TOO SHORT when a loop cannot be made.
+
+**Correct the bar.** When the four lamps count the bar from the wrong beat, tap **SET 1** above them as the first beat plays. DriftOS keeps that with the song. SHIFT + tap goes back to the beat it found.
 
 ## Build a device chain {rack}
 
@@ -1830,7 +1852,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Count-in | [[record]], [[tempo]] |
 | Crossfader | [[xfader]] |
 | Cue and headphones | [[output]] |
-| Decks | [[deck]], [[deckplay]] |
+| Decks | [[deck]], [[deckplay]], [[deckloop]] |
 | Delay | [[timefx]] |
 | Display | [[lan]], [[display]] |
 | DriftNet | [[network]] |

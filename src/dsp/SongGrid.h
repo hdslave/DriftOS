@@ -18,6 +18,16 @@ struct BeatGrid
     // Beats since that downbeat (below 0 before it).
     double beatsAt(double frame) const noexcept { return (frame - downbeat) / beat; }
     double frameOf(double beats) const noexcept { return downbeat + beats * beat; }
+    // A DJ can identify beat one while the analyser is still refining its estimate.
+    // Choose the closest existing pulse and move the bar origin by whole beats only.
+    BeatGrid anchored(std::int64_t frame) const noexcept
+    {
+        if (! known() || frame < 0)
+            return *this;
+        const auto steps = std::round(beatsAt(static_cast<double>(frame)));
+        const auto first = frameOf(steps);
+        return {beat, first - std::floor(first / (beat * kBar)) * (beat * kBar)};
+    }
     friend bool operator== (const BeatGrid&, const BeatGrid&) = default;
 };
 

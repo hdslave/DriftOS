@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace platform::imx6::io
 {
@@ -68,7 +69,8 @@ bool TouchDecoder::decode(const std::uint8_t* f, std::int64_t t, hal::TouchEvent
     const int rx = be16(f + kTouchXOffset), ry = be16(f + kTouchYOffset);
     const auto& r = contact_;
     const bool inside = rx >= r.minX && rx <= r.maxX && ry >= r.minY && ry <= r.maxY;
-    const bool steady = std::max(std::abs(rx - lastRawX_), std::abs(ry - lastRawY_)) <= r.jumpMax;
+    const int step = std::max(std::abs(rx - lastRawX_), std::abs(ry - lastRawY_)), before = std::exchange(step_, step);
+    const bool steady = step <= r.jumpMax;
     lastRawX_ = rx;
     lastRawY_ = ry;
     auto emit = [&](hal::TouchEvent::Kind k) {
@@ -85,6 +87,7 @@ bool TouchDecoder::decode(const std::uint8_t* f, std::int64_t t, hal::TouchEvent
         contactY_ = ry;
         down_ = true;
         outside_ = 0;
+        leapt_ = false;
         return emit(hal::TouchEvent::Kind::Down);
     }
     if (! inside)
@@ -96,8 +99,13 @@ bool TouchDecoder::decode(const std::uint8_t* f, std::int64_t t, hal::TouchEvent
         return emit(hal::TouchEvent::Kind::Up);
     }
     outside_ = 0;
-    if (! steady)
-        return false; // wait for the next sample to confirm a jump
+    // Is it still there in the next sample? If not, the finger is lifting.
+    if (! steady || (! leapt_ && step > r.leapMin && step > 2 * before))
+    {
+        leapt_ = true;
+        return false;
+    }
+    leapt_ = false;
     contactX_ = rx;
     contactY_ = ry;
     int x = 0, y = 0;
