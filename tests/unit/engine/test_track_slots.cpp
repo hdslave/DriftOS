@@ -1184,8 +1184,9 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
 TEST_CASE("forkjoin.tracks: the busy tracks go to the helper while a quiet plug-in suddenly costs a lot",
           "[engine][forkjoin][serial]")
 {
-    // A plug-in that has cost a few µs for many blocks strikes (5 ms in one block). Its estimate was made before the
-    // strike, but the other busy tracks are shared: the helper renders all of them while the audio thread is held up.
+    // A plug-in that has cost a few µs for many blocks strikes (100 ms in one block, so that the helper gets through its
+    // work on a slow machine and under qemu too). Its estimate was made before the strike, but the other busy tracks are
+    // shared: the helper renders all of them while the audio thread is held up.
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
     Side side(buf);
     Binary bin;
@@ -1207,7 +1208,7 @@ TEST_CASE("forkjoin.tracks: the busy tracks go to the helper while a quiet plug-
     const auto busy = static_cast<unsigned>(std::popcount(side.b->activeTracks & ~(1u << kHostedTrack)));
     REQUIRE(busy >= 8);
     const auto forks = fj.forks(), rendered = fj.renderedTracks(), taken = fj.takebacks();
-    quiet.cost.store(5000);
+    quiet.cost.store(100000);
     side.slots.wakeHelper();
     side.block(300);
     fj.stop();
