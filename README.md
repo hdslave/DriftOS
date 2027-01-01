@@ -1343,6 +1343,7 @@ This erases the whole stick too. Copy everything off it first, and back onto it 
 | --- | --- |
 | The stock software stays on the screen | `autoexec.bin` must be at the top level of the stick with exactly that name, and the stick must be FAT32. Windows shows the format under **Properties**, a Mac under **Get Info**. Take the stick out, wait for the stock home screen and insert it again. |
 | The stock software comes up with the stick in at power-on | Pull the stick, wait three seconds and insert it again. Once the menu has opened, the stick can stay in from the next start on. |
+| The menu says that at some starts no menu comes up | The launcher could not prepare this stick for power-on, for example because it has two partitions or none. DriftOS works all the same. [Format the stick](#check-that-the-stick-has-one-partition) to fix it, or always insert it at the stock home screen. |
 | It starts at some times, and at others the stock software stays | [Check that the stick has one partition](#check-that-the-stick-has-one-partition). |
 | The menu opens without a DriftOS row | The bottom line says why. Put the ZIP in `updates` and start again. |
 | The ZIP is still in `updates` | The menu says why. Download it again, or make room on the stick. If the menu says nothing about it, the stick still has an older `autoexec.bin`: copy the one from the ZIP. |
