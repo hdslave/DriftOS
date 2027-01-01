@@ -2,7 +2,7 @@
 
 NOTE and CC edits write the selected track's parameters through the ParamSource. Pressing a NOTE key also sends `note.audition` with a = packed track scope, b = MIDI pitch, c = velocity. A zero velocity releases the touchscreen voice. With step keys held on a PLUGIN or EXTERNAL MIDI track a NOTE key goes to the held steps instead, as locks of `midi.note` (SHIFT: of the first free `midi.note2` to `midi.note8`). The overview can be dragged to browse pitches before choosing one.
 
-Popup ids opened: the CC NUMBER list over the card's number parameter — `midi.cc1.p3.cc` … `midi.cc1.p6.cc`, `midi.cc2.p1.cc` … `midi.cc2.p6.cc` (title CC NUMBER, rows "CC #n <name>" 0–127 with the names of `CcCard::nameOf`, current ✓). Pitch Bend and After Touch have no number and open nothing.
+CC1 and CC2 open the named CC picker through MIDI CONTROLLER and CC NUMBER. CC rows edit their number parameter from 0 to 127. Pitch bend and aftertouch have fixed addresses. The XY pad uses the same picker with OFF and CC 0 through 119. Both lists support a ten-place SHIFT turn, swiping and scrollbar dragging.
 
 The popups TRACK MENU's MIDI cards open (SELECT CH `track.midiChannel`, BANK SELECT `midi.bankSelect`, PROG CHANGE `midi.progChange`) are the popup stack's (v1 registered them in this file).
 

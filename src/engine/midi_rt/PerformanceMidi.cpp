@@ -25,6 +25,10 @@ void MidiStage::setPluginMidi(int source, int route, int capture) noexcept
 // Thru plays one block later. Recording subtracts that block, preserving the source's frame.
 void MidiStage::collectPluginNotes(const BlockContext& ctx) noexcept
 {
+    pluginRoutes_.pluginMask = 0;
+    for (int t = 0; t < base::kTracks; ++t)
+        if (engine_->sources().type(t) == notes::TrackType::Plugin)
+            pluginRoutes_.pluginMask |= 1u << t;
     for (int t = 0; t < base::kTracks; ++t)
     {
         const auto i = static_cast<unsigned>(t);
@@ -32,7 +36,7 @@ void MidiStage::collectPluginNotes(const BlockContext& ctx) noexcept
             !pluginRoutes_.generated_[i].capture)
             continue;
         const auto* inst = engine_->sources().instrument(t);
-        const auto* list = inst && engine_->sources().type(t) == notes::TrackType::Plugin
+        const auto* list = inst && (pluginRoutes_.pluginMask & (1u << t))
                                ? inst->generatedNotes() : nullptr;
         pluginRoutes_.collect(t, inst, list, ctx, engine_->router(), engine_->sequencer());
     }

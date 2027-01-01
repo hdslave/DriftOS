@@ -6,7 +6,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/utility/SettingsColumns.h"
-#include "gui/widgets/CcCard.h"
+#include "gui/screens/miditrack/CcPicker.h"
 
 #include <algorithm>
 #include <array>
@@ -81,7 +81,7 @@ public:
         dl.fill({848, 152, 416, 64}, p.surface1, tokens::radiusM);
         dl.fill({870, 178, 12, 12}, !active ? p.warn : held_ ? ink : p.text3, 6);
         dl.text(898, 186, Align::Left, TextStyleId::BodyStrong, active ? p.text1 : p.warn,
-                !active ? "NOTE/CC OUTPUT OFF" : held_ ? "TOUCH ON" : "TOUCH OFF");
+                !active ? "NOTE/CC OUTPUT OFF" : held_ ? "PAD ACTIVE" : "PAD IDLE");
         if (active)
             dl.text(1240, 186, Align::Right, TextStyleId::Title, ink, "MIDI OUT");
         for (int i = 0; i < count; ++i)
@@ -204,24 +204,20 @@ private:
         ListRequest req;
         const auto& spec = setting(i).column;
         req.title = spec.label;
-        const int first = i == 0 ? 1 : static_cast<int>(spec.minValue);
-        req.current = static_cast<int>(read(i)) - first;
-        for (int v = first; v <= static_cast<int>(spec.maxValue); ++v)
+        if (i >= 1 && i <= 3)
+            fillCcPicker(req, static_cast<int>(read(i)), true);
+        else
         {
-            auto& label = labels_[static_cast<std::size_t>(v - first)];
-            char buf[40];
-            spec.formatValue(static_cast<float>(v), buf, sizeof buf);
-            label = buf;
-            if (i >= 1 && i <= 3 && v >= 0)
+            const int first = i == 0 ? 1 : 0;
+            req.current = static_cast<int>(read(i)) - first;
+            for (int v = first; v <= static_cast<int>(spec.maxValue); ++v)
             {
-                std::string_view a, b;
-                CcCard::nameOf(v, a, b);
-                if (!a.empty())
-                    label.append("    ").append(a);
-                if (!b.empty())
-                    label.append(" ").append(b);
+                auto& label = labels_[static_cast<std::size_t>(v - first)];
+                char buf[40];
+                spec.formatValue(static_cast<float>(v), buf, sizeof buf);
+                label = buf;
+                req.items.push_back({label, {}, {}, v});
             }
-            req.items.push_back({label, {}, {}, v});
         }
         req.onChoose = [this, i, target = scope()](int, const ListItem& it) {
             if (scope() == target)
@@ -230,7 +226,7 @@ private:
         host_->showList(std::move(req));
     }
     ScreenHost* host_;
-    std::array<std::string, 121> labels_ {};
+    std::array<std::string, base::kMidiChannels> labels_ {};
     int focus_ = 1, x_ = 64, y_ = 64;
     bool held_ = false;
 };

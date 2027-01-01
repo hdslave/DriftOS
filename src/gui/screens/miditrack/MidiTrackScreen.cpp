@@ -21,6 +21,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/miditrack/CcPicker.h"
 #include "gui/screens/miditrack/MidiXy.h"
 #include "gui/screens/miditrack/MidiCcStrip.h"
 #include "gui/screens/miditrack/SynthPresetView.h"
@@ -459,7 +460,16 @@ private:
         request.items.push_back({"INSTRUMENT GUIDE", {}, {}, 1});
         request.onChoose = [this, id, i](int, const ListItem& item) {
             if (item.value == 0)
-                host_->open(id);
+            {
+                ListRequest numbers;
+                numbers.title = "CC NUMBER";
+                fillCcPicker(numbers, knobs_.number(page_, i), false);
+                numbers.onChoose = [this, id, scope = host_->state().trackScope()](int, const ListItem& choice) {
+                    if (scope == host_->state().trackScope())
+                        setValue(*host_, id, static_cast<float>(choice.value));
+                };
+                host_->showList(std::move(numbers));
+            }
             else if (item.value == 2)
                 host_->command({kSynthParameterCommand, page_, i});
             else

@@ -186,13 +186,15 @@ void ListPopup::moveFocus(int detents, bool fast)
 {
     const int before = focus_;
     const auto takesFocus = [this](int r) { return focusable(r); };
-    if (fast)
+    if (fast && req_.shiftStep <= 0)
     {
         const auto header = [this](int r) { return row(r).item < 0; };
         focus_ = scrollSections(focus_, detents, rowCount(), visibleRows(), takesFocus, header);
     }
     else
     {
+        if (fast)
+            detents *= req_.shiftStep;
         const int dir = detents > 0 ? 1 : -1;
         for (int d = std::abs(detents); d > 0; --d)
         {
@@ -201,6 +203,8 @@ void ListPopup::moveFocus(int detents, bool fast)
                 t += dir;
             if (t >= 0 && t < rowCount())
                 focus_ = t; // no wrap
+            else
+                break;
         }
     }
     scrollToFocus();

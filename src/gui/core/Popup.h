@@ -120,6 +120,7 @@ struct ListRequest
     // Optional live search. The provider returns indices into items in display order.
     std::function<void(std::string_view, std::vector<int>&)> search {};
     bool touchScroll = false;
+    int shiftStep = 0; // fixed number of selectable rows per SHIFT detent, 0 for section/page jumps
     // An editor's page: asked before BACK and ✕ close it, and false keeps it open. ✕ goes where BACK goes, and a touch
     // beside the page does nothing.
     std::function<bool()> leave {};

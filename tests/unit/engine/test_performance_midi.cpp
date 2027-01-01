@@ -138,3 +138,36 @@ TEST_CASE("Track XY follows the external channel and releases its touch gate", "
     pad.process(midi, 0, 8, 64, 480, send);
     CHECK(messages.size() == 8);
 }
+
+TEST_CASE("Default XY mappings emit axes only and never send touch down or up", "[midi]")
+{
+    using namespace engine::midi_rt;
+    XyMidi xy;
+    xy.map[0] = 1;
+    std::vector<int> controllers;
+    const auto send = [&](auto, int, int cc, int) { controllers.push_back(cc); };
+    xy.process(1, true, 0.25f, 0.75f, 64, 480, send);
+    xy.process(1, false, 0.25f, 0.75f, 64, 480, send);
+    CHECK(controllers == std::vector<int>{85, 86});
+    controllers.clear();
+    TrackPad pad {1, 64, 32, 85, 86};
+    pad.process(xy, 1, 1, 64, 480, send);
+    TrackPad {}.process(xy, 1, 0, 64, 480, send);
+    CHECK(controllers == std::vector<int>{85, 86});
+}
+
+TEST_CASE("Note Thru follows only plug-in sources in the active scene", "[midi]")
+{
+    engine::midi_rt::PluginRouting routing;
+    routing.thru[0] = 2;
+    routing.thru[1] = 3;
+    routing.thru[2] = 1;
+    CHECK(routing.route(0) == 0);
+    routing.pluginMask = 1u; // Track 2 is now a sample. Its other scene's sends are dormant.
+    CHECK(routing.route(0) == 2);
+    routing.pluginMask = 7u;
+    CHECK(routing.route(0) == 0);
+    routing.thru[1] = base::kTracks + 1;
+    CHECK(routing.route(0) == 2);
+    CHECK(routing.route(1) == base::kTracks + 1);
+}

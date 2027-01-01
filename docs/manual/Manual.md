@@ -1080,9 +1080,13 @@ On an **EXTERNAL MIDI** track, open **TRACK MENU** and tap **MIDI XY** below the
 
 **X CC** and **Y CC** start at 85 and 86. **TOUCH CC** starts off. Assign it to send 127 when you press and 0 when you lift. Turn a controller below 0 to disable it. **REVERSE** flips X, Y or both. The pad shows the values after reversal. If the page says **NOTE/CC OUTPUT OFF**, enable **NOTE/CC** under **UTILITY › MIDI › PROJECT SETTING (MIDI OUT)**.
 
+In the CC number list, turn the selector to move one place or hold **SHIFT** to move ten places per click. Swipe to scroll, drag the right edge to jump through the range, then tap a row to assign it. The same controls work in **CC1** and **CC2** under **CC NUMBER**. **PAD ACTIVE** shows that a finger is on the grid. With **TOUCH CC** off, pressing and releasing send no separate gate messages.
+
 DriftOS saves these assignments per track number across scenes. Playing this pad leaves the shared audio effect unchanged.
 
 A missing profile after an update can mean the stick has your own **MIDI/presets.tsv** in **data/driftos/** (**driftos-data/driftos/** up to 0.0.7). Compare it with the one in **apps/driftos/**. Stock AS-1 projects keep their monophonic profile, bank and program behaviour. In 0.0.7 this was two types, MIDI and EXTERNAL SYNTH. Projects made with either open as they were. In a package, stock and EMBER16 read a track with the TORAIZ AS-1 preset and AUDIO on as TORAIZ AS-1, which plays one note at a time. A track that stock made as AS-1 stays one. They read every other one as MIDI, which plays chords.
+
+On a **PLUGIN** track, tap **NOTE THRU** or **CAPTURE** beside **AUTOMATION**. Note Thru plays generated notes on another track or sends them to a MIDI output channel. A destination marked **LOOP** would feed notes back into the source and cannot be selected. Capture writes notes to the selected track while REC and playback are active. **BY CHANNEL** records channel 1 to track 1, channel 2 to track 2 and so on. The same destinations appear in **UTILITY › MIDI › PLUGIN MIDI**.
 
 ## Play from a MIDI keyboard {keyboard}
 

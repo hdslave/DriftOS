@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/NoteRouting.h"
 #include "base/Limits.h"
 
 #include <algorithm>
@@ -108,18 +109,11 @@ struct PluginRouting
     void collect(int source, const void* instrument, const notes::PluginNotes* list, const BlockContext& ctx,
                  notes::NoteRouter& router, seq::Sequencer& sequencer) noexcept;
     std::array<int, base::kTracks> thru {}, capture {};
+    unsigned pluginMask = (1u << base::kTracks) - 1;
     int route(int source) const noexcept
     {
-        int node = source;
-        unsigned visited = 0;
-        while (node >= 0 && node < base::kTracks)
-        {
-            if (visited & (1u << node))
-                return 0; // no feedback, including longer cycles
-            visited |= 1u << node;
-            node = thru[static_cast<unsigned>(node)] - 1;
-        }
-        return thru[static_cast<unsigned>(source)];
+        const int dest = thru[static_cast<unsigned>(source)];
+        return base::noteRouteLoops(thru, pluginMask, source, dest) ? 0 : dest;
     }
     int destination(int source, int channel) const noexcept
     {

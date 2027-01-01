@@ -10,3 +10,7 @@
   [FREEZE requirements](../../../../README.md#freeze-a-plug-in-track).
 - `midiFx.toggleBypass` — a = MIDI FX slot 0–2: flips the slot's bypass on the selected track in the current scene (BYPASS mode tap on a MIDI FX tile; nothing for an empty slot).
 - `midiFx.select` — a = MIDI FX slot 0–2: the slot the MIDI FX page edits; sent by the second tap (or a push) on a MIDI FX tile before it opens `track.midiFx`.
+
+## Plug-in note destinations
+
+On PLUGIN tracks the two buttons to the right of AUTOMATION open the same Note Thru and Capture pickers as Utility. They write the selected source's project settings at its zero-based track index. Note Thru stores zero for off, 1–16 for tracks and 17–32 for output channels. Capture stores zero for off, 1–16 for tracks and 17 for By Channel. A capture destination records notes without forwarding them, so the loop check applies only to Note Thru.

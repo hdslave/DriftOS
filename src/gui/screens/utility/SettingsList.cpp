@@ -42,6 +42,7 @@
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/utility/SongDataView.h"
+#include "gui/screens/plugin/PluginRouting.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
@@ -663,7 +664,7 @@ std::vector<SettingsRow> buildRows(std::string_view page, ParamSource& values, c
             for (bool capture : {false, true})
             {
                 auto r = valueRow("T" + std::to_string(t + 1) + (capture ? " CAPTURE" : " NOTE THRU"),
-                                  capture ? "midi.out.pluginCapture" : "midi.out.pluginThru", values);
+                                  capture ? kCaptureKey : kThruKey, values);
                 r.bind.scope = static_cast<std::uint16_t>(t);
                 out.push_back(std::move(r));
             }
@@ -1700,6 +1701,11 @@ private:
             return;
         case SettingsRow::Kind::Value:
             break;
+        }
+        if (page_ == "utility.pluginMidi")
+        {
+            pickPluginRoute(*host_, row.bind.scope, row.bind.key == kCaptureKey);
+            return;
         }
         // UID-878: a list of more than kInlineMax values is a ListPopup. PITCH RANGE's is the popup layer's
         // (utility.touchStrip.pitchRange); the others edit inline until the popup layer takes list requests.
