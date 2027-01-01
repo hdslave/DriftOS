@@ -455,7 +455,7 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     draw();
     CHECK(drew("DECK"));
     CHECK(drew("NO SONG"));
-    CHECK_FALSE(drew("SEQUENCE"));
+    CHECK(drew("SEQUENCE"));
     push(); // an empty deck asks for a song
     CHECK(shell.current().id == "track.browse");
 
@@ -547,17 +547,17 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     }
 
     // A hot cue and QUANTIZE by their keys: the project has them.
-    tap(16 + 52, 553);
+    tap(16 + 52, 515);
     draw();
     REQUIRE(rig.track(0, 0).deck.hotCues.size() == 1);
     CHECK(rig.track(0, 0).deck.hotCues[0].pad == 0);
     const bool quantized = rig.track(0, 0).deck.quantize;
-    const auto key = [](int i) { return 16 + 52 + 112.5f * static_cast<float>(i); };
-    tap(key(4), 494);
+    const auto key = [](int i) { return 62.4f + 118.4f * static_cast<float>(i); };
+    tap(key(4), 445);
     CHECK(rig.track(0, 0).deck.quantize != quantized);
-    tap(key(5), 494); // JOG: NUDGE
+    tap(key(5), 445); // JOG: NUDGE
     CHECK(rig.track(0, 0).deck.nudge);
-    tap(key(6), 494); // STRIP: SEARCH
+    tap(key(6), 445); // STRIP: SEARCH
     draw();
     CHECK(rig.decks->strip(0) == app::DeckHost::Strip::Search);
 
@@ -1298,6 +1298,40 @@ TEST_CASE("app: SET 1 moves the bar of a song on every deck and is kept with it"
     REQUIRE(rig.decks->markBeatOne(0, 5, true));
     CHECK(rig.status(5).grid == detected);
     CHECK_FALSE(rig.status(5).markedBar);
+}
+
+TEST_CASE("app: STOP stops the decks, but for one that the project lets play on", "[app][deck][deck-stop]")
+{
+    Rig rig("decks-stop");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    rig.decks->load(0, 5, rig.lib / "Samples" / "two.wav", {});
+    REQUIRE(rig.ready(2));
+    REQUIRE(rig.ready(5));
+    REQUIRE(rig.track(0, 2).deck.followStop); // a new deck, and one of an older project
+    app::AppContext context;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    auto& shell = host->shell();
+    shell.state().selectedTrack = 6;
+    shell.values().set(gui::screens::kDeckFollowStopKey, shell.state().trackScope(), 0.0f);
+    CHECK(rig.track(0, 2).deck.followStop); // each track has its own
+    CHECK_FALSE(rig.track(0, 5).deck.followStop);
+    for (const int t : {2, 5})
+        rig.decks->setPlaying(0, t, true);
+    rig.play(20);
+    REQUIRE(rig.status(2).playing);
+    REQUIRE(rig.status(5).playing);
+    rig.engine.bridge().transport(engine::TransportCmd::Stop, 1.0);
+    rig.play(20);
+    CHECK_FALSE(rig.status(2).playing);
+    CHECK(rig.status(5).playing);
+    REQUIRE(rig.bus.undo());
+    rig.run(5);
+    CHECK(rig.track(0, 5).deck.followStop);
+    rig.engine.bridge().transport(engine::TransportCmd::Stop, 1.0);
+    rig.play(20);
+    CHECK_FALSE(rig.status(5).playing);
 }
 
 TEST_CASE("app: a deck loops, slips and jumps by beats from the DECK page's commands", "[app][deck][loop]")

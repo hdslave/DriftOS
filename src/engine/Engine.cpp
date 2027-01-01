@@ -1084,7 +1084,7 @@ void Engine::processInstrumentBlock() noexcept
 void Engine::nextBlock() noexcept
 {
     ++ctx_.blockIndex;
-    // It runs with the transport, and on from there when that stops: a synced DECK does not notice STOP.
+    // It runs with the transport, and on from there when that stops: a synced DECK that plays over a STOP keeps its beat.
     ctx_.beats = ctx_.ppqEnd != ctx_.ppqStart ? ctx_.ppqEnd
                                               : ctx_.beats + ctx_.bpm * kBlockFrames / (60.0 * ctx_.sampleRate);
 }
@@ -1165,6 +1165,7 @@ void Engine::stepTransport() noexcept
         }
         sampling_.stopLivePlayback(); // a LOOP AFTER REC take plays again from the next PLAY's boundary
         ribbon_.stopRepeats();
+        sources_.transportStopped(true);
         preview_.stop();
         fx_.silenceAndClear();
         // GATE PLAY's release leaves a held XY effect on; one let go and still ringing out over RELEASE, or a knob's
@@ -1181,6 +1182,7 @@ void Engine::stepTransport() noexcept
             fadeLoops();
         if (stopCutsRepeat_) // FIRST PRESS CUTS REPEAT: the strip's REPEAT stops until a new hit
             ribbon_.stopRepeats();
+        sources_.transportStopped(false);
     }
     else if (! ctx_.playing && ! midi_.startPending() &&
              transport_.transport().stopAction() == transport::StopAction::PauseLoops)

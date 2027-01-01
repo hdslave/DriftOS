@@ -2,8 +2,9 @@
 // DJ's media player has it: play, pause, seek, a cue point and hot cues, a TEMPO that takes the pitch along, SYNC, a
 // hand on the record, a change of key, and an XY pad of its own.
 //
-// A deck runs independently of the transport. Only steps with a cue number recall a hot cue. The track's pad (or its
-// MIDI note) plays and pauses it. SLICE pads are its hot cues and SCALE pads its key (NoteEvent::deck). Every
+// A deck runs independently of the transport, but for STOP, which stops it too (setFollowStop). PLAY does not start it:
+// a step with a cue number does, which recalls that hot cue, or a hand. The track's pad (or its MIDI note) plays and
+// pauses it. SLICE pads are its hot cues and SCALE pads its key (NoteEvent::deck). Every
 // start, stop and jump fades over kFadeFrames, so none of them clicks. A jump into the part of the song that is decoded
 // is immediate; elsewhere the deck is silent until some of the new place is there. Playback also waits, silent, when
 // the decoded part runs out (a slow stick), and goes on from there.
@@ -26,6 +27,7 @@
 //           A seek, a cue, a hand on the song and EXIT end it; reloop starts the last one again.
 //   SLIP    while it loops, is in a hand, is paused or plays a held hot cue, the song goes on unheard, and the deck
 //           returns to where it would be. A hot cue is held by a pad or a finger on the screen (NoteEvent::cueHeld).
+//   jump    by whole beats, joined like a loop's end: the song stays on its beat, and inside the file.
 //   beat one: a place that is the first beat of a bar, whatever the analysis says (BeatGrid::anchored).
 //
 // The same player is installed in every scene that has the song on the same track (app/DeckHost), so a song plays on
@@ -115,6 +117,7 @@ public:
     void seek(std::int64_t frame) noexcept;
     void setTempo(double percent) noexcept; // −kMaxTempo … kMaxTempo, 0 = as recorded; not heard while SYNC leads
     void setSync(bool on) noexcept { sync_.store(on, std::memory_order_relaxed); }
+    void setFollowStop(bool on) noexcept { followStop_.store(on, std::memory_order_relaxed); }
     void setBeatOne(std::int64_t frame) noexcept { beatOne_.store(frame, std::memory_order_relaxed); }
     void setQuantize(bool on) noexcept { quantize_.store(on, std::memory_order_relaxed); } // cues land on beats
     void setKey(int semitones) noexcept;
@@ -127,6 +130,7 @@ public:
     {
         command({Do::Loop, eighths, 0, action});
     }
+    void jumpBeats(int beats) noexcept { command({Do::Jump, beats}); } // back below 0; nothing without a grid
     struct Mark
     {
         int hotCue = 0; // −1 = CUE's
@@ -147,6 +151,7 @@ public:
     // ---- audio thread ----
     void push(const notes::NoteEvent&) noexcept override;
     void allNotesOff(int frame) noexcept override; // the scene or the track's type changed: a fade, then a pause
+    void transportStopped(bool all) noexcept override; // … and so STOP ends it. A loop stays set
     bool render(const BlockContext&, float* l, float* r) noexcept override;
     bool sounding() const noexcept override;
     void drop(const BlockContext&) noexcept override;
@@ -166,7 +171,7 @@ private:
     static_assert(kScratch > kMaxStep * kBlockFrames + voice::kernels::kSincTaps + 4);
     static constexpr int kHits = 8; // pad hits in one block
 
-    enum class Do : std::uint8_t { Toggle, CueDown, CueUp, HotCue, HoldHotCue, EndHotCue, RecallHotCue, ClearHotCue, Key, Loop };
+    enum class Do : std::uint8_t { Toggle, CueDown, CueUp, HotCue, HoldHotCue, EndHotCue, RecallHotCue, ClearHotCue, Key, Loop, Jump };
     struct Command
     {
         Do what = Do::Toggle;
@@ -225,16 +230,22 @@ private:
     double bend(double own) noexcept;
     void act(const Command&) noexcept;
     void switchTo(bool on) noexcept;
+    void halt() noexcept;
     void goTo(std::int64_t frame) noexcept;
+    Fixed heading() const noexcept; // where it is, or goes next
     std::int64_t here() const noexcept;
+    void rest() noexcept;
     std::int64_t onBeat(std::int64_t frame) const noexcept; // the nearest beat, with QUANTIZE
     void mark(int hotCue, std::int64_t frame) noexcept;
     void jump() noexcept;
     enum class Slip : std::uint8_t { Off, Loop, Scratch, Pause, Hot };
     void divert(Slip) noexcept;
     void returnFrom(Slip) noexcept;
-    void relocate(Fixed) noexcept;
+    std::int64_t firstFor(std::int64_t from) const noexcept;
+    bool keep(std::int64_t from) noexcept; // in the window, with what it needs before it
+    void relocate(Fixed, bool runsOn = false) noexcept;
     void loopCommand(base::LoopAction, int eighths) noexcept;
+    void beatJump(int beats) noexcept;
     bool validLoop(Fixed first, Fixed length) noexcept;
     void followLoop() noexcept;
     void smoothJoin(float* l, float* r, int n) noexcept;
@@ -247,6 +258,11 @@ private:
         double unit = 1;  // … within half of so many
     };
     bool beatLoop() const noexcept { return loop_.active && loopBeats_ > 0; }
+    bool straight() const noexcept // from place to place in the song, as far as SYNC is concerned
+    {
+        return ! loop_.active && (diversion_ == Slip::Off || diversion_ == Slip::Hot);
+    }
+    Fixed placeInLoop(const Lock&) const noexcept;
     void alignLoop(const Lock&) noexcept;
     Lock lockAt(const BlockContext&, int at) const noexcept;
     void pickOctave(double bpm, bool afresh) noexcept;
@@ -283,7 +299,7 @@ private:
     std::atomic<std::int64_t> seekFrame_ {0}, beatOne_ {-1};
     std::atomic<std::uint32_t> seekSerial_ {0};
     std::atomic<float> tempo_ {0.0f};
-    std::atomic<bool> sync_ {false}, quantize_ {true}, nudge_ {false};
+    std::atomic<bool> sync_ {false}, quantize_ {true}, nudge_ {false}, followStop_ {true};
     std::atomic<std::uint32_t> grab_ {0}; // a serial number << 2 | NUDGE << 1 | on
     std::atomic<double> drag_ {0.0}; // the last report's
     base::rt::SpscQueue<Report, 128> reports_;
@@ -322,11 +338,13 @@ private:
     double beats_ = 1;    // … the song's for one of DriftOS's: 1, or a half, 2 …
     float gain_ = 0.0f;
     std::int64_t jump_ = kNoCue; // the frame to go on from once it is silent
+    Fixed chase_ = -1; // … or from here: it goes on, unheard, until the song is decoded there (−1: it waits)
     Fixed pos_ = 0, step_; // step_: the song's own speed
     Fixed run_;            // … with the nudge's and the pull to the beat
+    Fixed pull_ = 0;       // … of it, the pull's
     // Loop and slip are transports on the same file. The inaudible playhead needs no samples.
     base::DeckLoop<Fixed> loop_;
-    double loopBeats_ = 0; // zero for manual marks, otherwise the requested duration even after grid refinement
+    double loopBeats_ = 0; // zero for marks off the beat, otherwise the loop's duration even after grid refinement
     Slip diversion_ = Slip::Off;
     int heldCue_ = -1; // the hot cue of Slip::Hot, whose release brings the song back
     int errorFrames_ = 0;

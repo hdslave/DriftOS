@@ -225,12 +225,9 @@ void registerDeck(UiRouter& r, Shared& sh)
         if (c.a >= 0 && c.a <= static_cast<int>(base::LoopAction::Auto))
             d.loop(scene, track, static_cast<base::LoopAction>(c.a), c.b);
     }));
-    r.addCommand(screens::kDeckJump, [part](const Command& c) {
-        const auto s = part->status();
-        return s.grid.known() && s.sampleRate > 0 &&
-               part->seek((static_cast<double>(s.position) + std::clamp(c.a, -kMostBeats, kMostBeats) * s.grid.beat) /
-                          s.sampleRate);
-    });
+    r.addCommand(screens::kDeckJump, part->with([](DeckHost& d, int scene, int track, const Command& c) {
+        d.jumpBeats(scene, track, std::clamp(c.a, -kMostBeats, kMostBeats));
+    }));
     r.addCommand(screens::kDeckBeatOne, [part](const Command& c) {
         return part->sh.ctx.decks != nullptr &&
                part->sh.ctx.decks->markBeatOne(part->sh.scene(), part->sh.track(), c.a != 0);

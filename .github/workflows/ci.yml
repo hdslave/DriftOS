@@ -89,7 +89,7 @@ jobs:
       # Every source is preprocessed for the look-up. By its list of headers alone, ccache misses a new header that hides
       # another one of its name.
       CCACHE_NODIRECT: 1
-      CCACHE_MAXSIZE: 1G
+      CCACHE_MAXSIZE: 2G  # linux-gcc fills more than 1 GB, and ccache then drops what main has just compiled
     steps:
       - uses: actions/checkout@v7
         with:
@@ -120,6 +120,7 @@ jobs:
               "headless 2") targets+=(tests_services tests_universal tests_base);;
             esac
           fi
+          ccache --zero-stats  # else the counts include those of the run that filled the cache
           cmake --build --preset ${{ matrix.preset }} "${targets[@]}"
           ccache --show-stats
       - name: Keep what this run compiled

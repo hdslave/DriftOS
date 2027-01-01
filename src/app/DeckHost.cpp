@@ -454,6 +454,7 @@ void DeckHost::followTrack(Deck& deck)
     player.setSync(t.sync);
     player.setQuantize(t.quantize);
     player.setNudge(t.nudge);
+    player.setFollowStop(t.followStop);
     const bool another = std::exchange(deck.scene, scene_) != scene_;
     if (const auto cues = cuesOf(t); another || deck.cues != cues)
     {
@@ -799,6 +800,12 @@ void DeckHost::loop(int scene, int track, base::LoopAction action, int eighths)
 {
     if (auto* player = playerAt(scene, track))
         player->loop(action, eighths);
+}
+
+void DeckHost::jumpBeats(int scene, int track, int beats)
+{
+    if (auto* player = playerAt(scene, track))
+        player->jumpBeats(beats);
 }
 
 bool DeckHost::markBeatOne(int scene, int track, bool reset)

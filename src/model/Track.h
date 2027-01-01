@@ -383,6 +383,7 @@ struct DeckTrack
     std::vector<DeckCue> hotCues {}; // by pad, one each
     std::vector<DeckPadValue> pad {};
     bool nudge = false; // a finger on the song bends its speed (NUDGE) instead of scratching
+    bool followStop = true; // DriftOS's STOP stops it too
     Unknown unknown {};
     friend bool operator== (const DeckTrack&, const DeckTrack&) = default;
 };

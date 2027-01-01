@@ -28,6 +28,7 @@ inline constexpr std::string_view kDeckDrag = "deck.drag"; // … moved it by a 
 inline constexpr int kDeckDragSpan = 10'000;
 inline constexpr std::string_view kDeckSyncKey = "deck.sync", kDeckQuantizeKey = "deck.quantize"; // values, on or off
 inline constexpr std::string_view kDeckNudgeKey = "deck.nudge"; // JOG: 0 = a finger on the song scratches, 1 = nudges
+inline constexpr std::string_view kDeckFollowStopKey = "deck.followStop"; // DriftOS's STOP stops the song too
 // The value of the deck's STRIP button: 0 = the touch strip is the ribbon, 1 = SEARCH, 2 = as a finger on the song.
 inline constexpr std::string_view kDeckStripKey = "deck.strip";
 inline constexpr std::string_view kDeckScreen = "track.deck", kDeckXyScreen = "track.deckXy"; // the deck's pages
