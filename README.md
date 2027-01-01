@@ -1261,7 +1261,8 @@ click the eject symbol beside the stick in Finder. On Linux choose **Eject** or 
 5. Open **UTILITY › INFORMATION** and check that **Version No.** matches your download.
 
 **From then on the stick can stay in when you switch the SP-16 on**, and the menu comes up by itself. The launcher prepares
-the stick for that the first time its menu opens. Formatting the stick takes it away again: then start once as above.
+the stick for that the first time its menu opens. A stick that you erase as a whole, as Disk Utility or Rufus do, needs one
+start as above again.
 
 The menu remembers the last program you started and starts it after 8 seconds. Turn or press any control to stop the
 countdown. **Settings** in the menu changes what starts and when. **Keep the stick in for as long as DriftOS runs.**

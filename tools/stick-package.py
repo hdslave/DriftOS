@@ -616,8 +616,8 @@ The first start sorts the files into their folders, which takes a moment. Leave 
 START
 
 The menu opens first. Turn SELECT to {display} and press it, or wait 8 seconds.
-From then on the stick can stay in when you switch the SP-16 on. Formatting the stick takes that away: then start once as
-above, with the stick out at first.
+From then on the stick can stay in when you switch the SP-16 on. After erasing the whole stick, start once as above
+again, with the stick out at first.
 To go back to the menu, hold SHIFT + BACK for 2 seconds. BACK twice then starts the SP-16's own software.
 To switch off, save your project, hold the rear POWER switch until the unit is off, and only then remove the stick.
 Nothing is installed on the SP-16. Without the stick it starts as it always did.
