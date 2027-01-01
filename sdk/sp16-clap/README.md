@@ -111,3 +111,10 @@ What the host does with a plug-in:
   back by `flush` before activating it.
 - **ABI on the unit.** 32-bit ARM, soft-float calling convention, nothing newer than glibc 2.13, libstdc++ and
   libgcc linked statically, only `clap_entry` exported. `check-plugin.sh --unit` checks all of it.
+
+### Follow one drum on the panel
+
+An instrument page can expose [`org.sixteen.step-focus/1`](include/sixteen/step-focus.h) independently of
+`org.sixteen.steps/1`. Return the selected part's pad colour, preferred input key and the set of keys that play it.
+While the page is open, the panel shows that part and a step tap toggles it. Return false for the usual whole-track
+view. The host accounts for PITCH and TRANSPOSE when it matches notes.

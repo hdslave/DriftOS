@@ -89,6 +89,14 @@ public:
     {
         return shell_.state().heldPatternStep() > 0 || shell_.state().sequenceStepTouched;
     }
+    const surface::StepFocus* stepFocus() const override
+    {
+        if (shell_.current().id != "track.plugin" || shell_.state().scene != perf_.currentScene() + 1 ||
+            shell_.state().pattern != perf_.currentPattern() + 1)
+            return nullptr;
+        return shell_.viewAs<surface::StepFocus>("plugin.stepFocus");
+    }
+    void toggleFocusedStep(int step, int entry) override { shell_.command({"plugin.toggleStep", step, entry}); }
     int stepEntry() const override { return shell_.state().stepEntry; }
     domain::HeldSteps takeHeldSteps() override
     {

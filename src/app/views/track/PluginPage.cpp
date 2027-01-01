@@ -25,6 +25,7 @@
 #include "model/Project.h"
 #include "plugin/clap/PluginScreen.h"
 #include "plugin/clap/RemoteControls.h"
+#include "surface/ShellPort.h"
 
 #include <algorithm>
 #include <array>
@@ -107,6 +108,20 @@ struct Page
         sh.pick = std::move(pick);
         if (sh.ctx.host == nullptr || ! sh.ctx.host->open("plugin.browse"))
             sh.endPick();
+    }
+
+    surface::StepFocus lamps;
+    const surface::StepFocus* stepFocus()
+    {
+        if (! shown || ! screen || ! screen->isOpen() || ! node || liveNode() != node)
+            return nullptr;
+        auto& inst = node->instance();
+        sixteen_step_focus_t part {};
+        if (! inst.steps().focus(part))
+            return nullptr;
+        const auto lights = steps.lights(part, inst.takesTranspose());
+        lamps = {static_cast<int>(part.colour), lights.hits, lights.selection};
+        return &lamps;
     }
 
     void offerSteps()
@@ -393,6 +408,13 @@ struct Page
             return false; // nothing runs on the selected track
         if (c.id.starts_with("plugin.home."))
             return homeCommand(c);
+        if (c.id == "plugin.toggleStep")
+        {
+            sixteen_step_focus_t part {};
+            auto& inst = node->instance();
+            return shown && screen && screen->isOpen() && node == liveNode() && inst.steps().focus(part) &&
+                   steps.toggle(part, inst.takesTranspose(), c.a, c.b);
+        }
         if (c.id == "plugin.reset")
             return controls->reset(c.a, c.c != 0, true);
         if (c.id == "plugin.turn")
@@ -460,11 +482,12 @@ void registerPluginPage(UiRouter& r, Shared& sh)
                      exportSlink(sh);
                      return true;
                  });
+    r.addView("plugin.stepFocus", [part] { return static_cast<const void*>(part->stepFocus()); });
     r.addView("plugin.page", [part] { return static_cast<const void*>(part->fill()); });
     r.addFrame([part](double nowMs) { part->frame(nowMs); });
     for (const char* id :
-         {"plugin.screen", "plugin.turn", "plugin.reset", "plugin.page", "plugin.touch", "plugin.selector", "plugin.push",
-          "plugin.home.turn", "plugin.home.pin", "plugin.home.reset"})
+         {"plugin.screen", "plugin.toggleStep", "plugin.turn", "plugin.reset", "plugin.page", "plugin.touch",
+          "plugin.selector", "plugin.push", "plugin.home.turn", "plugin.home.pin", "plugin.home.reset"})
         r.addCommand(id, [part](const gui::UiCommand& c) { return part->command(c); });
 }
 } // namespace app::track

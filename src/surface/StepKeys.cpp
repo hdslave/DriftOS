@@ -181,7 +181,12 @@ bool StepKeys::stepKey(int key, bool pressed, double ms, bool shift)
                 press = {step, scene, pattern, track};
                 press.downMs = ms;
                 const int entry = 1 + std::clamp(shell_.stepEntry(), 0, 2);
-                if (shell_.deferStepEntry())
+                if (const auto* focus = shell_.stepFocus())
+                {
+                    press.selection = focus->selection;
+                    press.deferredEntry = entry;
+                }
+                else if (shell_.deferStepEntry())
                     press.deferredEntry = entry;
                 else
                     press.added = perf_.setStepTrigger(scene, pattern, track, step, true, entry, entrySlice());
@@ -194,6 +199,17 @@ bool StepKeys::stepKey(int key, bool pressed, double ms, bool shift)
             if (! target.added && ! target.lockWritten && ! shell_.stepKeyEdited(key) &&
                 target.patternStep < perf_.patternLength(target.scene, target.pattern))
             {
+                // A tap edits only the part shown at both ends of the press. It must never fall through
+                // to clearing the whole step, even when the page closed while the key was held.
+                const auto* focus = shell_.stepFocus();
+                if (target.selection != 0 || focus != nullptr)
+                {
+                    if (! focus || focus->selection != target.selection || target.keepLit || ms - target.downMs >= kLongHoldMs ||
+                        target.scene != scene || target.pattern != pattern || target.track != shell_.selectedTrack())
+                        return false;
+                    shell_.toggleFocusedStep(target.patternStep, target.deferredEntry);
+                    return false;
+                }
                 if (target.deferredEntry)
                 {
                     if (target.scene != scene || target.pattern != pattern || target.track != shell_.selectedTrack() ||
@@ -339,6 +355,9 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing,
     const int length = perf_.patternLength(curScene, curPattern);
     const int bar0 = shownBar() - 1;
     std::array<std::uint8_t, kKeys> trig {};
+    const auto* focus = shell_.stepFocus();
+    if (focus != nullptr)
+        showMotion = false; // no motion or lock indication for other parts
     std::uint16_t locked = 0;
     std::uint16_t motion = showMotion ? perf_.recordedMotionKeys(curScene, curPattern, track, bar0) : 0;
     for (int k = 0; k < kKeys; ++k)
@@ -347,14 +366,17 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing,
         if (step >= length)
             break;
         const auto bit = static_cast<std::uint16_t>(1u << k);
+        if (focus != nullptr && (focus->hits & bit) == 0)
+            continue;
         const int trigger = perf_.stepTrig(curScene, curPattern, track, step);
         trig[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(trigger);
-        if (perf_.hasLocks(curScene, curPattern, track, step))
+        if (focus == nullptr && perf_.hasLocks(curScene, curPattern, track, step))
             locked |= bit;
         if (showMotion && (trigger == 3 || (locked & bit) != 0))
             motion |= bit;
     }
     const int play = playing && playStep >= 0 && playStep / kKeys == bar0 ? playStep % kKeys + 1 : 0;
-    sequenceStepLamps(trig, locked, motion, ledColour(perf_.track(curScene, track).colour, palette), play, f);
+    const int colour = focus != nullptr ? focus->colour : perf_.track(curScene, track).colour;
+    sequenceStepLamps(trig, locked, motion, ledColour(colour, palette), play, f);
 }
 } // namespace surface

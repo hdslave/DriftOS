@@ -24,9 +24,17 @@ public:
     void opened() noexcept // the page: the plug-in may count its edits from the start again
     {
         ++opening_;
+        ++lights_.selection;
         edit_ = 0;
     }
 
+    struct Lights
+    {
+        std::uint16_t hits = 0;
+        std::uint64_t selection = 0;
+    };
+    bool toggle(const sixteen_step_focus_t& focus, bool ownTranspose, int step, int entry);
+    Lights lights(const sixteen_step_focus_t& focus, bool ownTranspose);
     bool info(sixteen_steps_info_t& out) override;
     bool read(std::uint32_t step, sixteen_step_t& out) override;
     bool write(std::uint32_t first, std::span<const sixteen_step_t> values, std::uint32_t edit) override;
@@ -37,6 +45,20 @@ private:
         std::uint64_t project = 0;
         int scene = -1, number = -1, track = -1;
         friend bool operator== (const Place&, const Place&) = default;
+    };
+    struct Part
+    {
+        std::uint32_t key = 0, colour = 0;
+        std::uint64_t keys[2] {};
+        friend bool operator== (const Part&, const Part&) = default;
+    };
+    struct LampView
+    {
+        Place place;
+        Part part;
+        std::uint64_t changes = 0;
+        int first = 0, end = 0, transpose = 0;
+        friend bool operator== (const LampView&, const LampView&) = default;
     };
     struct Seen // everything read() and info() answer from
     {
@@ -55,6 +77,8 @@ private:
 
     const Shared& sh_;
     std::function<bool()> here_;
+    LampView lampView_;
+    Lights lights_;
     Seen seen_;
     std::uint32_t serial_ = 0, opening_ = 0;
     std::uint32_t edit_ = 0; // the last write's, 0 = none

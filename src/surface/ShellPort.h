@@ -40,6 +40,14 @@ enum Capture : std::uint32_t
     kSliceScreen = 1u << 8, // that screen is open, also while its track has no slices
 };
 
+// The open instrument page can restrict the step lamps to one part on the bar in view.
+struct StepFocus
+{
+    int colour = 0;
+    std::uint16_t hits = 0;
+    std::uint64_t selection = 0; // nonzero, changes on another part or another page opening
+};
+
 class ShellPort
 {
 public:
@@ -52,6 +60,8 @@ public:
     virtual void selectTrack(int track0) = 0;
     virtual base::BarSelection& barSelection() { return bars_; }
     virtual bool sequenceStepHeld() const { return false; }
+    virtual const StepFocus* stepFocus() const { return nullptr; }
+    virtual void toggleFocusedStep(int, int) {}
     virtual int stepEntry() const { return 0; }
     // The steps held now, for a pad that writes on them (`entered` is the caller's): their release leaves them as they
     // are. None are returned when the scene, pattern or track changed under the hold; the app says so.

@@ -5,6 +5,8 @@ on the selected track's plug-in in the current scene; the app ignores them (retu
 
 - `plugin.screen` — a = 1: the PLUGIN page is shown (the plug-in's org.sixteen.screen/2 canvas opens), 0: it was left
   (the canvas closes).
+- `plugin.stepFocus` is the part the open page selects for the panel. `plugin.toggleStep` takes its zero-based
+  pattern step in a and the entry type in b. Only the selected part changes.
 - `plugin.turn` — a = encoder 0–5, b = detents, c = 1 while SHIFT is held: turns the parameter on the encoders' page
   (SHIFT: slots 7–8 on encoders 1–2 when the page has them, else a fine turn); one edit gesture until a pause.
 - `plugin.home.turn`, `plugin.home.reset` and `plugin.home.pin` use a = 0 or 1 for HOME knobs 5 and 6.

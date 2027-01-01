@@ -34,6 +34,7 @@ struct Screen1Introspect
     // heard that the steps changed.
     const void* (*hostSteps)(const void** host) = nullptr;
     std::atomic<int> stepChanges = 0;
+    int focusKey = -1, focusColour = 0, aliasOffset = 16; // main thread only
 
     void resetValues() noexcept;
     void reset() noexcept
@@ -43,6 +44,9 @@ struct Screen1Introspect
         for (auto* a : {&flushes, &processes, &opens, &closes, &renders, &fullRenders, &touches, &knobReads, &width,
                         &height, &stride, &renders2, &menuLoads, &menuCloses, &stepChanges})
             *a = 0;
+        focusKey = -1;
+        focusColour = 0;
+        aliasOffset = 16;
         nowMs = 0;
         animate = false;
         small2 = false;

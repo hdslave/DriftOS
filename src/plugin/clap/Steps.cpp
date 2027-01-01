@@ -1,5 +1,6 @@
 #include "plugin/clap/Steps.h"
 
+#include "base/TrackPalette.h"
 #include "plugin/clap/Instance.h"
 
 namespace plugin::clap
@@ -16,6 +17,9 @@ void Steps::offer(StepSource* source) noexcept
 {
     source_ = source;
     plugin_ = source != nullptr ? extension() : nullptr;
+    focus_ = source != nullptr
+                 ? static_cast<const sixteen_plugin_step_focus_t*>(owner_.extension(SIXTEEN_EXT_STEP_FOCUS))
+                 : nullptr;
     telling_ = source != nullptr;
 }
 
@@ -31,6 +35,17 @@ void Steps::frame()
     told_ = now.serial;
     toldPlaying_ = now.playing;
     plugin_->changed(owner_.plugin());
+}
+
+bool Steps::focus(sixteen_step_focus_t& out) const
+{
+    if (focus_ == nullptr || focus_->struct_size < sizeof(*focus_) || focus_->version < SIXTEEN_STEP_FOCUS_VERSION ||
+        focus_->get == nullptr)
+        return false;
+    out = {};
+    out.struct_size = sizeof(out);
+    return focus_->get(owner_.plugin(), &out) && out.struct_size >= sizeof(out) &&
+           out.colour < base::kTrackColours && out.key < 128 && ((out.keys[out.key / 64] >> (out.key % 64)) & 1u) != 0;
 }
 
 bool Steps::keeps(int played, int held) const

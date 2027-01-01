@@ -70,6 +70,11 @@ domain::StepChord soundingChord(const model::Pattern& p, const model::Track& tr,
     return chord;
 }
 
+bool matches(const sixteen_step_focus_t& focus, int key)
+{
+    return key >= 0 && key < 128 && ((focus.keys[key / 64] >> (key % 64)) & 1u) != 0;
+}
+
 double chanceOf(const model::Pattern& p, const model::Track& tr, int track, int step)
 {
     const auto* own = p.lock(step, track, Slot::Probability);
@@ -214,6 +219,111 @@ bool store(model::Pattern& p, const model::Track& tr, int track, int step, const
 PluginSteps::Place PluginSteps::place() const
 {
     return {sh_.bus().generation(), sh_.scene(), sh_.pattern(), sh_.track()};
+}
+
+PluginSteps::Lights PluginSteps::lights(const sixteen_step_focus_t& focus, bool ownTranspose)
+{
+    const auto& tr = trackOf(sh_);
+    const auto& pat = patternOf(sh_);
+    const auto* state = sh_.ctx.state();
+    const int first = state != nullptr ? state->bars.shown() * base::kStepsPerBar : 0;
+    const int end = std::min(first + base::kStepsPerBar, sh_.playedSteps(pat.length));
+    // The playhead moves independently of these hits. changes() includes edits, undo and redo before
+    // the next UI frame. A plug-in can change the keys of the same pad without editing the document.
+    const Part part {focus.key, focus.colour, {focus.keys[0], focus.keys[1]}};
+    const LampView view {place(), part, sh_.bus().changes(), first, end, ownTranspose ? 0 : tr.seq.transpose};
+    if (view == lampView_)
+        return lights_;
+    if (part != lampView_.part || view.place != lampView_.place || view.transpose != lampView_.transpose)
+        ++lights_.selection;
+    lampView_ = view;
+    std::uint16_t mask = 0;
+    for (int step = first; step < end; ++step)
+    {
+        if (! domain::strikes(pat, sh_.track(), step))
+            continue;
+        std::array<domain::StepNote, base::kMidiNotesPerStep> notes {};
+        const int count = domain::stepNotes(pat, tr.midi, tr.type, sh_.track(), step, notes);
+        const int shift = pitchLock(pat, sh_.track(), step) + view.transpose;
+        for (const auto& n : std::span(notes).first(static_cast<std::size_t>(count)))
+        {
+            const int key = n.pitch + shift;
+            if (matches(focus, key))
+            {
+                mask |= static_cast<std::uint16_t>(1u << (step - first));
+                break;
+            }
+        }
+    }
+    lights_.hits = mask;
+    return lights_;
+}
+
+// Work in stored pitches so a step's PITCH lock and the other drums' timings stay intact. A drum can
+// have several aliases on one step. Remove all its hits together, with a single undo.
+bool PluginSteps::toggle(const sixteen_step_focus_t& focus, bool ownTranspose, int step, int entry)
+{
+    if (! here_())
+        return false;
+    const auto& pat = patternOf(sh_);
+    const auto& tr = trackOf(sh_);
+    const int track = sh_.track();
+    if (step < 0 || step >= sh_.playedSteps(pat.length))
+        return false;
+    const int shift = pitchLock(pat, track, step) + (ownTranspose ? 0 : tr.seq.transpose);
+    auto chord = domain::chordOf(pat, tr, track, step, tr.seq.offset);
+    if (chord.count && ! domain::strikes(pat, track, step))
+    {
+        sh_.toast("STEP MUTED");
+        return false; // a silent step can still hold other parts
+    }
+    auto notes = std::span(chord.notes).first(static_cast<std::size_t>(chord.count));
+    const auto removed = std::ranges::remove_if(notes, [&](int k) { return matches(focus, k + shift); },
+                                                 &domain::ChordNote::pitch);
+    chord.count -= static_cast<int>(removed.size());
+    if (removed.empty())
+    {
+        int pitch = static_cast<int>(focus.key) - shift;
+        const auto maxNote = params::spec(params::ParamId::MidiNote).maxValue;
+        if (pitch < 0 || pitch > maxNote)
+        {
+            // A repeated bank can still play the selected drum under a large transposition.
+            pitch = 0;
+            while (pitch <= maxNote && ! matches(focus, pitch + shift))
+                ++pitch;
+            if (pitch > maxNote)
+            {
+                sh_.toast("NOTE OUT OF RANGE");
+                return false;
+            }
+        }
+        double start = static_cast<double>(domain::playedOffset(pat, track, step, tr.seq.offset)) /
+                       model::musictime::kOffsetsPerStep;
+        if (domain::opensLoop(pat, track, step))
+            start = std::max(0.0, start);
+        if (! chord.add({pitch, -1, start, 100.0, tr.midi.length}))
+        {
+            sh_.toast("STEP FULL");
+            return false;
+        }
+    }
+    auto next = pat;
+    if (chord.count == 0)
+        domain::clearSteps(next, track, base::stepBit(step));
+    else
+    {
+        auto& cell = next.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)];
+        if (cell.empty() || cell.trig == model::Trig::Param)
+        {
+            cell.trig = entry == static_cast<int>(model::Trig::Half) ? model::Trig::Half : model::Trig::Full;
+            if (const auto* v = next.lock(step, track, Slot::Velocity); v && v->value == 0)
+                next.clearLock(step, track, Slot::Velocity);
+        }
+        if (! domain::storeChord(next, tr, track, step, chord, tr.seq.offset))
+            return false;
+    }
+    const auto slot = domain::patternValue(sh_.scene(), sh_.pattern());
+    return sh_.bus().execute(edit::makeSetValue("STEP", slot, std::move(next), edit::Coalesce::No));
 }
 
 bool PluginSteps::info(sixteen_steps_info_t& out)

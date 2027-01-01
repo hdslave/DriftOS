@@ -618,6 +618,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   its pads while its page is open, untouched pads change to them, and back when it takes the names away. One that plays
   drums and a synth on one track can keep them apart: REC, or a pad on a held step, then replaces the notes of the part
   you play and leaves the others on the step.
+- **Foundry step lights.** Open a version of Foundry with step focus and select a drum. Its hits light up on the
+  step keys in its own colour. The playing step stays white. Tap a step key to add or remove just that drum, even
+  when several drums share the step. Change bars with **BAR**. Close the page to see the whole track again.
 - **Muting PLUGIN tracks.** In STOP SOUND mode a mute silences everything the instrument plays, held notes, drones
   and a sequence of its own included. In STOP STEPS mode the instrument's own sequence stops with the track's steps
   and comes back in time.

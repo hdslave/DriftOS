@@ -101,6 +101,7 @@ private:
         // The screen was touched or a pad without a pitch was hit: the release may enter the step, never take it off.
         bool keepLit = false;
         int deferredEntry = 0;
+        std::uint64_t selection = 0; // the instrument part at key-down, never a borrowed plug-in pointer
         double downMs = 0;
     };
 

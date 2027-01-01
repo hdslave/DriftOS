@@ -15,6 +15,7 @@
 #include <sixteen/sample-menu.h>
 #include <sixteen/screen-v1.h>
 #include <sixteen/screen.h>
+#include <sixteen/step-focus.h>
 #include <sixteen/steps.h>
 
 #include <algorithm>
@@ -240,6 +241,20 @@ void menuClosed(const clap_plugin_t*, std::uint32_t target)
 const sixteen_plugin_sample_menu_t kSampleMenu{sizeof(sixteen_plugin_sample_menu_t), SIXTEEN_SAMPLE_MENU_VERSION,
                                                menuLoad, menuClosed};
 
+// A drum page whose selected key also has an alias in the next bank.
+const sixteen_plugin_step_focus_t kFocus {
+    sizeof(sixteen_plugin_step_focus_t), SIXTEEN_STEP_FOCUS_VERSION,
+    [](const clap_plugin_t*, sixteen_step_focus_t* out) {
+        if (gInfo.focusKey < 0 || out->struct_size < sizeof(*out))
+            return false;
+        out->colour = static_cast<std::uint32_t>(gInfo.focusColour);
+        out->key = static_cast<std::uint32_t>(gInfo.focusKey);
+        for (auto k : {out->key, out->key + static_cast<std::uint32_t>(gInfo.aliasOffset)})
+            if (k < 128)
+                out->keys[k / 64] |= std::uint64_t{1} << (k % 64);
+        return true;
+    }};
+
 // ---- org.sixteen.steps/1 ----
 const void* hostSteps(const void** host)
 {
@@ -281,6 +296,8 @@ const void* getExtension(const clap_plugin_t* p, const char* id)
         return gInfo.small2 ? &kSmallScreen2 : &kScreen2;
     if (std::strcmp(id, SIXTEEN_EXT_SAMPLE_MENU) == 0)
         return &kSampleMenu;
+    if (std::strcmp(id, SIXTEEN_EXT_STEP_FOCUS) == 0)
+        return &kFocus;
     if (std::strcmp(id, SIXTEEN_EXT_STEPS) == 0)
         return &kSteps;
     if (std::strcmp(id, SCREEN1_EXT_INTROSPECT) == 0)

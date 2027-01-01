@@ -981,6 +981,155 @@ TEST_CASE("plugin page: a plug-in's own page reads and writes the steps that pla
     CHECK(steps.read(0)->count == 0);
     CHECK_FALSE(steps.read(info->length));
 
+    SECTION("the open instrument focuses the step lamps on its selected drum")
+    {
+        using Mode = surface::LampMode;
+        auto& router = gui.surface().router();
+        auto lamps = [&](int play = -1) {
+            surface::LampFrame frame;
+            surface::LampFeed feed;
+            feed.playing = play >= 0;
+            feed.playStep = play;
+            router.lamps(frame, feed, now);
+            return frame;
+        };
+        const auto colour = [&](int index) { return surface::ledColour(index, router.options().padPalette).rgb; };
+        const auto hit = [](int key) { return stepOf({{key, 1, 0, 0.25f}}); };
+        REQUIRE(steps.write(0, {hit(36), hit(37), stepOf({{36, 1, 0, 0.25f}, {37, 0.5f, 0, 0.25f}}),
+                                hit(52), hit(35), hit(36)}));
+        lockStep(4, Slot::Pitch, 1);
+        lockStep(5, Slot::Velocity, 0);
+        const auto all = lamps();
+        const auto before = pattern();
+        fx.focusKey = 36;
+        fx.focusColour = 2;
+        auto one = lamps();
+        CHECK(one[hal::step(1)].rgb == colour(2));
+        CHECK(one[hal::step(1)].mode == Mode::On);
+        CHECK(one[hal::step(2)].mode == Mode::Off);
+        CHECK(one[hal::step(3)].rgb == colour(2));
+        CHECK(one[hal::step(4)].rgb == colour(2)); // alias
+        fx.aliasOffset = 0; // same pad and colour, different key map
+        CHECK(lamps()[hal::step(4)].mode == Mode::Off);
+        fx.aliasOffset = 16;
+        CHECK(lamps()[hal::step(4)].rgb == colour(2));
+        REQUIRE(steps.write(3, {hit(37)}));
+        CHECK(lamps()[hal::step(4)].mode == Mode::Off);
+        REQUIRE(rig.bus->undo());
+        CHECK(lamps()[hal::step(4)].rgb == colour(2));
+        REQUIRE(rig.bus->redo());
+        CHECK(lamps()[hal::step(4)].mode == Mode::Off);
+        REQUIRE(rig.bus->undo());
+        CHECK(one[hal::step(5)].rgb == colour(2)); // PITCH
+        CHECK(one[hal::step(6)].mode == Mode::Off); // silenced
+        CHECK(lamps(1)[hal::step(2)].mode == Mode::On);
+        CHECK(lamps(1)[hal::step(2)].rgb == surface::lampcolour::white);
+        fx.focusKey = 37;
+        fx.focusColour = 9;
+        auto two = lamps();
+        CHECK(two[hal::step(1)].mode == Mode::Off);
+        CHECK(two[hal::step(2)].rgb == colour(9));
+        CHECK(two[hal::step(3)].rgb == colour(9)); // the second note on a shared step
+        CHECK(pattern() == before);
+        fx.focusColour = 16;
+        CHECK(lamps()[hal::step(1)] == all[hal::step(1)]);
+        fx.focusColour = 9;
+        fx.focusKey = 128;
+        CHECK(lamps()[hal::step(1)] == all[hal::step(1)]);
+        fx.focusKey = 37;
+        setTrack(params::ParamId::SeqTranspose, 1);
+        CHECK(lamps()[hal::step(1)].rgb == colour(9));
+        CHECK(lamps()[hal::step(2)].mode == Mode::Off);
+        setTrack(params::ParamId::SeqTranspose, 0);
+        shell.home();
+        draw();
+        for (int key = 1; key <= base::kStepsPerBar; ++key)
+            CHECK(lamps()[hal::step(key)] == all[hal::step(key)]);
+        REQUIRE(shell.open("track.plugin"));
+        draw();
+        CHECK(lamps()[hal::step(1)].mode == Mode::Off);
+        CHECK(lamps()[hal::step(2)].rgb == colour(9));
+        REQUIRE(gui.surface().performer().setPatternLength(0, 0, 32));
+        draw();
+        REQUIRE(steps.write(16, {hit(37), hit(36)}));
+        shell.state().bars.select(1);
+        CHECK(lamps()[hal::step(1)].rgb == colour(9));
+        CHECK(lamps()[hal::step(2)].mode == Mode::Off);
+        shell.selectTrack(2); // a non-instrument pad plays without taking over the page
+        REQUIRE(shell.state().selectedTrack == 1);
+        CHECK(lamps()[hal::step(1)].rgb == colour(9));
+        REQUIRE(rig.bus->execute(std::make_unique<edit::SetParam>(
+            params::ParamId::TrackType, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {1}),
+            static_cast<double>(model::TrackType::Plugin))));
+        draw();
+        shell.selectTrack(2);
+        REQUIRE(shell.state().selectedTrack == 2);
+        CHECK(lamps()[hal::step(1)].mode == Mode::Off);
+        CHECK_FALSE(steps.info()); // even before the next frame the previous instance has lost its steps
+    }
+    SECTION("a tap toggles only the selected part and a hold cannot clear a different part")
+    {
+        using Kind = hal::ControlEvent::Kind;
+        const auto down = [&](int n) { gui.control({Kind::Press, hal::step(n)}, now += 10); };
+        const auto up = [&](int n) { gui.control({Kind::Release, hal::step(n)}, now += 10); };
+        const auto tap = [&](int n) { down(n); up(n); };
+        fx.focusKey = 36;
+        fx.focusColour = 2;
+        tap(1);
+        REQUIRE(steps.read(0)->count == 1);
+        CHECK(steps.read(0)->notes[0].key == 36);
+        tap(1);
+        CHECK(steps.read(0)->count == 0);
+        REQUIRE(steps.write(1, {stepOf({{37, 1, 0.125f, 0.5f}}, 0.5f, 3)}));
+        const auto before = pattern();
+        tap(2);
+        auto shared = *steps.read(1);
+        REQUIRE(shared.count == 2);
+        CHECK(shared.notes[0].key == 37);
+        CHECK(shared.notes[0].start == 0.125f);
+        CHECK(shared.notes[0].length == 0.5f);
+        CHECK(shared.notes[1].key == 36);
+        CHECK(shared.chance == 0.5f);
+        CHECK(shared.repeats == 3);
+        REQUIRE(rig.bus->undo());
+        CHECK(pattern() == before);
+        REQUIRE(rig.bus->redo());
+        tap(2);
+        REQUIRE(steps.read(1)->count == 1);
+        CHECK(steps.read(1)->notes[0].key == 37);
+        CHECK(steps.read(1)->notes[0].start == 0.125f);
+        REQUIRE(steps.write(2, {stepOf({{36, 1, 0, 0.25f}, {37, 1, 0, 0.25f}, {52, 1, 0, 0.25f}})}));
+        tap(3);
+        REQUIRE(steps.read(2)->count == 1); // both aliases gone, the snare stays
+        CHECK(steps.read(2)->notes[0].key == 37);
+        setTrack(params::ParamId::SeqTranspose, 1);
+        lockStep(2, Slot::Pitch, -2);
+        fx.focusKey = 38;
+        tap(3);
+        REQUIRE(steps.read(2)->count == 2);
+        CHECK(steps.read(2)->notes[1].key == 37); // before track transpose
+        REQUIRE(pattern().lock(2, 0, Slot::Pitch));
+        CHECK(pattern().lock(2, 0, Slot::Pitch)->value == -2);
+        setTrack(params::ParamId::SeqTranspose, 0);
+        fx.focusKey = 36;
+        REQUIRE(steps.write(3, {stepOf({{40, 1, 0, 1}, {41, 1, 0, 1}, {42, 1, 0, 1}, {43, 1, 0, 1},
+                                       {44, 1, 0, 1}, {45, 1, 0, 1}, {46, 1, 0, 1}, {47, 1, 0, 1}})}));
+        lockStep(1, Slot::Velocity, 0);
+        const auto kept = pattern();
+        tap(2); // muted
+        tap(4); // full
+        down(1);
+        fx.aliasOffset = 0;
+        up(1); // the old key map cannot write to the new one
+        down(3);
+        fx.focusKey = 37;
+        up(3);
+        down(1);
+        shell.home();
+        draw();
+        up(1);
+        CHECK(pattern() == kept);
+    }
     SECTION("what the player puts on the steps reaches the plug-in")
     {
         const auto serial = info->serial;
