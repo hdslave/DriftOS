@@ -2,6 +2,8 @@
  * Copyright (C) 1995-2026 Jean-loup Gailly
  * detect_data_type() function provided freely by Cosmin Truta, 2006
  * For conditions of distribution and use, see copyright notice in zlib.h
+ *
+ * Changed for DriftOS: compress_block() collects the bits in a variable. What comes out is the same.
  */
 
 /*
@@ -896,58 +898,62 @@ void ZLIB_INTERNAL _tr_align(deflate_state *s) {
 
 /* ===========================================================================
  * Send the block data compressed using the given Huffman trees
+ * DriftOS: the bits wait in a variable of 32 and not in the state. 16 of them
+ * go out once there are more, which is when send_bits() writes: no sooner, for
+ * the symbols that are still to come are not far ahead (see deflateInit2_()).
  */
 local void compress_block(deflate_state *s, const ct_data *ltree,
                           const ct_data *dtree) {
     unsigned dist;      /* distance of matched string */
-    int lc;             /* match length or unmatched char (if dist == 0) */
-    unsigned sx = 0;    /* running index in symbol buffers */
+    unsigned lc;        /* match length or unmatched char (if dist == 0) */
     unsigned code;      /* the code to send */
-    int extra;          /* number of extra bits to send */
+    const uchf *sym = s->sym_buf, *const end = sym + s->sym_next;
+    Bytef *out = s->pending_buf + s->pending;
+    unsigned buf = s->bi_buf;
+    unsigned valid = (unsigned)s->bi_valid;     /* 16 at most, and no code has more than 15 */
 
-    if (s->sym_next != 0) do {
-#ifdef LIT_MEM
-        dist = s->d_buf[sx];
-        lc = s->l_buf[sx++];
-#else
-        dist = s->sym_buf[sx++] & 0xff;
-        dist += (unsigned)(s->sym_buf[sx++] & 0xff) << 8;
-        lc = s->sym_buf[sx++];
-#endif
+#define PUT(value, length) \
+    { buf |= (unsigned)(value) << valid; \
+      valid += (unsigned)(length); \
+      if (valid > 16) { \
+        *out++ = (Byte)buf; \
+        *out++ = (Byte)(buf >> 8); \
+        buf >>= 16; \
+        valid -= 16; \
+      } \
+    }
+
+    while (sym != end) {
+        dist = sym[0] | (unsigned)sym[1] << 8;
+        lc = sym[2];
+        sym += 3;
         if (dist == 0) {
-            send_code(s, lc, ltree); /* send a literal byte */
+            PUT(ltree[lc].Code, ltree[lc].Len)  /* send a literal byte */
             Tracecv(isgraph(lc), (stderr," '%c' ", lc));
         } else {
             /* Here, lc is the match length - MIN_MATCH */
             code = _length_code[lc];
-            send_code(s, code + LITERALS + 1, ltree);   /* send length code */
-            extra = extra_lbits[code];
-            if (extra != 0) {
-                lc -= base_length[code];
-                send_bits(s, lc, extra);       /* send the extra length bits */
-            }
+            PUT(ltree[code + LITERALS + 1].Code, ltree[code + LITERALS + 1].Len)
+            if (extra_lbits[code] != 0)     /* send the extra length bits */
+                PUT(lc - (unsigned)base_length[code], extra_lbits[code])
             dist--; /* dist is now the match distance - 1 */
             code = d_code(dist);
             Assert (code < D_CODES, "bad d_code");
 
-            send_code(s, code, dtree);       /* send the distance code */
-            extra = extra_dbits[code];
-            if (extra != 0) {
-                dist -= (unsigned)base_dist[code];
-                send_bits(s, (int)dist, extra); /* send the extra bits */
-            }
+            PUT(dtree[code].Code, dtree[code].Len)  /* send the distance code */
+            dist -= (unsigned)base_dist[code];
+            PUT(dist, extra_dbits[code])    /* send the extra bits */
         } /* literal or match pair ? */
 
         /* Check for no overlay of pending_buf on needed symbols */
-#ifdef LIT_MEM
-        Assert(s->pending < 2 * (s->lit_bufsize + sx), "pendingBuf overflow");
-#else
-        Assert(s->pending < s->lit_bufsize + sx, "pendingBuf overflow");
-#endif
+        Assert(out <= sym, "pendingBuf overflow");
+    }
+    PUT(ltree[END_BLOCK].Code, ltree[END_BLOCK].Len)
+#undef PUT
 
-    } while (sx < s->sym_next);
-
-    send_code(s, END_BLOCK, ltree);
+    s->pending = (ulg)(out - s->pending_buf);
+    s->bi_buf = (ush)buf;
+    s->bi_valid = (int)valid;
 }
 
 /* ===========================================================================
