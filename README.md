@@ -1255,14 +1255,16 @@ click the eject symbol beside the stick in Finder. On Linux choose **Eject** or 
 1. Turn your speakers down. Switch the SP-16 on **without the stick** and wait for the stock home screen.
 2. Insert the stick into the SP-16's USB-A port. The first start after an install or update takes a little longer, because
    the launcher checks every file and puts it in its place. Leave the stick in.
-3. DriftOS starts. If the stick has other programs too, a menu opens. Turn the **SELECT** knob to **DriftOS** and press it,
-   or touch its row.
+3. The launcher's menu opens. Turn the **SELECT** knob to **DriftOS** and press it, or touch its row. Without that it
+   starts by itself after 8 seconds. With several programs on the stick, the menu waits for your first choice.
 4. The launcher's VHS static fades directly into **HOME** when DriftOS is ready.
 5. Open **UTILITY › INFORMATION** and check that **Version No.** matches your download.
 
-With one program on the stick there is no menu. Hold **MODE** while the stick starts to see it. With more programs the menu
-remembers the last one you started and starts it by itself after 8 seconds. Turn or press any control to stop the
-countdown. **Keep the stick in for as long as DriftOS runs.**
+**From then on the stick can stay in when you switch the SP-16 on**, and the menu comes up by itself. The launcher prepares
+the stick for that the first time its menu opens. Formatting the stick takes it away again: then start once as above.
+
+The menu remembers the last program you started and starts it after 8 seconds. Turn or press any control to stop the
+countdown. **Settings** in the menu changes what starts and when. **Keep the stick in for as long as DriftOS runs.**
 
 ### Shut down, or go back to the stock software
 
@@ -1340,10 +1342,11 @@ This erases the whole stick too. Copy everything off it first, and back onto it 
 | What you see | What to check |
 | --- | --- |
 | The stock software stays on the screen | `autoexec.bin` must be at the top level of the stick with exactly that name, and the stick must be FAT32. Windows shows the format under **Properties**, a Mac under **Get Info**. Take the stick out, wait for the stock home screen and insert it again. |
+| The stock software comes up with the stick in at power-on | Pull the stick, wait three seconds and insert it again. Once the menu has opened, the stick can stay in from the next start on. |
 | It starts at some times, and at others the stock software stays | [Check that the stick has one partition](#check-that-the-stick-has-one-partition). |
 | The menu opens without a DriftOS row | The bottom line says why. Put the ZIP in `updates` and start again. |
 | The ZIP is still in `updates` | The menu says why. Download it again, or make room on the stick. If the menu says nothing about it, the stick still has an older `autoexec.bin`: copy the one from the ZIP. |
-| **Version No.** shows the old version | The same: look at the line in the menu. Hold **MODE** while the stick starts to see it. |
+| **Version No.** shows the old version | The same: look at the line in the menu. |
 | DriftOS returns to the menu | The bottom line says why. |
 | The stick became read-only | Copy your files off it, then check or reformat it on the computer. |
 

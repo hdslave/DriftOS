@@ -70,7 +70,7 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 **Try it · Boot into DriftOS**
 
 1. Switch the SP-16 on *without* the stick and wait for the stock home screen.
-2. Insert the stick. DriftOS starts. If the stick has other programs too, a menu opens: turn <kbd>SELECT</kbd> to DriftOS and press it. At the first start the launcher puts everything in its place, so `app` becomes `apps/driftos`. Check the version in UTILITY › INFORMATION.
+2. Insert the stick. A menu opens: turn <kbd>SELECT</kbd> to DriftOS and press it, or wait 8 seconds. From then on the stick can stay in when you switch the SP-16 on. At the first start the launcher puts everything in its place, so `app` becomes `apps/driftos`. Check the version in UTILITY › INFORMATION.
 3. To finish, hold the rear <kbd>POWER</kbd> button until the unit switches off. Leave the stick in while DriftOS writes and the launcher unmounts it.
 
 **Back to the stock software.** Nothing is installed on the SP-16. Switch it on without the stick and the stock software starts. From DriftOS, hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds for the menu, then press <kbd>BACK</kbd> twice.

@@ -74,7 +74,7 @@ Start with the volume down. You’ll create a project called **First Beat** and 
 @booticon
 
 1. Connect headphones to **PHONES** or connect the main left and right outputs to a stereo monitor system. Keep the monitor level low.
-2. Start the SP-16 with the USB stick out. Wait for the original home screen. Insert the stick. DriftOS starts. If the stick has other programs too, turn the large rotary selector to **DriftOS** in the menu and press it.
+2. Start the SP-16 with the USB stick out. Wait for the original home screen. Insert the stick. In the menu, turn the large rotary selector to **DriftOS** and press it, or wait 8 seconds. From then on the stick can stay in when you switch the SP-16 on.
 3. Wait for HOME. If a previous project opens, save any changes you want to keep. The RESUME setting can reopen the last session.
 4. Tap the paper icon at the far left of HOME to open **PROJECT**. Choose **CREATE NEW**. An empty project opens on HOME. Keep the internal clock and the default tempo.
 

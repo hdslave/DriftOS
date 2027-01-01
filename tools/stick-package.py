@@ -615,8 +615,9 @@ The first start sorts the files into their folders, which takes a moment. Leave 
 
 START
 
-{display} starts at once when it is the only program on the stick. With more there is a menu: turn SELECT to {display} and
-press it. Hold MODE while the stick starts to always see the menu.
+The menu opens first. Turn SELECT to {display} and press it, or wait 8 seconds.
+From then on the stick can stay in when you switch the SP-16 on. Formatting the stick takes that away: then start once as
+above, with the stick out at first.
 To go back to the menu, hold SHIFT + BACK for 2 seconds. BACK twice then starts the SP-16's own software.
 To switch off, save your project, hold the rear POWER switch until the unit is off, and only then remove the stick.
 Nothing is installed on the SP-16. Without the stick it starts as it always did.
@@ -653,6 +654,7 @@ show_official=0   leaves the SP-16's own software out of the menu
 
 IF IT DOES NOT START
 
+The usual home screen comes up with the stick in: pull the stick, wait three seconds and insert it again.
 The SP-16's own software stays on the screen: check that the stick is FAT32 and that {BOOT_IMAGE} is not in a folder.
 It stays only at some starts: the stick may have a second, hidden partition, as a Mac makes it with GUID Partition Map.
 {REPOSITORY}#check-that-the-stick-has-one-partition says how to look and what to do.
