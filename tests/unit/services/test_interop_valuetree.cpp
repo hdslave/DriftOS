@@ -255,8 +255,11 @@ std::uint32_t deflated(int level, std::size_t& size)
         }
         z_stream z {};
         const bool usual = round % 3 != 0;
-        REQUIRE(deflateInit2(&z, level, Z_DEFLATED, usual ? -MAX_WBITS : -9 - static_cast<int>(next(7)),
-                             usual ? 8 : 1 + static_cast<int>(next(9)), round % 11 == 10 ? Z_FIXED : Z_DEFAULT_STRATEGY) == Z_OK);
+        // Keep the seeded fixture identical on every target. C++ does not order function argument evaluation.
+        const int windowBits = usual ? -MAX_WBITS : -9 - static_cast<int>(next(7));
+        const int memLevel = usual ? 8 : 1 + static_cast<int>(next(9));
+        REQUIRE(deflateInit2(&z, level, Z_DEFLATED, windowBits, memLevel,
+                             round % 11 == 10 ? Z_FIXED : Z_DEFAULT_STRATEGY) == Z_OK);
         std::vector<unsigned char> out(1 + next(5000));
         const auto most = usual ? 1u << 16 : 1 + next(9000);
         z.next_in = data.data();
@@ -290,7 +293,8 @@ TEST_CASE("zlib: deflating gives the bytes that the stock firmware's does", "[se
         CAPTURE(level);
         std::size_t size = 0;
         const auto sum = deflated(level, size);
-        CHECK(std::pair(sum, size) == kAsItWas[level - 1]);
+        CHECK(sum == kAsItWas[level - 1].first);
+        CHECK(size == kAsItWas[level - 1].second);
     }
 }
 
