@@ -222,6 +222,78 @@ Inflated inflated(std::span<const std::byte> stream, std::size_t in, std::size_t
 }
 } // namespace
 
+namespace
+{
+// The streams of 120 made-up sounds and texts, one after the other, by `level`. Given and taken in pieces.
+std::uint32_t deflated(int level, std::size_t& size)
+{
+    std::uint32_t seed = 20270102u + static_cast<std::uint32_t>(level);
+    const auto next = [&](std::uint32_t below) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) % below;
+    };
+    uLong sum = 0;
+    for (int round = 0; round < 120; ++round)
+    {
+        const auto kind = round % 6;
+        std::vector<unsigned char> data(next(round % 4 == 0 ? 300 : 20'000) + (kind == 5 ? 60'000 : 0));
+        int wave = 0;
+        for (std::size_t i = 0; i < data.size(); ++i)
+        {
+            auto value = next(256);
+            if (kind == 1) // few values: many short matches
+                value = next(5);
+            else if (kind == 2 && i > 700 && next(8) != 0)
+                value = data[i - 1 - next(700)];
+            else if (kind == 3) // a 16-bit sound
+                value = static_cast<std::uint32_t>((i % 2 == 0 ? wave += static_cast<int>(next(801)) - 400 : wave >> 8) & 0xff);
+            else if (kind == 4) // long matches, up to the longest
+                value = i % 700 > 30 ? static_cast<std::uint32_t>(round) : value;
+            else if (kind == 5) // from as far back as a match can be, and a little farther
+                value = i > 33'000 && i % 1000 > 9 ? data[i - 32'467 - i / 1000] : value;
+            data[i] = static_cast<unsigned char>(value);
+        }
+        z_stream z {};
+        const bool usual = round % 3 != 0;
+        REQUIRE(deflateInit2(&z, level, Z_DEFLATED, usual ? -MAX_WBITS : -9 - static_cast<int>(next(7)),
+                             usual ? 8 : 1 + static_cast<int>(next(9)), round % 11 == 10 ? Z_FIXED : Z_DEFAULT_STRATEGY) == Z_OK);
+        std::vector<unsigned char> out(1 + next(5000));
+        const auto most = usual ? 1u << 16 : 1 + next(9000);
+        z.next_in = data.data();
+        for (int result = Z_OK; result != Z_STREAM_END;)
+        {
+            const auto left = static_cast<std::uint32_t>(data.data() + data.size() - z.next_in);
+            z.avail_in = std::min(left, 1 + next(most));
+            z.next_out = out.data();
+            z.avail_out = static_cast<uInt>(out.size());
+            const int flush = z.avail_in == left ? Z_FINISH : round % 7 == 6 && next(4) == 0 ? Z_SYNC_FLUSH : Z_NO_FLUSH;
+            result = deflate(&z, flush);
+            REQUIRE((result == Z_OK || result == Z_BUF_ERROR || result == Z_STREAM_END));
+            const auto made = static_cast<uInt>(out.size()) - z.avail_out;
+            sum = crc32(sum, out.data(), made);
+            size += made;
+        }
+        deflateEnd(&z);
+    }
+    return static_cast<std::uint32_t>(sum);
+}
+} // namespace
+
+// deflate_fast() and compress_block() are changed (third_party/zlib). The values are of zlib 1.3.2 as it was.
+TEST_CASE("zlib: deflating gives the bytes that the stock firmware's does", "[services][interop]")
+{
+    constexpr std::pair<std::uint32_t, std::size_t> kAsItWas[] {
+        {0xe99f3586u, 1785938}, {0x4c88415fu, 1814871}, {0x02921299u, 1732165}, {0xfbb19645u, 1681318}, {0x48c9c12au, 1764080},
+        {0xbf835e81u, 1755037}, {0x84b038d0u, 1748680}, {0x026fd6e1u, 1832339}, {0x1a365d1au, 1674596}};
+    for (int level = 1; level <= 9; ++level)
+    {
+        CAPTURE(level);
+        std::size_t size = 0;
+        const auto sum = deflated(level, size);
+        CHECK(std::pair(sum, size) == kAsItWas[level - 1]);
+    }
+}
+
 // zlib's fast loop is changed (third_party/zlib/inffast.c). Given one byte at a time it never runs, and zlib's own code
 // for that is the measure.
 TEST_CASE("zlib: the fast loop gives what the careful one does, for whole and for broken streams", "[services][interop]")
