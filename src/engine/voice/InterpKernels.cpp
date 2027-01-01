@@ -617,30 +617,50 @@ struct SincTables
         for (int k = 1; k < 40; ++k)
         {
             term *= (x / (2.0 * k)) * (x / (2.0 * k));
+            if (sum + term == sum) // the later terms are smaller still
+                break;
             sum += term;
         }
         return sum;
     }
 
+    // Every start of the program pays for this, and so does each plug-in check, which is a start of its own. The
+    // SP-16's C library works out a sine without the floating-point unit, so the tables take 2,700 of them instead of
+    // one for each of the 20,560 values: sin(a - b) from the sines and cosines of the taps (a) and of the phases (b).
     SincTables() noexcept
     {
         constexpr double beta = 7.0, half = kSincTaps / 2.0, pi = 3.14159265358979323846;
+        constexpr int before = kSincTaps / 2 - 1; // tap j reads frame j - before
+        // The window is the same in every band. It is even: phase 256 - p has the values of phase p, last one first.
+        double window[kSincPhases + 1][kSincTaps];
         const double i0beta = besselI0(beta);
+        for (int ph = 0; ph <= kSincPhases / 2; ++ph)
+            for (int j = 0; j < kSincTaps; ++j)
+            {
+                const double r = (static_cast<double>(j - before) - static_cast<double>(ph) / kSincPhases) / half;
+                const double w = r * r < 1.0 ? besselI0(beta * std::sqrt(1.0 - r * r)) / i0beta : 0.0;
+                window[ph][j] = window[kSincPhases - ph][kSincTaps - 1 - j] = w;
+            }
         for (int b = 0; b < kSincBands; ++b)
         {
             const double fc = 0.92 / kBandRate[b];
+            double tapSin[kSincTaps], tapCos[kSincTaps];
+            for (int j = 0; j < kSincTaps; ++j)
+            {
+                tapSin[j] = std::sin(pi * fc * (j - before));
+                tapCos[j] = std::cos(pi * fc * (j - before));
+            }
             for (int ph = 0; ph <= kSincPhases; ++ph)
             {
                 const double x = static_cast<double>(ph) / kSincPhases;
+                const double phaseSin = std::sin(pi * fc * x), phaseCos = std::cos(pi * fc * x);
                 double h[kSincTaps], sum = 0.0;
                 for (int j = 0; j < kSincTaps; ++j)
                 {
-                    const double t = static_cast<double>(j - (kSincTaps / 2 - 1)) - x; // tap idx − 7 + j
-                    const double u = fc * t;
-                    const double sinc = std::fabs(u) < 1e-12 ? 1.0 : std::sin(pi * u) / (pi * u);
-                    const double r = t / half;
-                    const double w = r * r < 1.0 ? besselI0(beta * std::sqrt(1.0 - r * r)) / i0beta : 0.0;
-                    h[j] = fc * sinc * w;
+                    const double u = fc * (static_cast<double>(j - before) - x);
+                    const double sinc =
+                        std::fabs(u) < 1e-12 ? 1.0 : (tapSin[j] * phaseCos - tapCos[j] * phaseSin) / (pi * u);
+                    h[j] = fc * sinc * window[ph][j];
                     sum += h[j];
                 }
                 for (int j = 0; j < kSincTaps; ++j)

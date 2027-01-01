@@ -274,13 +274,16 @@ int run(hal::PlatformSettings settings)
         const auto ui = base::threads::adopt(map, base::threads::Role::Ui);
         APP_LOG_DEBUG("tuning", "UI thread (pinned=%d niced=%d)", ui.pinned ? 1 : 0, ui.niced ? 1 : 0);
     }
-    for (std::string_view text = tuning.text; ! text.empty();)
-    {
-        const auto nl = text.find('\n');
-        const auto line = text.substr(0, nl);
-        APP_LOG_INFO("tuning", "%.*s", static_cast<int>(line.size()), line.data());
-        text = nl == std::string_view::npos ? std::string_view {} : text.substr(nl + 1);
-    }
+    const auto logTuning = [](std::string_view text) {
+        while (! text.empty())
+        {
+            const auto nl = text.find('\n');
+            const auto line = text.substr(0, nl);
+            APP_LOG_INFO("tuning", "%.*s", static_cast<int>(line.size()), line.data());
+            text = nl == std::string_view::npos ? std::string_view {} : text.substr(nl + 1);
+        }
+    };
+    logTuning(tuning.text);
     APP_LOG_DEBUG("tuning", "thread map: %s", map.describe().c_str());
     startLog.step("tuning");
 
@@ -398,6 +401,8 @@ int run(hal::PlatformSettings settings)
                      base::kEngineRate);
     }
     startLog.step("engine");
+    logTuning(platform.tuning().finish()); // the program is in memory from here on
+    startLog.step("memory lock");
     samples.attach(*engine);
     // TIME STRETCH WAVE's tables: built on the samples' workers, installed per scene and track (app/WaveTables.h).
     WaveTables waveTables(samples.workers(), samples.tracks(), engine->bridge());

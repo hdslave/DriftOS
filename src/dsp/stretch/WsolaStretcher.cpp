@@ -4,6 +4,7 @@
 #include "dsp/stretch/StretchKernels.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace dsp::stretch
@@ -163,6 +164,24 @@ int bestAround(int coarse, const float* tmpl, const float* region, int overlap, 
 }
 } // namespace wsola
 
+namespace
+{
+constexpr int kShortWindow = 1024, kLongWindow = 2048; // up to 64 kHz and above it
+
+// Periodic Hann: sums to 1 at hop W/2. Every stretcher reads the same one: worked out for each of the voices, the
+// windows made the program's start on the SP-16 noticeably longer.
+template <int W> const float* hann()
+{
+    static const auto window = [] {
+        std::array<float, W> w {};
+        for (int i = 0; i < W; ++i)
+            w[static_cast<std::size_t>(i)] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * k::kPiD * i / W));
+        return w;
+    }();
+    return window.data();
+}
+} // namespace
+
 std::unique_ptr<TimeStretcher> WsolaStretcher::make()
 {
     return std::make_unique<WsolaStretcher>(); // rt-ok: factory, message thread (StretcherBank::build)
@@ -170,7 +189,7 @@ std::unique_ptr<TimeStretcher> WsolaStretcher::make()
 
 GrainStretcher::Geometry WsolaStretcher::geometryFor(int, double sampleRate) const noexcept
 {
-    const int w = sampleRate > 64000.0 ? 2048 : 1024;
+    const int w = sampleRate > 64000.0 ? kLongWindow : kShortWindow;
     // Reserve for the largest shift from the nominal start at the shortest duration
     // and lowest pitch. The usual case reads one extra hop, not the entire reserve.
     const int hop = w / 2;
@@ -192,9 +211,7 @@ void WsolaStretcher::allocateCore(int)
 {
     const Geometry g = geometryFor(0, sampleRate());
     const int w = g.window, overlap = g.window - g.hop, span = 2 * searchRadius(g.hop, 0) + overlap;
-    win_.assign(static_cast<std::size_t>(w), 0.0f);
-    for (int i = 0; i < w; ++i) // periodic Hann: sums to 1 at hop W/2
-        win_[static_cast<std::size_t>(i)] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * k::kPiD * i / w));
+    win_ = w == kLongWindow ? hann<kLongWindow>() : hann<kShortWindow>();
     frame_.assign(static_cast<std::size_t>(w), 0.0f);
     tmp_.assign(static_cast<std::size_t>(std::max(w, span)), 0.0f);
     region_.assign(static_cast<std::size_t>(span), 0.0f);
@@ -470,7 +487,7 @@ bool WsolaStretcher::place(std::int64_t anaStart, int anaHop) noexcept
         startPlaced_ = true;
         prevActual_ = startShift();
         for (int c = 0; c < channels(); ++c)
-            startTail(c, coreSpan(c, prevActual_ + hs, hs, frame_.data()), win_.data() + hs);
+            startTail(c, coreSpan(c, prevActual_ + hs, hs, frame_.data()), win_ + hs);
     }
     // A correlation match alone can replay a drum hit in both grains at different times.
     // Align the entire overlap, including a grain that could otherwise play it early.
@@ -619,7 +636,7 @@ int WsolaStretcher::synthesisePart(int part, std::int64_t anaStart, int anaHop) 
             next_ = Part::Add;
             break;
         case Part::Add: // a channel
-            addHalfOverlap(added_, coreSpan(added_, actual_, w, frame_.data()), win_.data());
+            addHalfOverlap(added_, coreSpan(added_, actual_, w, frame_.data()), win_);
             if (++added_ < channels())
                 break;
             added_ = 0;

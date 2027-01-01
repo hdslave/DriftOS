@@ -109,6 +109,10 @@ public:
     // Process-wide tuning before threads start (affinity widening, IRQ placement, memory locking …). The map passed
     // in may be adjusted (priorities fitted to what is granted).
     virtual TuningReport apply(base::threads::ThreadMap& map) = 0;
+    // Waits for what apply() left running beside the start (the unit reads and locks the program's memory). Call it
+    // before a plug-in or a sample is loaded (the lock would read a sample's mapped file whole) and before the audio
+    // starts. Returns the report's further lines.
+    virtual std::string finish() { return {}; }
     virtual void restore() noexcept {}
 };
 
