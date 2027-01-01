@@ -1277,11 +1277,11 @@ stick, so **don't format it**.
 **What changes on the stick.** DriftOS and EMBER16 used to come with a start menu each, and you copied an update over the
 old files. Now one menu lists every program on the stick, and an update is a ZIP in `updates`.
 
-![Before: loose files and driftos-data. Now: apps, data and updates. Plugins, Projects and Samples stay.](.github/screenshots/launcher/setup-changes.png)
+![Before: loose files and the old data folder. Now: apps, data and updates. Plugins, Projects and Samples stay.](.github/screenshots/launcher/setup-changes.png)
 
 - **Your work stays where it is,** in `Projects`, `Samples` and `Presets`, and DriftOS still opens it. What you make from now
   on goes to `PIONEER DJ SAMPLER`.
-- **Your settings move along** from `driftos-data` to `data/driftos`, and your own plug-ins stay in `Plugins`.
+- **Your settings move along** from the old data folder to `data/driftos`, and your own plug-ins stay in `Plugins`.
 - **EMBER16 stays** and appears in the new menu.
 - **To go back,** use your backup. With the old `autoexec.bin` alone, the old menu may not find DriftOS in `apps`.
 
