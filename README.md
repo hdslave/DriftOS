@@ -46,9 +46,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 ## New in 0.0.8
 
-Coming from **0.0.7**? The stick has a new launcher, so this update needs [one extra step](#update-a-stick): copy the new
-`autoexec.bin` too. Back up the stick first. 0.0.8 opens projects from 0.0.7. 0.0.7 does not know what is new here, such as
-a DECK track, so keep a copy of a project that you may open there again. The list of 0.0.7 is in
+Coming from **0.0.7**? The stick has a new launcher, so this update needs
+[one extra step](#move-a-stick-to-the-new-launcher): copy the new `autoexec.bin` too. Back up the stick first. 0.0.8 opens
+projects from 0.0.7. 0.0.7 does not know what is new here, such as a DECK track, so keep a copy of a project that you may
+open there again. The list of 0.0.7 is in
 [its own README](https://github.com/hdslave/DriftOS/blob/v0.0.7/README.md#new-in-007).
 
 | What to try | Where to start |
@@ -1204,12 +1205,19 @@ You need a computer (Windows, Mac or Linux) and a USB flash drive formatted as *
 about 75 MB, and the rest is for your samples and projects. A drive of 32 GB or less is the easiest choice, because some
 versions of Windows don't offer FAT32 for bigger ones.
 
-There is one download for everything. The same ZIP sets up a new stick and updates one that you already use:
+There is one download for everything, `driftos-<version>.zip`. What to do with it depends on what is on your stick:
+
+![A new stick: unpack the ZIP and drag everything onto it. DriftOS 0.0.7 or earlier, EMBER16 or another start menu: the ZIP into updates and autoexec.bin to the top. The new launcher: the ZIP into updates.](.github/screenshots/launcher/setup-choose.png)
 
 | Your stick | What to do with the ZIP |
 | --- | --- |
 | New or empty | [Unpack it and drag everything onto the stick](#set-up-a-new-stick) |
-| Has DriftOS, EMBER16 or another program on it | [Put it in the folder `updates`, unopened](#update-a-stick). Your projects are on this stick, so don't format it |
+| Has DriftOS 0.0.7 or earlier, EMBER16 or another start menu | [Put it in `updates`, unopened, and replace `autoexec.bin`](#move-a-stick-to-the-new-launcher). Don't format the stick, your projects are on it |
+| Already has the new launcher, from DriftOS 0.0.8 or DriftMix | [Put it in `updates`, unopened](#update-a-stick). Don't format the stick |
+
+The **launcher** is the file `autoexec.bin`, which DriftMix's guide calls the bootloader. It shows the menu in which you
+choose a program. **Which one do I have?** The new one says **Choose a program** at the top, and its menu has a row
+**Settings**. If you are not sure, replace `autoexec.bin` too. That works on every stick.
 
 ### Set up a new stick
 
@@ -1240,15 +1248,42 @@ need first, and check that you selected the right drive. You can skip this step 
 everything there (**Ctrl + A**, or **Command + A** on a Mac) and drag it onto the stick. Copy the contents, not the folder
 around them. Open the stick and check that these four are at the top:
 
-```text
-package.txt    autoexec.bin    app    plugins
-```
+![autoexec.bin, package.txt, app and plugins go from the unpacked ZIP to the top of the stick.](.github/screenshots/launcher/setup-new.png)
 
 Windows may show `autoexec.bin` as `autoexec`. Don't rename anything. A ZIP of 0.0.7 or earlier has other names and starts
 without a word about them.
 
 **5. Eject the stick.** Wait for the copy to finish. On Windows use **Eject** in the drive's right-click menu. On a Mac
-click the eject symbol beside the stick in Finder. On Linux choose **Eject** or **Unmount**. Then pull it out.
+click the eject symbol beside the stick in Finder. On Linux choose **Eject** or **Unmount**. Then pull it out and
+[boot into DriftOS](#boot-into-driftos).
+
+### Move a stick to the new launcher
+
+For a stick with DriftOS 0.0.7 or earlier, EMBER16 or another start menu. Its menu doesn't know the folder `updates`, so
+the new launcher has to go on the stick by hand. **This is needed once.** Your projects, samples and settings are on the
+stick, so **don't format it**.
+
+1. **Copy the whole stick to a folder on your computer.** This is your backup, and with it you can go back.
+2. Download `driftos-<version>.zip` from the [latest release](https://github.com/hdslave/DriftOS/releases/latest).
+3. Make a folder named `updates` at the top of the stick and copy the ZIP into it. **Do not unpack this one.** If Safari
+   has unpacked it, copy the folder that it made into `updates`.
+4. Unpack the ZIP on the computer too. Copy **one file** from there, `autoexec.bin`, to the top of the stick, and choose
+   **Replace**. Windows may show it as `autoexec`. Copy nothing else from the unpacked folder.
+5. Eject the stick and [boot into DriftOS](#boot-into-driftos). The launcher installs it and then shows the new version in
+   the menu.
+
+![The unopened ZIP goes in the folder updates, and autoexec.bin over the old one. Everything else on the stick stays.](.github/screenshots/launcher/setup-older.png)
+
+**What changes on the stick.** DriftOS and EMBER16 used to come with a start menu each, and you copied an update over the
+old files. Now one menu lists every program on the stick, and an update is a ZIP in `updates`.
+
+![Before: loose files and driftos-data. Now: apps, data and updates. Plugins, Projects and Samples stay.](.github/screenshots/launcher/setup-changes.png)
+
+- **Your work stays where it is,** in `Projects`, `Samples` and `Presets`, and DriftOS still opens it. What you make from now
+  on goes to `PIONEER DJ SAMPLER`.
+- **Your settings move along** from `driftos-data` to `data/driftos`, and your own plug-ins stay in `Plugins`.
+- **EMBER16 stays** and appears in the new menu.
+- **To go back,** use your backup. With the old `autoexec.bin` alone, the old menu may not find DriftOS in `apps`.
 
 ### Boot into DriftOS
 
@@ -1257,6 +1292,11 @@ click the eject symbol beside the stick in Finder. On Linux choose **Eject** or 
    the launcher checks every file and puts it in its place. Leave the stick in.
 3. The launcher's menu opens. Turn the **SELECT** knob to **DriftOS** and press it, or touch its row. Without that it
    starts by itself after 8 seconds. With several programs on the stick, the menu waits for your first choice.
+
+   | It installs DriftOS | Then the menu shows the new version |
+   | --- | --- |
+   | ![The launcher's screen "Installing DriftOS 0.0.8" with a bar](.github/screenshots/launcher/setup-installing.png) | ![The menu "Choose a program" with DriftOS 0.0.8, the Pioneer DJ software and Settings](.github/screenshots/launcher/setup-first-menu.png) |
+
 4. The launcher's VHS static fades directly into **HOME** when DriftOS is ready.
 5. Open **UTILITY › INFORMATION** and check that **Version No.** matches your download.
 
@@ -1277,16 +1317,14 @@ countdown. **Settings** in the menu changes what starts and when. **Keep the sti
 
 ### Update a stick
 
-Your projects, samples and settings are on the stick, so **don't format it**.
+This is for a stick that has the new launcher. One with 0.0.7 or earlier, or with another start menu, is
+[moved to it](#move-a-stick-to-the-new-launcher) first. Your projects, samples and settings are on the stick, so **don't
+format it**.
 
 1. **Copy the whole stick to a folder on your computer.** This is your backup, because any stick can fail.
 2. Download the new ZIP and put it in the folder `updates` on the stick. **Do not unpack it.** If Safari has unpacked it,
    put the folder that it made in `updates`.
 3. Eject the stick, boot into DriftOS and check **Version No.**
-
-**Coming from 0.0.7 or earlier, or from another boot menu?** Then there is no `updates` folder yet, and the menu on the
-stick doesn't know it. Make a folder named `updates` at the top of the stick and put the ZIP in it. Then unpack the ZIP on
-the computer and copy one file from it, `autoexec.bin`, to the top of the stick, over the old one. This is needed once.
 
 The launcher checks the whole ZIP first and unpacks the new version beside the old one. Only then does it change over, and
 it deletes the ZIP at the end. If the ZIP is damaged or the stick is pulled out halfway, the old version still starts, or
@@ -1464,8 +1502,8 @@ SP-16 has powered off**, even after returning to the menu.
 
 ### Upgrade an hdslaveOS-SP16 stick
 
-1. Back up the stick, then follow [Update a stick](#update-a-stick). Copying `autoexec.bin` replaces the old boot menu
-   with the launcher.
+1. Back up the stick, then follow [Move a stick to the new launcher](#move-a-stick-to-the-new-launcher). Copying
+   `autoexec.bin` replaces the old boot menu with the launcher.
 2. Start **DriftOS**. The launcher moves `hdslaveos-sp16-data/hdslaveos-sp16/` to `data/hdslaveos-sp16/` and uses
    it as long as the stick has no DriftOS library. It uses `hdslaveos-sp16.conf` when `driftos.conf` is absent. If you already have
    a DriftOS library on the stick, that library opens.
