@@ -1083,6 +1083,32 @@ TEST_CASE("stock retrigger speeds: this app's faster ones are the unit's fastest
     CHECK(plain.value().empty());
 }
 
+TEST_CASE("stock retrigger speeds: an import in another reading gives the played speeds too", "[interop][sp16x][retrig]")
+{
+    constexpr int kUnknown = (7 << 16) | 5; // 7/5 of a beat
+    std::vector<RetrigFile> files {{{kBeat8, kBeat4, kBeat16}, {4, -1, 0}}, {{kUnknown, -1, 3}, {-1, 20, 8}}};
+    for (int word = 0; word < 9; word += 3) // every speed the unit has
+        files.push_back({{kBeat2, 5, 6}, {word, word + 1, word + 2}});
+    for (std::size_t i = 0; i < files.size(); ++i)
+        for (const auto retrig : {kSteps, StockRetrigLayout::SixSteps})
+            for (const auto sequencer : {StockSequencerLayout::Stock, StockSequencerLayout::Legacy})
+            {
+                CAPTURE(i, static_cast<int>(retrig), static_cast<int>(sequencer));
+                const auto stock = files[i].tree();
+                const auto played = model::newProject();
+                const auto read = importTree(stock, {.layout = {.sequencer = sequencer, .retrig = retrig},
+                                                     .playedSpeeds = played.get()});
+                const auto alone = importTree(stock, {.layout = {.sequencer = sequencer, .retrig = retrig}});
+                const auto plain = importTree(stock, {.layout = {.sequencer = sequencer}});
+                REQUIRE(read);
+                REQUIRE(alone);
+                REQUIRE(plain);
+                CHECK(speedsOf(*played) == speedsOf(*plain->project));
+                CHECK(*read->project == *alone->project); // and nothing else changes
+                CHECK(read->report.toJson() == alone->report.toJson());
+            }
+}
+
 TEST_CASE("stock retrigger speeds: a package of an earlier release keeps the speeds it played", "[interop][sp16x][retrig]")
 {
     const auto stock = RetrigFile {{kBeat8, kBeat4, kBeat16}, {4, -1, 0}}.tree();

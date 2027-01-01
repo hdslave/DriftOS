@@ -79,6 +79,8 @@ struct ImportOptions
     SampleResolver samples {}; // null: every sample missing
     StockProjectLayout layout {};
     bool legacyLoopVelocity = false; // only for checking sidecars hashed when omitted velocity always meant ON
+    // A new project that also gets the RETRIGGER SPEEDs as StockRetrigLayout::Stock reads them, the tracks' and the locks.
+    model::Project* playedSpeeds = nullptr;
 };
 
 struct Imported

@@ -525,7 +525,7 @@ void mapMidi(Ctx& c, const ir::Track& t, model::TrackType type, model::MidiTrack
 }
 
 void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& project, const std::string& path,
-              std::map<std::string, std::string>& sampleIds, const ImportOptions& options)
+              std::map<std::string, std::string>& sampleIds, const ImportOptions& options, model::Track* played)
 {
     const auto& tp = t.props;
     c.named(tp.triggerMode, out.triggerMode, kTriggerModes, {"TriggerMode_"}, path + ".triggerMode", Ob);
@@ -608,6 +608,9 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
         if (const auto& v = s->retriggerSpeed)
         {
             const auto i = asInt(*v);
+            if (played != nullptr)
+                played->seq.retriggerSpeed =
+                    readRetrigSpeed(*v, StockRetrigLayout::Stock).value_or(played->seq.retriggerSpeed);
             if (const auto speed = readRetrigSpeed(*v, c.layout.retrig))
                 out.seq.retriggerSpeed = *speed;
             else if (i && packedRatio(*i))
@@ -814,7 +817,7 @@ bool isHighSlot(std::span<const LockRule> rules, int slot)
 }
 
 void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model::Scene& scene, int versionNo,
-                const std::string& path, LockTally& tally)
+                const std::string& path, LockTally& tally, model::Pattern* played)
 {
     if (in.length)
     {
@@ -936,6 +939,14 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                     }
                     case LockCodec::RetrigSpeed:
                         value = readRetrigSpeed(w.value22, c.layout);
+                        if (played != nullptr)
+                        {
+                            auto stock = c.layout;
+                            stock.retrig = StockRetrigLayout::Stock;
+                            played->setLock({static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(track), target,
+                                             params::clampLock(target, readRetrigSpeed(w.value22, stock)),
+                                             model::LockChange::Revert});
+                        }
                         tally.approximatedRates += c.layout.sequencer == StockSequencerLayout::Stock &&
                                                    (w.value22 < 0 || w.value22 >= kStockRetrigRates);
                         break;
@@ -1260,6 +1271,7 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
         }
         ++out.report.counts.scenes;
         auto& sc = p.scenes[static_cast<std::size_t>(s)];
+        auto* played = options.playedSpeeds != nullptr ? &options.playedSpeeds->scenes[static_cast<std::size_t>(s)] : nullptr;
         const auto where = scenePath(s);
         if (isc->props.colour)
             c.integer(isc->props.colour, sc.colour, -1, model::kPaletteColours - 1, where + ".colourIndex", Ob);
@@ -1291,7 +1303,8 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
             }
         for (int t = 0; t < base::kTracks; ++t)
             if (const auto& it = isc->tracks[static_cast<std::size_t>(t)])
-                mapTrack(c, *it, sc.tracks[static_cast<std::size_t>(t)], p, trackPath(s, t), sampleIds, options);
+                mapTrack(c, *it, sc.tracks[static_cast<std::size_t>(t)], p, trackPath(s, t), sampleIds, options,
+                         played != nullptr ? &played->tracks[static_cast<std::size_t>(t)] : nullptr);
         if (isc->sendFx)
             mapEffect(c, *isc->sendFx, sc.sendFx, where + kArrow + "SendFx", false);
         if (isc->masterFx)
@@ -1304,7 +1317,8 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
             {
                 ++out.report.counts.patterns;
                 mapPattern(c, *ip, sc.patterns[static_cast<std::size_t>(q)], sc, versionNo,
-                           where + kArrow + "Pattern " + std::to_string(q + 1), tally);
+                           where + kArrow + "Pattern " + std::to_string(q + 1), tally,
+                           played != nullptr ? &played->patterns[static_cast<std::size_t>(q)] : nullptr);
             }
     }
     mapSettingsTail(c, in, p);

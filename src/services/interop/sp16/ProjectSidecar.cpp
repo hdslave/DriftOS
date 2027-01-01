@@ -913,7 +913,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     reading.delayOption = true;
     if (layout.retrig == StockRetrigLayout::Stock)
         reading.retrig = StockRetrigLayout::Steps;
-    auto read = importTree(stock, {.layout = reading});
+    const auto played = layout.retrig == StockRetrigLayout::Stock ? model::newProject() : nullptr; // for its speeds
+    auto read = importTree(stock, {.layout = reading, .playedSpeeds = played.get()});
     if (! read)
         return read.error();
     std::unique_ptr<model::Project> alone;
@@ -927,14 +928,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     copyBesideStock(ours, *beside);
     copyBesideStock(*read->project, *said);
     const bool differs = ! oneScene && *beside != *said;
-    std::unique_ptr<model::Project> speeds;
-    if (layout.retrig == StockRetrigLayout::Stock)
-    {
-        const auto played = importTree(stock, {.layout = layout});
-        if (! played)
-            return played.error();
-        speeds = ownRetrigSpeeds(ours, *played->project);
-    }
+    const auto speeds = played ? ownRetrigSpeeds(ours, *played) : nullptr;
     if (! repacked && ! differs && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
         layout.mixer == StockMixerLockLayout::Stock && layout.offsets == StockOffsetLayout::Stock &&
         layout.transport == StockTransportLayout::Stock && layout.retrig == StockRetrigLayout::Stock && ! speeds &&
