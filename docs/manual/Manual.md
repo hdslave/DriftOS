@@ -1634,7 +1634,7 @@ If the power goes during a SAVE, DriftOS may ask you to check the drive. Until y
 
 Keep a native **.sixteen** project as the working master. Export a package to move music to another machine.
 
-| OPEN stock | Reads early uncompressed projects, newer projects and packages. SAVE writes a DriftOS copy and leaves the original alone. Keep the samples available. Check sample links, routing and an arrangement change after import. |
+| OPEN stock | Reads early and current projects in TORAIZ/SP-16 Projects and PIONEER DJ SAMPLER/Projects. SAVE writes a DriftOS copy. Keep the original samples available. Check sample links and routing. |
 | SAVE AS PACKAGE > DRIFTOS | Puts the project, its samples, frozen tracks and plug-ins into one **.driftos** file for another machine with DriftOS. It names what it cannot find before it saves. OPEN makes a project of the file and asks before it installs plug-ins. Yours are never replaced. WAVs, SoundFonts and SFZ instruments that plug-ins play go along. |
 | SAVE AS PACKAGE > STOCK SP-16 | Exports a **.tpkg** without plug-ins. Choose USB or INTERNAL. Stock lists it in PIONEER DJ SAMPLER/Projects/ at the disk root. The open project still needs SAVE. FLAC and MP3 convert to WAV. |
 | EXPORT / IMPORT SCENE | Use PROJECT or SCENE MANAGER > FILE. A scene carries tracks and patterns. Check the destination's controller mappings and audio sources. |

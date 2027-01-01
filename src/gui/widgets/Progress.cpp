@@ -26,7 +26,7 @@ RectF Progress::bounds() const noexcept
 
 bool Progress::visibleAt(double nowMs) const
 {
-    return nowMs - openedMs >= timing::progressDelayMs;
+    return immediate_ || nowMs - openedMs >= timing::progressDelayMs;
 }
 
 void Progress::set(float f, std::string_view detail)

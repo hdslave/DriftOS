@@ -211,7 +211,8 @@ fs::path inferDiskRoot(const fs::path& file)
             if (iequals(d.filename().string(), name))
                 return d;
         const auto folder = d.filename().string();
-        if (backup.empty() && (iequals(folder, "Projects") || iequals(folder, "System")))
+        if (backup.empty() && (iequals(folder, "Projects") || iequals(folder, kEarlyProjects) ||
+                               iequals(folder, "System")))
             backup = d.parent_path();
     }
     return backup.empty() ? file.parent_path() : backup;
@@ -284,7 +285,7 @@ Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
     if (scan == StockScan::References)
         return findAllStockProjects(root);
     // The disk roots: `root` itself (a volume, a backup folder, or the disk's PIONEER DJ SAMPLER folder) and a
-    // PIONEER DJ SAMPLER / TORAIZ folder directly below it. Only their Projects/ and System/ folders are entered:
+    // PIONEER DJ SAMPLER / TORAIZ folder directly below it. Both project folder names and System/ are read:
     // the firmware saves its projects there, and walking a whole volume (its samples included) stalls the project
     // list on the unit. A .prj nested anywhere else is not listed.
     const auto listedFile = [scan](const fs::path& path) {
@@ -317,7 +318,7 @@ Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
             if (it->is_directory(e2))
             {
                 const auto name = it->path().filename().string();
-                if (iequals(name, "Projects"))
+                if (iequals(name, "Projects") || iequals(name, kEarlyProjects))
                     projectDirs.push_back(it->path());
                 else if (iequals(name, "System"))
                     systemDirs.push_back(it->path());

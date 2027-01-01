@@ -1171,25 +1171,65 @@ public:
             });
     }
 
-    bool remove(const ProjectEntry& entry, std::string& error) override
+    // Validate on the message thread. Only the captured paths and identities go to the worker.
+    using Removal = std::function<base::Result<void>()>;
+    std::string prepareRemoval(const ProjectEntry& entry, Removal& job) const
     {
         if (auto why = fileBusy(); ! why.empty())
-            return fail(error, std::move(why));
+            return why;
         if (auto why = unavailable(entry, true); ! why.empty())
-            return fail(error, std::move(why));
+            return why;
         const fs::path path = pathOf(entry);
         if (path == doc_.bundle() || doc_.isCurrentBundle(path))
-            return fail(error, "The open project cannot be deleted");
-        // Into the Trash of its own disk, where FILES lists it: never a copy across disks.
+            return "The open project cannot be deleted";
+        if (! pj::extensionIs(path, pj::kExtension))
+            return "This project is read-only";
         const auto& inside = doc_.place().inside();
         const auto disk = entry.external ? fs::path(entry.mount)
                           : ! doc_.place().startedInside() && Document::isIn(path, {base::stick::player(inside, base::stick::kProjects)})
                               ? base::stick::listed(inside, base::stick::kPlayer)
                               : fs::path {};
-        const auto r = disk.empty() ? pj::remove(path, doc_.systemDir() / "trash")
-                                    : domain::libraryFiles::trashProject(disk, path);
+        job = [entry, path, disk, trash = doc_.systemDir() / "trash",
+               seen = entry.external ? entry.seen : Document::seenAt(path)]() -> base::Result<void> {
+            const auto move = [&](const fs::path& root, const fs::path& file) -> base::Result<void> {
+                std::error_code ec;
+                if (seen.empty() || ! fs::is_directory(fs::symlink_status(file, ec)) || Document::seenAt(file) != seen)
+                    return base::Result<void>::failure("The project changed. Refresh the project list.");
+                return root.empty() ? pj::remove(file, trash) : domain::libraryFiles::trashProject(root, file);
+            };
+            if (! entry.external)
+                return move(disk, path);
+            auto held = base::os::OpenDirectory::open(entry.mount);
+            if (! held)
+                return held.error();
+            const auto id = held->identity();
+            if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
+                return base::Result<void>::failure(kChanged);
+            // The original drive stays pinned across the rename, including the Trash destination.
+            const fs::path root(held->path());
+            return move(root, root / path.lexically_relative(disk));
+        };
+        return {};
+    }
+    bool remove(const ProjectEntry& entry, std::string& error) override
+    {
+        Removal job;
+        if (auto why = prepareRemoval(entry, job); ! why.empty())
+            return fail(error, std::move(why));
+        const auto result = job();
         ++revision_;
-        return r ? true : fail(error, r.error().message);
+        return result ? true : fail(error, result.error().message);
+    }
+    void requestRemove(const ProjectEntry& entry, std::function<void(bool, std::string)> done) override
+    {
+        Removal job;
+        if (auto why = prepareRemoval(entry, job); ! why.empty())
+            return done(false, std::move(why));
+        runFileJob<void>("Could not move the project to the Trash", std::move(job),
+            [done = std::move(done)](DocumentProjects& self, base::Result<void> result) {
+                ++self.revision_;
+                done(result.ok(), result ? std::string() : result.error().message);
+            });
     }
     bool rename(const ProjectEntry& entry, const std::string& name, std::string& error) override
     {

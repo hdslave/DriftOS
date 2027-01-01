@@ -163,6 +163,54 @@ TEST_CASE("Frame area: PROJECT source over the document")
     CHECK(src.list(gui::screens::ProjectSort::Sequence).size() == 2);
 }
 
+TEST_CASE("Frame area: Trash runs on a worker and cannot delete a replacement", "[project-delete]")
+{
+    const auto dir = scratch("trash-worker");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    context.samples = &samples;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    const auto folder = doc.projectsDir() / "Old.sixteen";
+    REQUIRE(doc.saveAs(folder));
+    REQUIRE(doc.saveAs(doc.projectsDir() / "Playing.sixteen"));
+    const auto rows = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.front().name == "Old");
+    const bool swapped = GENERATE(false, true);
+    HeldWorkers held(samples.workers());
+    bool finished = false, removed = false, busy = false;
+    src.requestRemove(rows.front(), [&](bool ok, std::string) { finished = true; removed = ok; });
+    REQUIRE(doc.fileEditInProgress());
+    CHECK_FALSE(finished);
+    CHECK(fs::is_directory(folder));
+    src.requestRemove(rows.front(), [&](bool ok, std::string why) { busy = ! ok && ! why.empty(); });
+    REQUIRE(busy);
+    if (swapped)
+    {
+        fs::rename(folder, dir / "unplugged.sixteen");
+        fs::create_directories(folder);
+        std::ofstream(folder / "replacement") << "keep";
+    }
+    held.release();
+    samples.workers().drain();
+    CHECK(finished);
+    CHECK(removed == ! swapped);
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(fs::exists(folder) == swapped);
+    if (swapped)
+        CHECK(fs::exists(folder / "replacement"));
+    CHECK(fs::is_directory(doc.bundle()));
+}
+
 TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
 {
     const auto dir = scratch("package");
@@ -794,10 +842,12 @@ TEST_CASE("Frame area: OPEN resolves stock sample URLs to the matching internal 
     namespace sp = services::interop::sp16;
     const auto mounts = scratch("stock-mounts");
     const auto internal = mounts / "internal", usb = mounts / "usb";
-    const auto intDisk = internal / "PIONEER DJ SAMPLER", extDisk = usb / "TORAIZ";
+    const bool early = GENERATE(false, true);
+    const auto intDisk = internal / (early ? "TORAIZ" : "PIONEER DJ SAMPLER"), extDisk = usb / "TORAIZ";
+    const auto folder = early ? "SP-16 Projects" : "Projects";
     for (const auto& disk : {intDisk, extDisk})
     {
-        fs::create_directories(disk / "Projects");
+        fs::create_directories(disk / folder);
         fs::create_directories(disk / "Samples");
         std::ofstream(disk / "Samples" / "loop.wav") << "RIFF";
     }
@@ -814,8 +864,9 @@ TEST_CASE("Frame area: OPEN resolves stock sample URLs to the matching internal 
     UsbRig rig("stock-volumes", {usb}, true, internal);
     for (const auto& disk : {intDisk, extDisk})
     {
-        const auto source = disk / "Projects" / "Mixed.prj";
-        REQUIRE(base::os::writeFileSynced(source.string(), bytes.value()));
+        const auto source = disk / folder / "Mixed.prj";
+        const auto data = early ? sp::encodeTree(sp::readContainer(bytes.value()).value()) : bytes.value();
+        REQUIRE(base::os::writeFileSynced(source.string(), data));
         const auto rows = rig.src->list(gui::screens::ProjectSort::Name);
         const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == source; });
         REQUIRE(row != rows.end());

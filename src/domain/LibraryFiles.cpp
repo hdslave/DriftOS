@@ -504,7 +504,8 @@ Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path&
         const auto name = sampler ? lower(*it++) : first;
         if (name == "system" || name.starts_with('.'))
             return {WriteLock::Tree, "Sampler settings and recovery data"};
-        if (it == relative.end() && (name == "samples" || name == "projects" || name == "midi" || name == "scenes" ||
+        if (it == relative.end() && (name == "samples" || name == "projects" || name == "sp-16 projects" ||
+                                     name == "midi" || name == "scenes" ||
                                      name == "renderedaudio"))
             return {WriteLock::Item, "The sampler expects this folder here"};
         return {};

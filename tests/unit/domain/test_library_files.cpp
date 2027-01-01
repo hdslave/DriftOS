@@ -466,6 +466,7 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
     CHECK(usb("Music/kit-system") == None);
     CHECK(usb("Music/kit-app") == None);
     CHECK(usb("PIONEER DJ SAMPLER") == Item);
+    CHECK(usb("TORAIZ/SP-16 Projects") == Item);
     for (const auto* name : {"Samples", "Projects", "Midi", "SCENES", "RenderedAudio"})
         CHECK(internal(name) == Item);
     CHECK(internal("System/settings") == Tree);

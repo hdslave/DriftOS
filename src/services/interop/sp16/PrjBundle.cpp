@@ -115,9 +115,13 @@ std::vector<fs::path> packageFolders(const fs::path& prj, const std::vector<Stoc
     std::vector<fs::path> folders {prj.parent_path()};
     std::error_code ec;
     for (const auto& volume : volumes)
-        if (auto folder = stockChild(volume.root / "Projects");
-            ! folder.empty() && std::ranges::none_of(folders, [&](const auto& f) { return fs::equivalent(f, folder, ec); }))
-            folders.push_back(std::move(folder));
+        for (const auto name : {std::string_view("Projects"), kEarlyProjects})
+        {
+            auto folder = stockChild(volume.root / name);
+            if (! folder.empty() && fs::is_directory(fs::symlink_status(folder, ec)) &&
+                std::ranges::none_of(folders, [&](const auto& f) { return fs::equivalent(f, folder, ec); }))
+                folders.push_back(std::move(folder));
+        }
     return folders;
 }
 

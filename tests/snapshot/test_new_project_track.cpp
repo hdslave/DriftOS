@@ -142,6 +142,13 @@ public:
         done(true, notice);
     }
     bool remove(const scr::ProjectEntry&, std::string&) override { return true; }
+    std::function<void(bool, std::string)> removed;
+    int removals = 0;
+    void requestRemove(const scr::ProjectEntry&, std::function<void(bool, std::string)> done) override
+    {
+        ++removals;
+        removed = std::move(done);
+    }
     bool rename(const scr::ProjectEntry&, const std::string&, std::string&) override { return true; }
     bool duplicate(const scr::ProjectEntry&, std::string&) override { return true; }
 
@@ -1025,6 +1032,56 @@ TEST_CASE("Loading waveform on project scans lets touch cancel and retry", "[loa
     fx.settle();
     CHECK(fx.shell->current().id == "project.open");
     CHECK_FALSE(fx.shell->topPopup());
+}
+
+TEST_CASE("DELETE PROJECT shows the loading wave and ignores a second press until Trash finishes",
+          "[file-workflows][loading-wave]")
+{
+    FakeSource source;
+    source.entries.push_back({"Long Set", {}, 5, 1, false, {}, "/Long Set"});
+    scr::ProjectView view {&source};
+    snapshot::ShellFixture fx;
+    fx.views["project"] = &view;
+    REQUIRE(fx.shell->open("project.delete"));
+    fx.settle();
+    push(fx);
+    fx.settle();
+    REQUIRE(shows(fx, "Move Long Set to the Trash?"));
+    SECTION("cancel leaves the list alone")
+    {
+        push(fx);
+        fx.settle();
+        CHECK(source.removals == 0);
+        CHECK_FALSE(fx.shell->topPopup());
+        return;
+    }
+    SECTION("wait for completion")
+    {
+        const bool ok = GENERATE(false, true);
+        turn(fx, 1);
+        push(fx);
+        fx.settle();
+        REQUIRE(source.removed);
+        REQUIRE(fx.shell->topPopup());
+        CHECK(fx.shell->topPopup()->visibleAt(fx.now));
+        CHECK(shows(fx, "MOVING TO TRASH"));
+        CHECK(shows(fx, "Long Set"));
+        CHECK(fx.shell->topPopup()->dirty(fx.now + 50));
+        push(fx);
+        fx.settle();
+        CHECK(source.removals == 1);
+        CHECK(shows(fx, "MOVING TO TRASH"));
+        if (ok)
+            source.entries.clear();
+        source.removed(ok, ok ? "" : "The project changed");
+        fx.settle();
+        CHECK_FALSE(shows(fx, "MOVING TO TRASH"));
+        CHECK(source.scans == 2);
+        if (ok)
+            CHECK_FALSE(fx.shell->topPopup());
+        else
+            CHECK(shows(fx, "The project changed"));
+    }
 }
 
 TEST_CASE("DELETE PROJECT: selector batches skip the open project with and without SHIFT",

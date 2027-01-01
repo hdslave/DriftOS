@@ -140,6 +140,12 @@ public:
     virtual void save(SaveTarget, const std::string& name, std::function<void(float)> progress,
                       std::function<void(bool ok, std::string message)> done) = 0;
     virtual bool remove(const ProjectEntry&, std::string& error) = 0;
+    virtual void requestRemove(const ProjectEntry& entry, std::function<void(bool, std::string)> done)
+    {
+        std::string error;
+        const bool removed = remove(entry, error);
+        done(removed, std::move(error));
+    }
     virtual bool rename(const ProjectEntry&, const std::string& name, std::string& error) = 0;
     virtual bool duplicate(const ProjectEntry&, std::string& error) = 0;
     virtual void requestDuplicate(const ProjectEntry& entry, std::function<void(bool, std::string)> done)
