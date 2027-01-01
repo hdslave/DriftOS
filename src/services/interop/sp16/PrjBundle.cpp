@@ -68,7 +68,7 @@ std::optional<Package> readSettingsOf(const fs::path& file, const std::set<std::
     auto entries = readZipEntries(mapped->bytes(), kMaxPrjBytes, ".prj");
     if (! entries || entries->size() != 1)
         return {};
-    auto tree = readContainer(entries->front().data);
+    auto tree = readProjectContainer(entries->front().data);
     const auto* settings = tree ? tree->prop(kInlineExtras) : nullptr;
     if (settings == nullptr || settings->t != Var::T::Binary || ! isDriftSidecar(settings->bin))
         return {};
@@ -115,9 +115,13 @@ std::vector<fs::path> packageFolders(const fs::path& prj, const std::vector<Stoc
     std::vector<fs::path> folders {prj.parent_path()};
     std::error_code ec;
     for (const auto& volume : volumes)
-        if (auto folder = stockChild(volume.root / "Projects");
-            ! folder.empty() && std::ranges::none_of(folders, [&](const auto& f) { return fs::equivalent(f, folder, ec); }))
-            folders.push_back(std::move(folder));
+        for (const auto name : {std::string_view("Projects"), kEarlyProjects})
+        {
+            auto folder = stockChild(volume.root / name);
+            if (! folder.empty() && fs::is_directory(fs::symlink_status(folder, ec)) &&
+                std::ranges::none_of(folders, [&](const auto& f) { return fs::equivalent(f, folder, ec); }))
+                folders.push_back(std::move(folder));
+        }
     return folders;
 }
 
@@ -388,7 +392,7 @@ Result<ExportSource> readExportSource(const model::Project& project, const fs::p
     auto bytes = base::os::readFile((bundle / kOriginalPrjFile).string(), kMaxPrjBytes);
     if (! bytes || base::Sha256::contentId(bytes.value()) != project.origin.contentId)
         return R::failure("The original project is missing or has changed");
-    auto tree = readContainer(bytes.value());
+    auto tree = readProjectContainer(bytes.value());
     if (! tree)
         return tree.error();
     source.tree = std::move(tree.value());
@@ -419,9 +423,10 @@ Result<PrjBundleImport> importPrjFile(const fs::path& prj, const fs::path& bundl
                                                             : readOptionalSidecar(extra);
     if (! sidecar)
         return sidecar.error();
-    const auto tree = readContainer(bytes.value());
+    const auto tree = readProjectContainer(bytes.value());
     if (! tree)
-        return tree.error();
+        return Result<PrjBundleImport>::failure(prj.filename().string() + ": " + tree.error().message,
+                                                tree.error().detail);
     if (sidecar->empty() || isDriftSidecar(sidecar.value())) // another app's sidecar stays with its project
     {
         auto settings = settingsFor(prj, bytes.value(), tree.value(), std::move(sidecar.value()), o.disk.volumes);
@@ -438,7 +443,7 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
                                        const PrjBundleOptions& options, std::span<const std::byte> sidecar,
                                        const Node* sidecarTree)
 {
-    const auto tree = readContainer(bytes);
+    const auto tree = readProjectContainer(bytes);
     if (! tree)
         return tree.error();
     return importRead(bytes, tree.value(), file, bundle, options, sidecar, sidecarTree);
@@ -499,7 +504,7 @@ Result<Refreshed> refreshImport(store::OpenedProject& opened, const fs::path& bu
         return im.error();
     auto& p = *im.value().project;
     setOrigin(p, old.origin.file, original.value());
-    auto tree = readContainer(original.value());
+    auto tree = readProjectContainer(original.value());
     if (! tree)
         return tree.error();
     const auto foreign = readOptionalSidecar(bundle / kForeignSidecarFile);

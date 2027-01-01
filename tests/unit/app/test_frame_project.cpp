@@ -35,6 +35,7 @@
 #include <chrono>
 #include <thread>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -160,6 +161,54 @@ TEST_CASE("Frame area: PROJECT source over the document")
     REQUIRE(copy != rows.end());
     REQUIRE(src.remove(*copy, error));
     CHECK(src.list(gui::screens::ProjectSort::Sequence).size() == 2);
+}
+
+TEST_CASE("Frame area: Trash runs on a worker and cannot delete a replacement", "[project-delete]")
+{
+    const auto dir = scratch("trash-worker");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    context.samples = &samples;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    const auto folder = doc.projectsDir() / "Old.sixteen";
+    REQUIRE(doc.saveAs(folder));
+    REQUIRE(doc.saveAs(doc.projectsDir() / "Playing.sixteen"));
+    const auto rows = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(rows.size() == 2);
+    REQUIRE(rows.front().name == "Old");
+    const bool swapped = GENERATE(false, true);
+    HeldWorkers held(samples.workers());
+    bool finished = false, removed = false, busy = false;
+    src.requestRemove(rows.front(), [&](bool ok, std::string) { finished = true; removed = ok; });
+    REQUIRE(doc.fileEditInProgress());
+    CHECK_FALSE(finished);
+    CHECK(fs::is_directory(folder));
+    src.requestRemove(rows.front(), [&](bool ok, std::string why) { busy = ! ok && ! why.empty(); });
+    REQUIRE(busy);
+    if (swapped)
+    {
+        fs::rename(folder, dir / "unplugged.sixteen");
+        fs::create_directories(folder);
+        std::ofstream(folder / "replacement") << "keep";
+    }
+    held.release();
+    samples.workers().drain();
+    CHECK(finished);
+    CHECK(removed == ! swapped);
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(fs::exists(folder) == swapped);
+    if (swapped)
+        CHECK(fs::exists(folder / "replacement"));
+    CHECK(fs::is_directory(doc.bundle()));
 }
 
 TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
@@ -793,10 +842,12 @@ TEST_CASE("Frame area: OPEN resolves stock sample URLs to the matching internal 
     namespace sp = services::interop::sp16;
     const auto mounts = scratch("stock-mounts");
     const auto internal = mounts / "internal", usb = mounts / "usb";
-    const auto intDisk = internal / "PIONEER DJ SAMPLER", extDisk = usb / "TORAIZ";
+    const bool early = GENERATE(false, true);
+    const auto intDisk = internal / (early ? "TORAIZ" : "PIONEER DJ SAMPLER"), extDisk = usb / "TORAIZ";
+    const auto folder = early ? "SP-16 Projects" : "Projects";
     for (const auto& disk : {intDisk, extDisk})
     {
-        fs::create_directories(disk / "Projects");
+        fs::create_directories(disk / folder);
         fs::create_directories(disk / "Samples");
         std::ofstream(disk / "Samples" / "loop.wav") << "RIFF";
     }
@@ -813,8 +864,9 @@ TEST_CASE("Frame area: OPEN resolves stock sample URLs to the matching internal 
     UsbRig rig("stock-volumes", {usb}, true, internal);
     for (const auto& disk : {intDisk, extDisk})
     {
-        const auto source = disk / "Projects" / "Mixed.prj";
-        REQUIRE(base::os::writeFileSynced(source.string(), bytes.value()));
+        const auto source = disk / folder / "Mixed.prj";
+        const auto data = early ? sp::encodeTree(sp::readContainer(bytes.value()).value()) : bytes.value();
+        REQUIRE(base::os::writeFileSynced(source.string(), data));
         const auto rows = rig.src->list(gui::screens::ProjectSort::Name);
         const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == source; });
         REQUIRE(row != rows.end());
@@ -1406,6 +1458,122 @@ struct UnsavedRig : UsbRig
     }
 };
 } // namespace
+
+// A local file only. Exercise the app on a scratch copy and never point a writable root at its source.
+TEST_CASE("A private stock file opens from internal and saves as a new project", "[.stock-project-file]")
+{
+    namespace sp = services::interop::sp16;
+    const auto* original = std::getenv("DRIFTOS_STOCK_PROJECT");
+    if (! original)
+        SKIP("set DRIFTOS_STOCK_PROJECT to a local .prj");
+    const auto input = base::os::readFile(original, sp::kMaxPrjBytes);
+    REQUIRE(input);
+    const auto expected = sp::importPrj(input.value());
+    REQUIRE(expected);
+    UnsavedRig rig("private-project");
+    fs::remove(rig.prj().string() + ".sp16x");
+    REQUIRE(base::os::writeFileSynced(rig.prj().string(), input.value()));
+    rig.unblock();
+    rig.open();
+    INFO(rig.message);
+    REQUIRE(rig.ok);
+    const auto& project = rig.doc->bus().project();
+    const auto& baseline = *expected->project;
+    CHECK(project.settings.tempo == baseline.settings.tempo);
+    CHECK(project.samples.size() == baseline.samples.size());
+    std::size_t steps = 0;
+    for (const auto& scene : project.scenes)
+        for (const auto& pattern : scene.patterns)
+            for (const auto& track : pattern.cells)
+                for (const auto& cell : track)
+                    steps += cell.trig != model::Trig::Off;
+    std::printf("OPEN tempo=%g samples=%zu triggers=%zu\n", static_cast<double>(project.settings.tempo),
+                project.samples.size(), steps);
+    rig.save("New copy");
+    INFO(rig.message);
+    REQUIRE(rig.ok);
+    const auto bundle = rig.doc->bundle();
+    const auto saved = services::store::openBundle(bundle);
+    REQUIRE(saved);
+    const auto source = sp::readExportSource(*saved->project, bundle);
+    REQUIRE(source);
+    REQUIRE(source->tree);
+    const auto decoded = sp::readProjectContainer(input.value());
+    REQUIRE(decoded);
+    CHECK(*source->tree == decoded.value());
+    CHECK(base::os::readFile((bundle / "source" / "original.prj").string()).value() == input.value());
+    CHECK(base::os::readFile(rig.prj().string()).value() == input.value());
+}
+
+TEST_CASE("Frame area: internal stock projects keep the original across OPEN and SAVE", "[stock-project]")
+{
+    namespace sp = services::interop::sp16;
+    UnsavedRig rig("stock-recovery");
+    const auto bytes = base::os::readFile(rig.prj().string());
+    REQUIRE(bytes);
+    const auto tree = sp::readContainer(bytes.value());
+    REQUIRE(tree);
+    auto data = bytes.value();
+    auto path = rig.prj();
+    SECTION("the project tree without the wrapper")
+    {
+        data = sp::encodeTree(tree.value());
+    }
+    SECTION("the zlib stream without the wrapper")
+    {
+        data.erase(data.begin(), data.begin() + sp::kContainerMagic.size());
+    }
+    SECTION("a regular project under a package extension")
+    {
+        path.replace_extension(".TPKG");
+        fs::rename(rig.prj(), path);
+    }
+    REQUIRE(base::os::writeFileSynced(path.string(), data));
+    rig.open();
+    INFO(rig.message);
+    REQUIRE(rig.ok);
+    CHECK(rig.doc->bus().project().settings.tempo == UnsavedRig::kTempo);
+    rig.unblock();
+    rig.save("Recovered");
+    REQUIRE(rig.ok);
+    CHECK(base::os::readFile(path.string()).value() == data);
+    const auto copy = rig.doc->bundle() / "source" / "original.prj";
+    REQUIRE(fs::is_regular_file(copy));
+    CHECK(base::os::readFile(copy.string()).value() == data);
+    rig.packaged("Stock");
+    const auto saved = base::os::readFile((rig.projects / "Stock.tpkg").string());
+    REQUIRE(saved);
+    REQUIRE(sp::readPackage(saved.value()));
+}
+
+TEST_CASE("Frame area: OPEN recognizes a stock package with a project extension", "[stock-project]")
+{
+    UnsavedRig rig("package-under-prj");
+    rig.unblock();
+    REQUIRE(rig.doc->saveAs(rig.projects / "Original.sixteen"));
+    rig.packaged("Pack");
+    const auto path = rig.stock / "Pack.PRJ";
+    fs::rename(rig.projects / "Pack.tpkg", path);
+    const auto before = base::os::readFile(path.string());
+    REQUIRE(before);
+    rig.open("Pack");
+    INFO(rig.message);
+    REQUIRE(rig.ok);
+    CHECK(base::os::readFile(path.string()).value() == before.value());
+}
+
+TEST_CASE("Frame area: OPEN names an unreadable stock file and leaves it untouched", "[stock-project]")
+{
+    UnsavedRig rig("damaged-stock");
+    const auto name = rig.src->currentName();
+    std::ofstream(rig.prj(), std::ios::trunc) << "incomplete";
+    rig.open();
+    CHECK_FALSE(rig.ok);
+    CHECK(rig.message.find("Hardcore House.prj") != std::string::npos);
+    CHECK(rig.message.find("vltrgzip") == std::string::npos);
+    CHECK(rig.src->currentName() == name);
+    CHECK(fs::file_size(rig.prj()) == 10);
+}
 
 TEST_CASE("Frame area: OPEN shows a stock project it cannot save a copy of; the first SAVE carries its original",
           "[stock-project][unsaved-import]")

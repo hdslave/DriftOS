@@ -50,3 +50,5 @@ CANCEL while a package is saved leaves no package. While plug-ins are installed,
 `PIONEER DJ SAMPLER/Projects/` at the root of that disk so the stock software can list it.
 After changing sticks, tap REFRESH. A row from an earlier scan cannot open, rename, duplicate or delete
 a native project on a replacement stick.
+
+After confirmation DELETE shows MOVING TO TRASH while the worker moves the selected project. The popup blocks repeat presses until the list refreshes. Stock originals stay read-only.

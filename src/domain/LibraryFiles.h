@@ -44,6 +44,9 @@ struct Catalog
     // The stick with DriftOS's own folders. Takes are numbered on every stick, so a project elsewhere can meet another
     // recording by the name of its own: such a file is not the project's.
     fs::path stick {};
+    // A stock project may address the other drive even when no native project uses its audio.
+    fs::path internalVolume {};
+    std::vector<fs::path> removableVolumes {};
 };
 
 struct Change

@@ -466,6 +466,7 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
     CHECK(usb("Music/kit-system") == None);
     CHECK(usb("Music/kit-app") == None);
     CHECK(usb("PIONEER DJ SAMPLER") == Item);
+    CHECK(usb("TORAIZ/SP-16 Projects") == Item);
     for (const auto* name : {"Samples", "Projects", "Midi", "SCENES", "RenderedAudio"})
         CHECK(internal(name) == Item);
     CHECK(internal("System/settings") == Tree);
@@ -602,6 +603,52 @@ TEST_CASE("OPEN lists a sample as missing only when a SAMPLE track plays it and 
     p->samples.push_back({"sp16:$Int0/%Smp/1/gone.wav", "$Int0/%Smp/1/gone.wav", "", {}});
     p->scenes[3].tracks[0].playback.sample = "sp16:$Int0/%Smp/1/gone.wav";
     CHECK(files::missingSamples(*p, roots).back() == "$Int0/%Smp/1/gone.wav");
+    fs::remove_all(root);
+}
+
+TEST_CASE("Stock originals are copy-only and their audio on the other disk is protected", "[library-files]")
+{
+    namespace sp = services::interop::sp16;
+    const auto root = fs::temp_directory_path() / ("stock-guard-" + std::to_string(base::os::processId()));
+    fs::remove_all(root);
+    const auto inside = root / "internal", usb = root / "stick";
+    const auto folder = inside / "PIONEER DJ SAMPLER" / "Projects";
+    const auto samples = usb / "TORAIZ" / "Samples";
+    fs::create_directories(folder);
+    fs::create_directories(samples);
+    const auto held = samples / "used.wav";
+    REQUIRE(base::os::writeFileSynced(held.string(), sp::asBytes("audio")));
+    const auto prj = folder / "demo.PRJ";
+    const sp::Node pb {"PlaybackData", {{"audioSourceUrl", sp::Var::ofString("$Ext0/%Smp/used.wav")}}, {}};
+    const auto original = sp::encodeTree({"ProjectData", {}, {pb}});
+    REQUIRE(base::os::writeFileSynced(prj.string(), original));
+    files::Catalog catalog;
+    catalog.projects = root / "Native";
+    catalog.roots.library = inside;
+    catalog.stockRoots = {inside, usb};
+    catalog.internalVolume = inside;
+    catalog.removableVolumes = {usb};
+    const files::Change move {held, samples / "moved.wav"};
+    const auto refs = files::references(catalog, {&move, 1});
+    REQUIRE(refs);
+    CHECK(refs->stock == std::vector<fs::path>{prj});
+    CHECK_FALSE(files::relocate(catalog, {&move, 1}, refs.value()));
+    const auto unused = files::unused(catalog, samples, {});
+    REQUIRE(unused);
+    CHECK(unused->empty());
+    for (const auto* file : {"demo.PRJ", "demo.prj.SP16X", "demo.TPKG", "demo.SCN", "data.RSM"})
+    {
+        const auto path = folder / file;
+        CHECK(files::driveProtection(inside, files::DriveKind::Library, path).lock == files::WriteLock::Tree);
+        CHECK(files::driveProtection(inside, files::DriveKind::Usb, path).lock == files::WriteLock::Tree);
+    }
+    const files::Change copy {prj, usb / "Copy.prj"};
+    CHECK_FALSE(files::references(catalog, {&copy, 1}));
+    CHECK_FALSE(files::trash(inside, prj));
+    CHECK(files::copy(copy));
+    CHECK(base::os::readFile(copy.target.string()).value() == original);
+    CHECK(base::os::readFile(prj.string()).value() == original);
+    CHECK(fs::is_regular_file(held));
     fs::remove_all(root);
 }
 

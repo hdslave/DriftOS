@@ -1251,7 +1251,7 @@ Result<std::vector<std::byte>> exportPrj(const model::Project& project, std::spa
     std::optional<Node> tree;
     if (! original.empty())
     {
-        auto t = readContainer(original);
+        auto t = readProjectContainer(original);
         if (! t)
             return t.error();
         tree = std::move(t.value());

@@ -41,12 +41,15 @@ Result<WavDat> parseWavDat(std::span<const std::byte>);
 std::vector<std::byte> encodeWavDat(const WavDat&);
 
 // "…/PIONEER DJ SAMPLER/Projects/x.prj" → "…/PIONEER DJ SAMPLER" (a TORAIZ folder likewise); else the parent of a
-// containing Projects/ or System/ folder; else the file's folder.
+// containing Projects/, SP-16 Projects/ or System/ folder; else the file's folder.
 fs::path inferDiskRoot(const fs::path& projectFile);
 // The volume itself and any standard stock disk directories directly inside it.
 std::vector<fs::path> stockDiskRoots(const fs::path& volume);
 
-// The stock projects on a disk: every *.prj in its Projects/ folders (their subfolders included, but for DriftOS's
+// Firmware before 1.40 used TORAIZ/SP-16 Projects. Write new exports in the current layout only.
+inline constexpr std::string_view kEarlyProjects = "SP-16 Projects";
+
+// The stock projects on a disk: every *.prj in either project folder (subfolders included, but for DriftOS's
 // *.sixteen bundles, which can hold a copy of a stock project), the resume file
 // System/data.rsm, and *.prj files at the disk's root, sorted by path. `root` is a volume, its "PIONEER DJ SAMPLER"
 // or "TORAIZ" folder (whatever their case), or any folder kept like a disk (a backup with Projects/ + System/).

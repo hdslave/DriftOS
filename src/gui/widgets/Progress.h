@@ -30,6 +30,7 @@ public:
 
     void set(float fraction, std::string_view detail = {});
     void setIndeterminate() noexcept { indeterminate_ = changed_ = true; }
+    void showImmediately() noexcept { immediate_ = changed_ = true; }
     void disableCancel() noexcept { req_.cancellable = false; changed_ = true; }
     void done() noexcept { closed = true; }
     float fraction() const noexcept { return fraction_; }
@@ -40,7 +41,7 @@ private:
     ProgressRequest req_;
     LoadingWave wave_ {108, 52};
     float fraction_ = 0;
-    bool indeterminate_ = false;
+    bool indeterminate_ = false, immediate_ = false;
     mutable bool changed_ = true;
 };
 } // namespace gui

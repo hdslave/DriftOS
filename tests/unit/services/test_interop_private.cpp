@@ -2,7 +2,7 @@
 // tests/interop/private/, git-ignored) must
 //   - re-encode to its exact bytes (the container and the tree);
 //   - import without an error, every programmed record naming its own track and step;
-//   - export unedited to its own tree, and import from that export as it imported (plan §11.4);
+//   - export unedited to its own tree (upgrading legacy steps), then reimport identically (plan §11.4);
 //   - be left untouched (content and modification time).
 // Every .wav.dat there must parse. The reports are printed, for sending back. Hidden ([.private]): run with
 //   INTEROP_PRIVATE_DIR=/path/to/disk tests_services "[.private]" -s
@@ -27,6 +27,26 @@ bool endsWith(std::string name, std::string_view suffix)
 {
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
     return name.ends_with(suffix);
+}
+
+// Export upgrades the two earlier record layouts. Compare every converted record and require the rest of the
+// tree (including unknown fields, child order and unchanged version 3 blobs) to survive exactly.
+void expectCurrentLayout(Node& root)
+{
+    for (auto& [name, version] : root.props)
+        if (name == "versionNo" && (version.i == 1 || version.i == 2))
+        {
+            for (auto& scene : root.children)
+                for (auto& pattern : scene.children)
+                    for (auto& [key, blob] : pattern.props)
+                        if (key == "Steps")
+                        {
+                            auto records = readSteps(blob.bin, static_cast<int>(version.i));
+                            REQUIRE(records);
+                            blob = Var::ofBinary(encodeSteps(records.value()));
+                        }
+            version = Var::ofInt(3);
+        }
 }
 } // namespace
 
@@ -64,9 +84,18 @@ TEST_CASE("prj private: your own project files", "[.private]")
         const auto before = base::Sha256::of(bytes);
         const auto mtime = fs::last_write_time(f);
 
-        auto tree = readContainer(bytes);
+        auto tree = readProjectContainer(bytes);
         REQUIRE(tree);
-        CHECK(writeContainer(tree.value()) == bytes);
+        if (hasContainerMagic(bytes))
+            CHECK(writeContainer(tree.value()) == bytes);
+        else
+        {
+            const auto raw = encodeTree(tree.value());
+            constexpr std::string_view prefix = "ProjectData";
+            if (bytes.size() > prefix.size() && std::ranges::equal(std::span(bytes).first(prefix.size()), asBytes(prefix)))
+                CHECK(raw == bytes);
+            REQUIRE(readContainer(writeContainer(tree.value())));
+        }
 
         StockDisk disk({inferDiskRoot(fs::absolute(f)), {}, true, 20000, 8});
         ImportOptions io;
@@ -89,7 +118,9 @@ TEST_CASE("prj private: your own project files", "[.private]")
         eo.reimport = io;
         auto e = exportTree(*im.value().project, &tree.value(), eo);
         REQUIRE(e);
-        const auto diff = interop_test::firstDiff(tree.value(), e.value().tree);
+        auto expected = tree.value();
+        expectCurrentLayout(expected);
+        const auto diff = interop_test::firstDiff(expected, e.value().tree);
         INFO("unedited export: " << diff);
         CHECK(diff.empty());
         auto again = importTree(e.value().tree, io);

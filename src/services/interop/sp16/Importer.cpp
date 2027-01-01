@@ -1346,9 +1346,7 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
 
 Result<Imported> importPrj(std::span<const std::byte> bytes, const ImportOptions& options)
 {
-    if (! hasContainerMagic(bytes))
-        return Result<Imported>::failure("This is not a stock project (no vltrgzip header)");
-    auto tree = readContainer(bytes);
+    auto tree = readProjectContainer(bytes);
     if (! tree)
         return tree.error();
     return importTree(tree.value(), options);

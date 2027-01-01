@@ -94,6 +94,24 @@ std::vector<std::string> urlsIn(const Node& n)
 
 } // namespace
 
+TEST_CASE("A package can carry a headerless project and always exports a stock container")
+{
+    const auto tree = exportTree(*model::newProject(), nullptr);
+    REQUIRE(tree);
+    const std::vector<ZipEntry> entries {{"OLD.PRJ", encodeTree(tree->tree), 0}};
+    const auto zip = writeZip(entries);
+    REQUIRE(zip);
+    const auto opened = readPackage(zip.value());
+    REQUIRE(opened);
+    CHECK(opened->project == tree->tree);
+    const auto saved = writePackage(opened.value());
+    REQUIRE(saved);
+    const auto files = readZip(saved.value(), kMaxPackageBytes);
+    REQUIRE(files);
+    REQUIRE_FALSE(files->empty());
+    CHECK(hasContainerMagic(files->front().data));
+}
+
 TEST_CASE("package zip: stored and deflated entries round trip, damage and unsafe names are refused")
 {
     const std::vector<ZipEntry> in {{"a.prj", bytes("vltrgzip-ish"), 0},
