@@ -2993,3 +2993,184 @@ TEST_CASE("deck: a loop in another key has no click and no hole", "[engine][deck
         }
     }
 }
+
+TEST_CASE("deck: with SYNC a loop whose beginning is no longer decoded starts once, on the beat",
+          "[engine][deck][loop][sync]")
+{
+    const double bpm = GENERATE(90.0, 128.0);
+    const dsp::BeatGrid grid {60.0 * 44100 / bpm, 300};
+    for (int k = 0; k < 16; ++k)
+    {
+        CAPTURE(bpm, k);
+        Song song(4000000, 44100, [](std::int64_t) { return 0.25; }, 18);
+        song.grid->publish(grid);
+        Player player(song);
+        player.ctx.bpm = bpm;
+        player.ctx.playing = true;
+        auto& d = *song.deck;
+        d.setSync(true);
+        d.setPlaying(true);
+        (void) player.run(300);
+        d.loop(base::LoopAction::Auto, 32);
+        (void) player.run(40);
+        d.loop(base::LoopAction::Reloop); // out of it, and far away
+        (void) player.run(1);
+        d.seek(3000000);
+        (void) player.run(400 + 11 * k); // anywhere in the beat
+        d.loop(base::LoopAction::Reloop);
+        auto out = player.run(7, false); // the stick takes 10 ms …
+        const auto rest = slowly(player, 3000, 20 * kBlockFrames); // … and decodes twenty times as fast as it plays
+        out.insert(out.end(), rest.begin(), rest.end());
+        CHECK(d.state().loop.active);
+        CHECK(std::abs(off(player, grid, player.ctx.ppqStart)) < 0.02);
+        const auto silent = std::find(out.begin(), out.end(), 0.0f);
+        const auto first = std::find_if(silent, out.end(), [](float v) { return v != 0.0f; });
+        REQUIRE(first != out.end());
+        CHECK(first - silent < 44100); // soon
+        CHECK(std::all_of(first + DeckSource::kFadeFrames, out.end(), [](float v) { return v > 0.24f; })); // for good
+    }
+}
+
+TEST_CASE("deck: a song that runs on while a slow stick seeks is caught up with", "[engine][deck][loop]")
+{
+    const dsp::BeatGrid grid {22050, 0};
+    Song song(8000000, 44100, [](std::int64_t) { return 0.25; }, 19);
+    song.grid->publish(grid);
+    Player player(song);
+    auto& d = *song.deck;
+    d.setPlaying(true);
+    (void) player.run(100);
+    d.jumpBeats(200);
+    (void) player.run(700, false); // a second
+    std::int64_t margin = 0;
+    for (int b = 0; b < 400 && d.state().waiting; ++b)
+    {
+        margin = song.window->playableAhead(); // what the streamer goes by (SongFeed::urgent)
+        CHECK(margin < 44100);
+        (void) slowly(player, 1, 4 * kBlockFrames);
+    }
+    CHECK_FALSE(d.state().waiting);
+    CHECK(margin < 22050); // it counts from where the song is by now
+}
+
+TEST_CASE("deck: LOOP OUT on the last beat of a file that is cut to length", "[engine][deck][loop]")
+{
+    const dsp::BeatGrid grid {22050.4, 0};
+    Song song(static_cast<std::int64_t>(64 * grid.beat), 44100, tone(200), 19); // a fraction short of 64 beats
+    song.grid->publish(grid);
+    Player player(song);
+    auto& d = *song.deck;
+    d.seek(static_cast<std::int64_t>(60 * grid.beat) + 20);
+    d.setPlaying(true);
+    (void) player.run(10);
+    d.loop(base::LoopAction::In);
+    (void) player.run(static_cast<int>(3.8 * grid.beat / kBlockFrames));
+    d.loop(base::LoopAction::Out);
+    (void) player.run(4);
+    CHECK(d.state().loop.error == base::LoopError::None);
+    CHECK(d.state().loop.active);
+    CHECK(d.state().loop.out == song.frames);
+    (void) player.run(2000);
+    CHECK(d.state().playing);
+}
+
+TEST_CASE("deck: SHIFT and its pad stop a song that is still on its way, SLIP's too", "[engine][deck][loop]")
+{
+    Song song(4000000, 44100, tone(200), 18);
+    song.grid->publish({22050, 0});
+    Player player(song);
+    auto& d = *song.deck;
+    const auto choke = [&] {
+        engine::notes::NoteEvent e;
+        e.kind = engine::notes::NoteKind::Choke;
+        e.pad = 2;
+        d.push(e);
+    };
+    d.setPlaying(true);
+    (void) player.run(100);
+    d.jumpBeats(100);
+    (void) player.run(50, false);
+    choke();
+    (void) player.run(1, false);
+    const auto place = d.state().position;
+    (void) player.run(50, false);
+    CHECK(d.state().position == place);
+    (void) player.run(50);
+    CHECK_FALSE(d.state().playing);
+    CHECK(d.state().position == place);
+
+    d.loop(base::LoopAction::Slip);
+    d.setHotCue(1, 500000);
+    d.setPlaying(true);
+    (void) player.run(50);
+    player.hold(1, true);
+    (void) player.run(50);
+    choke();
+    (void) player.run(50);
+    player.hold(1, false);
+    (void) player.run(50);
+    CHECK_FALSE(d.state().playing);
+}
+
+TEST_CASE("deck: a finger on a loop in SLIP takes the song where it is heard, and lets it go where it would be",
+          "[engine][deck][loop][scratch]")
+{
+    Song song(8000000, 44100, tone(200), 18);
+    song.grid->publish({22050, 0});
+    Player player(song);
+    auto& d = *song.deck;
+    d.loop(base::LoopAction::Slip);
+    d.setPlaying(true);
+    (void) player.run(400);
+    d.loop(base::LoopAction::Auto, 8);
+    (void) player.run(4000); // its song is far beyond what is decoded
+    const auto s = d.state();
+    REQUIRE(s.loop.returning > song.window->end());
+    d.grab(true);
+    const auto out = player.run(4);
+    CHECK(worstStep(out) < 0.05f);
+    CHECK(d.state().held);
+    CHECK(d.state().position >= s.loop.in);
+    CHECK(d.state().position < s.loop.out + 4 * kBlockFrames);
+    (void) player.run(100);
+    d.grab(false);
+    (void) player.run(400);
+    CHECK(d.state().position == 4904 * kBlockFrames);
+    CHECK(d.state().loop.returning == -1);
+}
+
+TEST_CASE("deck: with SYNC a kept hot cue held in SLIP starts once, on the beat", "[engine][deck][cuecache][loop][sync]")
+{
+    const dsp::BeatGrid grid {22050, 0};
+    for (int k = 0; k < 24; ++k)
+    {
+        CAPTURE(k);
+        Song song(4000000, 44100, [](std::int64_t) { return 0.25; }, 17, std::make_shared<dsp::CueCache>());
+        song.grid->publish(grid);
+        song.hotCue(0, 22050 * 100);
+        Player player(song);
+        player.ctx.bpm = 120;
+        player.ctx.playing = true;
+        auto& d = *song.deck;
+        d.setSync(true);
+        d.loop(base::LoopAction::Slip);
+        d.setPlaying(true);
+        (void) player.run(300 + 15 * k);
+        player.hold(0, true);
+        auto out = player.run(20, false); // the stick takes 29 ms
+        const auto rest = slowly(player, 1200, 1024);
+        out.insert(out.end(), rest.begin(), rest.end());
+        const auto silent = std::find(out.begin(), out.end(), 0.0f);
+        const auto first = std::find_if(silent, out.end(), [](float v) { return v != 0.0f; });
+        REQUIRE(out.end() - first > 44100);
+        CHECK(first - silent < 22050);
+        CHECK(std::all_of(first + DeckSource::kFadeFrames, out.end(), [](float v) { return v > 0.24f; }));
+        CHECK(std::abs(off(player, grid, player.ctx.ppqStart)) < 0.05); // (close to it, it is pulled in)
+        CHECK(d.state().position > 22050 * 99);
+        const auto away = d.state().loop.returning;
+        player.hold(0, false);
+        (void) slowly(player, 800, 20 * kBlockFrames);
+        CHECK(std::abs(d.state().position - (away + 800 * kBlockFrames)) < 64);
+        CHECK(std::abs(off(player, grid, player.ctx.ppqStart)) < 0.02);
+    }
+}

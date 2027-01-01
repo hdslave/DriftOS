@@ -241,6 +241,8 @@ private:
     enum class Slip : std::uint8_t { Off, Loop, Scratch, Pause, Hot };
     void divert(Slip) noexcept;
     void returnFrom(Slip) noexcept;
+    std::int64_t firstFor(std::int64_t from) const noexcept;
+    bool keep(std::int64_t from) noexcept; // in the window, with what it needs before it
     void relocate(Fixed, bool runsOn = false) noexcept;
     void loopCommand(base::LoopAction, int eighths) noexcept;
     void beatJump(int beats) noexcept;
@@ -260,6 +262,7 @@ private:
     {
         return ! loop_.active && (diversion_ == Slip::Off || diversion_ == Slip::Hot);
     }
+    Fixed placeInLoop(const Lock&) const noexcept;
     void alignLoop(const Lock&) noexcept;
     Lock lockAt(const BlockContext&, int at) const noexcept;
     void pickOctave(double bpm, bool afresh) noexcept;
@@ -338,6 +341,7 @@ private:
     Fixed chase_ = -1; // … or from here: it goes on, unheard, until the song is decoded there (−1: it waits)
     Fixed pos_ = 0, step_; // step_: the song's own speed
     Fixed run_;            // … with the nudge's and the pull to the beat
+    Fixed pull_ = 0;       // … of it, the pull's
     // Loop and slip are transports on the same file. The inaudible playhead needs no samples.
     base::DeckLoop<Fixed> loop_;
     double loopBeats_ = 0; // zero for marks off the beat, otherwise the loop's duration even after grid refinement
