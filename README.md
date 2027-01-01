@@ -1,6 +1,6 @@
 # DriftOS
 
-> **[DriftOS 0.0.8-fix1](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix1)** is available for the SP-16.
+> **[DriftOS 0.0.8-fix2](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8-fix2)** is available for the SP-16.
 > Check **UTILITY › INFORMATION › Version No.** on your sampler.
 > For [0.0.6-alpha](https://github.com/hdslave/DriftOS/releases/tag/v0.0.6-alpha),
 > see the [Quest guide for that version](https://github.com/hdslave/DriftOS/blob/v0.0.6-alpha/docs/quest/README.md).
@@ -45,6 +45,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - Opens the projects and samples made with the instrument's own software.
 
 ## New in 0.0.8
+
+**0.0.8-fix2** adds a choice when you paste onto a row in ARRANGER. INSERT adds a row before it. OVERWRITE
+replaces that row's scene, pattern, repeat and BPM without changing the patterns. CANCEL is selected first.
+Paste at END OF ARRANGEMENT to append.
 
 **0.0.8-fix1** stops all samples on the first STOP by default. Live synth notes release and effects ring out until the second STOP.
 It puts stock packages where the stock player can find them on either disk. SAVE TO stays visible with a computer
@@ -2232,7 +2236,7 @@ build, an SDK build, and the unit package. On a version tag or a manual run it r
 ARM programs under QEMU (`scripts/armel-check.sh`). A matching version tag creates a draft release with four files: the
 DriftOS ZIP, the manuals' ZIP, the exact tagged source archive and their SHA-256 checksums. Keep both versions of the
 [Quest manual](docs/quest/README.md) current.
-Tags ending in `-alpha`, `-experimental` or `-fix1` create draft prereleases. The app and package filenames carry
+Tags ending in `-alpha`, `-experimental`, `-fix1` or `-fix2` create draft prereleases. The app and package filenames carry
 the tag's version. To reproduce an alpha package locally, check out its tag and export
 `SP16_RELEASE_SUFFIX=-alpha` before running the unit build and stick packager. The base version comes from
 `CMakeLists.txt`. The stick uses the `driftos` executable and paths.

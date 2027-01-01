@@ -90,7 +90,7 @@ that takes the unit's key. The tag's run stops without it. [How to make it](http
    `-without-launcher.zip`: that run found `boot/autoexec.bin` missing or old, and the tag's would stop. Compare
    `INSTALL.txt` and `PLUGINS.txt` in the `-docs.zip` with the candidate docs and [manifest](tools/bundled-plugins.tsv).
    Check both ISC notices in the ZIP's `app/LICENSES.txt` and the standalone executable’s `driftos-<version>-lv2-notices.txt`.
-   The manual run uses the base version. The tag workflow supplies any `-alpha`, `-experimental` or `-fix1` suffix.
+   The manual run uses the base version. The tag workflow supplies any `-alpha`, `-experimental`, `-fix1` or `-fix2` suffix.
 5. Tag the verified commit by SHA. If the candidate changes, run the checks again before tagging.
    Wait for the tag workflow to finish release packaging and create the draft.
 
