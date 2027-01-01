@@ -929,8 +929,7 @@ TEST_CASE("forkjoin.share: the caller renders pinned work the helper has not sta
     std::thread helper([&] { fj.workerLoop(); });
     while (! fj.hasWorker())
         std::this_thread::yield();
-    constexpr int kCalls = 200;
-    for (int i = 0; i < kCalls; ++i)
+    const auto share = [&] {
         fj.share([](void* ctx, std::uint32_t mask) noexcept
                  {
                      auto& s = *static_cast<State*>(ctx);
@@ -939,12 +938,24 @@ TEST_CASE("forkjoin.share: the caller renders pinned work the helper has not sta
                      ++(std::this_thread::get_id() == s.caller ? s.onCaller : s.onHelper);
                  },
                  &state, 0, 0b1110u, 0, 1);
+    };
+    int calls = 0;
+    for (; calls < 200; ++calls)
+        share();
+    // So close together the helper can be up every time, as on a busy machine under QEMU. With a pause it sleeps, and a
+    // futex wake takes far longer than the caller's next instruction.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (; state.onCaller.load() == 0 && std::chrono::steady_clock::now() < deadline; ++calls)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        share();
+    }
     fj.stop();
     helper.join();
     CHECK(state.wrong.load() == 0);
-    CHECK(state.onCaller.load() + state.onHelper.load() == kCalls);
+    CHECK(state.onCaller.load() + state.onHelper.load() == calls);
     CHECK(static_cast<int>(fj.pinnedTakebacks()) == state.onCaller.load());
-    CHECK(state.onCaller.load() > 0); // a futex wake takes far longer than the caller's next instruction
+    CHECK(state.onCaller.load() > 0);
 }
 
 TEST_CASE("forkjoin.share: with width 2 the shared bits go two at a time, lowest first", "[engine][forkjoin]")
