@@ -489,6 +489,7 @@ TEST_CASE("SAVE TO: a USB default can export to INTERNAL without replacing a dif
     REQUIRE(fs::file_size(folder / "Set.tpkg") == 5);
     REQUIRE(rig.src->wouldReplacePackage(PackageTarget::Internal, "Set"));
     save(PackageTarget::ReplaceInternal);
+    INFO(rig.why);
     REQUIRE(rig.ok);
     CHECK(fs::file_size(folder / "Set.tpkg") > 5);
 }

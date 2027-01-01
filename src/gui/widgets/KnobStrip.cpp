@@ -35,19 +35,11 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
     // A page name without knobs is a caption. Keep its position fixed as the player tries themes.
     const bool noControls = model_.stepHeld <= 0 && std::none_of(model_.columns.begin(), model_.columns.end(),
                                                                 [](const auto& c) { return c.spec != nullptr; });
-    if (noControls && ! model_.tab.empty())
-    {
-        dl.fill(L::knobStrip, p.surface1);
-        constexpr float width = L::canvasW - 2 * tk::space[4];
-        dl.text(tk::space[4], CapMid{L::stripY + L::tabH / 2}, Align::Left, TextStyleId::Label,
-                p.text1, model_.tab, noir::tracking(ctx, TextStyleId::Label, model_.tab, width));
-        return;
-    }
-    if (p.cloudPop && noControls)
+    if (p.cloudPop && noControls && model_.tab.empty())
         return;
     if (p.driftos) // one continuous wash behind all six readouts
         theme::drawKnobWash(dl, L::knobStrip);
-    else if (p.cloudPop)
+    else if (p.cloudPop && ! noControls)
         theme::cloud::drawStrip(dl, p.onAccent);
     else
         dl.fill(L::knobStrip, p.noir || (p.classic && ! p.outlined) ? p.bg : p.surface1);
@@ -74,6 +66,13 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
     }
     // On plain strips the label sits directly on the surface.
     constexpr float room = L::tabTopW - 2 * tk::space[4];
+    if (noControls && ! label.empty())
+    {
+        const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, room);
+        dl.text(tk::space[4], CapMid{tabY + L::tabH / 2}, Align::Left, style, p.text1, label,
+                noir::tracking(ctx, style, label, room));
+        return;
+    }
     const auto style = p.cloudPop
         ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, label, room)
         : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, room);

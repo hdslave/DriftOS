@@ -400,6 +400,7 @@ Since 0.0.8, put **Cirrus** in a track effect slot to capture a loop, or load it
 | **Mystik** | Hand percussion synth |
 | **Necronomicon** | Subharmonic synth with two four-step sequencers (new in 0.0.8) |
 | **Nexus** | Macro oscillator synth |
+| **Palette** | SoundFont and SFZ instrument with six built-in Studies (new in 0.0.8-fix1) |
 | **PRO1** | Mono synth with up to four voices (new in 0.0.8) |
 | **Psychic** | Generative synth with two eight-step sequencers (new in 0.0.8) |
 | **re-encode** | Rhythmic echo and beat cutter (new in 0.0.8) |

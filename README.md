@@ -1960,6 +1960,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Mystik | [0.4.3-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.3-sp16.1) | Hand percussion synth |
 | Necronomicon | [0.3.3-sp16.8](https://github.com/hdslave/hdslave-Necronomicon-Synth/releases/tag/sp16-v0.3.3-sp16.8) | Subharmonic synth with two four-step sequencers |
 | Nexus | [0.1.12-sp16.2](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.12-sp16.2) | Macro oscillator synth |
+| Palette | [0.1.1](https://github.com/hdslave/Palette/releases/tag/v0.1.1) | SoundFont and SFZ instrument with six built-in Studies |
 | PRO1 | [1.3.0](https://github.com/hdslave/PRO8-SP16/releases/tag/v1.3.0) | Mono synth with up to four voices |
 | Psychic | [0.3.5-sp16.2](https://github.com/hdslave/hdslave-Psychic-Synth/releases/tag/sp16-v0.3.5-sp16.2) | Generative synth with two eight-step sequencers |
 | re-encode | [0.2.0](https://github.com/hdslave/hdslave-re-encode/releases/tag/v0.2.0) | Rhythmic echo and beat cutter |
