@@ -521,7 +521,7 @@ NOTICES = {
     "NUNITO-LICENSE.txt": "resources/fonts/NUNITO-LICENSE.txt",
     "JETBRAINSMONO-LICENSE.txt": "resources/fonts/JETBRAINSMONO-LICENSE.txt",
 }
-LICENSE_NAME = re.compile(r"(^|/)(licen[sc]e|copying|notice|ofl|third_party)", re.I)
+LICENSE_NAME = re.compile(r"(^|/)(licen[sc]e|copying|notice|ofl|third_party|mit(?:-0)?-.*\.txt$)", re.I)
 
 
 def licenses_text(ident: dict, docs: dict[str, tuple[bytes, int]]) -> str:

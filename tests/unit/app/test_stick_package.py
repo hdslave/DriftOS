@@ -654,6 +654,19 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(docs[shared_license], self.license_text)
         self.assertIn(shared_license, docs["PLUGINS.txt"].decode().splitlines())
 
+    def test_individual_mit_notices_reach_the_stick_and_the_manuals(self):
+        notices = {"MIT-CLAP.txt": b"CLAP notice", "MIT-0-dr-flac.txt": b"Decoder notice"}
+        self.set_release(extra=[("PluginDocs/Test-docs/" + name, body) for name, body in notices.items()],
+                         docs_folder="Test-docs", docs_root="PluginDocs")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        docs = self.documents()
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            licenses = archive.read(LICENSES)
+        for name, body in notices.items():
+            self.assertIn(body, licenses)
+            self.assertEqual(docs["plug-ins/Test/" + name], body)
+
     def test_pinned_release_notices(self):
         path = "PluginDocs/Test-docs/LICENSES.txt"
         notices = b"MIT and font notices"

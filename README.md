@@ -46,7 +46,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 ## New in 0.0.8
 
-**0.0.8-fix1** stops all samples on the first STOP by default and lets effects ring until the second.
+**0.0.8-fix1** stops all samples and plug-in instruments on the first STOP by default. Only effects ring until the second.
 It puts stock packages where the stock player can find them on either disk. SAVE TO stays visible with a computer
 connected. Classic HOME uses the same size for deck and sample names. The PROJECT icon and page captions stay
 consistent across themes. In UTILITY, hold SHIFT and turn the selector to move vertically within a column.
@@ -67,7 +67,7 @@ open there again. The list of 0.0.7 is in
 | Play patterns in new ways | Hold several pattern keys to chain them. A track can run forwards, backwards or in other [directions](#sequencing-and-automation). |
 | Record while the song plays | [LIVE SAMPLING](#live-sampling) records one track to a pad and keeps the take going when you leave the page. |
 | Move a project | SAVE copies a project's samples into its folder. **SAVE AS PACKAGE › DRIFTOS** also packs the plug-ins and the files they play. [SAVE TO](#save-on-the-stick-or-inside-the-sp-16) chooses the stick or the internal storage. |
-| Add sounds | Eight more [plug-ins](#install-clap-plug-ins) come with DriftOS, twenty-two in all, and SELECT PLUGIN sorts them into categories. |
+| Add sounds | The 23 [plug-ins](#install-clap-plug-ins) include Palette in 0.0.8-fix1, and SELECT PLUGIN sorts them into categories. |
 | Change the look | The [CLOUD POP](#themes) theme, and pads in the stock colors with [PAD PALETTE](#playback-and-panel-controls). |
 
 **What sounds or works differently**
@@ -1085,7 +1085,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped,
   and REC and STOP keep a dim light while they are off; TRACKS goes back to HOME from any other screen.
 - **STOP BUTTON** (UTILITY › PLAYBACK) controls the first STOP. By default it stops the sequence, all samples
-  including one-shots, and touch strip REPEAT. Effect tails ring until the second press, which cuts everything.
+  including one-shots, plug-in instruments and touch strip REPEAT. Only effect tails ring until the second press,
+  which cuts everything.
   A LOOP AFTER REC take starts again with PLAY. A new pad hit restarts REPEAT.
   **SAMPLES ON FIRST PRESS** offers **STOP ALL** (default), **STOP LOOPS** (one-shots ring) and **PLAY ON**.
   Turn **FIRST PRESS CUTS REPEAT** off to keep REPEAT going. Turn **FIRST PRESS CUTS ALL** on to cut effects too.
@@ -1910,7 +1911,8 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-All plug-ins are in `Plugins/` at the root of the stick. The launcher installs twenty-two plug-ins.
+All plug-ins are in `Plugins/` at the root of the stick. The launcher installs 23 plug-ins.
+Palette 0.1.1 joins them in 0.0.8-fix1. Play its six built-in Studies or load a SoundFont or SFZ instrument.
 Cirrus works as a granular effect and as an instrument you can play from the pads.
 re:encode cuts the last bars into eight steps and repeats, swaps or reverses them, with clear or rough echoes.
 Projects saved with re:encode 0.2.0 do not open in 0.1.0.

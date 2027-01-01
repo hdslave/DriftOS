@@ -262,7 +262,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 A reverb can ring after the samples stop. The second STOP is the quickest way to establish silence before your next test.
 
 | PLAY in motion | Pauses and fades ordinary loops. On resume they wait for a new trigger. A LOOP AFTER REC take follows the phrase. One-shots, tails and strip REPEAT can continue. |
-| First STOP | Ends the run. By default it stops all samples, including one-shots, strip REPEAT and DECK tracks. Effects ring out. A new pad hit restarts repeat. |
+| First STOP | Stops one-shots, loops, plug-in instruments, strip REPEAT and DECK tracks by default. Only effects ring out. A pad hit restarts repeat. |
 | Second STOP | Cuts voices and tails. Use this after testing a long delay or a latched effect. |
 | GATE PLAY | From stop, hold STOP and press PLAY on the same device. Hear step 1 immediately, without count-in. Release PLAY to cut and return to the start. Release STOP first instead and the song plays on. |
 
@@ -1140,7 +1140,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-**Plugins/** has twenty-two plug-ins. Their guides are in the ZIP that ends in **-docs.zip**. Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals are new in 0.0.8.
+**Plugins/** has 23 plug-ins, including Palette in 0.0.8-fix1. Find their guides in **-docs.zip**.
 
 @bundle
 
