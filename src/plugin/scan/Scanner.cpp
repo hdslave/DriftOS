@@ -9,6 +9,7 @@
 #include "base/os/File.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
+#include "base/os/Time.h"
 
 #include <algorithm>
 #include <array>
@@ -212,27 +213,18 @@ const ScannedPlugin* Scanner::plugin(const std::string& pluginId, std::string* b
     return nullptr;
 }
 
+struct Scanner::Check
+{
+    std::size_t file = 0; // in the files of check()
+    std::string result, log;
+    std::int64_t deadline = 0;
+    base::os::Child child;
+};
+
 const ScannedFile& Scanner::scan(const std::string& path)
 {
-    std::uint64_t size = 0;
-    std::int64_t mtime = 0;
     ScannedFile& s = slot(path);
-    if (! fileStamp(path, size, mtime))
-    {
-        s = {};
-        s.path = path;
-        s.blocked = "The plug-in file cannot be read";
-        return s;
-    }
-    const bool same = s.size == size && s.mtime == mtime;
-    if (s.fromCache && same && (s.failures == 0 || s.failures >= kFailures))
-        return s;
-    if (! s.fromCache && same && (! s.plugins.empty() || ! s.blocked.empty()))
-        return s; // scanned in this session
-    const int before = same ? s.failures : 0;
-    s = probe(path, size, mtime);
-    if (s.failures > 0)
-        s.failures += before;
+    check({&s, 1});
     return s;
 }
 
@@ -243,15 +235,17 @@ void Scanner::scanAll(const std::vector<std::string>& dirs)
     for (auto& f : files_)
         cached.emplace(f.path, std::move(f));
     files_.clear();
-    const auto paths = findBinaries(dirs, opt_.documentationFolder);
-    files_.reserve(paths.size());
-    std::unordered_map<std::string, std::string> winners;
-    for (const auto& path : paths)
+    for (const auto& path : findBinaries(dirs, opt_.documentationFolder))
     {
         if (auto found = cached.find(path); found != cached.end())
             files_.push_back(std::move(found->second));
-        scan(path);
-        auto& file = files_.back();
+        else
+            files_.emplace_back().path = path;
+    }
+    check(files_);
+    std::unordered_map<std::string, std::string> winners;
+    for (auto& file : files_)
+    {
         if (! file.blocked.empty())
             continue;
         for (auto& p : file.plugins)
@@ -259,14 +253,48 @@ void Scanner::scanAll(const std::vector<std::string>& dirs)
             p.shadowedBy.clear();
             if (! p.usable())
                 continue;
-            const auto [winner, first] = winners.emplace(p.info.id, path);
+            const auto [winner, first] = winners.emplace(p.info.id, file.path);
             if (! first)
             {
                 p.shadowedBy = winner->second;
-                APP_LOG_WARN(kTag, "%s: ignoring duplicate plug-in %s (using %s)", path.c_str(), p.info.id.c_str(),
-                             p.shadowedBy.c_str());
+                APP_LOG_WARN(kTag, "%s: ignoring duplicate plug-in %s (using %s)", file.path.c_str(),
+                             p.info.id.c_str(), p.shadowedBy.c_str());
             }
         }
+    }
+}
+
+void Scanner::check(std::span<ScannedFile> files)
+{
+    const auto most = static_cast<std::size_t>(std::max(1, opt_.atOnce));
+    std::vector<Check> running;
+    for (std::size_t next = 0; next < files.size() || ! running.empty();)
+    {
+        while (next < files.size() && running.size() < most)
+        {
+            if (auto started = begin(files[next]))
+            {
+                started->file = next;
+                running.push_back(std::move(*started));
+            }
+            ++next;
+        }
+        bool ended = false;
+        for (auto c = running.begin(); c != running.end();)
+        {
+            const bool late = base::os::monotonicNs() >= c->deadline;
+            const auto status = c->child.wait(0);
+            if (! status && ! late)
+            {
+                ++c;
+                continue;
+            }
+            finish(files[c->file], *c, status);
+            c = running.erase(c);
+            ended = true;
+        }
+        if (! ended && ! running.empty())
+            base::os::sleepForNs(2'000'000);
     }
 }
 
@@ -317,81 +345,114 @@ void Scanner::unblock(const std::string& path)
                  files_.end());
 }
 
-ScannedFile Scanner::probe(const std::string& path, std::uint64_t size, std::int64_t mtime)
+namespace
 {
-    ScannedFile out;
-    out.path = path;
-    out.size = size;
-    out.mtime = mtime;
-    const auto block = [&](std::string why, std::string detail, bool unfinished) {
-        out.blocked = std::move(why);
-        out.detail = std::move(detail);
-        out.failures = unfinished ? 1 : 0;
-        APP_LOG_WARN(kTag, "%s: %s (%s)", path.c_str(), out.blocked.c_str(), out.detail.c_str());
-        return out;
-    };
+void block(ScannedFile& file, std::string why, std::string detail, bool unfinished)
+{
+    file.blocked = std::move(why);
+    file.detail = std::move(detail);
+    file.failures = unfinished ? file.failures + 1 : 0;
+    APP_LOG_WARN(kTag, "%s: %s (%s)", file.path.c_str(), file.blocked.c_str(), file.detail.c_str());
+}
+} // namespace
+
+// Starts a binary's check in a child process. Nothing when the answer is there already.
+std::optional<Scanner::Check> Scanner::begin(ScannedFile& file)
+{
+    std::uint64_t size = 0;
+    std::int64_t mtime = 0;
+    const std::string path = file.path;
+    if (! fileStamp(path, size, mtime))
+    {
+        file = {};
+        file.path = path;
+        file.blocked = "The plug-in file cannot be read";
+        return {};
+    }
+    const bool same = file.size == size && file.mtime == mtime;
+    if (file.fromCache && same && (file.failures == 0 || file.failures >= kFailures))
+        return {};
+    if (! file.fromCache && same && (! file.plugins.empty() || ! file.blocked.empty()))
+        return {}; // scanned in this session
+    const int failures = same ? file.failures : 0;
+    file = {};
+    file.path = path;
+    file.size = size;
+    file.mtime = mtime;
+    file.failures = failures;
 
     auto elf = readElf(path);
     if (! elf)
-        return block(elf.error().message, elf.error().detail, true);
+        return block(file, elf.error().message, elf.error().detail, true), std::nullopt;
     if (const ElfInfo* host = hostElf(); host != nullptr)
     {
         if (auto ok = checkCompatible(elf.value(), *host, opt_.abi); ! ok)
-            return block(ok.error().message, ok.error().detail, false);
+            return block(file, ok.error().message, ok.error().detail, false), std::nullopt;
     }
     else if (opt_.abi.unit)
-        return block("The host's ARM ABI could not be checked", base::os::executablePath(), false);
+        return block(file, "The host's ARM ABI could not be checked", base::os::executablePath(), false), std::nullopt;
 
+    Check c;
     const std::string stem = opt_.workDir + "/clap-probe-" + std::to_string(base::os::processId()) + "-" +
                              std::to_string(++serial_);
-    const std::string result = stem + ".txt", log = stem + ".log";
+    c.result = stem + ".txt";
+    c.log = stem + ".log";
     std::vector<std::string> args = opt_.probeArgs;
     args.push_back(path);
-    args.push_back(result);
+    args.push_back(c.result);
     ++probes_;
-    auto child = base::os::Child::spawn(opt_.probeExe, args, log);
+    auto child = base::os::Child::spawn(opt_.probeExe, args, c.log);
     if (! child)
-        return block("The plug-in could not be checked", child.error().message + " " + child.error().detail, true);
-    const auto status = child.value().wait(opt_.timeoutNs);
+        return block(file, "The plug-in could not be checked", child.error().message + " " + child.error().detail, true),
+               std::nullopt;
+    c.child = std::move(child.value());
+    c.deadline = base::os::monotonicNs() + opt_.timeoutNs;
+    return c;
+}
+
+// What the child answered. No `status`: it was still running at its deadline.
+void Scanner::finish(ScannedFile& file, Check& check, std::optional<int> status)
+{
     std::error_code ec;
     if (! status)
     {
-        child.value().kill();
-        fs::remove(result, ec);
-        return block("The plug-in hangs while loading",
-                     "no answer in " + std::to_string(opt_.timeoutNs / 1'000'000) + " ms (log: " + log + ")", true);
+        check.child.kill();
+        fs::remove(check.result, ec);
+        return block(file, "The plug-in hangs while loading",
+                     "no answer in " + std::to_string(opt_.timeoutNs / 1'000'000) + " ms (log: " + check.log + ")", true);
     }
     constexpr int kSignalBase = 128;
     if (*status > kSignalBase)
     {
-        fs::remove(result, ec);
-        return block("The plug-in crashes while loading",
-                     "probe killed by signal " + std::to_string(*status - kSignalBase) + " (log: " + log + ")", true);
+        fs::remove(check.result, ec);
+        return block(file, "The plug-in crashes while loading",
+                     "probe killed by signal " + std::to_string(*status - kSignalBase) + " (log: " + check.log + ")",
+                     true);
     }
-    auto bytes = base::os::readFile(result);
-    fs::remove(result, ec);
+    auto bytes = base::os::readFile(check.result);
+    fs::remove(check.result, ec);
     if (*status != 0 || ! bytes)
-        return block("The plug-in could not be checked", "probe exit status " + std::to_string(*status), true);
-    fs::remove(log, ec);
+        return block(file, "The plug-in could not be checked", "probe exit status " + std::to_string(*status), true);
+    fs::remove(check.log, ec);
     const auto ls = lines(bytes.value());
     if (ls.empty() || splitFields(ls.front()).front() != kProbeMagic || ls.back() != "end")
-        return block("The plug-in could not be checked", "incomplete probe result", true);
+        return block(file, "The plug-in could not be checked", "incomplete probe result", true);
     for (std::size_t i = 1; i + 1 < ls.size(); ++i)
     {
         const auto f = splitFields(ls[i]);
         if (f.front() == "error")
-            return block(f.size() > 1 ? f[1] : "error", f.size() > 2 ? f[2] : "", false);
+            return block(file, f.size() > 1 ? f[1] : "error", f.size() > 2 ? f[2] : "", false);
         ScannedPlugin p;
         if (parsePluginLine(f, p))
         {
-            p.info.path = path;
-            out.plugins.push_back(std::move(p));
+            p.info.path = file.path;
+            file.plugins.push_back(std::move(p));
         }
     }
-    if (out.plugins.empty())
-        return block("The file holds no plug-ins", "", false);
-    APP_LOG_INFO(kTag, "%s: %zu plug-in(s)", path.c_str(), out.plugins.size());
-    return out;
+    if (file.plugins.empty())
+        return block(file, "The file holds no plug-ins", "", false);
+    file.failures = 0;
+    APP_LOG_INFO(kTag, "%s: %zu plug-in(s)", file.path.c_str(), file.plugins.size());
 }
 
 // file <path> <size> <mtime> <failures> <blocked> <detail>, followed by its plugin lines.

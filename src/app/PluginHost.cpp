@@ -8,6 +8,7 @@
 #include "base/Sha256.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
+#include "base/os/Thread.h"
 #include "base/os/Time.h"
 #include "domain/FxEdits.h"
 #include "domain/ParamReferences.h"
@@ -30,6 +31,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <thread>
 
 namespace app
 {
@@ -315,6 +317,23 @@ void PluginHost::detach(Document& document)
     document.setBeforeSave({});
     document.setCompanions({});
     document.setPluginFiles({});
+}
+
+void PluginHost::scanAtBoot()
+{
+    constexpr int kAtOnce = 4; // the unit's cores; each check loads the program and one plug-in
+    const auto one = opt_.scan.atOnce;
+    opt_.scan.atOnce = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, kAtOnce);
+    // A check inherits the cores of the thread that starts it, and the UI's is tied to one.
+    auto scan = base::os::Thread::start({.name = "plug-in scan", .stackBytes = 1024 * 1024}, [this] {
+        base::os::widenCurrentAffinity();
+        startScan(false);
+    });
+    if (scan)
+        scan.value().join();
+    else
+        startScan(false);
+    opt_.scan.atOnce = one;
 }
 
 void PluginHost::startScan(bool background)

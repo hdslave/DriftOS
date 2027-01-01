@@ -1,9 +1,10 @@
 // Finds and probes the CLAP plug-ins on the search path (plan §10.2). Each binary is checked as a file first
 // (ElfCheck), then loaded in a probe process (Probe) with a timeout, so one that crashes or hangs is blocklisted with
-// the reason instead of taking the app down. Results are cached by (path, size, modification time), blocklist
-// included: a binary is probed again only once it changed (or after unblock()). A check that did not finish (a crash, no
-// answer, a file that could not be read) may have been bad luck, a slow stick or no memory left, so the next start
-// repeats it once before the blocklist keeps it. Main / worker thread; not real-time.
+// the reason instead of taking the app down. Several can be checked side by side; the files keep their order. Results
+// are cached by (path, size, modification time), blocklist included: a binary is probed again only once it changed
+// (or after unblock()). A check that did not finish (a crash, no answer, a file that could not be read) may have been
+// bad luck, a slow stick or no memory left, so the next start repeats it once before the blocklist keeps it. Main /
+// worker thread; not real-time.
 #pragma once
 
 #include "plugin/scan/ElfCheck.h"
@@ -11,6 +12,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -35,6 +38,7 @@ struct ScanOptions
     std::string probeExe;                                  // the executable that understands kProbeFlag
     std::vector<std::string> probeArgs {kProbeFlag};       // before <binary> <result file>
     std::int64_t timeoutNs = 30'000'000'000;               // per binary
+    int atOnce = 1;                                        // how many binaries scanAll() checks side by side
     std::string cacheFile;                                 // empty = no cache
     std::string workDir;                                   // probe result / log files (default: the temp dir)
     AbiPolicy abi {};
@@ -68,7 +72,10 @@ public:
     base::Result<void> saveCache() const;
 
 private:
-    ScannedFile probe(const std::string& path, std::uint64_t size, std::int64_t mtime);
+    struct Check; // one binary in its probe process
+    std::optional<Check> begin(ScannedFile& file);
+    void finish(ScannedFile& file, Check& check, std::optional<int> status);
+    void check(std::span<ScannedFile> files); // every one of them that the cache does not answer for
     ScannedFile& slot(const std::string& path);
 
     ScanOptions opt_;

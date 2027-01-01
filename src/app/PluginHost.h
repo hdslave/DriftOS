@@ -221,7 +221,7 @@ public:
     bool keepsNote(int scene, int track, int played, int held); // domain::NoteKeeper: what the instrument says
 
     bool audioLoadHigh() const; // UI redraws use the latest audio period's DSP load.
-    void scanAtBoot() { startScan(false); } // synchronous, before audio starts
+    void scanAtBoot(); // synchronous, before audio starts: the checks may use every core
     void requestScan() { startScan(opt_.background); } // first use if boot skipped the scan
     std::uint64_t scanGeneration() const noexcept { return scanGeneration_; }        // +1 per finished scan
     // Paced loading's loader (null when off): what it has read, opened and locked, and how.

@@ -294,6 +294,59 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
     CHECK_FALSE(d.loadCache());
 }
 
+// The first start after an update checks every plug-in. Side by side they give what they give one by one, in the same
+// order, and one that hangs holds none of the others up.
+TEST_CASE("scanner: checks side by side", "[plugin][scan][serial]")
+{
+    TempDir t;
+    const std::string dir = fs::path(plugintest::exampleSynth()).parent_path().string();
+    const auto copies = fs::path(t.path) / "copies";
+    fs::create_directories(copies);
+    for (const char* name : {"a.clap", "b.clap"}) // duplicates: the first search root's file wins
+        fs::copy_file(plugintest::exampleSynth(), copies / name);
+    const std::vector<std::string> dirs {copies.string(), dir};
+
+    Scanner one(shortOptions(t));
+    one.scanAll(dirs);
+    auto sideBySide = shortOptions(t);
+    sideBySide.atOnce = 4;
+    Scanner four(sideBySide);
+    four.scanAll(dirs);
+    CHECK(four.probesRun() == one.probesRun());
+    REQUIRE(four.files().size() == one.files().size());
+    int plugins = 0, blocked = 0, shadowed = 0;
+    for (std::size_t i = 0; i < one.files().size(); ++i)
+    {
+        const auto &a = one.files()[i], &b = four.files()[i];
+        INFO(a.path);
+        CHECK(b.path == a.path);
+        CHECK(b.size == a.size);
+        CHECK(b.mtime == a.mtime);
+        CHECK(b.blocked == a.blocked);
+        CHECK(b.failures == a.failures);
+        blocked += a.blocked.empty() ? 0 : 1;
+        REQUIRE(b.plugins.size() == a.plugins.size());
+        for (std::size_t k = 0; k < a.plugins.size(); ++k)
+        {
+            CHECK(pluginLine(b.plugins[k]) == pluginLine(a.plugins[k]));
+            CHECK(b.plugins[k].info.path == a.plugins[k].info.path);
+            CHECK(b.plugins[k].shadowedBy == a.plugins[k].shadowedBy);
+            ++plugins;
+            shadowed += a.plugins[k].shadowedBy.empty() ? 0 : 1;
+        }
+    }
+    CHECK(plugins >= 3);
+    CHECK(blocked >= 2); // the crash and the hang
+    CHECK(shadowed >= 2);
+
+    // The cache answers for all but the two that did not finish.
+    REQUIRE(four.saveCache());
+    Scanner again(sideBySide);
+    REQUIRE(again.loadCache());
+    again.scanAll(dirs);
+    CHECK(again.probesRun() == 2);
+}
+
 // A slow stick or a moment without memory ends a check as a broken plug-in does. That one failure used to keep a good
 // plug-in out of the list for as long as its file did not change.
 TEST_CASE("scanner: a check that did not finish is repeated once at the next start", "[plugin][scan]")
