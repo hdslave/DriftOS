@@ -454,6 +454,7 @@ void DeckHost::followTrack(Deck& deck)
     player.setSync(t.sync);
     player.setQuantize(t.quantize);
     player.setNudge(t.nudge);
+    player.setFollowStop(t.followStop);
     const bool another = std::exchange(deck.scene, scene_) != scene_;
     if (const auto cues = cuesOf(t); another || deck.cues != cues)
     {

@@ -262,7 +262,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 A sequencer can be stopped while a cymbal decays. The second STOP is the quickest way to establish silence before your next test.
 
 | PLAY in motion | Pauses and fades ordinary loops. On resume they wait for a new trigger. A LOOP AFTER REC take follows the phrase. One-shots, tails and strip REPEAT can continue. |
-| First STOP | Ends the run. By default loops fade and strip REPEAT stops. A fresh pad hit restarts repeat. One-shots and effect tails can finish naturally. |
+| First STOP | Ends the run. By default loops fade, strip REPEAT stops and DECK tracks stop. A fresh pad hit restarts repeat. One-shots and effect tails can finish naturally. |
 | Second STOP | Cuts voices and tails. Use this after testing a long delay or a latched effect. |
 | GATE PLAY | From stop, hold STOP and press PLAY on the same device. Hear step 1 immediately, without count-in. Release PLAY to cut and return to the start. Release STOP first instead and the song plays on. |
 
@@ -1265,6 +1265,8 @@ Arm **REC** and tap lit SLICE pads or on-screen cues. The piano roll records cue
 
 The song goes through the track's effects, sends, mute and fader like any other track. A deck's DEVICE CHAIN takes three devices. Two decks can be open in a scene. A third one says so and stays silent. The song plays on into a scene that has the same song on the same track, and pauses in one that does not.
 
+**STOP and a deck.** STOP stops the song where it is. PLAY does not start it again: a hot cue in the sequence does, or you do. To let a deck play on over STOP, tap **STOP** under MUTE in its TRACK MENU, twice the first time, until it says OFF. Each deck has its own setting, saved with the project.
+
 > RENDER leaves DECK tracks out. To print a song with the mix, record it with RESAMPLE.
 
 ## Cue, sync, nudge and scratch a deck {deckplay}
@@ -1295,7 +1297,7 @@ On the full DECK page, tap **LOOPS**. The sixteen hot-cue keys turn into loop ke
 | LOOP IN, LOOP OUT | Set the start, then the end, by ear. With QUANTIZE on, both land on the beat. |
 | HALVE, DOUBLE | Make the running loop half or twice as long. Its start stays. |
 | EXIT, RELOOP | Leave the loop and play on. The same key then starts the last loop again. |
-| SLIP | The song keeps running silently while you loop, scratch, pause or hold a hot cue. When you stop, it is where it would have been. |
+| SLIP | The song keeps running silently while you loop, scratch, pause or hold a hot cue. Then it goes on where it would have been by now. After a long loop or a distant cue it can take a moment to load, and still comes back on time. |
 | -4, +4 | On the large waveform, with the hot cues too: jump four beats back or ahead. With SHIFT, sixteen. |
 
 1. Play the song and tap **4 BEATS**. The key lights up, the loop shows as a band on both waveforms, and LOOP 4 stands above the time left.

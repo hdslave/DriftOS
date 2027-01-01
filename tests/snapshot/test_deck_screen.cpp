@@ -225,6 +225,34 @@ TEST_CASE("snapshot.deck: SEQUENCE is a key under TRACK MENU's pad, with a song 
     CHECK(fx.shell->current().id == "track.sequence");
 }
 
+TEST_CASE("snapshot.deck: STOP under MUTE says whether DriftOS's STOP stops the song", "[snapshot][deck][deck-stop]")
+{
+    DeckScreen fx(GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::CloudPop));
+    fx.view = {.state = DeckView::State::Ready, .name = "Song", .track = 4};
+    const auto scope = fx.shell->state().trackScope();
+    const gui::RectF chip {456, 210, 112, 28};
+    const auto shows = [&](std::string_view text) {
+        const auto& frame = fx.settle();
+        return std::any_of(frame.commands().begin(), frame.commands().end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && frame.textOf(c) == text && c.rect.x >= chip.x &&
+                   c.rect.x <= chip.right() && c.rect.y >= chip.y - 8 && c.rect.y <= chip.bottom();
+        });
+    };
+    REQUIRE(fx.shell->open("track.menu"));
+    CHECK(shows("STOP"));
+    CHECK(shows("ON"));
+    const auto tap = [&] { fx.tap(chip.x + chip.w / 2, chip.y + chip.h / 2); };
+    tap(); // the first one chooses it and binds its knob
+    CHECK(fx.values.get(gui::screens::kDeckFollowStopKey, scope) == 1.0f);
+    CHECK(fx.drew("STOP BUTTON"));
+    tap();
+    CHECK(fx.values.get(gui::screens::kDeckFollowStopKey, scope) == 0.0f);
+    CHECK(shows("OFF"));
+    fx.picture("stop-off");
+    tap();
+    CHECK(fx.values.get(gui::screens::kDeckFollowStopKey, scope) == 1.0f);
+}
+
 TEST_CASE("snapshot.deck: a finger on the whole song aims, and only its lift jumps", "[snapshot][deck]")
 {
     const bool full = GENERATE(false, true);

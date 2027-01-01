@@ -265,15 +265,30 @@ void DeckSource::push(const notes::NoteEvent& e) noexcept
     hits_[static_cast<std::size_t>(hitCount_++)] = c;
 }
 
-void DeckSource::allNotesOff(int) noexcept
+// A fade, then a pause, SLIP's song included.
+void DeckSource::halt() noexcept
 {
     rest();
     playing_ = cueing_ = false;
     hand_.held = nudged_.held = false;
     diversion_ = Slip::Off;
     loop_.returning = -1;
+}
+
+void DeckSource::allNotesOff(int) noexcept
+{
+    halt();
     hitCount_ = 0;
     pad_->stop();
+}
+
+void DeckSource::transportStopped(bool all) noexcept
+{
+    if (! followStop_.load(std::memory_order_relaxed))
+        return;
+    halt();
+    if (all) // the first STOP lets an echo of the pad ring out
+        pad_->stop();
 }
 
 void DeckSource::drop(const BlockContext&) noexcept

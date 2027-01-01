@@ -450,6 +450,99 @@ TEST_CASE("deck: only a full step assigned to a set hot cue launches the song", 
     CHECK_FALSE(song.deck->nextMark(mark));
 }
 
+TEST_CASE("deck: STOP stops a song as it does the rest, and only a sequenced cue or a hand starts it again",
+          "[engine][deck][deck-stop]")
+{
+    using engine::TransportCmd;
+    Song song(2000000, 44100, tone(300), 19);
+    Rig rig;
+    rig.songs = {&song};
+    rig.type(0, 2, model::TrackType::Deck);
+    REQUIRE(song.deck->installInto(*rig.bridge, 0, 2));
+    auto& d = *song.deck;
+    const auto playing = [&] { return d.state().playing; };
+    const auto stop = [&] {
+        rig.bridge->transport(TransportCmd::Stop, 1.0);
+        const auto out = rig.run(8);
+        CHECK(worstStep(out) < 0.05f); // a fade
+        return out;
+    };
+    d.setPlaying(true);
+    rig.run(50);
+    // With the sequencer at a stand: STOP is still STOP.
+    stop();
+    CHECK_FALSE(playing());
+    const auto place = d.state().position;
+    CHECK(peak(rig.run(50)) == 0.0f);
+    CHECK(d.state().position == place);
+
+    // PLAY leaves it alone, and so does the pause of the PLAY key.
+    rig.bridge->transport(TransportCmd::Play);
+    CHECK(peak(rig.run(50)) == 0.0f);
+    CHECK_FALSE(playing());
+    d.setPlaying(true);
+    rig.run(20);
+    rig.bridge->transport(TransportCmd::Pause, 1.0);
+    rig.run(20);
+    CHECK(playing());
+    rig.bridge->transport(TransportCmd::Continue);
+    rig.run(20);
+    stop();
+    CHECK_FALSE(playing());
+
+    // A cue in the pattern starts it, in every run. (Not the block of STOP: that comes first.)
+    d.setHotCue(4, 100000);
+    model::Pattern pattern;
+    pattern.cells[2][1].trig = model::Trig::Full;
+    pattern.setLock({1, 2, model::LockSlot::Slice, 4});
+    REQUIRE(rig.bridge->installRaw(engine::bridge::InstallKind::Pattern, 0, 0, engine::seq::buildPattern(pattern),
+                                    &engine::seq::destroyPattern));
+    rig.run(4);
+    for (int k = 0; k < 2; ++k)
+    {
+        rig.bridge->transport(TransportCmd::Play);
+        rig.run(20);
+        CHECK_FALSE(playing());
+        rig.run(200);
+        CHECK(playing());
+        CHECK(d.state().position > 100000);
+        stop();
+        CHECK_FALSE(playing());
+    }
+
+    // SLIP's song stops too, and a loop stays set. A finger on the song has lost it.
+    song.grid->publish({22050, 0});
+    d.loop(base::LoopAction::Slip);
+    d.setPlaying(true);
+    rig.run(400);
+    d.loop(base::LoopAction::Auto, 8);
+    rig.run(400);
+    REQUIRE(d.state().loop.returning >= 0);
+    stop();
+    CHECK_FALSE(playing());
+    CHECK(d.state().loop.active);
+    CHECK(d.state().loop.returning == -1);
+    d.setPlaying(true);
+    rig.run(20);
+    d.grab(true);
+    rig.run(20);
+    stop();
+    rig.run(20);
+    CHECK_FALSE(playing());
+    CHECK_FALSE(d.state().held);
+    d.grab(false);
+    CHECK(peak(rig.run(20)) == 0.0f);
+
+    // Told not to follow, it plays over every STOP.
+    d.setFollowStop(false);
+    d.setPlaying(true);
+    rig.run(20);
+    stop();
+    stop();
+    CHECK(playing());
+    CHECK(peak(rig.run(20)) > 0.4f);
+}
+
 TEST_CASE("deck: two recorded cue notes on one step jump in time order", "[engine][deck][deck-seq]")
 {
     Song song(200000, 44100, tone(300), 18);

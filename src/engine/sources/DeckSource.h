@@ -2,8 +2,9 @@
 // DJ's media player has it: play, pause, seek, a cue point and hot cues, a TEMPO that takes the pitch along, SYNC, a
 // hand on the record, a change of key, and an XY pad of its own.
 //
-// A deck runs independently of the transport. Only steps with a cue number recall a hot cue. The track's pad (or its
-// MIDI note) plays and pauses it. SLICE pads are its hot cues and SCALE pads its key (NoteEvent::deck). Every
+// A deck runs independently of the transport, but for STOP, which stops it too (setFollowStop). PLAY does not start it:
+// a step with a cue number does, which recalls that hot cue, or a hand. The track's pad (or its MIDI note) plays and
+// pauses it. SLICE pads are its hot cues and SCALE pads its key (NoteEvent::deck). Every
 // start, stop and jump fades over kFadeFrames, so none of them clicks. A jump into the part of the song that is decoded
 // is immediate; elsewhere the deck is silent until some of the new place is there. Playback also waits, silent, when
 // the decoded part runs out (a slow stick), and goes on from there.
@@ -116,6 +117,7 @@ public:
     void seek(std::int64_t frame) noexcept;
     void setTempo(double percent) noexcept; // −kMaxTempo … kMaxTempo, 0 = as recorded; not heard while SYNC leads
     void setSync(bool on) noexcept { sync_.store(on, std::memory_order_relaxed); }
+    void setFollowStop(bool on) noexcept { followStop_.store(on, std::memory_order_relaxed); }
     void setBeatOne(std::int64_t frame) noexcept { beatOne_.store(frame, std::memory_order_relaxed); }
     void setQuantize(bool on) noexcept { quantize_.store(on, std::memory_order_relaxed); } // cues land on beats
     void setKey(int semitones) noexcept;
@@ -149,6 +151,7 @@ public:
     // ---- audio thread ----
     void push(const notes::NoteEvent&) noexcept override;
     void allNotesOff(int frame) noexcept override; // the scene or the track's type changed: a fade, then a pause
+    void transportStopped(bool all) noexcept override; // … and so STOP ends it. A loop stays set
     bool render(const BlockContext&, float* l, float* r) noexcept override;
     bool sounding() const noexcept override;
     void drop(const BlockContext&) noexcept override;
@@ -227,6 +230,7 @@ private:
     double bend(double own) noexcept;
     void act(const Command&) noexcept;
     void switchTo(bool on) noexcept;
+    void halt() noexcept;
     void goTo(std::int64_t frame) noexcept;
     Fixed heading() const noexcept; // where it is, or goes next
     std::int64_t here() const noexcept;
@@ -292,7 +296,7 @@ private:
     std::atomic<std::int64_t> seekFrame_ {0}, beatOne_ {-1};
     std::atomic<std::uint32_t> seekSerial_ {0};
     std::atomic<float> tempo_ {0.0f};
-    std::atomic<bool> sync_ {false}, quantize_ {true}, nudge_ {false};
+    std::atomic<bool> sync_ {false}, quantize_ {true}, nudge_ {false}, followStop_ {true};
     std::atomic<std::uint32_t> grab_ {0}; // a serial number << 2 | NUDGE << 1 | on
     std::atomic<double> drag_ {0.0}; // the last report's
     base::rt::SpscQueue<Report, 128> reports_;
