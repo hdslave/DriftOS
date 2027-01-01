@@ -3,14 +3,17 @@
 
 #include "base/Limits.h"
 #include "base/os/File.h"
+#include "services/library/Locations.h"
 #include "services/store/AtomicWriter.h"
 #include "services/store/Pace.h"
 
 #include <algorithm>
 #include <cctype>
+#include <deque>
 #include <map>
 #include <set>
 #include <system_error>
+#include <utility>
 
 namespace services::interop::sp16
 {
@@ -787,29 +790,71 @@ Destination chooseFolderStreamed(const ZipFileReader& reader, const StreamedPack
     return {};
 }
 
+// The samples on their way to the medium. It takes them while the next ones are unpacked, and a few megabytes at most wait
+// for it: what plays from the same disk would wait for them too.
+class OnTheWay
+{
+public:
+    Result<void> add(base::os::OutputFile file, std::uint64_t bytes)
+    {
+        if (auto r = file.beginOut(); ! r)
+            return r;
+        files_.emplace_back(std::move(file), bytes);
+        bytes_ += bytes;
+        while (bytes_ > kMostBytes || files_.size() > kMostFiles)
+        {
+            if (auto r = files_.front().first.awaitOut(); ! r)
+                return r;
+            bytes_ -= files_.front().second;
+            files_.pop_front();
+        }
+        return {};
+    }
+
+private:
+    static constexpr std::uint64_t kMostBytes = 2u << 20;
+    static constexpr std::size_t kMostFiles = 32;
+    std::deque<std::pair<base::os::OutputFile, std::uint64_t>> files_;
+    std::uint64_t bytes_ = 0;
+};
+
+// The folder gets its name once all of it is on the medium: whatever ends this early leaves no folder that looks like the
+// package's. And the medium writes what names the files once, not for each of them.
 Result<void> writeSamplesStreamed(const ZipFileReader& reader, const StreamedPackageMeta& meta,
                                   const fs::path& folder)
 {
-    std::error_code ec;
-    fs::create_directories(folder, ec);
-    if (ec)
-        return base::Error {"Could not create the folder " + folder.filename().string(), ec.message(), ec.value()};
+    const auto failure = [](const std::string& what, const base::Error& e) {
+        return base::Error {"Could not write " + what, e.detail, e.code};
+    };
+    const auto name = folder.filename().string();
+    if (auto r = base::os::makeDirectories(folder.parent_path().string()); ! r)
+        return base::Error {"Could not create the folder " + name, r.error().detail, r.error().code};
+    store::AtomicWriter writer(folder);
+    if (auto r = writer.ready(); ! r)
+        return base::Error {"Could not create the folder " + name, r.error().detail, r.error().code};
+    std::vector<const StreamedEntry*> files;
     for (const auto& f : meta.files)
+        files.push_back(&f);
+    // FAT finds a file by its short name too: one that is called so comes before those that get such a name.
+    std::stable_partition(files.begin(), files.end(), [](const auto* f) { return library::hasShortName(f->name); });
+    OnTheWay onTheWay;
+    for (const auto* f : files)
     {
-        const auto target = folder / f.name;
-        auto staged = store::StagedFile::create(target);
-        if (! staged)
-            return base::Error {"Could not write " + f.name, staged.error().detail, staged.error().code};
-        if (auto r = reader.extractEntry(f.index, staged->file()); ! r)
-            return base::Error {"Could not write " + f.name, r.error().detail, r.error().code};
-        if (auto r = staged->commit(target); ! r)
-            return base::Error {"Could not write " + f.name, r.error().detail, r.error().code};
+        auto out = base::os::OutputFile::create(writer.stagingFile(f->name).string());
+        if (! out)
+            return failure(f->name, out.error());
+        if (auto r = reader.extractEntry(f->index, out.value()); ! r)
+            return failure(f->name, r.error());
+        if (auto r = onTheWay.add(std::move(out.value()), f->usize); ! r)
+            return failure(f->name, r.error());
     }
     if (meta.scenePack)
-        if (auto w = base::os::writeFileSynced((folder / std::string(kScenePackIdEntry)).string(),
-                                               writeContainer(*meta.scenePack));
-            ! w)
-            return base::Error {"Could not write the scene package's id", w.error().detail, w.error().code};
+        if (auto w = writer.writeFile(std::string(kScenePackIdEntry), writeContainer(*meta.scenePack)); ! w)
+            return failure("the scene package's id", w.error());
+    std::error_code ec;
+    fs::remove(folder, ec); // an empty one, else it stays and the next line fails
+    if (auto r = writer.commitNew(); ! r)
+        return failure("the samples of " + name, r.error());
     return {};
 }
 

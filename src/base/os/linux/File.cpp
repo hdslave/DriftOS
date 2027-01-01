@@ -532,12 +532,14 @@ Result<void> OutputFile::truncate(std::int64_t size)
     return {};
 }
 
+// The kernel tells of a write error once: what sync_file_range() says and is not reported, sync() may not see any more. A
+// file system that does not have that call takes the data later, as it would without us.
+static bool tellsOfTheMedium(int error) { return error == EIO || error == ENOSPC || error == EDQUOT; }
+
 Result<void> OutputFile::writeAlong(std::int64_t end)
 {
     constexpr std::int64_t kPiece = 1 << 20;
-    // The kernel tells of a write error once: what is not reported here, sync() may not see any more. A file system that
-    // does not have this call takes the data later, as it would without us.
-    const auto failed = [](int result) { return result != 0 && (errno == EIO || errno == ENOSPC || errno == EDQUOT); };
+    const auto failed = [](int result) { return result != 0 && tellsOfTheMedium(errno); };
     if (end < begun_)
         begun_ = 0;
     for (; end - begun_ >= kPiece; begun_ += kPiece)
@@ -552,6 +554,19 @@ Result<void> OutputFile::writeAlong(std::int64_t end)
             (void) ::posix_fadvise64(fd_, begun_ - kPiece, kPiece, POSIX_FADV_DONTNEED);
         }
     }
+    return {};
+}
+
+Result<void> OutputFile::beginOut() { return out(SYNC_FILE_RANGE_WRITE); }
+Result<void> OutputFile::awaitOut()
+{
+    return out(SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
+}
+
+Result<void> OutputFile::out(unsigned flags)
+{
+    if (::sync_file_range(fd_, 0, 0, flags) != 0 && tellsOfTheMedium(errno))
+        return ioError("Could not write a file", path_);
     return {};
 }
 

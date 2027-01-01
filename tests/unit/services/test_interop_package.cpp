@@ -251,6 +251,40 @@ TEST_CASE("package: opening a .tpkg puts its samples in Samples/[Imported]/<name
     CHECK(fs::is_regular_file(disk / "Samples" / "[Imported]" / "Song (1)" / "kick.wav"));
 }
 
+TEST_CASE("package: a damaged .tpkg leaves no folder that takes the place of the whole one's", "[services][interop]")
+{
+    const fs::path disk = interop_test::runDir() / "pkg-damaged", imported = disk / "Samples" / "[Imported]";
+    fs::create_directories(disk);
+    const Node project = tree({{{0, 0}, "$Int0/%Smp/hat.wav"}, {{0, 1}, "$Int0/%Smp/kick.wav"}, {{0, 2}, "$Int0/%Smp/tom.wav"}});
+    const auto sound = [](std::string_view url) { return noise(url.ends_with("tom.wav") ? 3'000'000 : 9000, url.ends_with("hat.wav") ? 1 : 2); };
+    auto packed = packTree(project, "Song", [&](const std::string& url) -> std::optional<PackSample> {
+        return PackSample {sound(url), bytes("its settings")};
+    });
+    REQUIRE(packed);
+    const auto whole = writePackage(packed.value());
+    REQUIRE(whole);
+    const auto entry = packed->files[2].name;
+    REQUIRE(entry == "kick.wav"); // the samples before it are unpacked when it turns out to be damaged
+    auto damaged = whole.value();
+    const auto name = std::ranges::search(damaged, std::as_bytes(std::span(entry)));
+    REQUIRE(! name.empty());
+    *(name.end() + 100) ^= std::byte {0x10};
+    const auto file = disk / "Song.tpkg";
+    REQUIRE(base::os::writeFileSynced(file.string(), damaged));
+    fs::create_directories(imported / "Song"); // an empty one is no other package's
+    REQUIRE_FALSE(openPackageFile(file, disk, disk / "first"));
+    CHECK((! fs::exists(imported / "Song") || fs::is_empty(imported / "Song")));
+    CHECK(std::distance(fs::directory_iterator(imported), fs::directory_iterator()) <= 1);
+
+    REQUIRE(base::os::writeFileSynced(file.string(), whole.value()));
+    const auto opened = openPackageFile(file, disk, disk / "second");
+    REQUIRE(opened);
+    CHECK(std::distance(fs::directory_iterator(imported), fs::directory_iterator()) == 1);
+    CHECK(std::distance(fs::directory_iterator(imported / "Song"), fs::directory_iterator()) == 6);
+    for (const auto& f : packed->files)
+        CHECK(base::os::readFile((imported / "Song" / f.name).string(), 1 << 24).value() == f.data);
+}
+
 TEST_CASE("package: a project stock firmware saved from it finds the settings in the package",
           "[services][interop][project-io][stock-save]")
 {

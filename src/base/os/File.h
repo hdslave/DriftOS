@@ -171,10 +171,15 @@ public:
     // some megabytes behind. Without it the system collects a large part of the file in memory, and sync() at the end waits
     // for all of that. No promise that anything is on the medium. Written from its beginning again: starts over.
     Result<void> writeAlong(std::int64_t end);
+    // For one of many files, each too short for the above: has the medium take all that was written, without waiting, and
+    // waits for that. They order nothing and put no promise on the medium either: the folder's sync does.
+    Result<void> beginOut();
+    Result<void> awaitOut();
     void dropCache(std::int64_t offset = 0, std::int64_t bytes = 0) const noexcept;
 
 private:
     static Result<OutputFile> open(const std::string& path, int flags);
+    Result<void> out(unsigned flags);
     int fd_ = -1;
     std::string path_; // for the errors
     std::int64_t begun_ = 0; // up to here the medium was told to take it
