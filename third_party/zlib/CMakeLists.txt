@@ -1,6 +1,7 @@
 # zlib 1.3.2 (zlib licence, LICENSE). The library code only (no gz* file I/O, no minizip). Vendored so every target
 # deflates with the same code: re-exported stock projects are byte-identical to what the firmware's JUCE-bundled zlib
 # wrote, whatever the host's or the sysroot's zlib (the unit's wheezy sysroot has 1.2.7).
+# Changed: inffast.c (and .h, and its one call in inflate.c) inflates faster, to the same bytes. Deflating is as it was.
 add_library(app_zlib STATIC adler32.c compress.c crc32.c deflate.c inffast.c inflate.c inftrees.c trees.c uncompr.c
                             zutil.c)
 add_library(app::zlib ALIAS app_zlib)

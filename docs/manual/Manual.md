@@ -1630,7 +1630,7 @@ Samples of up to 40 seconds load into memory. A longer one plays from the drive 
 
 A stick can become read-only after a file-system error. DriftOS can still open its projects, but SAVE fails and says that the DriftOS stick is read-only. Keep that stick in: removing it closes DriftOS and loses unsaved work. If a second stick is connected at the same time, SAVE TO USB can keep the work there. Then switch the unit off, copy the files from the DriftOS stick to a computer and run a disk check on it.
 
-If the power goes during a SAVE, DriftOS may ask you to check the drive. Until you have, keep what ends in **.orphan-1**. It may share data with a project.
+If the power goes during a SAVE or while a stock package opens, DriftOS may ask you to check the drive. Until you have, keep what ends in **.orphan-1**. It may share data with a project.
 
 ## Exchange projects and scenes {interop}
 

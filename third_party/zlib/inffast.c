@@ -1,6 +1,10 @@
 /* inffast.c -- fast decoding
  * Copyright (C) 1995-2026 Mark Adler
  * For conditions of distribution and use, see copyright notice in zlib.h
+ *
+ * Changed for DriftOS: the loop takes up to four bytes of input at once in place of one or two, and then decodes up to
+ * three literals of it. Sounds are nearly all literals, which so take half as many instructions. What comes out is the
+ * same. See INFLATE_FAST_MIN_INPUT and _OUTPUT in inffast.h.
  */
 
 #include "zutil.h"
@@ -23,8 +27,8 @@
    Entry assumptions:
 
         state->mode == LEN
-        strm->avail_in >= 6
-        strm->avail_out >= 258
+        strm->avail_in >= INFLATE_FAST_MIN_INPUT
+        strm->avail_out >= INFLATE_FAST_MIN_OUTPUT
         start >= strm->avail_out
         state->bits < 8
 
@@ -36,17 +40,33 @@
 
    Notes:
 
-    - The maximum input bits used by a length/distance pair is 15 bits for the
-      length code, 5 bits for the length extra, 15 bits for the distance code,
-      and 13 bits for the distance extra.  This totals 48 bits, or six bytes.
-      Therefore if strm->avail_in >= 6, then there is enough input to avoid
-      checking for available input while decoding.
+    - FILL() leaves 24 to 31 bits in hold. It reads four bytes and goes on by three at most. A round of the loop has up
+      to four: before the first code, before a length code that comes after a literal, before the distance code, and
+      before the distance extra. So it reads up to 3 * 3 + 4 = 13 bytes from where it began.
 
-    - The maximum bytes that a single length/distance pair can output is 258
-      bytes, which is the maximum length that can be coded.  inflate_fast()
-      requires strm->avail_out >= 258 for each loop to avoid checking for
-      output space.
+    - That is enough bits each time: two literals have up to 10 bits each (what has more is in the second level of the
+      table), a length has up to 15 for its code and 5 for its extra, a distance code up to 15, and a distance extra, up
+      to 13, asks.
+
+    - A round puts out a literal and a length/distance pair of up to 258 bytes at most, or three literals.
  */
+#define FILL() \
+    do { \
+        hold |= ((unsigned)in[0] | ((unsigned)in[1] << 8) | ((unsigned)in[2] << 16) | ((unsigned)in[3] << 24)) << bits; \
+        in += (31 - bits) >> 3; \
+        bits |= 24; \
+    } while (0)
+
+#define LITERAL() \
+    do { \
+        Tracevv((stderr, here->val >= 0x20 && here->val < 0x7f ? \
+                "inflate:         literal '%c'\n" : \
+                "inflate:         literal 0x%02x\n", here->val)); \
+        hold >>= here->bits; \
+        bits -= here->bits; \
+        *out++ = (unsigned char)(here->val); \
+    } while (0)
+
 void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     struct inflate_state FAR *state;
     z_const unsigned char FAR *in;      /* local strm->next_in */
@@ -61,7 +81,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     unsigned whave;             /* valid bytes in the window */
     unsigned wnext;             /* window write index */
     unsigned char FAR *window;  /* allocated sliding window, if wsize != 0 */
-    unsigned long hold;         /* local strm->hold */
+    unsigned hold;              /* local strm->hold: its 32 bits */
     unsigned bits;              /* local strm->bits */
     code const FAR *lcode;      /* local strm->lencode */
     code const FAR *dcode;      /* local strm->distcode */
@@ -77,10 +97,10 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     /* copy state to local variables */
     state = (struct inflate_state FAR *)strm->state;
     in = strm->next_in;
-    last = in + (strm->avail_in - 5);
+    last = in + (strm->avail_in - (INFLATE_FAST_MIN_INPUT - 1));
     out = strm->next_out;
     beg = out - (start - strm->avail_out);
-    end = out + (strm->avail_out - 257);
+    end = out + (strm->avail_out - (INFLATE_FAST_MIN_OUTPUT - 1));
 #ifdef INFLATE_STRICT
     dmax = state->dmax;
 #endif
@@ -88,7 +108,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     whave = state->whave;
     wnext = state->wnext;
     window = state->window;
-    hold = state->hold;
+    hold = (unsigned)state->hold;
     bits = state->bits;
     lcode = state->lencode;
     dcode = state->distcode;
@@ -98,19 +118,26 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     /* decode literals and length/distances until end-of-block or not enough
        input data or output space */
     do {
-        if (bits < 15) {
-            hold += (unsigned long)(*in++) << bits;
-            bits += 8;
-            hold += (unsigned long)(*in++) << bits;
-            bits += 8;
-        }
+        FILL();
         here = lcode + (hold & lmask);
+        if (here->op == 0) {
+            LITERAL();
+            here = lcode + (hold & lmask);
+            if (here->op == 0) {
+                LITERAL();
+                here = lcode + (hold & lmask);
+                if (here->op == 0 && here->bits <= bits)
+                    LITERAL();
+                continue;
+            }
+            FILL();                             /* here stays as it is */
+        }
       dolen:
         op = (unsigned)(here->bits);
         hold >>= op;
         bits -= op;
         op = (unsigned)(here->op);
-        if (op == 0) {                          /* literal */
+        if (op == 0) {                          /* literal with a long code */
             Tracevv((stderr, here->val >= 0x20 && here->val < 0x7f ?
                     "inflate:         literal '%c'\n" :
                     "inflate:         literal 0x%02x\n", here->val));
@@ -119,22 +146,11 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
         else if (op & 16) {                     /* length base */
             len = (unsigned)(here->val);
             op &= 15;                           /* number of extra bits */
-            if (op) {
-                if (bits < op) {
-                    hold += (unsigned long)(*in++) << bits;
-                    bits += 8;
-                }
-                len += (unsigned)hold & ((1U << op) - 1);
-                hold >>= op;
-                bits -= op;
-            }
+            len += hold & ((1U << op) - 1);
+            hold >>= op;
+            bits -= op;
             Tracevv((stderr, "inflate:         length %u\n", len));
-            if (bits < 15) {
-                hold += (unsigned long)(*in++) << bits;
-                bits += 8;
-                hold += (unsigned long)(*in++) << bits;
-                bits += 8;
-            }
+            FILL();
             here = dcode + (hold & dmask);
           dodist:
             op = (unsigned)(here->bits);
@@ -144,15 +160,9 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             if (op & 16) {                      /* distance base */
                 dist = (unsigned)(here->val);
                 op &= 15;                       /* number of extra bits */
-                if (bits < op) {
-                    hold += (unsigned long)(*in++) << bits;
-                    bits += 8;
-                    if (bits < op) {
-                        hold += (unsigned long)(*in++) << bits;
-                        bits += 8;
-                    }
-                }
-                dist += (unsigned)hold & ((1U << op) - 1);
+                if (bits < op)
+                    FILL();
+                dist += hold & ((1U << op) - 1);
 #ifdef INFLATE_STRICT
                 if (dist > dmax) {
                     strm->msg = (z_const char *)
@@ -296,9 +306,10 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     /* update state and return */
     strm->next_in = in;
     strm->next_out = out;
-    strm->avail_in = (unsigned)(in < last ? 5 + (last - in) : 5 - (in - last));
-    strm->avail_out = (unsigned)(out < end ?
-                                 257 + (end - out) : 257 - (out - end));
+    strm->avail_in = (unsigned)(in < last ? (INFLATE_FAST_MIN_INPUT - 1) + (last - in) :
+                                (INFLATE_FAST_MIN_INPUT - 1) - (in - last));
+    strm->avail_out = (unsigned)(out < end ? (INFLATE_FAST_MIN_OUTPUT - 1) + (end - out) :
+                                 (INFLATE_FAST_MIN_OUTPUT - 1) - (out - end));
     state->hold = hold;
     state->bits = bits;
     return;

@@ -39,6 +39,17 @@
 // writer before it writes over B or copies from it. When a file is found under both names or under none, B.rest becomes
 // an orphan (B/.adding, when it is a new file).
 //
+// commitNew() puts a folder beside what the user has there, such as a sample folder, and recover() is not for such a place:
+// it would take their "Song.bak" for its own. With beginNew() before the first file, tidyNew() clears what a cut leaves,
+// and it has to know what it may delete: a folder on FAT that got longer without its new clusters being written shows what
+// they held before, as names of files whose data is someone else's by now. So:
+//   0. begin:    make an empty B.commit, then B.tmp-… (base::os::makeDirectory); make all its files, empty, and sync it: it
+//                does not get longer any more; B.commit = "stage". Until it says so, B.tmp-… is deleted only when empty.
+//   1. write the files; sync their data, then the table of clusters, then the files' entries
+//   2. publish:  make an empty B; B.commit = "publish"; rename B.tmp-… over it, which changes one sector; delete B.commit
+// With "publish" there, B.tmp-… is deleted only while the empty B is there. Else both can be one folder, and B is where the
+// user moved it on a computer since.
+//
 // Before installation, a failed commit rolls back or leaves recovery files if rollback fails. A sync failure
 // after installation keeps the new bundle and any backup or journal. Single files use writeFileAtomically:
 // <file>.tmp-<pid>-<random> → sync → rename over the target → sync the folder. Worker threads only.
@@ -127,6 +138,9 @@ public:
     bool installed() const noexcept { return done_; }
     // Publish a fresh directory under a parent folder lock. Existing siblings belong to the user.
     base::Result<void> commitNew();
+    // For commitNew(), before the first staged file: a power cut from now on leaves what tidyNew() knows. `files`: the names
+    // of all that will be staged, in no folder of their own.
+    base::Result<void> beginNew(const std::vector<std::string>& files);
     // Publish a single staged file to the fresh target, preserving any existing file.
     base::Result<void> commitNewFile(const Path& name);
 
@@ -140,6 +154,9 @@ public:
     static base::Result<void> finish(const Path& bundle);
     // On start-up: recover() every bundle with leftovers. What was done to all of them.
     static Recovery recoverLeftovers(const Path& folder, Mode mode = Mode::Auto);
+    // Clears what a power cut left of writers that called beginNew(), and nothing else: the rest in `folder` is the user's.
+    // One that is still at work keeps its own.
+    static Recovery tidyNew(const Path& folder, Mode mode = Mode::Auto);
 
     static base::Result<void> writeFileAtomically(const Path& target, std::span<const std::byte> bytes);
     static base::Result<void> writeFileAtomically(const Path& target, std::string_view text);
@@ -199,6 +216,7 @@ private:
     Mode mode_;
     bool together_ = false; // a FAT disk that takes the staged files in one go: syncTogether()
     bool done_ = false, crashed_ = false;
+    std::optional<base::os::FolderLock> atWork_; // since beginNew(): held on the staging folder
     std::optional<base::Error> initError_; // no staging folder: every call fails with it
     std::set<Path> synced_; // staged files that are on the medium already
     std::set<Path> moving_; // files of the own bundle that stay as they are

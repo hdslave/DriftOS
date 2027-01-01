@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cfenv>
 #include <cstdlib>
 #include <cstring>
@@ -543,10 +544,22 @@ TEST_CASE("File: folders are made with those above them, or the reason is said")
     CHECK(makeDirectories(deep.string()));
     CHECK(fs::is_directory(deep));
     CHECK(makeDirectories(deep.string())); // there already
-    REQUIRE(writeFileSynced((top / "file").string(), {}));
+    CHECK_FALSE(makeDirectory(deep.string()));
+    CHECK_FALSE(makeDirectory((top / "none" / "below").string()));
+    CHECK(makeDirectories((top / "four" / "five").string() + "/"));
+    CHECK(fs::is_directory(top / "four" / "five"));
+    REQUIRE(writeFileSynced((top / "file").string(), std::as_bytes(std::span("x", 1)))); // an empty one gives way on FAT
     const auto refused = makeDirectories((top / "file" / "below").string());
     REQUIRE_FALSE(refused);
     CHECK(refused.error().message.starts_with("Could not make the folder: "));
+    CHECK(refused.error().code == EEXIST);
+    CHECK_FALSE(removeDirectory((top / "one").string())); // not empty
+    CHECK_FALSE(removeDirectory((top / "file").string()));
+    CHECK_FALSE(removeDirectory((top / "none").string()));
+    CHECK(fs::is_directory(deep));
+    CHECK(fs::exists(top / "file"));
+    CHECK(removeDirectory(deep.string()));
+    CHECK_FALSE(fs::exists(deep));
     fs::remove_all(top);
 }
 

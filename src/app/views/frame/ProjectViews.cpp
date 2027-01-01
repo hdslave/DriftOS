@@ -167,6 +167,7 @@ public:
     std::vector<ProjectEntry> list(ProjectSort sort) override
     {
         recoverSticks();
+        tidyImported();
         return scanProjects(doc_.projectFolders(), doc_.place().inside(), stockVolumes(), sort);
     }
 
@@ -183,6 +184,7 @@ public:
 
         if (! scenes)
             recoverSticks(); // here: on the worker it could meet a save
+        tidyImported();
         // Snapshot the locations here. The worker owns its paths and never touches the document,
         // the platform's volume list, or a screen that may have closed by the time it finishes.
         auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
@@ -718,11 +720,9 @@ public:
                     return mounted.error();
                 output = packageFolder(mounted->path());
                 directory = std::move(mounted).value(); // the write stays on this mount if the path changes
-                std::error_code made;
-                fs::create_directories(output, made);
-                if (made)
+                if (const auto made = base::os::makeDirectories(output.string()); ! made)
                     return base::Result<domain::packages::Saved>::failure("Could not make the stock projects folder on the selected disk",
-                                                                          made.message());
+                                                                          made.error().detail);
                 // Serialize writers that share the same staging name. Check after taking the lock.
                 auto acquired = base::os::FolderLock::acquire(output.string());
                 if (! acquired)
@@ -1029,8 +1029,7 @@ public:
                 output = base::stick::player(mounted->path(), base::stick::kScenes);
                 held.emplace(std::move(mounted).value());
             }
-            std::error_code mkEc;
-            fs::create_directories(output, mkEc);
+            static_cast<void>(base::os::makeDirectories(output.string()));
             services::store::StagedFile::removeLeftovers(output, sp::kScenePackExtension);
             if (const auto still = stillThere(output / (name + std::string(sp::kScenePackExtension)), over, "scene"); ! still)
                 return still.error();
@@ -1055,7 +1054,11 @@ public:
                 self.exported(done, stockSaveMessage(report.value()));
             });
     }
-    std::vector<ProjectEntry> scenePacks() override { return scanScenes(sceneFolders(), stockVolumes()); }
+    std::vector<ProjectEntry> scenePacks() override
+    {
+        tidyImported();
+        return scanScenes(sceneFolders(), stockVolumes());
+    }
     static std::vector<ProjectEntry> scanScenes(const std::vector<fs::path>& folders,
                                                 const std::vector<hal::Volume>& volumes)
     {
@@ -1315,7 +1318,17 @@ private:
             if (! usb.readOnly)
                 for (const auto& folder : foldersOn(usb))
                     check |= services::store::AtomicWriter::recoverLeftovers(folder).needsDiskCheck;
-        if (! check || ! context_.host)
+        if (check)
+            askForDiskCheck();
+    }
+    void tidyImported() const
+    {
+        if (const auto disk = sampleDisk(); fileBusy().empty() && ! disk.empty() && sp::tidyImported(disk))
+            askForDiskCheck();
+    }
+    void askForDiskCheck() const
+    {
+        if (! context_.host)
             return;
         gui::MessageRequest notice;
         notice.icon = gui::glyph::Kind::Caution;

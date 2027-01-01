@@ -46,8 +46,18 @@ bool littleWaits();
 Result<void> writeOut(const std::string& path);
 // Before it, for each of the files: writes the data of this one, and waits for that. Not its folder entry.
 Result<void> writeOutData(const std::string& path);
-// Makes `path` and the folders above it that are not there, and makes their entries durable.
+// Makes the folder `path` in one that is there, and it is on the medium then. On FAT a new folder's name can get there before
+// its zeroed clusters, or one half of the name before the other. After a power cut in between, the kernel finds the disk
+// damaged and makes all of it read-only. So there the name comes first, as an empty file, which is all that a cut leaves;
+// the folder is made in the one above and moved to the name, and that changes one sector, once its clusters are written. In
+// the top folder of a disk, which has none above, a cut can still do that damage.
+Result<void> makeDirectory(const std::string& path);
+// Makes `path` and the folders above it that are not there, each like that. Where makeDirectory() can have been cut off,
+// this is what makes the folder, and not std::filesystem: that takes the empty file for a file of the user's.
 Result<void> makeDirectories(const std::string& path);
+// Deletes an empty folder. FAT also takes a name whose clusters are free for damage, so it keeps them until the name is off
+// the medium. An error: it is still there, or was not one.
+Result<void> removeDirectory(const std::string& path);
 // After a rename of a file or a folder and before the sync of its directory: on FAT its new entry does not say yet where
 // its data is, and a sync of the directory writes the entry like that. After a power cut it would name nothing, and the old
 // name would be gone. This completes the entry. Nothing to do on other file systems.
@@ -171,10 +181,15 @@ public:
     // some megabytes behind. Without it the system collects a large part of the file in memory, and sync() at the end waits
     // for all of that. No promise that anything is on the medium. Written from its beginning again: starts over.
     Result<void> writeAlong(std::int64_t end);
+    // For one of many files, each too short for the above: has the medium take all that was written, without waiting, and
+    // waits for that. They order nothing and put no promise on the medium either: the folder's sync does.
+    Result<void> beginOut();
+    Result<void> awaitOut();
     void dropCache(std::int64_t offset = 0, std::int64_t bytes = 0) const noexcept;
 
 private:
     static Result<OutputFile> open(const std::string& path, int flags);
+    Result<void> out(unsigned flags);
     int fd_ = -1;
     std::string path_; // for the errors
     std::int64_t begun_ = 0; // up to here the medium was told to take it
