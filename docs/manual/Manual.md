@@ -55,7 +55,7 @@ Your work is in one folder, and it is the one the original SP-16 software uses. 
 
 ### Save inside the SP-16
 
-What you make goes to the stick, also when DriftOS itself is installed inside. Set **UTILITY › SYSTEM › SAVE TO** to **INTERNAL** to keep new work on the internal storage. Projects and samples from both are listed, and a project stays where it is. While a computer has the internal disk, choose USB STICK.
+New work goes to USB by default. For internal storage, choose **INTERNAL** under **UTILITY › SYSTEM › SAVE TO**. Projects stay where you save them. While a computer has the internal disk, choose USB STICK.
 
 ### Samples from a computer
 
