@@ -9,7 +9,7 @@
 //   transport   PLAY: Stopped → Play (with the PRE-COUNT bars while REC is armed, SEQ-044), Playing → Pause(1) (the
 //               engine fades looping voices, as the stock unit's pause does: they stay silent after CONTINUE until a
 //               new hit), Paused → Continue, pre-count → Stop(0) (step 1); STOP: running → Stop(1) (step 1; the engine
-//               also fades looping voices unless FIRST PRESS CUTS LOOPS is off, and stops REPEAT unless FIRST PRESS
+//               applies SAMPLES ON FIRST PRESS, and stops REPEAT unless FIRST PRESS
 //               CUTS REPEAT is off), Stopped → HardStop (every voice, FX tail and REPEAT cut); with FIRST PRESS CUTS
 //               ALL (setStopCutsAll) every press is the HardStop. GATE PLAY (gateStart / gateEnd): PLAY pressed while
 //               STOP is held plays from step 1. PLAY let go first cuts the cue (HardStop); STOP let go first latches

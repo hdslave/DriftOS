@@ -203,18 +203,21 @@ void savePackage(ScreenHost& shell, const std::string& name, PackageTarget targe
 }
 
 // Asks REPLACE first when there is a package of that name.
-void savePackageChecked(ScreenHost& shell, const std::string& name, bool usb)
+void savePackageChecked(ScreenHost& shell, const std::string& name, SaveTarget place)
 {
     if (const auto why = projectSource(&shell).validateName(name); ! why.empty())
         return error(shell, why);
-    const auto target = usb ? PackageTarget::Usb : PackageTarget::Projects;
+    const auto target = place == SaveTarget::SaveTo ? PackageTarget::Usb
+                        : place == SaveTarget::Internal ? PackageTarget::Internal : PackageTarget::Projects;
+    const auto replace = place == SaveTarget::SaveTo ? PackageTarget::ReplaceUsb
+                         : place == SaveTarget::Internal ? PackageTarget::ReplaceInternal : PackageTarget::ReplaceProjects;
     if (! projectSource(&shell).wouldReplacePackage(target, name))
         return savePackage(shell, name, target);
     message(shell, glyph::Kind::Caution, "SAVE AS PACKAGE", {"Replace the existing package " + name + "?"},
             {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
-            [&shell, name, usb](int b) {
+            [&shell, name, replace](int b) {
                 if (b == 1)
-                    savePackage(shell, name, usb ? PackageTarget::ReplaceUsb : PackageTarget::ReplaceProjects);
+                    savePackage(shell, name, replace);
             });
 }
 
@@ -387,20 +390,13 @@ void saveAsPackage(ScreenHost& shell)
         const bool stock = memory().stockPackage = item.value == 1;
         constexpr auto* kTitleText = "SAVE AS PACKAGE";
         constexpr auto* kPrompt = "Save current PROJECT as a package:";
-        if (! stock)
-            return askNameAndPlace(shell, kTitleText, kPrompt, SaveTarget::SaveAs, projectSource(&shell).currentName(),
-                                   [&shell](SaveTarget place, const std::string& name) {
-                                       saveDriftPackageChecked(shell, place, name);
-                                   });
-        nameDialog(shell, kTitleText, kPrompt, projectSource(&shell).currentName(),
-                   {{"CANCEL", ButtonStyle::Plain}, {"SAVE PACKAGE", ButtonStyle::Primary},
-                    {"SAVE TO USB", ButtonStyle::Plain}},
-                   [&shell](int button, const std::string& name) {
-                       if (button == 2)
-                           toUsb(shell, name, [&shell, name] { savePackageChecked(shell, name, true); });
-                       else if (button == 1)
-                           savePackageChecked(shell, name, false);
-                   });
+        askNameAndPlace(shell, kTitleText, kPrompt, SaveTarget::SaveAs, projectSource(&shell).currentName(),
+                        [&shell, stock](SaveTarget place, const std::string& name) {
+                            if (stock)
+                                savePackageChecked(shell, name, place);
+                            else
+                                saveDriftPackageChecked(shell, place, name);
+                        });
     };
     shell.showList(std::move(r));
 }

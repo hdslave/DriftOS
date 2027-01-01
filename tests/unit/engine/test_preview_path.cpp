@@ -151,7 +151,16 @@ TEST_CASE("engine: a preview buffer plays through the bridge into MAIN, stops on
     REQUIRE(bridge->control(engine::bridge::ControlId::PreviewGain, 0.25f));
     run(*e, 2);
     CHECK(run(*e, 8) < loud * 0.5f);
-    REQUIRE(bridge->installPreview(nullptr));
+    SECTION("first STOP fades an active preview")
+    {
+        REQUIRE(bridge->transport(engine::TransportCmd::Play));
+        REQUIRE(run(*e, 4) > 0.01f);
+        REQUIRE(bridge->transport(engine::TransportCmd::Stop, 1.0));
+    }
+    SECTION("clearing the buffer fades an active preview")
+    {
+        REQUIRE(bridge->installPreview(nullptr));
+    }
     run(*e, 4); // the 2 ms fade
     CHECK(run(*e, 4) < 1e-6f);
     bridge->collect();
@@ -416,7 +425,7 @@ TEST_CASE("engine: the live sampling controls reach the LiveSamplers through the
     CHECK_FALSE(two.mode());
 }
 
-TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLAY (FIRST PRESS CUTS LOOPS); off, it "
+TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLAY (STOP ALL samples); off, it "
           "loops on until the second STOP; a restart in one block keeps it; a PLAY-key pause fades it and its Continue "
           "rejoins "
           "it",
@@ -465,7 +474,7 @@ TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLA
         CHECK(e->transport().playing());
         CHECK(live.state() == LiveState::Looping);
     }
-    SECTION("FIRST PRESS CUTS LOOPS (default): the first STOP sets the take to start again on the next PLAY")
+    SECTION("STOP ALL samples (default): the first STOP sets the take to start again on the next PLAY")
     {
         REQUIRE(e->stopCutsLoops());
         REQUIRE(bridge->transport(TransportCmd::Stop, 1.0));
@@ -476,9 +485,9 @@ TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLA
         REQUIRE(bridge->transport(TransportCmd::Play));
         CHECK(runUntil(LiveState::Looping));
     }
-    SECTION("FIRST PRESS CUTS LOOPS off: the take loops on after the first STOP; the second STOP cuts it")
+    SECTION("PLAY ON: the take loops on after the first STOP; the second STOP cuts it")
     {
-        REQUIRE(bridge->control(ControlId::StopCutsLoops, 0, false));
+        REQUIRE(bridge->control(ControlId::StopSamples, 0));
         REQUIRE(bridge->transport(TransportCmd::Stop, 1.0));
         run(*e, 1);
         CHECK_FALSE(e->stopCutsLoops());

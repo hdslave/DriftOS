@@ -57,8 +57,10 @@ enum class PackageTarget : std::uint8_t
 {
     Projects,
     Usb,
+    Internal,
     ReplaceProjects, // the player said so
-    ReplaceUsb
+    ReplaceUsb,
+    ReplaceInternal
 };
 
 // SAVE AS PACKAGE for DriftOS: the project in one file with its samples and plug-ins (domain/DriftPackage.h).

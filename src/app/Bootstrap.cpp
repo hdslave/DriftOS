@@ -212,7 +212,8 @@ int run(hal::PlatformSettings settings)
     // SAVE TO (UTILITY › SYSTEM): what follows asks it where new files go.
     const auto savePlace = std::make_shared<const SavePlace>(
         bootUsbRoot, [&platform] { return platform.storage().volumes(); },
-        [&utility] { return utility.get(SavePlace::kSetting, 0) > 0.5f; });
+        [&utility] { return utility.get(SavePlace::kSetting, 0) > 0.5f; }, SavePlace::kStickMount,
+        get(settings, "internal_disk", "/mnt/emmc"));
     const auto volumeLocations = [&platform, &paths, &savePlace] {
         return sampleLocations(platform.storage().volumes(), paths.data, savePlace->stickRoot());
     };

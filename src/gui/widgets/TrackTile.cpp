@@ -429,7 +429,8 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
                   coming ? p.rec : p.warn, w);
             nameW -= w + 8;
         }
-        const bool largeName = p.driftos || sample || (stockHome && s.typeBadge == "PLUG");
+        const bool largeName = p.driftos || sample ||
+                               (stockHome && (s.typeBadge == "PLUG" || s.typeBadge == "DECK"));
         const auto style = largeName ? TextStyleId::Value : TextStyleId::Title;
         // Put the two cap heights on the same upper guide in the name row.
         const float nameMid = p.noir ? 83 : p.cloudPop ? 73 : (b.h + 40) / 2;

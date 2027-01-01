@@ -132,7 +132,7 @@ constexpr RowSpec kMetronome[] = {
 };
 // What the STOP key's first press cuts (the second press, stopped, always cuts every voice and FX tail).
 constexpr RowSpec kStopButton[] = {
-    {kValue, "FIRST PRESS CUTS LOOPS", "transport.stopCutsLoops"},
+    {kValue, "SAMPLES ON FIRST PRESS", "transport.stopCutsLoops"},
     {kValue, "FIRST PRESS CUTS REPEAT", "transport.stopCutsRepeat"},
     {kValue, "FIRST PRESS CUTS ALL", "transport.stopCutsAll"},
 };

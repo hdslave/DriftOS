@@ -1,7 +1,7 @@
 // The UTILITY settings the engine follows besides MIDI (app/MidiHost has those): the touch strip's USER sets (the
 // project's RibbonSettings: each place's target and BOTTOM / TOP VALUE, TOUCH STRIP SETTING), STRIP ACTS ON
 // (ribbon.applyTo), the three REPEAT settings (ZONES, PRIORITY, VELOCITY), PITCH MODE (ribbon.pitchMode), METRONOME VOLUME, RESTART FX LFOS ON PLAY,
-// FIRST PRESS CUTS LOOPS and REPEAT (transport.stopCutsLoops / stopCutsRepeat), PATTERN SWITCH (scene.switchMode), SONG
+// SAMPLES ON FIRST PRESS and REPEAT (transport.stopCutsLoops / stopCutsRepeat), PATTERN SWITCH (scene.switchMode), SONG
 // END (arrangement.loop), SCENE BPM (scene.bpmPolicy: only APPLY lets the engine take a scene's tempo by itself),
 // METRONOME MONITOR (transport.metronomeMonitor), INPUT LATENCY (live.inputLatency) and the aftertouch's time stages
 // (AT ATTACK pads.atAttack; the project's AT RELEASE and each place's).
@@ -56,7 +56,8 @@ public:
         int applyTo = 1, metronomeVolume = 100;
         int repeatZones = 0, repeatPriority = 0, pitchMode = 0; // PITCH MODE: BIPOLAR / UP
         bool restartLfos = true, scratchDirect = false, user2Xy = false;
-        bool stopCutsLoops = true, stopCutsRepeat = true; // FIRST PRESS CUTS LOOPS / REPEAT
+        int stopSamples = 2; // SAMPLES ON FIRST PRESS: play on, stop loops, stop all
+        bool stopCutsRepeat = true;
         bool repeatFixedVelocity = false;                 // REPEAT VELOCITY: PRESSURE / FIXED
         bool patternContinues = false;                    // PATTERN SWITCH: RESTART / CONTINUE
         bool songLoops = false;                           // SONG END: STOP / LOOP

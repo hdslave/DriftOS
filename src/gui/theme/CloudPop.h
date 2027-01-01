@@ -34,7 +34,6 @@ inline constexpr RectF master {masterX, top * px, layout::canvasW - margin * px 
 inline constexpr RectF sheet {0, layout::bodyY + layout::gap, layout::canvasW, layout::bodyH - layout::gap};
 // Project, tempo, scene, position, two source keys and the menu or track controls.
 using Toolbar = std::array<RectF, 6 + layout::menuCount>;
-inline constexpr RectF stripLabel {300 * px, 419 * px, 200 * px, 40 * px};
 inline constexpr RectF stripFace {margin * px, 401 * px, layout::canvasW - 2 * margin * px, 75 * px};
 constexpr float keyRadius(RectF key) noexcept { return key.h * (key.w <= 126 ? 0.43f : 0.36f); }
 // Centre the bar beads under the 60 px beat graphic and the position digits.
@@ -49,7 +48,7 @@ inline constexpr RectF barStrip(RectF position) noexcept
 inline constexpr int beatWidth = 60, beatHeight = 20;
 const std::uint32_t* beatFrame(std::string_view position) noexcept;
 void drawToolbar(DrawList& dl, const Toolbar& keys, std::uint32_t ink);
-void drawStrip(DrawList& dl, std::uint32_t ink, bool labelOnly);
+void drawStrip(DrawList& dl, std::uint32_t ink);
 
 // A single lens encloses a key and its number. Both rows use fixed screen positions.
 enum class Bank { Mixer, Steps };

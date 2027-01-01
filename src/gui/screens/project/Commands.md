@@ -45,7 +45,7 @@ a DriftOS release. An installed plug-in is never replaced, whatever its version.
 the player's own are not in the package.
 CANCEL while a package is saved leaves no package. While plug-ins are installed, it keeps those that are done.
 
-**STOCK SP-16** offers SAVE TO USB for a `.tpkg` in `PIONEER DJ SAMPLER/Projects/` on the selected stick, where the
-stock software lists it. Both accept the boot stick.
+**STOCK SP-16** offers the same destinations. SAVE TO USB and SAVE TO INTERNAL put the `.tpkg` in
+`PIONEER DJ SAMPLER/Projects/` at the root of that disk so the stock software can list it.
 After changing sticks, tap REFRESH. A row from an earlier scan cannot open, rename, duplicate or delete
 a native project on a replacement stick.

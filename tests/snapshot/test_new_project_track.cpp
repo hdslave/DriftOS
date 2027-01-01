@@ -84,11 +84,13 @@ public:
         done(true, {}, missingAtOpen);
     }
     std::vector<std::string> missingAtOpen;
-    void savePackage(const std::string& name, std::function<void(bool, std::string)> done, scr::PackageTarget) override
+    void savePackage(const std::string& name, std::function<void(bool, std::string)> done, scr::PackageTarget target) override
     {
+        stockTarget = target;
         stockPackage = name;
         done(true, "Saved " + name + ".tpkg");
     }
+    scr::PackageTarget stockTarget = scr::PackageTarget::Usb;
     bool wouldReplaceDriftPackage(scr::SaveTarget, std::string_view) override { return packageThere; }
     void saveDriftPackage(const scr::PackageRequest& request, std::function<void(scr::PackageResult)> done) override
     {
@@ -712,10 +714,23 @@ TEST_CASE("SAVE AS PACKAGE asks which player it is for, and starts on the last a
         turn(screen.fx, 1); // STOCK SP-16
         push(screen.fx);
         screen.fx.settle();
-        CHECK(shows(screen.fx, "SAVE PACKAGE"));
+        CHECK_FALSE(shows(screen.fx, "SAVE PACKAGE"));
+        CHECK(shows(screen.fx, "SAVE TO USB"));
+        CHECK(shows(screen.fx, "SAVE TO INTERNAL"));
         push(screen.fx);
         screen.fx.settle();
         CHECK(source.stockPackage == "Groove");
+        CHECK(source.stockTarget == scr::PackageTarget::Projects);
+    }
+    {
+        source.internalChosen = true;
+        SaveScreen screen(source, kPackageRow);
+        push(screen.fx); // STOCK SP-16 again
+        screen.fx.settle();
+        push(screen.fx);
+        screen.fx.settle();
+        CHECK(source.stockTarget == scr::PackageTarget::Internal);
+        source.internalChosen = false;
     }
     SaveScreen screen(source, kPackageRow);
     turn(screen.fx, -1); // up from STOCK SP-16

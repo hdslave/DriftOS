@@ -33,17 +33,20 @@ public:
     using Volumes = std::function<std::vector<hal::Volume>()>;
 
     // `session`: the start menu's folder (BOOTMENU_STICK), the stick's root or kInsideFolder; empty: no start menu.
-    // `internal`: whether INTERNAL is chosen now. `stickMount`: kStickMount, a test's own folder.
+    // The configured internal mount keeps SAVE TO available while a computer owns the disk.
     explicit SavePlace(std::filesystem::path session = {}, Volumes volumes = {}, std::function<bool()> internal = {},
-                       std::filesystem::path stickMount = kStickMount)
+                       std::filesystem::path stickMount = kStickMount, std::filesystem::path internalMount = {})
         : session_(std::move(session)), stickMount_(std::move(stickMount)), volumes_(std::move(volumes)),
           internal_(std::move(internal))
     {
         if (session_.empty() || ! volumes_ || ! internal_)
             return;
-        for (const auto& v : volumes_())
-            if (writableInside(v))
-                inside_ = std::filesystem::path(v.mountPoint) / kInsideFolder;
+        if (internalMount.is_absolute() && internalMount != internalMount.root_path())
+            inside_ = internalMount / kInsideFolder;
+        else
+            for (const auto& v : volumes_())
+                if (writableInside(v))
+                    inside_ = std::filesystem::path(v.mountPoint) / kInsideFolder;
         if (session_.filename() == kInsideFolder) // started inside, also while that storage cannot be written
             inside_ = session_;
     }

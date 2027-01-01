@@ -388,7 +388,8 @@ std::vector<std::string> Document::start(double nowMs)
     if (auto place = projectsDir(); ! place.empty() && std::ranges::find(folders, place) == folders.end())
         folders.push_back(std::move(place)); // the stick, for a DriftOS started inside
     for (const auto& folder : folders)
-        diskNeedsCheck_ |= store::AtomicWriter::recoverLeftovers(folder).needsDiskCheck; // a save the last session did not finish
+        if (folder != insideProjects_ || place_->insideReady())
+            diskNeedsCheck_ |= store::AtomicWriter::recoverLeftovers(folder).needsDiskCheck; // a save the last session did not finish
     for (const auto& copies : {systemDir() / "autosave", systemDir() / "autosave" / "untitled"})
         diskNeedsCheck_ |= store::AtomicWriter::recoverLeftovers(copies).needsDiskCheck; // cut off while it replaced a copy
     if (diskNeedsCheck_)

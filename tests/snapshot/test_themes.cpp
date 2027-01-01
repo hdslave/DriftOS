@@ -125,6 +125,27 @@ TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept
     CHECK(textCmd(fx.settle(), "SP-16 CLASSIC") != nullptr);
 }
 
+TEST_CASE("snapshot.theme: DISPLAY has one left-aligned footer in every theme", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("utility.display"));
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop})
+    {
+        fx.shell->state().skin = skin;
+        const auto& dl = fx.settle();
+        int labels = 0;
+        for (const auto& d : dl.commands())
+            if (d.op == DrawCmd::Op::Text && d.rect.y >= L::stripY && dl.textOf(d) == "DISPLAY")
+            {
+                ++labels;
+                CHECK(d.align == gui::Align::Left);
+                CHECK(d.rect.x == gui::tokens::space[4]);
+                CHECK(d.rect.y < L::stripY + L::tabH);
+            }
+        CHECK(labels == 1);
+    }
+}
+
 TEST_CASE("snapshot.theme: CLOUD POP keeps the sky behind empty pads and backs text with frost", "[snapshot][theme]")
 {
     gui::screens::utility::forgetUtilityFocus();
@@ -1030,7 +1051,7 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
     }
 }
 
-TEST_CASE("snapshot.theme: Classic HOME aligns plug-in and sample names at the same size", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: Classic HOME aligns deck, plug-in and sample names at the same size", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();
@@ -1038,7 +1059,10 @@ TEST_CASE("snapshot.theme: Classic HOME aligns plug-in and sample names at the s
     state.tracks[1].typeBadge = "PLUG";
     state.tracks[1].pluginName = "Slink";
     fx.values.set("track.type", state.trackScope(2), 4);
-    for (int selected : {1, 2})
+    state.tracks[2].typeBadge = "DECK";
+    state.tracks[2].name = "First Song";
+    fx.values.set("track.type", state.trackScope(3), 5);
+    for (int selected : {1, 2, 3})
     {
         CAPTURE(selected);
         fx.shell->selectTrack(selected);
@@ -1050,6 +1074,10 @@ TEST_CASE("snapshot.theme: Classic HOME aligns plug-in and sample names at the s
         CHECK(sample->style == gui::TextStyleId::ClassicValue);
         CHECK(plugin->style == sample->style);
         CHECK(plugin->rect.y == sample->rect.y);
+        const auto* deck = textCmd(dl, "First Song");
+        REQUIRE(deck != nullptr);
+        CHECK(deck->style == sample->style);
+        CHECK(deck->rect.y == sample->rect.y);
     }
 }
 

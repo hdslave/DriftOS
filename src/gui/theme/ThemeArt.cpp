@@ -853,19 +853,13 @@ void cloud::drawBank(DrawList& dl, Bank bank, RectF first, float pitch, std::uin
 #endif
 }
 
-void cloud::drawStrip(DrawList& dl, std::uint32_t ink, bool labelOnly)
+void cloud::drawStrip(DrawList& dl, std::uint32_t ink)
 {
 #if defined(APP_CLOUD_POP)
-    if (labelOnly)
-    {
-        static const FrostedRow label(stripLabel);
-        label.draw(dl, ink);
-        return;
-    }
     static const FrostedRow row(stripFace);
     row.draw(dl, ink);
 #else
-    dl.fill(labelOnly ? stripLabel : stripFace, ink, cloudPadRadius);
+    dl.fill(stripFace, ink, cloudPadRadius);
 #endif
 }
 

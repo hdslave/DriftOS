@@ -94,11 +94,6 @@ void noirSymbol(DrawList& dl, const tk::Palette& p, RectF r, glyph::Kind icon, b
     dl.fill(r, paper);
     switch (icon)
     {
-    case glyph::Kind::Project: // record in a sleeve
-        dl.stroke({x - 18, y - 18, 36, 36}, ink, 2);
-        dl.fill({x - 13, y - 13, 26, 26}, ink, 13);
-        dl.fill({x - 4, y - 4, 8, 8}, paper, 4);
-        break;
     case glyph::Kind::Mixer:
         for (int n : {-1, 0, 1})
         {

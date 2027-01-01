@@ -450,7 +450,7 @@ void Performer::stop()
 {
     playOnOpen_ = false;
     gating_ = false;
-    // STOP returns to step 1 and cuts loops (the engine's FIRST PRESS CUTS LOOPS); pressed again while stopped it cuts
+    // STOP returns to step 1 and applies SAMPLES ON FIRST PRESS; pressed again while stopped it cuts
     // the remaining voices and FX tails. FIRST PRESS CUTS ALL makes every press that hard stop.
     if (state_ == TransportState::Stopped || stopCutsAll_)
         transportCmd(TransportCmd::HardStop, 0.0);

@@ -342,19 +342,15 @@ public:
     // Phones without a headphone port, Master in 8CH (no output plays the master).
     void setClickMonitor(mix::ClickMonitor m) noexcept { clickMonitor_ = m; }
     mix::ClickMonitor clickMonitor() const noexcept { return clickMonitor_; }
-    // FIRST PRESS CUTS LOOPS (UTILITY › PLAYBACK › STOP BUTTON; ControlId::StopCutsLoops): true (the default) = a
-    // Stop(1) that leaves the transport stopped (StopAction::Loops: the STOP key, a FOLLOW ACTION's STOP, the song's
-    // end, an Ableton Link stop, MIDI CLOCK LOSS = STOP) fades the looping sample voices, and a LOOP AFTER REC take
-    // restarts with the next PLAY; false = they loop on until the second STOP. A pause (MIDI Stop, Stop(0)), PLAY
-    // during the count-in and a restart (a Stop(1) and a PLAY in one block, a MIDI Start while playing) leave them
-    // playing. One-shots, release tails and FX tails go on either way until the second STOP (the hard stop). The PLAY
-    // key's pause (Pause(1), StopAction::PauseLoops) fades the looping voices whatever this says, as the stock unit's
-    // PLAY does: after CONTINUE they stay silent until a new hit.
-    void setStopCutsLoops(bool on) noexcept { stopCutsLoops_ = on; }
-    bool stopCutsLoops() const noexcept { return stopCutsLoops_; }
+    // SAMPLES ON FIRST PRESS (UTILITY › PLAYBACK › STOP BUTTON). Stop(1) also ends a song, a FOLLOW ACTION
+    // and a lost clock set to STOP. PLAY pause always fades loops alone. MIDI pause and restarts do neither.
+    enum class StopSamples : std::uint8_t { PlayOn, Loops, All };
+    void setStopSamples(StopSamples mode) noexcept { stopSamples_ = mode; }
+    StopSamples stopSamples() const noexcept { return stopSamples_; }
+    bool stopCutsLoops() const noexcept { return stopSamples_ != StopSamples::PlayOn; }
     // FIRST PRESS CUTS REPEAT (STOP BUTTON; ControlId::StopCutsRepeat): true (the default) = the first STOP (the same
     // Stop(1) as above) stops the touch strip's REPEAT as the second does (Ribbon::stopRepeats: until a new hit); the
-    // notes it already started ring on until the second STOP. false = REPEAT goes on until the second STOP.
+    // sample policy above covers the notes it already started. false = REPEAT goes on until the second STOP.
     void setStopCutsRepeat(bool on) noexcept { stopCutsRepeat_ = on; }
     bool stopCutsRepeat() const noexcept { return stopCutsRepeat_; }
     midi_rt::MidiStage& midi() noexcept { return midi_; }
@@ -542,9 +538,8 @@ private:
     void stepInputs() noexcept;
     void stepMidiIn() noexcept;
     void stepTransport() noexcept;
-    // The looping sample voices and a LOOP AFTER REC take fade (block start, before this block's notes are routed):
-    // the first STOP with FIRST PRESS CUTS LOOPS, and the PLAY key's pause.
-    void fadeLoops(bool paused = false) noexcept;
+    // Before routing this block's notes. A pause preserves the phase of a LOOP AFTER REC take.
+    void fadeSamples(StopSamples mode, bool paused = false) noexcept;
     std::uint16_t stepProducers() noexcept;
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
@@ -625,7 +620,8 @@ private:
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
     bool previewPhonesOnly_ = false;
     mix::ClickMonitor clickMonitor_ = mix::ClickMonitor::Both;
-    bool stopCutsLoops_ = true, stopCutsRepeat_ = true;
+    StopSamples stopSamples_ = StopSamples::All;
+    bool stopCutsRepeat_ = true;
     EventQueue events_;
     midi_rt::MidiStage midi_;
     // MIDI FX (EngineMidiFx.cpp): the stage, and for PLUGIN tracks the chain's notes the engine ends itself (their Off

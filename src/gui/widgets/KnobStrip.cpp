@@ -32,14 +32,23 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
     const float tabY = bounds().y;
-    const bool labelOnly = p.cloudPop && std::none_of(model_.columns.begin(), model_.columns.end(),
-                                                     [](const auto& c) { return c.spec != nullptr; });
-    if (labelOnly && model_.stepHeld <= 0 && model_.tab.empty())
+    // A page name without knobs is a caption. Keep its position fixed as the player tries themes.
+    const bool noControls = model_.stepHeld <= 0 && std::none_of(model_.columns.begin(), model_.columns.end(),
+                                                                [](const auto& c) { return c.spec != nullptr; });
+    if (noControls && ! model_.tab.empty())
+    {
+        dl.fill(L::knobStrip, p.surface1);
+        constexpr float width = L::canvasW - 2 * tk::space[4];
+        dl.text(tk::space[4], CapMid{L::stripY + L::tabH / 2}, Align::Left, TextStyleId::Label,
+                p.text1, model_.tab, noir::tracking(ctx, TextStyleId::Label, model_.tab, width));
+        return;
+    }
+    if (p.cloudPop && noControls)
         return;
     if (p.driftos) // one continuous wash behind all six readouts
         theme::drawKnobWash(dl, L::knobStrip);
     else if (p.cloudPop)
-        theme::cloud::drawStrip(dl, p.onAccent, labelOnly);
+        theme::cloud::drawStrip(dl, p.onAccent);
     else
         dl.fill(L::knobStrip, p.noir || (p.classic && ! p.outlined) ? p.bg : p.surface1);
     if (! p.noir && ! p.cloudPop)
@@ -62,16 +71,6 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
     {
         const int n = std::snprintf(tab, sizeof tab, "STEP %d", model_.stepHeld);
         label = std::string_view(tab, static_cast<std::size_t>(n > 0 ? n : 0));
-    }
-    if (labelOnly)
-    {
-        constexpr auto face = theme::cloud::stripLabel;
-        constexpr float width = face.w - face.h;
-        const auto style = fitStyle(ctx.measure, {TextStyleId::Title, TextStyleId::BodyStrong, TextStyleId::Caption},
-                                    label, width);
-        dl.text(face.x + face.w / 2, CapMid{face.y + face.h / 2}, Align::Centre, style,
-                step ? p.mod : p.text1, label, noir::tracking(ctx, style, label, width));
-        return;
     }
     // On plain strips the label sits directly on the surface.
     constexpr float room = L::tabTopW - 2 * tk::space[4];

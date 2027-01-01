@@ -2324,7 +2324,7 @@ TEST_CASE("surface in the app: STOP BUTTON's FIRST PRESS CUTS ALL is OFF by defa
 {
     Rig r;
     auto& values = r.gui.shell().values();
-    CHECK(values.get("transport.stopCutsLoops", 0) == 1); // FIRST PRESS CUTS LOOPS: ON
+    CHECK(values.get("transport.stopCutsLoops", 0) == 2); // STOP ALL samples
     CHECK(values.get("transport.stopCutsAll", 0) == 0);   // FIRST PRESS CUTS ALL: OFF
     r.frame();
     CHECK_FALSE(r.gui.surface().router().options().stopCutsAll);
