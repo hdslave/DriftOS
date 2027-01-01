@@ -40,7 +40,7 @@ struct BlockContext
     double barBpm = 0.0; // the tempo a bar lasts at (Transport::barBpm: a followed clock's without its phase
                          // steer, else the stored tempo; no nudge), what a take of bars is sized at; 0 = bpm
     bool playing = false, startedThisBlock = false, stoppedThisBlock = false;
-    bool cutInstrumentsThisBlock = false; // STOP also cuts synth releases, including a previous scene's. Pause does not.
+    bool releaseInstrumentsThisBlock = false; // First STOP, including when already paused.
     bool hardStopThisBlock = false;    // the second STOP or GATE PLAY's release (Transport)
     bool continuedThisBlock = false; // the start edge is a Continue's (a pause resumed, a MIDI Continue): the song
                                      // position goes on, not Play's new run from step 1

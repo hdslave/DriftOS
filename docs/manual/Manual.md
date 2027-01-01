@@ -262,7 +262,7 @@ Try this with the beat running. Take the kick away for a bar, then bring it back
 A reverb can ring after the samples stop. The second STOP is the quickest way to establish silence before your next test.
 
 | PLAY in motion | Pauses and fades ordinary loops. On resume they wait for a new trigger. A LOOP AFTER REC take follows the phrase. One-shots, tails and strip REPEAT can continue. |
-| First STOP | Stops one-shots, loops, plug-in instruments, strip REPEAT and DECK tracks by default. Only effects ring out. A pad hit restarts repeat. |
+| First STOP | Stops one-shots, loops, strip REPEAT and DECK by default. Live synth and plug-in notes release naturally. Effects ring out. |
 | Second STOP | Cuts voices and tails. Use this after testing a long delay or a latched effect. |
 | GATE PLAY | From stop, hold STOP and press PLAY on the same device. Hear step 1 immediately, without count-in. Release PLAY to cut and return to the start. Release STOP first instead and the song plays on. |
 
@@ -270,7 +270,7 @@ A reverb can ring after the samples stop. The second STOP is the quickest way to
 
 Hold STOP and tap PLAY repeatedly. Try releasing on the third kick. When a cue lands well, let go of STOP before PLAY to keep it running. A held XY gesture or its HOLD latch can carry across these cues. A second STOP clears it.
 
-In **UTILITY > PLAYBACK > STOP BUTTON**, set SAMPLES ON FIRST PRESS to STOP ALL (default), STOP LOOPS or PLAY ON. Disable FIRST PRESS CUTS REPEAT to keep repeats going. FIRST PRESS CUTS ALL cuts effects too. A received MIDI Stop behaves like a pause and can leave loops and repeats running.
+In **UTILITY > PLAYBACK > STOP BUTTON**, set SAMPLES ON FIRST PRESS to STOP ALL (default), STOP LOOPS or PLAY ON. A pad hit restarts REPEAT. Disable FIRST PRESS CUTS REPEAT to keep repeats going. FIRST PRESS CUTS ALL cuts releases and effects too. A received MIDI Stop behaves like a pause and can leave loops and repeats running.
 
 > PAD STARTS SEQUENCE in PLAYBACK lets a pad launch the run. Turn it off when you want to audition sounds from silence.
 

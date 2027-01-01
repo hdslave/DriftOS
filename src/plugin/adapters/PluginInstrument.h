@@ -10,7 +10,7 @@
 // as BYPASS went on, its note-off never delivered, stayed held). Its parameter edits and requested flushes still
 // reach it: it keeps running, unheard, when they wake it.
 //
-// STOP cuts voices with a wildcard NOTE_CHOKE (MIDI CC 120). Pause releases them normally (NOTE_OFF or CC 123).
+// STOP releases notes with a wildcard NOTE_OFF (MIDI CC 123). A second STOP chokes them (MIDI CC 120).
 #pragma once
 
 #include "engine/sources/InstrumentSource.h"
