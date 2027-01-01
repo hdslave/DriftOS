@@ -44,7 +44,8 @@ class QuantizePopup final : public PopupWidget
 {
 public:
     QuantizePopup(ScreenHost& h, int track, const base::StepMask& steps, int gridIndex, int swing)
-        : PopupWidget(PopupSpec::Kind::Modal), host_(h), track_(track), steps_(steps),
+        : PopupWidget(PopupSpec::Kind::Modal), host_(h), track_(track), scene_(h.state().scene),
+          pattern_(h.state().pattern), steps_(steps),
           grid_(std::clamp(gridIndex, 0, kGridCount - 1)), swing_(std::clamp(swing, -kSwingMax, kSwingMax)),
           focus_(grid_)
     {
@@ -231,6 +232,9 @@ private:
     }
     void send(int gridTicks, int swing) // Commands.md; it says what it did
     {
+        closed = true;
+        if (host_.state().scene != scene_ || host_.state().pattern != pattern_) // the song went on behind the dialog
+            return host_.showToast("Another pattern is on now. Nothing was quantized");
         const int settings = (gridTicks & 0xFF) | ((swing + 50) << 8) | ((gridTicks >> 8) << 16);
         int where = -1; // every bar that plays
         for (int bar = 0; bar < base::kBarsPerPattern && steps_.any(); ++bar)
@@ -238,11 +242,11 @@ private:
                 where = where == -1 ? bar << 16 | here : -2; // more than one bar: the mask goes beside the command
         host_.state().quantizeSteps = steps_;
         host_.command({"seq.quantizeNotes", track_, settings, where});
-        closed = true;
     }
 
     ScreenHost& host_;
     int track_;
+    int scene_, pattern_; // whose notes the dialog was opened for
     base::StepMask steps_;
     int grid_, swing_;
     int focus_ = 0;

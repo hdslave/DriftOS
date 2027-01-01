@@ -277,6 +277,24 @@ private:
     Stereo nextA_{}, nextB_{}, warmA_{}, warmB_{}, first_{}, second_{}, forward_[4 * kTile];
 };
 
+// The rising half of a Hann window, Hop long. Every stretcher reads the same one: worked out for each of the voices,
+// the windows made the program's start on the SP-16 noticeably longer. Its constructor is not constexpr on purpose: a
+// compiler that knows the cosine rounds some values differently from the C library.
+template <int Hop> struct FadeIn
+{
+    float at[Hop];
+    FadeIn() noexcept
+    {
+        for (int i = 0; i < Hop; ++i)
+            at[i] = 0.5f - 0.5f * std::cos(kernels::kPi * static_cast<float>(i) / Hop);
+    }
+    static const float* shared() noexcept
+    {
+        static const FadeIn window;
+        return window.at;
+    }
+};
+
 // Normalised stereo correlation. Cache the continuation and a decimated strip around the next nominal
 // position. Adjacent candidates share all but one point. Spread the dot products across the remaining batches.
 template <int Hop, int Radius> class Band
@@ -287,11 +305,7 @@ template <int Hop, int Radius> class Band
     static constexpr int kPoints = 128;
 
 public:
-    void prepare() noexcept
-    {
-        for (int i = 0; i < Hop; ++i)
-            window_[i] = 0.5f - 0.5f * std::cos(kernels::kPi * static_cast<float>(i) / Hop);
-    }
+    void prepare() noexcept { window_ = FadeIn<Hop>::shared(); }
 
     void restart(Frame at, bool cheap) noexcept
     {
@@ -426,6 +440,7 @@ private:
         const Frame a = static_cast<Frame>(2 * current_), b = static_cast<Frame>(2 * previous_);
         const float t[2] = {static_cast<float>(current_ - a / 2), static_cast<float>(current_ + 0.5 - (a + 1) / 2)};
         const float u[2] = {static_cast<float>(previous_ - b / 2), static_cast<float>(previous_ + 0.5 - (b + 1) / 2)};
+        const float* fade = window_ + phase_;
         for (int i = 0; i < n; ++i)
         {
             const int offset = i * HalfSteps;
@@ -433,7 +448,7 @@ private:
             if (! single_)
             {
                 const auto tail = data.interpolate((b + offset) / 2, u[offset & 1], start_);
-                y = tail + (y - tail) * window_[phase_ + i];
+                y = tail + (y - tail) * fade[i];
             }
             if constexpr (Hop == kBassHop)
                 dst[i] = y;
@@ -449,13 +464,14 @@ private:
     void mix(const Data& data, double pitch, Frame end, Stereo* dst, int n) noexcept
     {
         double a = current_, b = previous_;
+        const float* fade = window_ + phase_;
         for (int i = 0; i < n; ++i)
         {
             Stereo y = play<Interior>(data, a, end);
             if (! single_)
             {
                 const auto tail = play<Interior>(data, b, end);
-                y = tail + (y - tail) * window_[phase_ + i];
+                y = tail + (y - tail) * fade[i];
                 b += pitch;
             }
             if constexpr (Hop == kBassHop)
@@ -601,7 +617,8 @@ private:
     float bestScore_ = 0;
     int phase_ = 0, points_ = kPoints, candidate_ = 0;
     bool single_ = true, searching_ = false, late_ = false;
-    float window_[Hop], reference_[kPoints], strip_[kCount + kPoints];
+    const float* window_ = nullptr; // FadeIn<Hop>, from prepare() on
+    float reference_[kPoints], strip_[kCount + kPoints];
 };
 
 class TwoBandStretcher final : public TimeStretcher

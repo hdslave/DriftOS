@@ -990,6 +990,39 @@ TEST_CASE("lib.locations: a volume's reference is also looked for in the folders
     CHECK_FALSE(resolveSamplePath("$Ext:USB/../kick.wav", roots).has_value());
 }
 
+TEST_CASE("lib.locations: a sample in a program's own folder on a stick is found where the start menu puts it",
+          "[library][locations][older-data]")
+{
+    libtest::TempDir tmp("moved-data");
+    const fs::path stick = tmp.dir();
+    SampleRoots roots;
+    roots.externals["sda1"] = stick;
+    const auto touch = [](const fs::path& file)
+    {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << "x";
+    };
+    const auto now = stick / "data" / "driftos" / "Samples" / "kick.wav";
+    const auto before = stick / "driftos-data" / "driftos" / "Samples" / "kick.wav";
+    const auto resolved = [&](std::string_view path) { return resolveSamplePath(path, roots); };
+    CHECK(resolved("$Ext:sda1/driftos-data/driftos/Samples/kick.wav") == before); // gone: the place it is known by
+    touch(now);
+    CHECK(resolved("$Ext:sda1/driftos-data/driftos/Samples/kick.wav") == now);
+    touch(stick / "data" / "hdslaveos-sp16" / "Samples" / "snare.wav");
+    CHECK(resolved("$Ext:sda1/hdslaveos-sp16-data/hdslaveos-sp16/Samples/snare.wav") ==
+          stick / "data" / "hdslaveos-sp16" / "Samples" / "snare.wav");
+    touch(stick / "data" / "2" / "kick.wav"); // only a whole name
+    CHECK(resolved("$Ext:sda1/driftos-data2/kick.wav") == stick / "driftos-data2" / "kick.wav");
+    touch(before);
+    CHECK(resolved("$Ext:sda1/driftos-data/driftos/Samples/kick.wav") == before);
+
+    // On a stick that is not the start menu's the name stands for its Samples folder first.
+    roots.externals["sda1"] = stick / "PIONEER DJ SAMPLER" / "Samples";
+    roots.olderExternals["sda1"] = {stick};
+    fs::remove(before);
+    CHECK(resolved("$Ext:sda1/driftos-data/driftos/Samples/kick.wav") == now);
+}
+
 TEST_CASE("lib.locations: the library's files stay found in the folders it had before", "[library][locations][older-data]")
 {
     libtest::TempDir tmp("older-library");

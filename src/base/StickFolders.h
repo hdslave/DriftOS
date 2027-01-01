@@ -17,6 +17,7 @@ inline constexpr std::string_view kScenes = "Scenes";
 
 inline constexpr std::string_view kData = "data";
 inline constexpr std::string_view kDataOld = "driftos-data"; // before the programs shared one
+inline constexpr std::string_view kDataOldest = "hdslaveos-sp16-data";
 inline constexpr std::string_view kPresets = "presets";
 
 // How projects name samples in DriftOS's own folders on the stick (app/SampleHost.cpp has them all).

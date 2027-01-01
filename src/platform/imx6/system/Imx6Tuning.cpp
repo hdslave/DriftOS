@@ -4,6 +4,7 @@
 #include "base/Log.h"
 #include "base/os/Memory.h"
 #include "base/os/Thread.h"
+#include "base/threads/Spawn.h"
 #include "platform/imx6/io/IrqPlan.h"
 #include "platform/shared/Settings.h"
 
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 namespace platform::imx6
 {
@@ -85,9 +87,23 @@ hal::TuningReport Imx6Tuning::apply(base::threads::ThreadMap& map)
     if (shared::settingBool(settings_, "lock_memory", true))
     {
         // ERR-12: Linux 3.0.101 Vivante galcore dma_mmap/remap_pfn_range hits BUG_ON under MCL_FUTURE; unit has 0 swap.
-        r.text += base::os::lockCurrentMemory() ? "memory locked\n" : "memory lock refused\n";
+        locks_ = true;
+        auto locker = base::threads::spawn(
+            map, base::threads::Role::Worker, [this] { locked_ = base::os::lockCurrentMemory(); }, "memory-lock");
+        if (locker)
+            locker_ = std::move(locker.value());
+        else
+            locked_ = base::os::lockCurrentMemory();
     }
     return r;
+}
+
+std::string Imx6Tuning::finish()
+{
+    locker_.join();
+    if (! std::exchange(locks_, false))
+        return {};
+    return locked_ ? "memory locked\n" : "memory lock refused\n";
 }
 
 int Imx6Tuning::pinInputDriverThreads(std::uint64_t cores) noexcept

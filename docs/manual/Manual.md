@@ -18,7 +18,7 @@ Bring a TORAIZ SP-16, headphones or speakers, a computer and a USB stick. Find t
 
 **Tap** the display. **Press** a physical button. **SHIFT + BACK** means hold SHIFT, press and release BACK, then release SHIFT. In a menu path like **PROJECT > SAVE**, choose the items in order. Number the six knobs below the screen from left to right.
 
-> **About this edition.** This guide covers DriftOS 0.0.7. The GENERATE chapter describes main, which is newer. The screenshots show SP-16 CLASSIC on main at revision 0c5ecb8e, so they can show details that 0.0.7 does not have. Check **UTILITY > INFORMATION > Version No.** on your sampler.
+> **About this edition.** This guide covers DriftOS 0.0.8. The screenshots show SP-16 CLASSIC shortly before that release, at revision 0c5ecb8e, so a detail can look different on your sampler. Check **UTILITY > INFORMATION > Version No.** on your sampler.
 
 ## Prepare the stick {install}
 
@@ -27,7 +27,7 @@ DriftOS runs from a USB flash drive. Nothing is installed on the SP-16 itself.
 ### Format and fill a new stick
 
 1. On your computer, open the [latest release](https://github.com/hdslave/DriftOS/releases/latest) and download **driftos-** followed by the version, without **docs** or **source** in its name. In 0.0.7 it ends in **-stick.zip**.
-2. Format the stick as **FAT32**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick, then **Erase** with **Master Boot Record** and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest.
+2. Format the stick as **FAT32** with **one partition**, unless it already is. This erases it, so copy off anything you need. Windows: right-click the drive, choose **Format** and **FAT32**. Mac: in **Disk Utility** show all devices, select the stick's top line, then **Erase** with **Master Boot Record**, not GUID, and **MS-DOS (FAT)**. Linux: format it as **FAT** in **Disks**. A stick of 32 GB or less is easiest. With a second, hidden partition DriftOS starts only at some times: the [project guide](https://github.com/hdslave/DriftOS#check-that-the-stick-has-one-partition) shows how to look.
 3. Extract the ZIP on the computer. Open the extracted folder and copy everything inside it to the stick. Look for **autoexec.bin**, **package.txt** and the folders **app** and **plugins** side by side at the top level (**autoexec.bin**, **driftos**, **driftos-data**, **Plugins** and **PluginDocs** in 0.0.7). Keep their names. The first start puts everything in its place.
 4. Make a folder called **updates** on the stick, and in it a folder called **First Beat** with your three sounds. The launcher asks at the first start whether to add them to your samples: choose **Add**. Eject the stick from the computer.
 
@@ -74,7 +74,7 @@ Start with the volume down. You’ll create a project called **First Beat** and 
 @booticon
 
 1. Connect headphones to **PHONES** or connect the main left and right outputs to a stereo monitor system. Keep the monitor level low.
-2. Start the SP-16 with the USB stick out. Wait for the original home screen. Insert the stick. DriftOS starts. If the stick has other programs too, turn the large rotary selector to **DriftOS** in the menu and press it.
+2. Start the SP-16 with the USB stick out. Wait for the original home screen. Insert the stick. In the menu, turn the large rotary selector to **DriftOS** and press it, or wait 8 seconds. From then on the stick can stay in when you switch the SP-16 on.
 3. Wait for HOME. If a previous project opens, save any changes you want to keep. The RESUME setting can reopen the last session.
 4. Tap the paper icon at the far left of HOME to open **PROJECT**. Choose **CREATE NEW**. An empty project opens on HOME. Keep the internal clock and the default tempo.
 
@@ -1042,7 +1042,7 @@ Create **Chords/User.tsv** in the active library before launch. Save it as UTF-8
 | 9 | The pitch class of the root, A. Use -1 to detect it automatically. |
 | 57,60,64 | The MIDI note numbers for A, C and E. Use each note once. |
 
-Up to 512 sets fit within a 1 MiB file. See the [format example at this revision](https://github.com/hdslave/DriftOS/blob/v0.0.7/docs/chords.md).
+Up to 512 sets fit within a 1 MiB file. See the [format example at this revision](https://github.com/hdslave/DriftOS/blob/v0.0.8/docs/chords.md).
 
 ### Voice limits
 
@@ -1140,7 +1140,7 @@ Unit plug-ins require compatible ARMv7-A, VFPv3 and NEONv1 builds with the SP-16
 
 ## Bundled plug-ins {bundle}
 
-On main, **Plugins/** has twenty-two plug-ins. See **-docs.zip** for guides. Updated 0.0.7 has fourteen, without Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals. Its guides are in **driftos-data/driftos-docs/** and **PluginDocs/**.
+**Plugins/** has twenty-two plug-ins. Their guides are in the ZIP that ends in **-docs.zip**. Cirrus, Late Night FM, Necronomicon, PRO1, Psychic, re:encode, Smooth Drive and Spirals are new in 0.0.8.
 
 @bundle
 
@@ -1581,7 +1581,7 @@ DriftNet carries audio over Ethernet. It can record many of the sampler's parts 
 
 **Manual routing.** With CONNECTION on OFF, set PROTOCOL and the four MAC IP fields, then choose MAC IP or MULTICAST. Changing an address later turns CONNECTION off until you choose MAC IP again. DriftNet's **STEREO TRACKS** and **STEREO BUSES** are independent. Full stereo provides 32 track channels and four bus pairs. **NETWORK MASTER** selects the side of the analog filter. Global mute leaves dry input live.
 
-VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and the others carry master and buses. Local peers can request unencrypted audio. Use a trusted LAN. See the [network reference for repair and older layouts](https://github.com/hdslave/DriftOS/blob/v0.0.7/README.md#driftnet-network-audio-to-a-mac).
+VBAN sends six fixed 44.1 kHz, 24-bit streams on UDP 6980. Four carry tracks and the others carry master and buses. Local peers can request unencrypted audio. Use a trusted LAN. See the [network reference for repair and older layouts](https://github.com/hdslave/DriftOS/blob/v0.0.8/README.md#driftnet-network-audio-to-a-mac).
 
 # Save, transfer and finish
 
@@ -1739,7 +1739,7 @@ In the [DriftOS issue tracker](https://github.com/hdslave/DriftOS/issues), inclu
 | Navigation | Home, Esc, Enter. Comma and period turn selector. |
 | Encoders | Left and right or Ctrl + 1-6 chooses. Up and down turns. Alt gives fine adjustments. |
 
-**DJS-1000.** The bundled launcher is for the SP-16 only. With the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) there is an experimental deck profile with stereo MAIN, PHONES and LINE IN and its own DJ controls. [Deck hardware integration](https://github.com/hdslave/DriftOS/blob/v0.0.7/UPSTREAM.md#deck-hardware-integration)
+**DJS-1000.** The bundled launcher starts an experimental deck profile there. It has not been tried on a DJS-1000 yet, but the [freesp16 boot menu](https://github.com/freesp16/bootmenu/releases) has. The profile has stereo MAIN, PHONES and LINE IN and its own DJ controls. [Deck hardware integration](https://github.com/hdslave/DriftOS/blob/v0.0.8/UPSTREAM.md#deck-hardware-integration)
 
 ## Panel shortcuts {keys}
 
@@ -1799,7 +1799,7 @@ A row marked CONFIG is set at launch. Review **driftos.conf** before changing a 
 
 ## Edition and credits {edition}
 
-This edition describes the [DriftOS 0.0.7 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.7). The GENERATE chapter describes main, which is newer.
+This edition describes the [DriftOS 0.0.8 release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.8).
 
 ### The instrument
 
@@ -1807,7 +1807,7 @@ hdslave and the [DriftOS contributors](https://github.com/hdslave/DriftOS#contri
 
 ### How the examples were checked
 
-The screenshots use the SP-16 CLASSIC software renderer on main at revision 0c5ecb8e with generated sounds. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
+The screenshots use the SP-16 CLASSIC software renderer at revision 0c5ecb8e with generated sounds. The diagrams explain controls, signal flow and timing. The workflows were traced through the source and its documentation. Physical hardware, peripherals and third-party instruments were outside this edition's verification run.
 
 ### More listening practice
 

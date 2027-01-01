@@ -98,7 +98,8 @@ private:
     wsola::Scratch scratch() noexcept;
     const float* readMid(std::int64_t start, int n, float* mid) noexcept;
 
-    std::vector<float> win_, frame_, tmp_;
+    const float* win_ = nullptr; // the window, the same one for every stretcher (allocateCore)
+    std::vector<float> frame_, tmp_;
     std::vector<float> region_, tmpl_, regionD_, tmplD_, corr_, power_;
     std::vector<double> energy_, energyD_;
     std::int64_t prevActual_ = 0;

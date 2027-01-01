@@ -718,6 +718,10 @@ TEST_CASE("Frame area: SCENE MANAGER switches with one tap on a pattern, and a t
     };
     const auto& at = r.p().settings;
 
+    // The page opens on the tab that was used last, here by another test of this program.
+    shell.dispatch({Touch, Screen, gui::touch::kDown, 0, 0, 70, 125}, ++now); // PATTERN
+    shell.dispatch({Touch, Screen, gui::touch::kUp, 0, 0, 70, 125}, ++now);
+
     tapKey(1, 2);
     CHECK(switches == Switches {{0, 1}});
     CHECK(at.currentScene == 0);

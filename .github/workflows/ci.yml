@@ -370,11 +370,23 @@ jobs:
           cd release-assets
           sha256sum "${files[@]}" > "$stem.sha256"
           test "$(find . -type f | wc -l)" -eq "$((${#files[@]} + 1))"
+      - name: Is this version out already
+        # A release that was made by hand before this run ended stays as it is.
+        id: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "::notice::$GITHUB_REF_NAME has a release. This run's files are in its artifact stick-package."
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Create draft with matching source
+        if: steps.out.outputs.already != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "DriftOS ${GITHUB_REF_NAME#v}"
           ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
-          --notes "Download ${GITHUB_REPOSITORY#*/}'s ZIP that has only the version in its name. It holds DriftOS, its launcher and the bundled CLAP plug-ins. New stick: format a USB flash drive as FAT32 (this erases it), unpack the ZIP on your computer and drag everything inside it onto the stick, so that autoexec.bin is at the top. Already have DriftOS on a stick? Do not format it and do not unpack anything onto it. Back it up, then put the ZIP, unopened, in the folder updates on the stick. A stick from 0.0.7 or earlier has no such folder yet: make it, put the ZIP in it, and copy the one file autoexec.bin from the unpacked ZIP to the top of the stick, over the old one. Start the SP-16 without the stick, wait for the stock home screen and insert the stick. Projects, samples, settings and added plug-ins stay as they are. The manuals are in the ZIP that ends in -docs.zip, for the computer and not for the stick. DriftOS Setup, the desktop installer of 0.0.7 and earlier, cannot install this version. Every step for Windows, Mac and Linux, and help: https://github.com/${GITHUB_REPOSITORY}#run-on-the-sp-16. The .sha256 file has the checksums, and the source archive is the matching source code."
+          --notes "Download ${GITHUB_REPOSITORY#*/}'s ZIP that has only the version in its name. It holds DriftOS, its launcher and the bundled CLAP plug-ins. New stick: format a USB flash drive as FAT32 with one partition (this erases it), unpack the ZIP on your computer and drag everything inside it onto the stick, so that autoexec.bin is at the top. Already have DriftOS on a stick? Do not format it and do not unpack anything onto it. Back it up, then put the ZIP, unopened, in the folder updates on the stick. A stick from 0.0.7 or earlier has no such folder yet: make it, put the ZIP in it, and copy the one file autoexec.bin from the unpacked ZIP to the top of the stick, over the old one. Start the SP-16 without the stick, wait for the stock home screen and insert the stick. Projects, samples, settings and added plug-ins stay as they are. The manuals are in the ZIP that ends in -docs.zip, for the computer and not for the stick. DriftOS Setup, the desktop installer of 0.0.7 and earlier, cannot install this version. Every step for Windows, Mac and Linux, and help: https://github.com/${GITHUB_REPOSITORY}#run-on-the-sp-16. The .sha256 file has the checksums, and the source archive is the matching source code."
