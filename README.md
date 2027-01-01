@@ -1944,7 +1944,7 @@ Keep a separate project copy for PRO8, which cannot read PRO1 saves.
 | Cortex Filter | [0.5.1](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.5.1) | Stereo filter effect |
 | Echelon | [0.4.14](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.14) | Synth and sequencer |
 | Fonic | [0.2.2](https://github.com/hdslave/Fonic/releases/tag/v0.2.2) | Monophonic drum synth with Morph and 462 presets |
-| Foundry | [0.8.0-sp16.4](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.4) | 16-voice 808/909/606 drum machine with WAV playback |
+| Foundry | [0.8.0-sp16.5](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.8.0-sp16.5) | 16-voice drum machine with WAV playback and per-drum step editing |
 | Kerf | [0.7.0](https://github.com/hdslave/kerf/releases/tag/v0.7.0) | Monophonic subtractive synth with stereo unison and 50 presets |
 | Late Night FM | [0.2.4](https://github.com/hdslave/LateNightFM/releases/tag/v0.2.4) | Eight-voice, four-operator FM synth with 1991 Bass |
 | Machine | [0.2.18-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.18-sp16.1) | 18-engine synthesizer and drum kit |
