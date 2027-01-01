@@ -557,11 +557,8 @@ void DeckSource::loopCommand(base::LoopAction action, int eighths) noexcept
     }
     if (beats > 0 && grid_.known())
     {
-        const auto whole = kernels::toFixed(grid_.beat * beats), room = end - first;
-        // (A file that is cut to so many beats may lack a part of the last frame.)
-        if (whole - room > 0 && whole - room < kernels::kOne)
-            length = room;
-        else if (action != Action::Out || whole <= room)
+        const auto whole = lengthOf(beats, first);
+        if (action != Action::Out || whole <= end - first)
             length = whole;
         else
             beats = 0; // the end of the file is where LOOP OUT was pressed
@@ -599,6 +596,13 @@ void DeckSource::beatJump(int beats) noexcept
     diversion_ = Slip::Off;
     loop_.returning = -1;
     relocate(kernels::toFixed(from + by * grid_.beat), true);
+}
+
+// So many beats. (A file that is cut to them may lack a part of the last frame.)
+DeckSource::Fixed DeckSource::lengthOf(double beats, Fixed first) const noexcept
+{
+    const auto whole = kernels::toFixed(grid_.beat * beats), room = frames_ * kernels::kOne - first;
+    return whole > room && whole - room < kernels::kOne ? room : whole;
 }
 
 bool DeckSource::validLoop(Fixed first, Fixed length) noexcept
@@ -831,7 +835,7 @@ void DeckSource::takeCommands(const BlockContext& ctx) noexcept
             // A provisional grid can change after many repeats. Keep the IN point and the beat count.
             if (beatLoop() && grid_.known() && grid_.beat != previous.beat)
             {
-                const auto length = kernels::toFixed(grid_.beat * loopBeats_);
+                const auto length = lengthOf(loopBeats_, loop_.in);
                 if (validLoop(loop_.in, length))
                 {
                     loop_.out = loop_.in + length;
@@ -985,8 +989,8 @@ void DeckSource::jump() noexcept
         const bool finished = window_->finished();
         const auto end = window_->end();
         const bool brokeOff = finished && frame == end && frame < frames_;
-        // (Further on in a loop it is on its way: to ask for it would lose the loop's beginning.)
-        here = (frame <= end || (loop_.active && ! finished)) && ! brokeOff && keep(from);
+        // (Further on in a loop that has begun here it is on its way: to ask for it would lose the loop's beginning.)
+        here = (frame <= end || (loop_.active && ! finished && firstFor(from) <= end)) && ! brokeOff && keep(from);
     }
     // (Paused there is time for a little of what lies before it: a hand on a cue pulls back first.)
     const auto back = playing_ ? 0 : std::min(static_cast<std::int64_t>(kBeforeSeconds * sampleRate_), window_->capacity() / 4);
@@ -1501,9 +1505,10 @@ bool DeckSource::render(const BlockContext& ctx, float* l, float* r) noexcept
         if (next < hitCount_)
             n = std::min(n, hits_[static_cast<std::size_t>(next)].frame - at);
         const bool wrote = hand_.on ? scratch(l + at, r + at, n) : piece(ctx, at, l + at, r + at, n);
-        for (auto* unheard : {&loop_.returning, &chase_}) // (SYNC pulls what is heard, the rest is on the beat)
+        const auto unheardRun = diversion_ == Slip::Hot ? run_ - pull_ : run_; // (it is the cue that SYNC pulls in)
+        for (auto* unheard : {&loop_.returning, &chase_})
             if (*unheard >= 0)
-                *unheard += std::min((run_ - pull_) * n, frames_ * kernels::kOne - *unheard);
+                *unheard += std::min(unheardRun * n, frames_ * kernels::kOne - *unheard);
         if (wrote)
             smoothJoin(l + at, r + at, n);
         else

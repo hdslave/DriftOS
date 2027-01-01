@@ -246,6 +246,7 @@ private:
     void relocate(Fixed, bool runsOn = false) noexcept;
     void loopCommand(base::LoopAction, int eighths) noexcept;
     void beatJump(int beats) noexcept;
+    Fixed lengthOf(double beats, Fixed first) const noexcept;
     bool validLoop(Fixed first, Fixed length) noexcept;
     void followLoop() noexcept;
     void smoothJoin(float* l, float* r, int n) noexcept;
