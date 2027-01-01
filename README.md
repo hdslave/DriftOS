@@ -180,8 +180,8 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   you have changed since, load it again in the plug-in and SAVE. Copies that nothing plays any more stay in the project,
   as samples do. Another plug-in's own files are not included.
 - If the power goes or the stick is pulled out during a SAVE, the project is there as it was before or as it was saved. On
-  a FAT32 stick DriftOS may then ask you to check the drive for errors on a computer. Until you have, keep what ends in
-  **.orphan-1**: it may share data with a project.
+  a FAT32 stick DriftOS may then ask you to check the drive for errors on a computer, and also after it happened while a
+  stock package was opened. Until you have, keep what ends in **.orphan-1**: it may share data with a project.
 - **SAVE TO USB** on the first SAVE or in SAVE AS writes a native project under `PIONEER DJ SAMPLER/Projects/` on
   the chosen stick. When booted from USB, new projects go there by default and new samples go to `PIONEER DJ
   SAMPLER/Samples/`. OPEN still lists projects in `Projects/`, in the old library and in earlier USB export folders.

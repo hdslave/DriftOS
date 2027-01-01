@@ -285,6 +285,36 @@ TEST_CASE("package: a damaged .tpkg leaves no folder that takes the place of the
         CHECK(base::os::readFile((imported / "Song" / f.name).string(), 1 << 24).value() == f.data);
 }
 
+TEST_CASE("package: what a power cut left of an opening is cleared, and the user's files beside it are not",
+          "[services][interop]")
+{
+    const fs::path disk = interop_test::runDir() / "pkg-cut", imported = disk / "Samples" / "[Imported]";
+    fs::create_directories(imported);
+    CHECK_FALSE(tidyImported(disk));
+    CHECK_FALSE(tidyImported(disk / "none"));
+    auto packed = packTree(tree({{{0, 0}, "$Int0/%Smp/kick.wav"}}), "Song", [](const std::string&) -> std::optional<PackSample> {
+        return PackSample {noise(4000, 1), std::nullopt};
+    });
+    REQUIRE(packed);
+    const auto file = disk / "Song.tpkg";
+    REQUIRE(base::os::writeFileSynced(file.string(), writePackage(packed.value()).value()));
+
+    const auto part = imported / "Song.tmp-12-0123abcd";
+    fs::create_directories(part);
+    REQUIRE(base::os::writeFileSynced((part / "kick.wav").string(), bytes("RI")));
+    REQUIRE(base::os::writeFileSynced((imported / "Song.commit").string(), bytes("stage Song.tmp-12-0123abcd\n")));
+    CHECK_FALSE(tidyImported(disk));
+    CHECK(fs::is_empty(imported));
+
+    const auto text = bytes("the user's");
+    REQUIRE(base::os::writeFileSynced((imported / "Song.commit").string(), text));
+    CHECK_FALSE(tidyImported(disk));
+    REQUIRE(openPackageFile(file, disk, disk / "bundle"));
+    CHECK(base::os::readFile((imported / "Song.commit").string(), 100).value() == text);
+    CHECK(fs::is_regular_file(imported / "Song (1)" / "kick.wav"));
+    CHECK(std::distance(fs::directory_iterator(imported), fs::directory_iterator()) == 2);
+}
+
 TEST_CASE("package: a project stock firmware saved from it finds the settings in the package",
           "[services][interop][project-io][stock-save]")
 {

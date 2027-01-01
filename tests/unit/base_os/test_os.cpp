@@ -543,6 +543,10 @@ TEST_CASE("File: folders are made with those above them, or the reason is said")
     CHECK(makeDirectories(deep.string()));
     CHECK(fs::is_directory(deep));
     CHECK(makeDirectories(deep.string())); // there already
+    CHECK_FALSE(makeDirectory(deep.string()));
+    CHECK_FALSE(makeDirectory((top / "none" / "below").string()));
+    CHECK(makeDirectories((top / "four" / "five").string() + "/"));
+    CHECK(fs::is_directory(top / "four" / "five"));
     REQUIRE(writeFileSynced((top / "file").string(), {}));
     const auto refused = makeDirectories((top / "file" / "below").string());
     REQUIRE_FALSE(refused);

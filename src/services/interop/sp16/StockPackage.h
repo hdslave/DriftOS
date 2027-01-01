@@ -111,6 +111,10 @@ Result<Node> unpackSamples(const StockPackage& package, const std::filesystem::p
 Result<PrjBundleImport> openPackageFile(const std::filesystem::path& tpkg, const std::filesystem::path& diskRoot,
                                         const std::filesystem::path& bundle, const PrjBundleOptions& options = {});
 
+// Before a list of packages is shown: clears what a power cut left of one that was being unpacked on `diskRoot`. True: that
+// disk has to be checked for errors, as after AtomicWriter::recoverLeftovers().
+bool tidyImported(const std::filesystem::path& diskRoot);
+
 // IMPORT SCENE: unpacks a .scn on `diskRoot` and imports its scene: `project` holds it as scene 0 (named after the
 // folder, as the unit does), its samples in the pool. The caller puts it where the selected scene is. Samples that are
 // not in the file are used where uid.spid says they are; `volumes` are the disks it can mean (none: diskRoot).

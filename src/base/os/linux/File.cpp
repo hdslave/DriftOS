@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <sys/file.h>
@@ -245,13 +246,22 @@ Result<void> syncDirectory(const std::string& path)
     return ioError("Could not save to the medium", path);
 }
 
+namespace
+{
+constexpr long kFat = 0x4d44; // MSDOS_SUPER_MAGIC
+
+bool onFat(const std::string& path)
+{
+    struct statfs info {};
+    return ::statfs(path.c_str(), &info) == 0 && static_cast<long>(info.f_type) == kFat;
+}
+} // namespace
+
 bool canWriteOut(const std::string& path)
 {
-    constexpr long kFat = 0x4d44; // MSDOS_SUPER_MAGIC
-    struct statfs info {};
     utsname system {};
     int major = 0, minor = 0;
-    return ::statfs(path.c_str(), &info) == 0 && static_cast<long>(info.f_type) == kFat && ::uname(&system) == 0 &&
+    return onFat(path) && ::uname(&system) == 0 &&
            std::sscanf(system.release, "%d.%d", &major, &minor) == 2 && (major > 5 || (major == 5 && minor >= 8));
 }
 
@@ -302,26 +312,67 @@ Result<void> writeOutData(const std::string& path)
     return {};
 }
 
+Result<void> makeDirectory(const std::string& path)
+{
+    const auto failed = [&](int error)
+    { return Error {"Could not make the folder: " + systemReason(error), path + ": " + std::strerror(error), error}; };
+    const auto parent = std::filesystem::path(path).parent_path().string();
+    const auto folder = parent.empty() ? std::string(".") : parent, above = folder + "/..";
+    struct stat64 here {}, there {};
+    if (! onFat(folder) || ::stat64(folder.c_str(), &here) != 0 || ::stat64(above.c_str(), &there) != 0 ||
+        here.st_dev != there.st_dev)
+        return ::mkdir(path.c_str(), 0777) != 0 ? Result<void>(failed(errno)) : syncDirectory(folder);
+
+    const int name = ::open64(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    if (name >= 0)
+        ::close(name);
+    else if (struct stat64 left {}; errno != EEXIST || ::lstat64(path.c_str(), &left) != 0 || ! S_ISREG(left.st_mode) ||
+                                    left.st_size != 0) // else a cut left it
+        return failed(errno);
+    if (auto synced = syncDirectory(folder); ! synced)
+    {
+        ::unlink(path.c_str());
+        return synced;
+    }
+    std::string made;
+    std::random_device random;
+    int error = EEXIST;
+    for (int i = 0; i < 100 && error == EEXIST; ++i)
+    {
+        char unique[16];
+        std::snprintf(unique, sizeof unique, "~%07X.TMP", static_cast<unsigned>(random()) & 0xfffffff);
+        made = above + "/" + unique;
+        error = ::mkdir(made.c_str(), 0777) == 0 ? 0 : errno;
+    }
+    ::unlink(path.c_str()); // no folder replaces a file. The new name takes its place in the sector
+    if (error == 0 && ::rename(made.c_str(), path.c_str()) != 0)
+    {
+        error = errno;
+        ::rmdir(made.c_str());
+    }
+    if (error != 0)
+        return failed(error);
+    if (auto synced = syncDirectory(above); ! synced) // the clusters, and the table that says they are taken
+        return synced;
+    return syncRenamed(path);
+}
+
 Result<void> makeDirectories(const std::string& path)
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    auto there = fs::path(path);
-    while (! there.empty() && there != there.parent_path() && ! fs::is_directory(there, ec))
-        there = there.parent_path();
-    fs::create_directories(path, ec);
-    if (ec)
-        return Error {"Could not make the folder: " + systemReason(ec.value()), path + ": " + ec.message(), ec.value()};
-    for (auto made = fs::path(path); made != there && ! made.empty(); made = made.parent_path()) // the deepest first
-        if (const auto above = made.parent_path(); ! above.empty())
-            if (auto synced = syncDirectory(above.string()); ! synced)
-                return synced;
+    std::vector<fs::path> missing; // the deepest first
+    for (auto p = fs::path(path); ! p.empty() && p != p.parent_path() && ! fs::is_directory(p, ec); p = p.parent_path())
+        if (p.has_filename()) // not what follows a last slash
+            missing.push_back(p);
+    for (; ! missing.empty(); missing.pop_back())
+        if (auto made = makeDirectory(missing.back().string()); ! made && ! fs::is_directory(missing.back(), ec))
+            return made;
     return {};
 }
 
 Result<void> syncRenamed(const std::string& path)
 {
-    constexpr long kFat = 0x4d44; // MSDOS_SUPER_MAGIC
     const int fd = ::open64(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0)
         return errno == EACCES ? Result<void> {} : ioError("Could not save to the medium", path); // as syncDirectory()

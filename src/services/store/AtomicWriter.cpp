@@ -20,6 +20,7 @@
 #include <optional>
 #include <set>
 #include <system_error>
+#include <vector>
 
 namespace services::store
 {
@@ -49,6 +50,11 @@ bool isPlainFile(const fs::path& p)
 {
     std::error_code ec;
     return fs::is_regular_file(fs::symlink_status(p, ec));
+}
+bool isEmptyFile(const fs::path& p)
+{
+    std::error_code ec;
+    return isPlainFile(p) && fs::file_size(p, ec) == 0 && ! ec;
 }
 // What is at `p`. Nothing: the disk does not say, which is not the same as nothing there.
 std::optional<fs::file_type> look(const fs::path& p)
@@ -190,9 +196,10 @@ constexpr std::uint64_t kRoomToMove = 256u << 10; // for the folders that get mo
 // short name. So a journal that is new has its folder flushed before the rename that it is for.
 // It fills one sector, and the next step's goes where it is: one write in place of the four that a new file costs, and at
 // no time an empty one. After kTorn there is no more, which an earlier version of the app relies on: such a one is short.
+constexpr std::size_t kSector = 512;
+
 Result<void> writeJournalFile(const fs::path& journal, std::string_view step)
 {
-    constexpr std::size_t kSector = 512;
     std::string text(step);
     if (text.size() < kSector && text.find('\n') == std::string::npos)
     {
@@ -215,6 +222,103 @@ std::string readSmallFile(const fs::path& p)
     if (! r)
         return {};
     return {reinterpret_cast<const char*>(r.value().data()), r.value().size()};
+}
+
+// What a journal says: the step and the staging folder, whose name can have spaces, then kTorn on a line of its own when a
+// recovery that was cut off itself found it so.
+struct Journal
+{
+    std::string step, staged;
+    bool torn = false;
+};
+constexpr std::string_view kTorn = "torn";
+constexpr std::string_view kPublish = "publish"; // commitNew()'s rename
+constexpr std::string_view kStage = "stage";     // beginNew(): the staging folder can be deleted
+
+// Read from the volume, and a USB stick can carry anything: only a staging folder of `bundle`, by its own name, never a path
+// elsewhere ("seal ../../x") nor the bundle.
+Journal readJournal(const fs::path& journal, const fs::path& bundle)
+{
+    const auto text = readSmallFile(journal);
+    const auto line = text.substr(0, text.find('\n'));
+    const auto space = std::min(line.find(' '), line.size());
+    Journal out {line.substr(0, space), line.substr(std::min(space + 1, line.size())),
+                 text.size() > line.size() && std::string_view(text).substr(line.size() + 1) == kTorn};
+    if (out.staged.find_first_of("/\\") != std::string::npos || tmpBase(out.staged) != bundle.filename().string())
+        out.staged.clear();
+    return out;
+}
+
+// FAT takes a name whose clusters are free for an error, and the kernel makes the disk read-only then. So the names go from
+// the medium first: a deleted file keeps its clusters for as long as it is open.
+class Erased
+{
+public:
+    explicit Erased(fs::path folder) : folder_(std::move(folder)) {}
+    ~Erased() { flush(); }
+    Erased(const Erased&) = delete;
+    Erased& operator=(const Erased&) = delete;
+
+    void add(const fs::path& file)
+    {
+        if (auto opened = base::os::InputFile::open(str(file)))
+            open_.push_back(std::move(opened.value()));
+        erase(file);
+        if (open_.size() >= kOpen)
+            flush();
+    }
+
+private:
+    static constexpr std::size_t kOpen = 64;
+
+    void flush()
+    {
+        syncFolder(folder_);
+        open_.clear();
+    }
+
+    fs::path folder_;
+    std::vector<base::os::InputFile> open_;
+};
+
+// The caller holds the lock on it, and with that its own clusters.
+void eraseStaged(const fs::path& staging)
+{
+    std::error_code ec;
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(staging, ec))
+        files.push_back(entry.path());
+    {
+        Erased erased(staging);
+        for (const auto& f : files)
+        {
+            erased.add(f);
+            Pace::point();
+        }
+    }
+    fs::remove(staging, ec);
+    syncFolder(staging.parent_path());
+}
+
+void eraseJournal(const fs::path& journal)
+{
+    if (present(journal))
+        Erased(journal.parent_path()).add(journal);
+}
+
+// Two names of one folder list the same.
+bool listsTheSame(const fs::path& a, const fs::path& b)
+{
+    const auto list = [](const fs::path& folder) -> std::optional<std::map<std::string, std::uintmax_t>>
+    {
+        std::error_code ec, none;
+        std::map<std::string, std::uintmax_t> out;
+        for (auto it = fs::directory_iterator(folder, ec); ! ec && it != fs::directory_iterator(); it.increment(ec))
+            out.emplace(it->path().filename().string(), it->file_size(none));
+        return ec ? std::nullopt : std::optional(std::move(out));
+    };
+    const auto one = list(a), other = list(b);
+    return ! one || ! other || *one == *other; // who knows
 }
 
 // An entry of kMoving. The list is read from the volume: it must not lead out of the bundle.
@@ -415,19 +519,10 @@ public:
         const bool journaled = isPlainFile(j_);
         if (journaled)
         {
-            // The step, a space and the staging folder, whose name can have more spaces. Then kTorn on a line of its own:
-            // a recovery that was cut off itself found it so.
-            const auto text = readSmallFile(j_);
-            const auto line = text.substr(0, text.find('\n'));
-            const auto space = std::min(line.find(' '), line.size());
-            phase = line.substr(0, space);
-            staged = line.substr(std::min(space + 1, line.size()));
-            torn_ = text.size() > line.size() && std::string_view(text).substr(line.size() + 1) == kTorn;
-            r_.needsDiskCheck = torn_; // whoever found it so had no time to say it
-            // The journal is read from the volume (a USB stick can carry anything): only a staging folder of this
-            // bundle, by its own name, may be set aside — never a path elsewhere ("seal ../../x") nor the bundle.
-            if (staged.find_first_of("/\\") != std::string::npos || tmpBase(staged) != b_.filename().string())
-                staged.clear();
+            auto said = readJournal(j_, b_);
+            phase = std::move(said.step);
+            staged = std::move(said.staged);
+            r_.needsDiskCheck = torn_ = said.torn; // whoever found it so had no time to say it
         }
         // FAT journal: both names of the rename in flight exist → it may have been torn (shared clusters).
         if (phase == "seal" && ! staged.empty() && staged != keep_ && present(parent_ / staged) && present(n_))
@@ -608,9 +703,6 @@ public:
     }
     bool needsDiskCheck() const noexcept { return r_.needsDiskCheck; }
 
-    static constexpr std::string_view kPublish = "publish"; // in the journal: commitNew()'s rename
-    static constexpr std::string_view kTorn = "torn";       // in the journal, after the step
-
 private:
     void note(std::string s) { r_.actions.push_back(std::move(s)); }
     AtomicWriter::Recovery failed(const std::string& what, const std::string& error)
@@ -741,8 +833,14 @@ AtomicWriter::AtomicWriter(Path bundle, Mode mode) : bundle_(std::move(bundle)),
 
 AtomicWriter::~AtomicWriter()
 {
-    if (! done_ && ! crashed_ && present(staging_))
+    if (done_ || crashed_ || ! present(staging_))
+        return;
+    if (atWork_)
+        eraseStaged(staging_);
+    else
         erase(staging_);
+    if (atWork_ && mode_ == Mode::Fat)
+        eraseJournal(journalOf(bundle_));
 }
 
 AtomicWriter::Path AtomicWriter::sealedOf(const Path& b) { return b.parent_path() / (b.filename().string() + ".new"); }
@@ -1053,7 +1151,8 @@ std::vector<std::size_t> oneInEachSector(const std::vector<FolderEntry>& entries
 // writeOut() writes in the order of the disk's sectors, and a cut may come at any of them. So `folder` is whole before that,
 // else its name could be there first, and other files' old data would be taken for its entries. The sync of a new folder
 // does not write its own first entries (they wait with the folder it is in). That of a file writes the sector with the
-// file's entry, and the table that says where all is. `needed` has a file for each sector.
+// file's entry, and the table that says where all is. `needed` has a file for each sector; after beginNew() all of `folder`
+// is there but for the files' lengths, and only the table has to go first.
 Result<void> AtomicWriter::syncTogether(const Path& folder, const std::vector<Path>& files, const std::vector<Path>& needed,
                                         const std::vector<Path>& folders)
 {
@@ -1063,6 +1162,9 @@ Result<void> AtomicWriter::syncTogether(const Path& folder, const std::vector<Pa
             return r;
         Pace::point();
     }
+    if (atWork_)
+        if (auto r = base::os::syncDirectory(str(folder.parent_path())); ! r) // where nothing waits
+            return r;
     for (const auto& f : needed)
     {
         if (auto r = base::os::syncFile(str(f)); ! r)
@@ -1099,10 +1201,11 @@ Result<void> AtomicWriter::syncTree(const Path& folder)
     }
     if (ec)
         return failure("read", folder, ec);
+    const bool begun = atWork_ && mode_ == Mode::Fat;
     if (together_ && files.size() > 2 && base::os::littleWaits())
     {
         std::vector<Path> needed;
-        for (const auto i : oneInEachSector(entries))
+        for (const auto i : begun ? std::vector<std::size_t> {} : oneInEachSector(entries))
             needed.push_back(top[i]);
         if (auto r = syncTogether(folder, files, needed, folders); ! r)
         {
@@ -1111,6 +1214,9 @@ Result<void> AtomicWriter::syncTree(const Path& folder)
         }
         return {};
     }
+    if (begun)
+        if (auto r = base::os::syncDirectory(str(folder.parent_path())); ! r) // nothing waits there: the table of clusters
+            return failure("flush", r.error());
     for (const auto& f : files)
     {
         if (auto r = base::os::syncFile(str(f)); ! r)
@@ -1135,6 +1241,53 @@ Result<void> AtomicWriter::writeJournal(Step step)
     return {};
 }
 
+Result<void> AtomicWriter::beginNew(const std::vector<std::string>& files)
+{
+    if (done_ || crashed_ || initError_ || atWork_)
+        return Result<void>::failure("Cannot begin the staged folder", initError_ ? initError_->detail : "");
+    for (const auto& name : files)
+        if (name.empty() || fs::path(name).filename() != name)
+            return Result<void>::failure("Cannot begin the staged folder", name);
+    const auto staging = str(staging_), journal = str(journalOf(bundle_));
+    const auto lock = [&]() -> Result<void>
+    {
+        auto taken = base::os::FolderLock::acquire(staging);
+        if (! taken)
+            return failure("lock", taken.error());
+        atWork_ = std::move(taken.value());
+        return {};
+    };
+    if (mode_ != Mode::Fat)
+        return lock();
+    std::error_code ec;
+    auto file = base::os::OutputFile::createNew(journal); // the user can have a file of this name
+    if (! file)
+        return failure("write", file.error());
+    fs::remove(staging_, ec); // once more, so that a cut leaves it whole or not at all
+    auto made = base::os::makeDirectory(staging);
+    if (made)
+        made = lock();
+    if (! made)
+        return fs::remove(journal, ec), failure("create", made.error());
+    for (const auto& name : files)
+    {
+        if (auto one = base::os::OutputFile::create(str(staging_ / name)); ! one)
+            return failure("write", one.error());
+        Pace::point();
+    }
+    if (auto r = base::os::syncDirectory(staging); ! r)
+        return failure("flush", r.error());
+    auto text = std::string(kStage) + " " + staging_.filename().string();
+    text.resize(std::max(text.size() + 1, kSector), '\n');
+    if (auto r = file->write(0, bytesOf(text)); ! r)
+        return failure("write", r.error());
+    if (auto r = base::os::syncDirectory(staging); ! r) // nothing waits there: the table of clusters, before the entry
+        return failure("flush", r.error());
+    if (auto r = file->sync(); ! r)
+        return failure("write", r.error());
+    return {};
+}
+
 Result<void> AtomicWriter::commitNew()
 {
     if (done_ || crashed_ || initError_)
@@ -1145,9 +1298,23 @@ Result<void> AtomicWriter::commitNew()
         return Result<void>::failure("The destination already exists", str(bundle_));
     std::error_code ec;
     if (mode_ == Mode::Fat)
-        if (auto r = writeJournalFile(journalOf(bundle_), std::string(Recoverer::kPublish) + " " + staging_.filename().string());
+        if (auto r = writeJournalFile(journalOf(bundle_), std::string(kPublish) + " " + staging_.filename().string());
             ! r)
-            return fs::remove(journalOf(bundle_), ec), failure("write", r.error());
+        {
+            if (! atWork_)
+                fs::remove(journalOf(bundle_), ec);
+            return failure("write", r.error());
+        }
+    std::optional<base::os::FolderLock> taken; // keeps the clusters of the empty one until no name leads there
+    if (mode_ == Mode::Fat && atWork_)
+    {
+        if (auto r = base::os::makeDirectory(str(bundle_)); ! r)
+            return fs::remove(bundle_, ec), failure("publish", r.error());
+        auto held = base::os::FolderLock::acquire(str(bundle_));
+        if (! held)
+            return fs::remove(bundle_, ec), failure("publish", held.error());
+        taken = std::move(held.value());
+    }
     switch (fault(Step::Install))
     {
         case Fault::Torn: fs::copy(staging_, bundle_, fs::copy_options::recursive, ec); [[fallthrough]];
@@ -1155,12 +1322,16 @@ Result<void> AtomicWriter::commitNew()
         default: break;
     }
     if (const auto e = renamePath(staging_, bundle_))
-        return fs::remove(journalOf(bundle_), ec), failure("publish", bundle_, e);
+    {
+        fs::remove(taken ? bundle_ : journalOf(bundle_), ec);
+        return failure("publish", bundle_, e);
+    }
     done_ = true;
     if (auto r = syncMoved(bundle_); ! r)
         return r;
-    if (mode_ == Mode::Fat && fs::remove(journalOf(bundle_), ec))
-        syncFolder(bundle_.parent_path());
+    taken.reset();
+    if (mode_ == Mode::Fat)
+        eraseJournal(journalOf(bundle_));
     return {};
 }
 
@@ -1293,7 +1464,7 @@ Result<void> AtomicWriter::commit()
             if (mode_ == Mode::Fat)
                 static_cast<void>(writeJournalFile(
                     journalOf(bundle_), "seal " + staging_.filename().string() +
-                                            (aside ? "\n" + std::string(Recoverer::kTorn) : std::string {})));
+                                            (aside ? "\n" + std::string(kTorn) : std::string {})));
             if (! renamePath(sealed, staging_))
                 static_cast<void>(syncMoved(staging_));
         }
@@ -1404,6 +1575,104 @@ Result<void> AtomicWriter::commit()
     fs::remove(journalOf(bundle_), ec);
     syncFolder(parent);
     return {};
+}
+
+AtomicWriter::Recovery AtomicWriter::tidyNew(const Path& folder, Mode mode)
+{
+    Recovery out;
+    constexpr std::string_view kCommit = ".commit";
+    std::error_code ec;
+    std::vector<Path> journals, names;
+    std::set<Path> stagings;
+    for (const auto& entry : fs::directory_iterator(folder, ec))
+    {
+        const auto& path = entry.path();
+        const auto name = path.filename().string();
+        if (const bool staging = ! tmpBase(name).empty(); staging && isFolder(path))
+            stagings.insert(path);
+        else if (staging && isEmptyFile(path))
+            names.push_back(path);
+        else if (name.size() > kCommit.size() && name.ends_with(kCommit) && isPlainFile(path))
+            journals.push_back(path);
+    }
+    if (stagings.empty() && journals.empty() && names.empty())
+        return out;
+    const auto lockOf = [](const Path& staging) -> std::optional<base::os::FolderLock>
+    {
+        auto lock = base::os::FolderLock::acquire(str(staging));
+        return lock && lock->held() ? std::optional(std::move(lock.value())) : std::nullopt;
+    };
+    const auto removed = [&](const Path& p)
+    { out.actions.push_back((present(p) ? "could not remove" : "removed") + std::string(" the incomplete ") + str(p)); };
+    const auto orphan = [&](const Path& p, const Path& of)
+    {
+        const auto kept = setAside(p, of, ec);
+        syncFolder(folder);
+        out.needsDiskCheck |= ec != std::errc::read_only_file_system; // else it would be said for every list
+        out.actions.push_back("kept " + str(p) + " as " + str(kept) + " (check the disk)");
+    };
+    for (const auto& journal : journals)
+    {
+        const auto name = journal.filename().string();
+        const auto bundle = folder / name.substr(0, name.size() - kCommit.size());
+        const auto said = readJournal(journal, bundle);
+        const auto staging = folder / said.staged;
+        const bool whole = said.step == kPublish;
+        if (said.staged.empty() || (said.step != kStage && ! whole))
+        {
+            // Not written yet: it is empty, or its folder is there and it is as long as one. Else it is the user's.
+            const auto own = std::ranges::find_if(stagings, [&](const Path& s)
+                                                  { return tmpBase(s.filename().string()) == bundle.filename().string(); });
+            const bool empty = isEmptyFile(journal), none = own == stagings.end();
+            if (none ? empty : (empty || fs::file_size(journal, ec) == kSector) && lockOf(*own))
+                eraseJournal(journal);
+            continue;
+        }
+        // The empty one that takes the name first. What is not empty is the finished folder by its new name, or the user put
+        // it there since.
+        const auto isOther = [&]
+        { return whole && present(bundle) && ! ((isFolder(bundle) || isEmptyFile(bundle)) && fs::remove(bundle, ec)); };
+        if (stagings.erase(staging) != 0)
+        {
+            const auto lock = lockOf(staging);
+            if (! lock)
+                continue;
+            const bool other = isOther();
+            out.needsDiskCheck |= other;
+            if (other && listsTheSame(staging, bundle))
+                orphan(staging, bundle);
+            else
+            {
+                syncFolder(folder);
+                eraseStaged(staging);
+                removed(staging);
+            }
+        }
+        else
+            static_cast<void>(isOther());
+        eraseJournal(journal);
+    }
+    const bool fat = (mode == Mode::Auto ? detectMode(folder) : mode) == Mode::Fat;
+    for (const auto& staging : stagings)
+    {
+        const auto lock = lockOf(staging);
+        if (! lock)
+            continue;
+        if (! fat)
+            eraseStaged(staging);
+        else if (! fs::remove(staging, ec)) // no journal: what it lists can be what its clusters held before
+        {
+            orphan(staging, folder / tmpBase(staging.filename().string()));
+            continue;
+        }
+        removed(staging);
+    }
+    for (const auto& name : names)
+        fs::remove(name, ec);
+    syncFolder(folder);
+    for (const auto& action : out.actions)
+        APP_LOG_INFO("store", "%s", action.c_str());
+    return out;
 }
 
 AtomicWriter::Recovery AtomicWriter::recover(const Path& bundle) { return Recoverer(bundle, {}).run(); }

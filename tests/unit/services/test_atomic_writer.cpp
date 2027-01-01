@@ -655,6 +655,200 @@ TEST_CASE("store: a new project whose rename was torn keeps its data", "[service
     CHECK(leftovers(dir, "A new song.sixteen", true) == (fault == Fault::Torn ? 1 : 0)); // its other name
 }
 
+// A sample folder: all its files are made before the first one is filled, and the user has things of their own beside it.
+std::vector<std::string> chunkNames()
+{
+    std::vector<std::string> names;
+    for (int f = 0; f < kFiles; ++f)
+        names.push_back("chunk-" + std::to_string(f) + ".cbor");
+    return names;
+}
+
+fs::path scratchWithNeighbours(const std::string& name)
+{
+    const auto dir = scratch(name);
+    for (const char* other : {"Song.bak", "Song.new", "Song.rest", "Other.commit.d"})
+        writeText(dir / other / "kick.wav", "RIFF");
+    writeText(dir / "Notes.commit", "publish the song");
+    writeText(dir / "Take.commit", "stage Song.tmp-12-0123abcd"); // names another one's
+    writeText(dir / "Song.tmp-x", "mine");
+    return dir; // kNeighbours
+}
+
+void checkNeighbours(const fs::path& dir)
+{
+    for (const char* other : {"Song.bak", "Song.new", "Song.rest", "Other.commit.d"})
+        CHECK(readText(dir / other / "kick.wav") == "RIFF");
+    CHECK(readText(dir / "Notes.commit") == "publish the song");
+    CHECK(readText(dir / "Take.commit") == "stage Song.tmp-12-0123abcd");
+    CHECK(readText(dir / "Song.tmp-x") == "mine");
+}
+constexpr int kNeighbours = 7;
+
+TEST_CASE("store: a new folder that was begun leaves itself or nothing", "[services][store]")
+{
+    const auto mode = GENERATE(Mode::Posix, Mode::Fat);
+    const auto fault = GENERATE(Fault::None, Fault::Crash, Fault::Torn);
+    if (mode == Mode::Posix && fault == Fault::Torn)
+        return; // a rename is one step there
+    const auto dir = scratchWithNeighbours("begun");
+    const auto bundle = dir / "Song";
+    {
+        AtomicWriter w(bundle, mode);
+        REQUIRE(w.beginNew(chunkNames()));
+        CHECK_FALSE(w.beginNew(chunkNames())); // once
+        CHECK(fs::exists(AtomicWriter::journalOf(bundle)) == (mode == Mode::Fat));
+        stage(w, 1);
+        CHECK(AtomicWriter::tidyNew(dir, mode).actions.empty()); // it is at work
+        w.setFaultHook([=](Step) { return fault; });
+        CHECK(w.commitNew().ok() == (fault == Fault::None));
+    }
+    CHECK(fs::exists(AtomicWriter::journalOf(bundle)) == (mode == Mode::Fat && fault != Fault::None));
+    const auto tidied = AtomicWriter::tidyNew(dir, mode);
+    CHECK(tidied.needsDiskCheck == (fault == Fault::Torn));
+    CHECK(tidied.actions.size() == (fault == Fault::None ? 0 : 1));
+    CHECK(versionOf(bundle) == (fault == Fault::Crash ? -1 : 1));
+    CHECK(fs::exists(bundle) == (fault != Fault::Crash));
+    CHECK(leftovers(dir, "Song", true) == kNeighbours + (fault == Fault::Torn ? 1 : 0)); // its other name
+    checkNeighbours(dir);
+    CHECK(AtomicWriter::tidyNew(dir, mode).actions.empty());
+}
+
+TEST_CASE("store: a new folder that was begun and given up is gone at once", "[services][store]")
+{
+    const auto mode = GENERATE(Mode::Posix, Mode::Fat);
+    const auto dir = scratchWithNeighbours("begun-given-up");
+    {
+        AtomicWriter w(dir / "Song", mode);
+        REQUIRE(w.beginNew(chunkNames()));
+        REQUIRE(w.writeFile("chunk-0.cbor", "a part"));
+    }
+    CHECK(leftovers(dir, "", true) == kNeighbours);
+    {
+        AtomicWriter w(dir / "Song", mode);
+        CHECK_FALSE(w.beginNew({"in/a folder.wav"}));
+        CHECK_FALSE(w.beginNew({""}));
+        REQUIRE(w.beginNew(chunkNames()));
+        stage(w, 1);
+        writeText(dir / "Song" / "new.wav", "mine"); // the user puts it there meanwhile
+        CHECK_FALSE(w.commitNew());
+    }
+    CHECK(readText(dir / "Song" / "new.wav") == "mine");
+    CHECK(leftovers(dir, "Song", true) == kNeighbours);
+    checkNeighbours(dir);
+}
+
+TEST_CASE("store: a new folder takes no file of the user's for its journal", "[services][store]")
+{
+    const auto dir = scratch("begun-foreign");
+    const auto text = GENERATE(as<std::string> {}, "", "git commit", "stage Song.tmp-12-0123abcd");
+    writeText(dir / "Song.commit", text);
+    {
+        AtomicWriter w(dir / "Song", Mode::Fat);
+        CHECK_FALSE(w.beginNew(chunkNames()));
+    }
+    CHECK(readText(dir / "Song.commit") == text);
+    CHECK(leftovers(dir, "Song.commit", true) == 0);
+}
+
+TEST_CASE("store: what a power cut left of a new folder is cleared", "[services][store]")
+{
+    const std::string part = "Song.tmp-12-0123abcd";
+    const auto dir = scratchWithNeighbours("begun-cut");
+    const auto journal = dir / "Song.commit", staging = dir / part, bundle = dir / "Song";
+    const auto sector = [&](const std::string& step)
+    {
+        auto text = step + " " + part;
+        text.resize(512, '\n');
+        writeText(journal, text);
+    };
+    bool kept = false, check = false;
+    int actions = 1;
+    SECTION("the journal is made")
+    {
+        writeText(journal, "");
+        actions = 0;
+    }
+    SECTION("the name is taken, by a file")
+    {
+        writeText(journal, "");
+        writeText(staging, "");
+        actions = 0;
+    }
+    SECTION("the folder is made")
+    {
+        writeText(journal, GENERATE(as<std::string> {}, std::string(), std::string(512, 'x'))); // what its cluster held before
+        fs::create_directory(staging);
+    }
+    SECTION("its files are made, and it is not said yet: they can be what a cluster held before")
+    {
+        writeText(journal, "");
+        writeText(staging / "kick.wav", "");
+        check = true;
+    }
+    SECTION("only the folder is left")
+    {
+        fs::create_directory(staging);
+    }
+    SECTION("the files are written")
+    {
+        sector("stage");
+        writeText(staging / "kick.wav", "RI");
+    }
+    SECTION("the files are deleted")
+    {
+        sector("stage");
+        actions = 0;
+    }
+    SECTION("it is published from now on")
+    {
+        sector("publish");
+        writeText(staging / "kick.wav", "RIFF");
+    }
+    SECTION("the name is taken")
+    {
+        sector("publish");
+        writeText(staging / "kick.wav", "RIFF");
+        fs::create_directory(bundle);
+    }
+    SECTION("the name is taken, by a file")
+    {
+        sector("publish");
+        writeText(staging / "kick.wav", "RIFF");
+        writeText(bundle, "");
+    }
+    SECTION("the name is taken, by one of the user's")
+    {
+        sector("publish");
+        writeText(staging / "kick.wav", "RIFF");
+        writeText(bundle / "snare.wav", "RIFF");
+        kept = check = true;
+        actions = 1;
+    }
+    SECTION("it is published")
+    {
+        sector("publish");
+        writeText(bundle / "kick.wav", "RIFF");
+        kept = true;
+        actions = 0;
+    }
+    const auto tidied = AtomicWriter::tidyNew(dir, Mode::Fat);
+    CHECK(tidied.needsDiskCheck == check);
+    CHECK(static_cast<int>(tidied.actions.size()) == actions);
+    CHECK(fs::exists(bundle) == kept);
+    CHECK_FALSE(fs::exists(journal));
+    CHECK_FALSE(fs::exists(staging));
+    CHECK(leftovers(dir, "Song", false) == kNeighbours);
+    CHECK(leftovers(dir, "Song", true) == kNeighbours + (check && ! kept ? 1 : 0));
+    checkNeighbours(dir);
+    writeText(journal, "mine"); // beside a folder of such a name
+    fs::create_directory(staging);
+    CHECK_FALSE(AtomicWriter::tidyNew(dir, Mode::Fat).needsDiskCheck);
+    CHECK(readText(journal) == "mine");
+    CHECK_FALSE(fs::exists(staging));
+    CHECK(AtomicWriter::tidyNew(dir, Mode::Fat).actions.empty());
+}
+
 TEST_CASE("store: a leftover that can be a finished file under its first name is not deleted", "[services][store]")
 {
     const auto dir = scratch("torn-file");

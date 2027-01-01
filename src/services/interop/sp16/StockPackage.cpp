@@ -784,7 +784,8 @@ Destination chooseFolderStreamed(const ZipFileReader& reader, const StreamedPack
         const auto name = n == 0 ? std::string(stem) : std::string(stem) + " (" + std::to_string(n) + ")";
         const auto folder = base / name;
         const auto state = folderStateStreamed(reader, meta, folder);
-        if (state != FolderState::Occupied)
+        std::error_code ec; // the writer of the folder has a journal beside it: not one that is there
+        if (state == FolderState::Matching || (state == FolderState::Free && ! fs::exists(store::AtomicWriter::journalOf(folder), ec)))
             return {folder, state == FolderState::Matching};
     }
     return {};
@@ -837,6 +838,13 @@ Result<void> writeSamplesStreamed(const ZipFileReader& reader, const StreamedPac
         files.push_back(&f);
     // FAT finds a file by its short name too: one that is called so comes before those that get such a name.
     std::stable_partition(files.begin(), files.end(), [](const auto* f) { return library::hasShortName(f->name); });
+    std::vector<std::string> names;
+    for (const auto* f : files)
+        names.push_back(f->name);
+    if (meta.scenePack)
+        names.emplace_back(kScenePackIdEntry);
+    if (auto r = writer.beginNew(names); ! r)
+        return base::Error {"Could not create the folder " + name, r.error().detail, r.error().code};
     OnTheWay onTheWay;
     for (const auto* f : files)
     {
@@ -852,7 +860,8 @@ Result<void> writeSamplesStreamed(const ZipFileReader& reader, const StreamedPac
         if (auto w = writer.writeFile(std::string(kScenePackIdEntry), writeContainer(*meta.scenePack)); ! w)
             return failure("the scene package's id", w.error());
     std::error_code ec;
-    fs::remove(folder, ec); // an empty one, else it stays and the next line fails
+    if (fs::remove(folder, ec)) // an empty one, else it stays and the next line fails
+        static_cast<void>(base::os::syncDirectory(folder.parent_path().string()));
     if (auto r = writer.commitNew(); ! r)
         return failure("the samples of " + name, r.error());
     return {};
@@ -991,6 +1000,11 @@ Result<Unpacked> unpackFile(const fs::path& file, const fs::path& diskRoot, Stre
     return Unpacked {linkedTreeMeta(meta, folder), folder};
 }
 } // namespace
+
+bool tidyImported(const fs::path& diskRoot)
+{
+    return store::AtomicWriter::tidyNew(diskRoot / "Samples" / std::string(kImportedFolder)).needsDiskCheck;
+}
 
 fs::path importFolder(const StockPackage& package, const fs::path& samplesRoot, std::string_view stem)
 {

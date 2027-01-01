@@ -46,7 +46,13 @@ bool littleWaits();
 Result<void> writeOut(const std::string& path);
 // Before it, for each of the files: writes the data of this one, and waits for that. Not its folder entry.
 Result<void> writeOutData(const std::string& path);
-// Makes `path` and the folders above it that are not there, and makes their entries durable.
+// Makes the folder `path` in one that is there, and it is on the medium then. On FAT a new folder's name can get there before
+// its zeroed clusters, or one half of the name before the other. After a power cut in between, the kernel finds the disk
+// damaged and makes all of it read-only. So there the name comes first, as an empty file, which is all that a cut leaves;
+// the folder is made in the one above and moved to the name, and that changes one sector, once its clusters are written. In
+// the top folder of a disk, which has none above, a cut can still do that damage.
+Result<void> makeDirectory(const std::string& path);
+// Makes `path` and the folders above it that are not there, each like that.
 Result<void> makeDirectories(const std::string& path);
 // After a rename of a file or a folder and before the sync of its directory: on FAT its new entry does not say yet where
 // its data is, and a sync of the directory writes the entry like that. After a power cut it would name nothing, and the old

@@ -167,6 +167,7 @@ public:
     std::vector<ProjectEntry> list(ProjectSort sort) override
     {
         recoverSticks();
+        tidyImported();
         return scanProjects(doc_.projectFolders(), doc_.place().inside(), stockVolumes(), sort);
     }
 
@@ -183,6 +184,7 @@ public:
 
         if (! scenes)
             recoverSticks(); // here: on the worker it could meet a save
+        tidyImported();
         // Snapshot the locations here. The worker owns its paths and never touches the document,
         // the platform's volume list, or a screen that may have closed by the time it finishes.
         auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
@@ -1054,7 +1056,11 @@ public:
                 self.exported(done, stockSaveMessage(report.value()));
             });
     }
-    std::vector<ProjectEntry> scenePacks() override { return scanScenes(sceneFolders(), stockVolumes()); }
+    std::vector<ProjectEntry> scenePacks() override
+    {
+        tidyImported();
+        return scanScenes(sceneFolders(), stockVolumes());
+    }
     static std::vector<ProjectEntry> scanScenes(const std::vector<fs::path>& folders,
                                                 const std::vector<hal::Volume>& volumes)
     {
@@ -1274,7 +1280,17 @@ private:
             if (! usb.readOnly)
                 for (const auto& folder : foldersOn(usb))
                     check |= services::store::AtomicWriter::recoverLeftovers(folder).needsDiskCheck;
-        if (! check || ! context_.host)
+        if (check)
+            askForDiskCheck();
+    }
+    void tidyImported() const
+    {
+        if (const auto disk = sampleDisk(); fileBusy().empty() && ! disk.empty() && sp::tidyImported(disk))
+            askForDiskCheck();
+    }
+    void askForDiskCheck() const
+    {
+        if (! context_.host)
             return;
         gui::MessageRequest notice;
         notice.icon = gui::glyph::Kind::Caution;
