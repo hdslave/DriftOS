@@ -188,6 +188,10 @@ Settings settingsFor(const fs::path& prj, std::span<const std::byte> bytes, cons
             add(folder);
     if (named.empty() && urls.folders.empty() && ! urls.files.empty()) // its samples never were in a package
         return {std::move(own), {}};
+    // Without a package of that name one is found by its content. Without any package there is nothing to compare with.
+    const auto others = named.empty() ? newestPackages(folders) : std::vector<fs::path> {};
+    if (named.empty() && others.empty())
+        return {std::move(own), {}};
     const auto saved = importTree(tree);
     if (! saved)
         return {std::move(own), {}};
@@ -196,12 +200,29 @@ Settings settingsFor(const fs::path& prj, std::span<const std::byte> bytes, cons
     if (named.empty() && ! renamed)
         return {std::move(own), {}};
 
+    const auto project = std::make_unique<model::Project>(*saved->project);
+    if (! own.empty() && restoreProjectSidecar(own, tree, *project))
+        return {std::move(own), {}};
+    std::vector<std::pair<std::size_t, Package>> likeliest; // the most alike first, and of two the newer
+    if (renamed)
+    {
+        constexpr std::size_t kTried = 3;
+        for (const auto& file : others)
+            if (auto package = read(file, urls.files.empty() ? nullptr : &urls.files))
+            {
+                const auto same = countEqual(package->tree, tree);
+                const auto at = std::ranges::find_if(likeliest, [same](const auto& other) { return other.first < same; });
+                likeliest.emplace(at, same, std::move(*package));
+                if (likeliest.size() > kTried)
+                    likeliest.pop_back();
+            }
+        if (likeliest.empty())
+            return {std::move(own), {}};
+    }
+
     // Saved without an edit: the settings apply as they are.
     const auto id = stockSaveId(tree);
     if (! id)
-        return {std::move(own), {}};
-    const auto project = std::make_unique<model::Project>(*saved->project);
-    if (! own.empty() && restoreProjectSidecar(own, tree, *project))
         return {std::move(own), {}};
     const auto from = [](const Package& package) { return "from the package " + package.file.filename().string(); };
     const auto unedited = [&](const Package& package) -> std::optional<Settings> {
@@ -237,17 +258,6 @@ Settings settingsFor(const fs::path& prj, std::span<const std::byte> bytes, cons
         edited(package, {kFewest, 0.5});
     if (renamed)
     {
-        constexpr std::size_t kTried = 3;
-        std::vector<std::pair<std::size_t, Package>> likeliest; // the most alike first, and of two the newer
-        for (const auto& file : newestPackages(folders))
-            if (auto package = read(file, urls.files.empty() ? nullptr : &urls.files))
-            {
-                const auto same = countEqual(package->tree, tree);
-                const auto at = std::ranges::find_if(likeliest, [same](const auto& other) { return other.first < same; });
-                likeliest.emplace(at, same, std::move(*package));
-                if (likeliest.size() > kTried)
-                    likeliest.pop_back();
-            }
         for (const auto& [same, package] : likeliest)
             if (auto settings = unedited(package))
                 return std::move(*settings);
