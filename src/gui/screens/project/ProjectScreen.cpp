@@ -134,7 +134,14 @@ void nameDialog(ScreenHost& shell, std::string title, std::string prompt, std::s
     shell.showDialog(std::move(r));
 }
 
-std::string named(const std::vector<std::string>& names);
+// "A, B, C and 2 more": a message has room for nine lines.
+std::string named(const std::vector<std::string>& names, std::size_t most = 6)
+{
+    std::string text;
+    for (std::size_t i = 0; i < std::min(names.size(), most); ++i)
+        text += (i == 0 ? "" : ", ") + names[i];
+    return names.size() <= most ? text : text + " and " + std::to_string(names.size() - most) + " more";
+}
 
 // Keep the progress popup up during the check and write. Only SAVE ANYWAY skips the check.
 void runSave(ScreenHost& shell, SaveTarget target, const std::string& name, bool anyway = false)
@@ -330,15 +337,6 @@ void saveNamed(ScreenHost& shell, const char* title, SaveTarget target, std::str
 {
     askNameAndPlace(shell, title, "Save current PROJECT as:", target, std::move(proposal),
                     [&shell](SaveTarget there, const std::string& name) { saveChecked(shell, there, name); });
-}
-
-// "A, B, C and 2 more": a message has room for nine lines.
-std::string named(const std::vector<std::string>& names, std::size_t most = 6)
-{
-    std::string text;
-    for (std::size_t i = 0; i < std::min(names.size(), most); ++i)
-        text += (i == 0 ? "" : ", ") + names[i];
-    return names.size() <= most ? text : text + " and " + std::to_string(names.size() - most) + " more";
 }
 
 // A package's progress with its CANCEL, after which the popup is gone.
