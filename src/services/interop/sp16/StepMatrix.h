@@ -39,6 +39,7 @@
 namespace services::interop::sp16
 {
 constexpr int kStepCount = 64, kTrackCount = 16, kLockWords = 35;
+constexpr std::size_t kRecords = static_cast<std::size_t>(kStepCount) * kTrackCount;
 constexpr std::size_t kRecordBytes = 12 + 4 * kLockWords;                         // 152
 constexpr std::size_t kStepsBytes = kStepCount * kTrackCount * kRecordBytes;       // 155,648
 constexpr std::int32_t kEmptyTrigger = -127, kEmptyValue2 = -126, kEmptyTypeFlags = 15;
@@ -131,6 +132,15 @@ struct StepReadInfo
 // when the blob is not zlib or the version is unknown (the firmware then keeps the pattern empty).
 Result<std::vector<StepRecord>> readSteps(std::span<const std::byte> zlibBlob, int versionNo,
                                           StepReadInfo* info = nullptr);
+struct UsedStep
+{
+    std::size_t index; // recordIndex
+    bool locks;        // record.hasLocks()
+    StepRecord record;
+};
+// The same read, but only the records that are programmed or have locks, in file order: most of a pattern has neither.
+Result<std::vector<UsedStep>> readUsedSteps(std::span<const std::byte> zlibBlob, int versionNo,
+                                            StepReadInfo* info = nullptr);
 // StepData::checkValidity on one record; true when it changed something (which fields: the info counters).
 bool checkValidity(StepRecord&, StepReadInfo* info = nullptr) noexcept;
 
