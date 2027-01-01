@@ -1,6 +1,7 @@
 #include "services/interop/sp16/StepMatrix.h"
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 namespace services::interop::sp16
@@ -150,9 +151,14 @@ bool checkValidity(StepRecord& r, StepReadInfo* info) noexcept
     return changed;
 }
 
-Result<std::vector<StepRecord>> readSteps(std::span<const std::byte> blob, int versionNo, StepReadInfo* info)
+namespace
 {
-    using R = Result<std::vector<StepRecord>>;
+// Reads the records of a blob as the firmware does and gives each to `take` with its index and whether it has locks, up
+// to where the blob or the pattern ends.
+template <typename Take>
+Result<void> scanSteps(std::span<const std::byte> blob, int versionNo, StepReadInfo* info, Take take)
+{
+    using R = Result<void>;
     const auto* layout = stepLayout(versionNo);
     if (layout == nullptr)
         return R::failure("Unknown step data version " + std::to_string(versionNo));
@@ -167,9 +173,12 @@ Result<std::vector<StepRecord>> readSteps(std::span<const std::byte> blob, int v
     const auto& b = raw.value();
     in.bytes = b.size();
     in.trailing = b.size() > layout->blobBytes();
-    constexpr std::size_t kRecords = static_cast<std::size_t>(kStepCount) * kTrackCount;
-    std::vector<StepRecord> out(kRecords, StepRecord::emptyRecord());
+    const auto empty = StepRecord::emptyRecord();
     const std::size_t fxOffset = 12 + 4 * static_cast<std::size_t>(layout->mainWordsInFile);
+    const std::byte* blank = nullptr; // the last record without a track, and what it reads as: most are like it
+    StepRecord asBlank;
+    bool blankLocks = false;
+    StepReadInfo ofBlank;
     for (std::size_t k = 0; k < kRecords; ++k)
     {
         if ((k + 1) * layout->recordBytes > b.size())
@@ -178,24 +187,64 @@ Result<std::vector<StepRecord>> readSteps(std::span<const std::byte> blob, int v
             break;
         }
         const std::byte* p = b.data() + k * layout->recordBytes;
-        StepRecord r = StepRecord::emptyRecord();
-        r.trigger = static_cast<std::int32_t>(rd32(p));
-        if (r.trigger < kEmptyTrigger || r.trigger > 15) // lint-ok: firmware's track bound
+        if (blank == nullptr || std::memcmp(p, blank, layout->recordBytes) != 0)
         {
-            in.stoppedAt = static_cast<int>(k);
-            break;
+            const auto trigger = static_cast<std::int32_t>(rd32(p));
+            if (trigger < kEmptyTrigger || trigger > 15) // lint-ok: firmware's track bound
+            {
+                in.stoppedAt = static_cast<int>(k);
+                break;
+            }
+            StepRecord r = empty;
+            r.trigger = trigger;
+            r.value2 = static_cast<std::int32_t>(rd32(p + 4));
+            r.typeFlags = static_cast<std::int32_t>(rd32(p + 8));
+            for (int s = 0; s < layout->keptMain; ++s)
+                r.slots[static_cast<std::size_t>(s)] = LockWord::unpack(rd32(p + 12 + 4 * s));
+            for (int f = 0; f < kStepFxWords; ++f)
+                r.slots[static_cast<std::size_t>(kLockWords - kStepFxWords + f)] =
+                    LockWord::unpack(rd32(p + fxOffset + 4 * static_cast<std::size_t>(f)));
+            if (trigger != kEmptyTrigger)
+            {
+                checkValidity(r, &in);
+                take(k, r, r.hasLocks());
+                continue;
+            }
+            blank = p;
+            ofBlank = {};
+            checkValidity(r, &ofBlank);
+            asBlank = r;
+            blankLocks = r.hasLocks();
         }
-        r.value2 = static_cast<std::int32_t>(rd32(p + 4));
-        r.typeFlags = static_cast<std::int32_t>(rd32(p + 8));
-        for (int s = 0; s < layout->keptMain; ++s)
-            r.slots[static_cast<std::size_t>(s)] = LockWord::unpack(rd32(p + 12 + 4 * s));
-        for (int f = 0; f < kStepFxWords; ++f)
-            r.slots[static_cast<std::size_t>(kLockWords - kStepFxWords + f)] =
-                LockWord::unpack(rd32(p + fxOffset + 4 * static_cast<std::size_t>(f)));
-        out[k] = r;
+        in.clampedSteps += ofBlank.clampedSteps;
+        in.clampedFlags += ofBlank.clampedFlags;
+        take(k, asBlank, blankLocks);
     }
-    for (auto& r : out)
-        checkValidity(r, &in);
+    return {};
+}
+} // namespace
+
+Result<std::vector<StepRecord>> readSteps(std::span<const std::byte> blob, int versionNo, StepReadInfo* info)
+{
+    std::vector<StepRecord> out;
+    out.reserve(kRecords);
+    if (auto read = scanSteps(blob, versionNo, info, [&](std::size_t, const StepRecord& r, bool) { out.push_back(r); });
+        ! read)
+        return read.error();
+    out.resize(kRecords, StepRecord::emptyRecord());
+    return out;
+}
+
+Result<std::vector<UsedStep>> readUsedSteps(std::span<const std::byte> blob, int versionNo, StepReadInfo* info)
+{
+    std::vector<UsedStep> out;
+    const auto take = [&out](std::size_t k, const StepRecord& r, bool locks)
+    {
+        if (r.programmed() || locks)
+            out.push_back({k, locks, r});
+    };
+    if (auto read = scanSteps(blob, versionNo, info, take); ! read)
+        return read.error();
     return out;
 }
 

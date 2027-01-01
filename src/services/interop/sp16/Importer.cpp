@@ -843,10 +843,10 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
     if (! in.steps || (versionNo == 3 && in.steps->bin == emptySteps()))
         return;
     StepReadInfo info;
-    auto records = readSteps(in.steps->bin, versionNo, &info);
-    if (! records)
+    const auto used = readUsedSteps(in.steps->bin, versionNo, &info);
+    if (! used)
     {
-        c.lost(path + ".Steps", describe(*in.steps), records.error().message, Fw);
+        c.lost(path + ".Steps", describe(*in.steps), used.error().message, Fw);
         return;
     }
     if (info.missingRecords > 0)
@@ -864,106 +864,102 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                  Fw);
 
     int unknownFlags = 0, misnamed = 0;
-    for (int track = 0; track < base::kTracks; ++track)
+    for (const auto& [index, locks, rec] : used.value())
     {
-        const auto kind = scene.tracks[static_cast<std::size_t>(track)].type;
-        const bool midi = isMidi(kind);
+        const int track = trackOfRecord(index), step = stepOfRecord(index);
+        const bool midi = isMidi(scene.tracks[static_cast<std::size_t>(track)].type);
         const auto rules = midi ? midiLockRules() : sampleLockRules();
-        for (int step = 0; step < kStepCount; ++step)
+        auto& cell = out.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)];
+        if (rec.programmed())
         {
-            const auto& rec = records.value()[recordIndex(step, track)];
-            auto& cell = out.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)];
-            if (rec.programmed())
+            if (! rec.namesPosition(step, track))
+                ++misnamed;
+            switch (rec.typeFlags)
             {
-                if (! rec.namesPosition(step, track))
-                    ++misnamed;
-                switch (rec.typeFlags)
+                case 15: cell.trig = model::Trig::Full; break;
+                case 11: cell.trig = model::Trig::Half; break;
+                case 8: cell.trig = model::Trig::Param; break;
+                default:
+                    cell.trig = model::Trig::Full;
+                    ++unknownFlags;
+                    break;
+            }
+            if (cell.trig != model::Trig::Param)
+                ++c.r.counts.steps;
+            if (midi && cell.trig != model::Trig::Param)
+                ++c.r.counts.notes;
+        }
+        else if (rec.typeFlags == 8)
+            cell.trig = model::Trig::Param;
+        if (! locks)
+            continue;
+        for (int slot = 0; slot < kLockWords; ++slot)
+        {
+            const auto& w = rec.slots[static_cast<std::size_t>(slot)];
+            if (w.empty)
+                continue;
+            double value = 0;
+            LockSlot target {};
+            if (slot >= kFxFirstSlot)
+            {
+                target = static_cast<LockSlot>(static_cast<int>(LockSlot::Fx1P1) + slot - kFxFirstSlot);
+                value = std::clamp(static_cast<double>(w.value22) / kValueFull, 0.0, 1.0);
+            }
+            else if (const auto* rule = importRule(midi, slot, c.layout))
+            {
+                target = rule->target;
+                const double v = w.value22;
+                switch (rule->codec)
                 {
-                    case 15: cell.trig = model::Trig::Full; break;
-                    case 11: cell.trig = model::Trig::Half; break;
-                    case 8: cell.trig = model::Trig::Param; break;
-                    default:
-                        cell.trig = model::Trig::Full;
-                        ++unknownFlags;
+                    case LockCodec::Raw:
+                    case LockCodec::MidiVelocity: value = v; break;
+                    case LockCodec::Cents: value = v / 100.0; break;
+                    case LockCodec::Frames:
+                    {
+                        const auto& high = rec.slots[static_cast<std::size_t>(rule->highSlot)];
+                        value = v + (high.empty ? 0.0 : static_cast<double>(high.value22) * kFrameBase);
+                        break;
+                    }
+                    case LockCodec::Norm127: value = envIndex(v / kValueFull, false); break;
+                    case LockCodec::EnvHoldRelease: value = envIndex(v / kValueFull, true); break;
+                    case LockCodec::LegacyFlag: value = w.value22 != 0 ? 1.0 : 0.0; break;
+                    case LockCodec::Fx: value = std::clamp(v / kValueFull, 0.0, 1.0); break;
+                    case LockCodec::QuarterSteps: value = v / 4.0; break;
+                    case LockCodec::Offset: // 1/48 step; an earlier release's export (Legacy) wrote 1/24 step
+                    {
+                        const bool legacy = c.layout.sequencer == StockSequencerLayout::Legacy;
+                        if (c.layout.offsets == StockOffsetLayout::Halved) // importers before 13 (±24)
+                            value = std::clamp(legacy ? v : static_cast<double>(w.value22 / 2), -24.0, 24.0);
+                        else
+                            value = legacy ? 2.0 * v : v;
+                        break;
+                    }
+                    case LockCodec::RetrigSpeed:
+                        value = readRetrigSpeed(w.value22, c.layout);
+                        tally.approximatedRates += c.layout.sequencer == StockSequencerLayout::Stock &&
+                                                   (w.value22 < 0 || w.value22 >= kStockRetrigRates);
                         break;
                 }
-                if (cell.trig != model::Trig::Param)
-                    ++c.r.counts.steps;
-                if (midi && cell.trig != model::Trig::Param)
-                    ++c.r.counts.notes;
+                if (rule->evidence == Evidence::Assumed)
+                    ++tally.assumed[{midi, slot}];
             }
-            else if (rec.typeFlags == 8 && rec.hasLocks())
-                cell.trig = model::Trig::Param;
-            if (! rec.hasLocks())
-                continue;
-            for (int slot = 0; slot < kLockWords; ++slot)
+            else
             {
-                const auto& w = rec.slots[static_cast<std::size_t>(slot)];
-                if (w.empty)
-                    continue;
-                double value = 0;
-                LockSlot target {};
-                if (slot >= kFxFirstSlot)
+                if (! isHighSlot(rules, slot))
                 {
-                    target = static_cast<LockSlot>(static_cast<int>(LockSlot::Fx1P1) + slot - kFxFirstSlot);
-                    value = std::clamp(static_cast<double>(w.value22) / kValueFull, 0.0, 1.0);
+                    ++tally.dropped[{midi, slot}];
+                    ++c.r.counts.droppedLocks;
                 }
-                else if (const auto* rule = importRule(midi, slot, c.layout))
-                {
-                    target = rule->target;
-                    const double v = w.value22;
-                    switch (rule->codec)
-                    {
-                        case LockCodec::Raw:
-                        case LockCodec::MidiVelocity: value = v; break;
-                        case LockCodec::Cents: value = v / 100.0; break;
-                        case LockCodec::Frames:
-                        {
-                            const auto& high = rec.slots[static_cast<std::size_t>(rule->highSlot)];
-                            value = v + (high.empty ? 0.0 : static_cast<double>(high.value22) * kFrameBase);
-                            break;
-                        }
-                        case LockCodec::Norm127: value = envIndex(v / kValueFull, false); break;
-                        case LockCodec::EnvHoldRelease: value = envIndex(v / kValueFull, true); break;
-                        case LockCodec::LegacyFlag: value = w.value22 != 0 ? 1.0 : 0.0; break;
-                        case LockCodec::Fx: value = std::clamp(v / kValueFull, 0.0, 1.0); break;
-                        case LockCodec::QuarterSteps: value = v / 4.0; break;
-                        case LockCodec::Offset: // 1/48 step; an earlier release's export (Legacy) wrote 1/24 step
-                        {
-                            const bool legacy = c.layout.sequencer == StockSequencerLayout::Legacy;
-                            if (c.layout.offsets == StockOffsetLayout::Halved) // importers before 13 (±24)
-                                value = std::clamp(legacy ? v : static_cast<double>(w.value22 / 2), -24.0, 24.0);
-                            else
-                                value = legacy ? 2.0 * v : v;
-                            break;
-                        }
-                        case LockCodec::RetrigSpeed:
-                            value = readRetrigSpeed(w.value22, c.layout);
-                            tally.approximatedRates += c.layout.sequencer == StockSequencerLayout::Stock &&
-                                                       (w.value22 < 0 || w.value22 >= kStockRetrigRates);
-                            break;
-                    }
-                    if (rule->evidence == Evidence::Assumed)
-                        ++tally.assumed[{midi, slot}];
-                }
-                else
-                {
-                    if (! isHighSlot(rules, slot))
-                    {
-                        ++tally.dropped[{midi, slot}];
-                        ++c.r.counts.droppedLocks;
-                    }
-                    continue;
-                }
-                double kept = value;
-                if (const auto* spec = params::forLock(target))
-                    kept = spec->clamp(value);
-                if (kept != value)
-                    ++tally.clamped;
-                out.setLock({static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(track), target, kept,
-                             model::LockChange::Revert});
-                ++c.r.counts.locks;
+                continue;
             }
+            double kept = value;
+            if (const auto* spec = params::forLock(target))
+                kept = spec->clamp(value);
+            if (kept != value)
+                ++tally.clamped;
+            out.setLock({static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(track), target, kept,
+                         model::LockChange::Revert});
+            ++c.r.counts.locks;
         }
     }
     if (unknownFlags > 0)
