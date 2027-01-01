@@ -10,8 +10,7 @@
 // as BYPASS went on, its note-off never delivered, stayed held). Its parameter edits and requested flushes still
 // reach it: it keeps running, unheard, when they wake it.
 //
-// STOP (sp16plugins 4.5): the block in which the sequencer stops releases every note the plug-in holds (a wildcard
-// NOTE_OFF, or CC 123 in MIDI: tails ring); the second STOP chokes them (NOTE_CHOKE, or CC 120).
+// STOP cuts voices with a wildcard NOTE_CHOKE (MIDI CC 120). Pause releases them normally (NOTE_OFF or CC 123).
 #pragma once
 
 #include "engine/sources/InstrumentSource.h"

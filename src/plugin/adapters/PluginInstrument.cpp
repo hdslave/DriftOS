@@ -51,16 +51,21 @@ bool PluginInstrument::renderWithInput(const engine::BlockContext& ctx, engine::
     if (! bypass_.load(std::memory_order_acquire))
     {
         choked_ = false;
-        // sp16plugins 4.5: the first STOP releases every note (a wildcard NOTE_OFF: tails ring), the second chokes
-        // them; after the block's own notes at frame 0 (the sequencer's offs), before any struck later in it.
-        if (ctx.stoppedThisBlock)
-            allNotesOff(0);
-        if (ctx.hardStopThisBlock)
+        // STOP cuts the instrument, including a held note or a long release. An ordinary pause
+        // releases notes normally. FX slots receive their own silence request on the second STOP.
+        if (ctx.cutInstrumentsThisBlock)
         {
-            engine::notes::NoteEvent choke;
-            choke.kind = engine::notes::NoteKind::Choke;
-            instance_->pushNote(choke);
+            if (instance_->noteDialect() == clap::NoteDialect::None)
+                instance_->resetNow();
+            else
+            {
+                engine::notes::NoteEvent choke;
+                choke.kind = engine::notes::NoteKind::Choke;
+                instance_->pushNote(choke);
+            }
         }
+        else if (ctx.stoppedThisBlock)
+            allNotesOff(0);
         return instance_->process(ctx, input.left, input.right, l, r, input.tracks);
     }
     if (! choked_)

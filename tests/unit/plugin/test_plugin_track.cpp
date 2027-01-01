@@ -161,6 +161,88 @@ TEST_CASE("plugin track: the bridge's destructor releases an installed instrumen
     node->release();
 }
 
+TEST_CASE("First STOP cuts a plug-in instrument even during a long release", "[plugin][engine][stop-tails]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const bool midi = GENERATE(false, true);
+    auto made = Instance::create(reg, plugintest::behaviourFixture(), midi ? "test.synth.midi" : "test.synth.both",
+                                 Role::Instrument);
+    REQUIRE(made);
+    REQUIRE(made.value()->activate(44100.0));
+    auto* node = new PluginInstrument(std::move(made.value()));
+    auto& seen = plugintest::introspect(node->instance());
+    seen.reset();
+    seen.releaseFrames = 44100;
+    rig.e->router().setTrackParam(0, 2, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    REQUIRE(node->installInto(*rig.bridge, 0, 2));
+    using Kind = engine::TransportCmd::Kind;
+    REQUIRE(rig.bridge->transport(Kind::Play));
+    rig.note(2, 127);
+    rig.block();
+    REQUIRE(rig.block() > 0.1f);
+    SECTION("while the key and sustain pedal are held")
+    {
+        engine::midi_rt::MidiInEvent pedal;
+        pedal.size = 3;
+        pedal.bytes = {0xb2, 64, 127};
+        rig.e->midi().injectAt(pedal, static_cast<double>(rig.e->blocks() * engine::kBlockFrames + 3));
+        rig.block();
+        REQUIRE(seen.lastMidiData1 == 64);
+    }
+    SECTION("after the key was released")
+    {
+        rig.note(2, 0);
+        rig.block();
+        REQUIRE(rig.block() > 0.1f);
+    }
+    SECTION("an outgoing scene's instrument is still ringing")
+    {
+        rig.note(2, 0);
+        rig.block();
+        REQUIRE(rig.bridge->transport(Kind::Pause));
+        rig.block();
+        rig.e->switcher().request(1, 0);
+        for (int i = 0; i < 64 && rig.e->switcher().state().scene == 0; ++i)
+            rig.block();
+        REQUIRE(rig.e->switcher().state().scene == 1);
+        REQUIRE(rig.block() > 0.01f);
+    }
+    SECTION("after a pause that lets the release play")
+    {
+        rig.note(2, 0);
+        REQUIRE(rig.bridge->transport(Kind::Pause));
+        rig.block();
+        REQUIRE(rig.block() > 0.1f);
+        CHECK(seen.chokes == 0);
+    }
+    REQUIRE(rig.bridge->transport(Kind::Stop, 1));
+    rig.block();
+    if (midi)
+        CHECK(seen.lastMidiData1 == 120);
+    else
+    {
+        CHECK(seen.chokes == 1);
+        CHECK(seen.lastOffKey == -1);
+        CHECK(seen.lastOffNoteId == -1);
+    }
+    for (int k = 0; k < 8; ++k)
+        rig.block();
+    CHECK(rig.block() == 0.0f);
+    if (rig.e->switcher().state().scene == 0)
+    {
+        rig.note(2, 0);
+        rig.block();
+        rig.note(2, 127);
+        rig.block();
+        CHECK(rig.block() > 0.1f);
+    }
+    for (int k = 0; k < 8 && ! node->instance().detach(); ++k)
+        rig.block();
+    CHECK(node->instance().detach());
+    node->release();
+}
+
 TEST_CASE("Keyboard MIDI reaches the installed instrument in its supported note dialect", "[plugin][keyboard]")
 {
     DsoRegistry reg;
