@@ -193,6 +193,11 @@ struct Image
     std::span<const ImageRect> dirty {};
     bool persistent = false;
     std::uint16_t turn = 0; // below width
+    // For smooth scrolling, show width - 2 columns starting at turn + phase / 256. Keep one more
+    // column ahead for interpolation and repeat column zero at the end for the seam on clamped textures.
+    std::int16_t phase = -1; // 0..255, or -1 for an ordinary image
+    bool smoothRing() const noexcept { return phase >= 0 && width > 2 && turn < width - 1; }
+    float offset() const noexcept { return static_cast<float>(phase) / 256.0f; }
 };
 
 enum class ImageFilter : std::uint8_t
@@ -318,8 +323,10 @@ public:
             (argb >> 24) != 0)
         {
             cmds_.push_back({DrawCmd::Op::Image, Align::Left, TextStyleId::Body, false, r, 0, 0, argb, 0, 0, &img});
-            // Turned images are split into two quads with a seam and keep their exact columns.
-            if (img.turn == 0)
+            // Only padded rings support filtering across the seam.
+            if (img.smoothRing())
+                cmds_.back().imageFilter = ImageFilter::Linear;
+            else if (img.turn == 0)
                 cmds_.back().imageFilter = filter;
         }
     }

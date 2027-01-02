@@ -290,3 +290,37 @@ TEST_CASE("render image: a ring shows from its turn on, as the same picture unro
         CHECK(rendertest::rgbOnly(pa) == rendertest::rgbOnly(pb));
     }
 }
+
+TEST_CASE("render image: a smooth ring blends across the seam even when only the fraction changes",
+          "[render][image][damage][deck]")
+{
+    // Four visible pixels, the next sample on the right and the duplicate at the seam.
+    constexpr std::uint32_t data[] = {0xFF000000u, 0xFF202020u, 0xFF404040u, 0xFF606060u, 0xFF808080u, 0xFF000000u};
+    gui::Image image {data, 6, 1, 6, 1, {}, true, 3, 0};
+    const auto& atlas = rendertest::atlas(0.625f);
+    auto r = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(800, 480), &atlas);
+    gui::DrawList dl;
+    dl.fill({0, 0, 1280, 768}, kBg);
+    dl.image({16, 16, 6.4f, 1.6f}, image);
+    gui::FrameTiming t;
+    std::vector<std::uint32_t> out;
+    for (int turn = 0; turn < 5; ++turn)
+        for (int phase : {0, 64, 128, 192})
+        {
+            image.turn = static_cast<std::uint16_t>(turn);
+            image.phase = static_cast<std::int16_t>(phase);
+            REQUIRE(r->render(dl, t));
+            REQUIRE(t.damagedPixels > 0);
+            REQUIRE(r->readPixels(out));
+            for (int x = 0; x < 4; ++x)
+            {
+                const int i = (x + turn) % 5;
+                const auto gray = static_cast<std::uint32_t>((i * (256 - phase) + ((i + 1) % 5) * phase) / 8);
+                CAPTURE(turn, phase, x);
+                CHECK(pixel(out, 800, x + 10, 10) == gray * 0x010101u);
+            }
+            CHECK(pixel(out, 800, 14, 10) == (kBg & 0xFFFFFFu));
+            REQUIRE(r->render(dl, t));
+            CHECK(t.damagedPixels == 0);
+        }
+}

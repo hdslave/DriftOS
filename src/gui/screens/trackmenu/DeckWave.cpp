@@ -20,9 +20,9 @@ namespace
 constexpr float px = DeckWave::kPixel;
 
 // A mark `width` pixels wide around pixel `x` of `all`, with a pixel of the ground on both sides.
-void mark(DrawList& dl, RectF in, int all, int x, int width, std::uint32_t ink, std::uint32_t ground)
+void mark(DrawList& dl, RectF in, int all, double x, int width, std::uint32_t ink, std::uint32_t ground)
 {
-    const int left = std::clamp(x - width / 2, 0, all - width);
+    const double left = std::clamp(x - width / 2, 0.0, static_cast<double>(all - width));
     const float at = in.x + static_cast<float>(left) * px, w = static_cast<float>(width) * px;
     dl.fill({at - px, in.y, w + 2 * px, in.h}, ground);
     dl.fill({at, in.y, w, in.h}, ink);
@@ -172,13 +172,14 @@ void DeckWave::loop(DrawList& dl, const UiContext& ctx, const DeckView& v, std::
         return;
     const auto part = [&](RectF r, auto pixelAt) {
         const auto line = [&](double seconds, std::uint32_t ink) {
-            if (const int x = pixelAt(seconds); x >= 0 && x < width_)
+            if (const double x = pixelAt(seconds); x >= 0 && x < width_)
                 mark(dl, r, width_, x, 2, ink, ground);
         };
         if (l.in >= 0)
         {
             const auto ink = l.active || l.pending() ? p.warn : p.text3;
-            const int first = std::max(0, pixelAt(l.in)), last = l.active ? std::min(width_, pixelAt(l.out)) : 0;
+            const double first = std::max(0.0, pixelAt(l.in));
+            const double last = l.active ? std::min(static_cast<double>(width_), pixelAt(l.out)) : 0;
             if (last > first)
             {
                 RectF band {r.x + static_cast<float>(first) * px, r.y, static_cast<float>(last - first) * px, r.h};
@@ -193,9 +194,8 @@ void DeckWave::loop(DrawList& dl, const UiContext& ctx, const DeckView& v, std::
         if (l.returning >= 0)
             line(l.returning, p.accent);
     };
-    constexpr std::int64_t kFar = 1 << 20;
-    part(near_, [&](double t) { return static_cast<int>(std::clamp(picture_->pixelOf(v, t), -kFar, kFar)); });
-    part(whole_, [&](double t) { return static_cast<int>(std::lround(std::min(t / v.length, 1.0) * (width_ - 1))); });
+    part(near_, [&](double t) { return picture_->pixelOf(v, t); });
+    part(whole_, [&](double t) { return std::round(std::min(t / v.length, 1.0) * (width_ - 1)); });
 }
 
 // The beats at the edges of the near part, a bar's first one longer; CUE and the hot cues as lines with their names, and
@@ -229,7 +229,7 @@ void DeckWave::marks(DrawList& dl, const UiContext& ctx, const DeckView& v) cons
         {
             const float at = near_.x + static_cast<float>(x) * px, from = std::max(at, near_.x);
             if (x >= 0)
-                dl.fill({at, near_.y, px, near_.h}, ink);
+                dl.fill({at, near_.y, std::min(px, near_.right() - at), near_.h}, ink);
             if (const float room = std::min(at + w, near_.right()) - from; room >= w - 1) // whole, or not at all
             {
                 const RectF chip {from, low ? near_.bottom() - h : near_.y, w, h};
@@ -246,9 +246,12 @@ void DeckWave::marks(DrawList& dl, const UiContext& ctx, const DeckView& v) cons
     place(v.cue, "C", p.warn, true);
     for (int i = 0; i < base::kPads; ++i)
     {
+        const auto cue = v.hotCues[static_cast<std::size_t>(i)];
+        if (cue < 0)
+            continue;
         FixedText<4> name; // lint-ok: text size
         name.format("%d", i + 1);
-        place(v.hotCues[static_cast<std::size_t>(i)], name.view(), theme::trackColour(p, DeckView::colourOf(i)), false);
+        place(cue, name.view(), theme::trackColour(p, DeckView::colourOf(i)), false);
     }
 }
 } // namespace gui::screens
