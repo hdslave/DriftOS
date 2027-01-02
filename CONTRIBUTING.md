@@ -30,27 +30,55 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
   the MPC2000XL firmware's envelope timing ([docs/2000-mode.md](docs/2000-mode.md), [THIRD_PARTY.md](THIRD_PARTY.md)).
   It covers that envelope only.
 
-## Keeping effect slots in sync
+## Keeping DriftOS and DriftMix audio in sync
 
-Push shared effect changes to the **same branch name** in both DriftOS and DriftMix before opening the two PRs.
-[Effect slot sync](.github/workflows/slot-sync.yml) compares the proposed merge with the matching branch in the
-other repository. Without a companion branch, or for a PR from a fork, it compares against the other app's
-`main`. If the companion arrived later, rerun the check.
+Use the **same branch name in both repositories** for shared changes. Both apps build offline from their
+own source trees. [Shared audio sync](.github/workflows/slot-sync.yml) checks the proposed merge against
+the matching companion revision. Without a matching branch, and for forks, the peer is the other app's
+`main`. Push both branches before opening paired PRs, rerun after either side changes and merge the pair
+together. The scheduled comparison catches a missing second merge. The required check keeps its original
+name, **Compare DriftOS and DriftMix effect slots**.
 
-Both apps require this check before merging into `main`. Pull requests that leave slot code, helpers,
-tests and the check itself untouched pass without fetching the other app. Merge both PRs together.
-The daily run compares both `main` branches to catch a missed merge. A manual run compares the
-selected revision with the other app's `main`.
-
-To check local edits, supply the two checkout paths in this order from either repository.
+Run from either checkout with both paths in this order. Local edits count.
 
 ```sh
-python3 tools/lint/check_slot_sync.py /path/to/DriftOS /path/to/DriftMix
+python3 -B tools/lint/check_audio_sync.py /path/to/DriftOS /path/to/DriftMix
 ```
 
-The check covers built-in effects, their controls and registry, shared DSP kernels, referenced DSP and base
-helpers, slot dimensions, effect tests, benchmarks and the check itself. Ducker selects 16 tracks in DriftOS
-and four decks in DriftMix. Its audio processing stays shared. Keep mixer routing in each app's own engine.
+Record the printed audio pair ID and both Git revisions with listening tests. The ID covers the actual
+sources and tests, including the reviewed differences. A matching version number on the two apps alone
+does not establish audio parity.
+
+### Carry a change across
+
+For a change made in DriftMix, first preview the transfer. Choose a base from the **source** repository
+where the two copies still agreed, usually the branch point. Use `--from DriftOS` for the other direction.
+
+```sh
+python3 -B tools/lint/check_audio_sync.py /path/to/DriftOS /path/to/DriftMix --from DriftMix --base origin/main
+```
+
+Repeat with `--write` to copy the changed shared files, then inspect both diffs and run the focused tests
+in both apps. The transfer checks all candidates before copying. It refuses deletions and conflicting
+edits, including uncommitted work. Resolve those by hand. The command never commits, pushes or merges.
+
+### Shared code and app differences
+
+- Keep the deck player, window, cue cache, interpolation, stretching, beat analysis, streaming, XY DSP,
+  effect processors, mod matrix, pressure and LFO code identical. New files under the managed trees
+  enter the comparison automatically. The slot check also follows DSP and SIMD dependencies.
+- Keep the live controls, track counts, project formats, clock ownership and physical outputs of each app.
+  DriftOS hosts sampler tracks and sequenced cues. DriftMix hosts four player strips, line input and two
+  sends. Ducker exposes 16 track sources or four deck sources through the same processing.
+- Existing differences are pinned in [audio_adapters.json](tools/lint/audio_adapters.json), one pair of
+  content hashes per path in DriftOS / DriftMix order. A dash means the file exists on only one side.
+  Review the complete diff before renewing an entry. Move common fixes to both sides first. For a deliberate
+  host change, append `--review-adapter src/engine/Engine.cpp` to the local comparison, substituting the
+  affected path and repeating the option for each reviewed file. Commit both lock updates. Identical files
+  leave the list. A new difference needs an explicit policy review. The shared modulation stage and LFO
+  and aftertouch setup still have to match inside their host files.
+- Run `python3 -B tools/lint/test_audio_sync.py` and `python3 -B tools/lint/test_slot_sync.py` when
+  changing the checker. Exercise the deck, XY, mixer, routing and DSP cases on both hosts before publishing.
 
 ## Updating a bundled plug-in
 

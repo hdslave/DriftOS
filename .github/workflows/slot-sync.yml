@@ -1,4 +1,4 @@
-name: Effect slot sync
+name: Shared audio sync
 
 on:
   # The required check must report a result even for a docs-only PR.
@@ -21,10 +21,8 @@ jobs:
       APP: ${{ github.event.repository.name }}
       PEER: ${{ github.event.repository.name == 'DriftOS' && 'DriftMix' || 'DriftOS' }}
       SHARED: |
-        src/fx
-        src/base
-        src/dsp
-        tests/unit/fx
+        src
+        tests/unit
         tests/bench
         tools/lint
         .github/workflows
@@ -37,7 +35,7 @@ jobs:
           fetch-depth: 2
           sparse-checkout: ${{ env.SHARED }}
           persist-credentials: false
-      - name: Check whether the proposed merge changes effect slots
+      - name: Check whether the proposed merge changes shared audio
         id: scope
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
         env:
@@ -47,9 +45,10 @@ jobs:
           python3 -B - <<'PY'
           import os
           from tools.lint.check_slot_sync import slot_changes
+          from tools.lint.check_audio_sync import audio_changes
 
-          if not slot_changes(".", os.environ["BASE"]):
-              print("No effect slot changes in this pull request.")
+          if not any(check(".", os.environ["BASE"]) for check in (slot_changes, audio_changes)):
+              print("No shared audio changes in this pull request.")
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                   print("unrelated=true", file=output)
           PY
@@ -63,7 +62,7 @@ jobs:
           if [[ -n "$TOPIC" ]]; then
             match=$(git ls-remote --refs "https://github.com/hdslave/$PEER.git" "refs/heads/$TOPIC")
             if [[ -n "$match" ]]; then
-              ref="refs/heads/$TOPIC"
+              ref="${match%%$'\t'*}"
             fi
           fi
           echo "Comparing $APP with $PEER $ref"
@@ -82,4 +81,5 @@ jobs:
           git -C DriftOS log -1 --format='DriftOS %H'
           git -C DriftMix log -1 --format='DriftMix %H'
           python3 -B "$APP/tools/lint/test_slot_sync.py"
-          python3 -B "$APP/tools/lint/check_slot_sync.py" DriftOS DriftMix
+          python3 -B "$APP/tools/lint/test_audio_sync.py"
+          python3 -B "$APP/tools/lint/check_audio_sync.py" DriftOS DriftMix
