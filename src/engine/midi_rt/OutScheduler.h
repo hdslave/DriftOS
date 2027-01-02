@@ -43,6 +43,8 @@ public:
     void endAudition(std::int32_t audition, std::int64_t frame) noexcept;
     void noteOff(int port, int ch, int note, std::int64_t frame) noexcept;
     void cc(int port, int ch, int cc, int value, std::int64_t frame) noexcept;
+    // A touch gate is a CC whose release must survive a full output queue.
+    void releaseTouch(int port, int ch, int controller) noexcept;
     using Controller = std::array<int, 2>; // controller number, then value
     bool controllerGroup(int port, int ch, std::span<const Controller>, std::int64_t frame) noexcept;
     void bankProgram(int port, int ch, std::span<const std::array<std::uint8_t, 2>> preamble,
@@ -112,6 +114,10 @@ private:
     std::array<std::array<std::uint32_t, 4>, kMaxPorts * kChannels> sounding_ {};
     decltype(sounding_) deferredOffs_ {};
     std::uint32_t deferredPorts_ = 0;
+    static constexpr std::int8_t kTouchRelease = -2; // tag in eventOwners_, distinct from notes and programs
+    void deferTouch(int port, int ch, int controller) noexcept;
+    decltype(sounding_) deferredTouch_ {};
+    std::uint32_t touchPorts_ = 0;
     void retryProgram(int port, int ch, int track) noexcept;
     std::array<int, kMaxPorts * kChannels> programs_ {}; // programKey of the last queued bank/program, zero = unknown
     ProgramRetries failedPrograms_ {};

@@ -32,6 +32,15 @@ enum class MidiField : unsigned char
     NoteCc,
     SongPosition,
     Channel, // per track: IN 0 = OFF / 1–16, OUT 1–16 (A p.48: no OFF)
+    XyChannel,
+    XyX,
+    XyY,
+    XyTouch,
+    XyInvert,
+    PadX,
+    PadY,
+    PadTouch,
+    PadInvert,
     ProgramPerPattern, // OUT only
 };
 
@@ -39,7 +48,7 @@ struct MidiTarget
 {
     bool output = false;
     MidiField field = MidiField::Clock;
-    int track = 0; // Channel only
+    int track = 0; // channel or track pad
 };
 
 int midiValue(const model::Project& p, const MidiTarget& t) noexcept;

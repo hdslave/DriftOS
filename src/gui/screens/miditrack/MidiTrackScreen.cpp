@@ -21,6 +21,8 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/miditrack/CcPicker.h"
+#include "gui/screens/miditrack/MidiXy.h"
 #include "gui/screens/miditrack/MidiCcStrip.h"
 #include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/widgets/TrackTile.h"
@@ -422,6 +424,10 @@ private:
         if (id.empty())
             return; // Pitch Bend / After Touch have no number
         const bool synth = host_->viewAs<SynthPresetView>(kSynthPresetView) != nullptr;
+        const auto current = [host = host_, scope = host_->state().trackScope(),
+                              mode = trackMode(*host_, host_->state().selectedTrack)] {
+            return host->state().trackScope() == scope && trackMode(*host, host->state().selectedTrack) == mode;
+        };
         if (extended())
         {
             SettingRequest request;
@@ -433,7 +439,9 @@ private:
             request.rows.push_back({"INSTRUMENT GUIDE", {}, 0, nullptr, 0, false, true, true});
             if (synth)
                 request.rows.push_back({"SYNTH PARAMETERS", {}, 0, nullptr, 0, false, true, true});
-            request.onCommit = [this, i, id](int row, int selected, float next) {
+            request.onCommit = [this, i, id, current](int row, int selected, float next) {
+                if (!current())
+                    return;
                 if (row == 2)
                     host_->command({"midi.guide", page_, i});
                 else if (row == 3)
@@ -456,9 +464,20 @@ private:
             request.items.push_back({"SYNTH PARAMETERS", {}, {}, 2});
         request.items.push_back({"CC NUMBER", {}, {}, 0});
         request.items.push_back({"INSTRUMENT GUIDE", {}, {}, 1});
-        request.onChoose = [this, id, i](int, const ListItem& item) {
+        request.onChoose = [this, id, i, current](int, const ListItem& item) {
+            if (!current())
+                return;
             if (item.value == 0)
-                host_->open(id);
+            {
+                ListRequest numbers;
+                numbers.title = "CC NUMBER";
+                fillCcPicker(numbers, knobs_.number(page_, i), false);
+                numbers.onChoose = [host = host_, id, current](int, const ListItem& choice) {
+                    if (current())
+                        setValue(*host, id, static_cast<float>(choice.value));
+                };
+                host_->showList(std::move(numbers));
+            }
             else if (item.value == 2)
                 host_->command({kSynthParameterCommand, page_, i});
             else
@@ -491,6 +510,17 @@ void registerMidiTrack(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     bodies.add("PianoKeyboard", &makeNote);
     bodies.add("CcCards", &makeCc);
+    bodies.add("MidiXy", +[](const ScreenSpec&, const BodyArgs& a) -> std::unique_ptr<Widget> {
+        return std::make_unique<MidiXy>(a.host);
+    });
+    screens.add(ScreenSpec {.id = "track.midiXy",
+                            .title = "MIDI XY",
+                            .parent = "track.menu",
+                            .body = BodyTemplate::Full,
+                            .contextBar = ContextBarKind::TrackContext,
+                            .rail = {},
+                            .bodyComponent = "MidiXy",
+                            .strip = MidiXy::strip});
     screens.add(ScreenSpec {.id = "track.note",
                             .title = "MIDI NOTE",
                             .parent = "track.menu",

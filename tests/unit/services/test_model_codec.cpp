@@ -1401,3 +1401,25 @@ TEST_CASE("Project saves the whole grid groove independently for each MIDI effec
     CHECK(back->scenes[0].tracks[5].midiFx[2] == slot);
     CHECK(back->scenes[0].tracks[5].midiFx[0].groove[61] == 0);
 }
+
+TEST_CASE("MIDI XY mappings round trip independently of the global pad and channel map", "[services][codec][midi-xy]")
+{
+    auto p = model::newProject();
+    auto& m = p->midi.output;
+    m.padX[5] = 74;
+    m.padY[5] = 71;
+    m.padTouch[5] = 85;
+    m.padInvert[5] = 2;
+    m.channels[5] = 16;
+    m.xyChannel = 14;
+    m.xyX = -1;
+    m.xyY = 119;
+    m.xyTouch = 0;
+    m.xyInvert = 3;
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    REQUIRE(back);
+    CHECK(report.warnings.empty());
+    CHECK(back->midi.output == m);
+    CHECK(back->midi.input == model::MidiPortSettings {});
+}

@@ -18,6 +18,7 @@ app_module(engine
         midi_rt/InQueue.cpp
         midi_rt/MidiInApply.cpp
         midi_rt/MidiOutGen.cpp
+        midi_rt/PerformanceMidi.cpp
         midi_rt/MidiStage.cpp
         midi_rt/OutScheduler.cpp
         midi_rt/TxTrack.cpp

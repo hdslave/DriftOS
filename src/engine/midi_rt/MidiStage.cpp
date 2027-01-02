@@ -54,6 +54,9 @@ void MidiStage::prepare(double sampleRate) noexcept
     mixerSent_ = {};
     mixerActive_ = false;
     nextMixerFrame_ = 0;
+    trackPad_ = {};
+    padMidi_ = {};
+    xyMidi_ = {};
     padOutput_ = {};
     padPressurePending_ = false;
     keyOutput_ = {};

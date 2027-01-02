@@ -232,7 +232,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
                                      : RectF {t.x + t.w / 2 - 13, t.y + 12, 26, t.h - 24};
             if (m.midiMixer)
             {
-                Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
+                Meter::drawMidiActivity(dl, ctx, bars, m.activity, ! lying);
                 break;
             }
             const float barW = lying ? 6 : 10, h = lying ? bars.w : bars.h;

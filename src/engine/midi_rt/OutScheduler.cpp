@@ -18,6 +18,8 @@ void OutScheduler::reset() noexcept
     programs_ = {};
     failedPrograms_ = {};
     retryPrograms_ = false;
+    deferredTouch_ = {};
+    touchPorts_ = 0;
     deferredOffs_ = {};
     deferredPorts_ = 0;
     activity_ = {};
@@ -40,25 +42,30 @@ void OutScheduler::beginBlock(std::int64_t blockStart) noexcept
 {
     blockStart_ = blockStart;
     failedPorts_ = 0;
-    // Retry before any fresh strike of the same key. An unavailable writer may take more than one block.
-    for (auto ports = deferredPorts_; ports != 0; ports &= ports - 1)
-    {
-        const int port = std::countr_zero(ports);
-        for (int ch = 0; ch < kChannels; ++ch)
+    // Retry releases before a fresh strike or touch. A writer may stay full for several blocks.
+    const auto retry = [this](auto& mask, auto& pending, auto emit) {
+        for (auto ports = mask; ports; ports &= ports - 1)
         {
-            auto& words = deferredOffs_[idx(port, ch)];
-            for (std::size_t w = 0; w < words.size(); ++w)
-                while (words[w] != 0)
-                {
-                    if (numEvents_ == kMaxBlockEvents)
-                        return;
-                    const int note = static_cast<int>(w) * 32 + std::countr_zero(words[w]);
-                    message(port, u8(0x80 | ch), u8(note), 0, 3, blockStart_);
-                    words[w] &= words[w] - 1;
-                }
+            const int port = std::countr_zero(ports);
+            for (int ch = 0; ch < kChannels; ++ch)
+            {
+                auto& words = pending[idx(port, ch)];
+                for (std::size_t w = 0; w < words.size(); ++w)
+                    while (words[w])
+                    {
+                        if (numEvents_ == kMaxBlockEvents)
+                            return;
+                        emit(port, ch, static_cast<int>(w) * 32 + std::countr_zero(words[w]));
+                        words[w] &= words[w] - 1;
+                    }
+            }
+            mask &= ~(1u << port);
         }
-        deferredPorts_ &= ~(1u << port);
-    }
+    };
+    retry(deferredPorts_, deferredOffs_, [this](int port, int ch, int note) {
+        message(port, u8(0x80 | ch), u8(note), 0, 3, blockStart_);
+    });
+    retry(touchPorts_, deferredTouch_, [this](int port, int ch, int cc) { releaseTouch(port, ch, cc); });
 }
 
 void OutScheduler::push(const MidiOutEvent& e) noexcept
@@ -205,6 +212,24 @@ void OutScheduler::noteOff(int port, int ch, int note, std::int64_t t) noexcept
 void OutScheduler::cc(int port, int ch, int cc, int value, std::int64_t t) noexcept
 {
     message(port, u8(0xB0 | (ch & (kChannels - 1))), u8(cc & 127), u8(value < 0 ? 0 : (value > 127 ? 127 : value)), 3, t);
+}
+
+void OutScheduler::deferTouch(int port, int ch, int controller) noexcept
+{
+    deferredTouch_[idx(port, ch)][static_cast<std::size_t>(controller >> 5)] |= 1u << (controller & 31);
+    touchPorts_ |= 1u << port;
+}
+
+void OutScheduler::releaseTouch(int port, int ch, int controller) noexcept
+{
+    if (port < 0 || port >= kMaxPorts || controller < 0 || controller >= 120)
+        return;
+    const auto i = numEvents_;
+    cc(port, ch, controller, 0, blockStart_);
+    if (numEvents_ == i)
+        deferTouch(port, ch, controller);
+    else
+        eventOwners_[static_cast<std::size_t>(i)] = kTouchRelease;
 }
 
 bool OutScheduler::controllerGroup(int port, int ch, std::span<const Controller> controls, std::int64_t frame) noexcept
@@ -420,6 +445,8 @@ void OutScheduler::endBlock() noexcept
         else
         {
             deferNoteOff(*first);
+            if (eventOwners_[static_cast<std::size_t>(i)] == kTouchRelease)
+                deferTouch(first->port, ch, key);
             if (programGroup)
                 retryProgram(first->port, channelOf(last.bytes[0]), eventOwners_[static_cast<std::size_t>(i)]);
             failedPorts_ |= 1u << first->port;

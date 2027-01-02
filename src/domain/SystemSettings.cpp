@@ -38,6 +38,13 @@ int trackOf(int track) noexcept
 
 int clampMidi(const MidiTarget& t, int v) noexcept
 {
+    if (t.field == MidiField::XyChannel)
+        return std::clamp(v, 0, base::kMidiChannels);
+    if (t.field == MidiField::XyX || t.field == MidiField::XyY || t.field == MidiField::XyTouch ||
+        t.field == MidiField::PadX || t.field == MidiField::PadY || t.field == MidiField::PadTouch)
+        return std::clamp(v, -1, 119);
+    if (t.field == MidiField::XyInvert || t.field == MidiField::PadInvert)
+        return std::clamp(v, 0, 3);
     if (t.field != MidiField::Channel)
         return v != 0 ? 1 : 0;
     return std::clamp(v, t.output ? 1 : 0, base::kMidiChannels);
@@ -48,6 +55,15 @@ void writeMidi(model::Project& p, const MidiTarget& t, int v) noexcept
     auto& port = portOf(p, t.output);
     switch (t.field)
     {
+    case MidiField::XyChannel: port.xyChannel = v; break;
+    case MidiField::XyX: port.xyX = v; break;
+    case MidiField::XyY: port.xyY = v; break;
+    case MidiField::XyTouch: port.xyTouch = v; break;
+    case MidiField::XyInvert: port.xyInvert = v; break;
+    case MidiField::PadX: port.padX[static_cast<std::size_t>(trackOf(t.track))] = v; break;
+    case MidiField::PadY: port.padY[static_cast<std::size_t>(trackOf(t.track))] = v; break;
+    case MidiField::PadTouch: port.padTouch[static_cast<std::size_t>(trackOf(t.track))] = v; break;
+    case MidiField::PadInvert: port.padInvert[static_cast<std::size_t>(trackOf(t.track))] = v; break;
     case MidiField::Clock: port.clock = v != 0; break;
     case MidiField::StartStop: port.startStop = v != 0; break;
     case MidiField::NoteCc: port.noteCc = v != 0; break;
@@ -96,7 +112,7 @@ public:
             return false;
         const auto* o = static_cast<const SetMidi*>(&newer);
         return o->t_.output == t_.output && o->t_.field == t_.field &&
-               (t_.field != MidiField::Channel || o->t_.track == t_.track);
+               o->t_.track == t_.track;
     }
     bool isNoOp(const model::Project& p) const override { return midiValue(p, t_) == value_; }
     void collectChanges(edit::ChangeSet& c) const override { c.add(midiChange()); }
@@ -237,6 +253,15 @@ constexpr KeyRow kMidiKeys[] = {
     {"midi.in.channel", false, MidiField::Channel},      {"midi.out.clock", true, MidiField::Clock},
     {"midi.out.startStop", true, MidiField::StartStop},  {"midi.out.noteCc", true, MidiField::NoteCc},
     {"midi.out.songPosition", true, MidiField::SongPosition}, {"midi.out.channel", true, MidiField::Channel},
+    {"midi.out.xyChannel", true, MidiField::XyChannel},
+    {"midi.out.xyX", true, MidiField::XyX},
+    {"midi.out.xyY", true, MidiField::XyY},
+    {"midi.out.xyTouch", true, MidiField::XyTouch},
+    {"midi.out.xyInvert", true, MidiField::XyInvert},
+    {"midi.out.padX", true, MidiField::PadX},
+    {"midi.out.padY", true, MidiField::PadY},
+    {"midi.out.padTouch", true, MidiField::PadTouch},
+    {"midi.out.padInvert", true, MidiField::PadInvert},
     {"midi.out.programScope", true, MidiField::ProgramPerPattern},
 };
 constexpr std::string_view kRibbonBottom = "ribbon.userBottom", kRibbonTop = "ribbon.userTop";
@@ -256,6 +281,15 @@ int midiValue(const model::Project& p, const MidiTarget& t) noexcept
     const auto& port = portOf(p, t.output);
     switch (t.field)
     {
+    case MidiField::XyChannel: return port.xyChannel;
+    case MidiField::XyX: return port.xyX;
+    case MidiField::XyY: return port.xyY;
+    case MidiField::XyTouch: return port.xyTouch;
+    case MidiField::XyInvert: return port.xyInvert;
+    case MidiField::PadX: return port.padX[static_cast<std::size_t>(trackOf(t.track))];
+    case MidiField::PadY: return port.padY[static_cast<std::size_t>(trackOf(t.track))];
+    case MidiField::PadTouch: return port.padTouch[static_cast<std::size_t>(trackOf(t.track))];
+    case MidiField::PadInvert: return port.padInvert[static_cast<std::size_t>(trackOf(t.track))];
     case MidiField::Clock: return port.clock ? 1 : 0;
     case MidiField::StartStop: return port.startStop ? 1 : 0;
     case MidiField::NoteCc: return port.noteCc ? 1 : 0;

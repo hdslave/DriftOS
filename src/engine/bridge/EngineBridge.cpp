@@ -316,6 +316,7 @@ void EngineBridge::drain(Engine& e) noexcept
 
     // Resolve live hits against the mode, selected track and slice table posted for this block.
     // A deferred install must never hold up the independent live queue.
+    e.midi().setTrackPad(trackPad_.load(std::memory_order_relaxed));
     drainMessages(e);
     if (hasPendingNote_)
     {
@@ -888,6 +889,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
                 e.midi().setEnable(m.id == ControlId::MidiOutEnable, static_cast<midi_rt::Enable>(m.a), m.flag);
             break;
         case ControlId::MidiInChannel: e.midi().setInChannel(m.a, v); break;
+        case ControlId::XyMidi: e.midi().setXyMidi(m.a, v); break;
         case ControlId::MidiOutChannel: e.midi().setOutChannel(m.a, v); break;
         case ControlId::MidiSyncSource:
             e.midi().setSyncSource(static_cast<midi_rt::SyncSource>(v < 0 ? 0 : (v > 5 ? 5 : v)));

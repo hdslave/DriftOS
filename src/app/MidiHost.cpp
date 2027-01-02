@@ -44,7 +44,8 @@ bool sameRouting(const midi::Routing& a, const midi::Routing& b, const midi::Own
 
 bool operator== (const MidiHost::Config& a, const MidiHost::Config& b) noexcept
 {
-    return a.in == b.in && a.out == b.out && a.inChannel == b.inChannel && a.outChannel == b.outChannel &&
+    return a.xy == b.xy &&
+           a.in == b.in && a.out == b.out && a.inChannel == b.inChannel && a.outChannel == b.outChannel &&
            a.syncSource == b.syncSource && a.dinPort == b.dinPort && a.usbPort == b.usbPort &&
            a.clockLoss == b.clockLoss && a.clockWhileStopped == b.clockWhileStopped &&
            sameRouting(a.routing, b.routing, a.own, b.own) && a.portIn == b.portIn && a.offsetNs == b.offsetNs &&
@@ -280,6 +281,7 @@ MidiHost::Config MidiHost::wanted() const
         e = {port.clock, port.startStop, port.noteCc, port.songPosition};
         (k == 0 ? c.inChannel : c.outChannel) = port.channels;
     }
+    c.xy = {m.output.xyChannel, m.output.xyX, m.output.xyY, m.output.xyTouch, m.output.xyInvert};
     // SYNC SOURCE: INTERNAL | MIDI CLOCK on SYNC PORT p | PRO DJ LINK | AUDIO IN.
     const int source = intOf(settings_, "midi.syncSource");
     if (source == 1 && settings_.inSession("midi.syncSource"))
@@ -369,6 +371,9 @@ void MidiHost::apply(const Config& c)
         if (all || c.outChannel[i] != old.outChannel[i])
             post(ControlId::MidiOutChannel, static_cast<float>(c.outChannel[i]), false, t);
     }
+    for (std::size_t i = 0; i < c.xy.size(); ++i)
+        if (all || c.xy[i] != old.xy[i])
+            post(ControlId::XyMidi, static_cast<float>(c.xy[i]), false, static_cast<int>(i));
     if (all || c.dinPort != old.dinPort || c.usbPort != old.usbPort)
         post(ControlId::MidiSyncPorts, 0, false, c.dinPort, c.usbPort);
     if (all || c.syncSource != old.syncSource)
