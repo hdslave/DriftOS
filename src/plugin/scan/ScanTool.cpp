@@ -46,10 +46,11 @@ int scanMain(std::span<const char* const> args, const std::filesystem::path& uni
         }
         for (const auto& p : f.plugins)
         {
-            const char* role = p.info.instrument && p.info.effect ? "instrument+effect"
-                               : p.info.instrument                ? "instrument"
-                               : p.info.effect                    ? "effect"
-                                                                  : "-";
+            const bool instrument = p.offersInstrument();
+            const char* role = instrument && p.info.effect ? "instrument+effect"
+                               : instrument                 ? "instrument"
+                               : p.info.effect              ? "effect"
+                                                            : "-";
             const auto& reason = p.shadowedBy.empty() ? p.problem : p.shadowedBy;
             std::printf("  %-48s %-36s %-17s in %u out %u%s%s\n", p.info.id.c_str(), p.info.name.c_str(), role,
                         p.inChannels, p.outChannels,

@@ -23,6 +23,13 @@ struct ScannedPlugin
     std::string problem;                           // why it cannot be used (empty = usable)
     std::string shadowedBy;                        // search-path winner, determined anew on each scan
     bool usable() const noexcept { return problem.empty() && shadowedBy.empty(); }
+
+    // List these delays only as effects, even with a note port or a declared instrument role.
+    // Keep the original capabilities in the cache and available to projects that already use them.
+    bool offersInstrument() const noexcept
+    {
+        return (info.instrument || notes) && info.id != "com.hdslave.spirals" && info.id != "com.hdslave.re-encode";
+    }
 };
 
 // The probe's work in this process (also usable in tests): every plug-in of the binary, or an error.
