@@ -99,7 +99,12 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
             pad = washedColour;
         dialInk = p.text3;
     }
-    const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 38.4f};
+    constexpr float px = touch::kToCanvas;
+    const bool classic = p.classic && ! p.driftos;
+    const RectF chip{well.x, layout.mute.y + 3 * px, well.w, 24 * px};
+    // The 35-pixel touch strip is half a pixel off the meter's axis. On SP-16 CLASSIC leave one clear
+    // pixel on both sides and below the key, then one for the frame, clear of the raised track tab.
+    const RectF frame = classic ? RectF{chip.x - 2 * px, r.y, chip.w + 4 * px, chip.bottom() + 2 * px - r.y} : r;
     if (layer == Layer::UnderGlass)
     {
         const auto body = glassFace(m.track);
@@ -122,21 +127,23 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
         dialInk = p.accent;
     }
     else if (! p.cloudPop && (m.mute || m.solo))
-        dl.fill(r, face);
+    {
+        if (classic)
+            dl.fill({frame.x + px, frame.y + px, frame.w - 2 * px, frame.h - 2 * px}, face, tk::radiusS - px / 2);
+        else
+            dl.fill(r, face);
+    }
     // Keep selection outside the meter and mute/solo pad. LIGHT already outlines its meters in grey.
     if (m.selected && p.cloudPop)
     {
-        constexpr float px = theme::cloud::px;
         const auto body = glassFace(m.track);
         dl.stroke({body.x + px, body.y + px, body.w - 2 * px, body.h - 2 * px}, p.accent,
                   2 * px, theme::cloud::bankRadius - px);
     }
     else if (m.selected)
     {
-        constexpr float px = 1.6f; // one panel pixel
-        const auto ink = p.outlined ? theme::withOpacity(p.accent, 0.5f) : theme::withOpacity(p.text1, 0.3f);
-        const float foot = p.classic && ! p.driftos ? 4 * px : 0; // clear of SP-16 CLASSIC's lifted strip tab
-        dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px - foot}, ink, px, p.noir ? 0 : tk::radiusS);
+        const auto ink = theme::withOpacity(p.outlined ? p.accent : p.text1, p.outlined || classic ? 0.5f : 0.3f);
+        dl.stroke({frame.x + px / 2, frame.y + px / 2, frame.w - px, frame.h - px}, ink, px, p.noir ? 0 : tk::radiusS);
     }
     if (! m.midi || m.showMidiSend)
     {
@@ -197,7 +204,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     if (m.showHold && m.midi)
         midiReadout(dl, cx, readoutY, label, m.activity);
     else if (m.showHold)
-        Meter::peakReadout(dl, ctx, cx, readoutY, r.w - 6, m.holdDb, level.dim);
+        Meter::peakReadout(dl, ctx, cx, readoutY, classic ? well.w : r.w - 6, m.holdDb, level.dim);
 
     // The number's touch target remains the whole column under the meter (numberHit).
     if (p.noir)
@@ -220,7 +227,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     else
     {
         auto numberChip = chip;
-        if (p.classic && ! p.driftos && m.variant == ChannelStripModel::Variant::Mixer)
+        if (classic && m.variant == ChannelStripModel::Variant::Mixer)
             numberChip.x -= 0.4f; // bias the pen by a quarter pixel before glyphs snap to the display
         draw::classicTrackNumber(dl, numberChip, numberInk, number);
     }

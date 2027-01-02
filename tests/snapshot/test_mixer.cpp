@@ -112,10 +112,17 @@ TEST_CASE("snapshot.mixer: one thin outline follows the selected strip in every 
         if (t == 10) // Solo the MIDI strip, then move selection to the dimmed tracks.
             fx.values.set("track.solo", state.trackScope(t), 1);
         fx.shell->selectTrack(t);
+        constexpr float px = gui::touch::kToCanvas;
         auto strip = gui::ChannelStrip::mixerLayout(t, true, true).strip;
         if (state.skin == gui::theme::Skin::Classic)
-            strip.h -= 4 * gui::touch::kToCanvas; // ends above the lifted strip tab
-        constexpr float px = gui::touch::kToCanvas;
+        {
+            // One pixel of space and one of outline around the key, above the lifted tab.
+            const auto chip = wideChip(t);
+            strip.x = chip.x - 2 * px;
+            strip.w = chip.w + 4 * px;
+            strip.h -= 4 * px;
+            CHECK(strip.bottom() == Catch::Approx(chip.bottom() + 2 * px));
+        }
         const bool glass = state.skin == gui::theme::Skin::CloudPop;
         if (glass)
         {
@@ -484,6 +491,21 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                 }
             }
             const auto frame = snapshot::render(dl, 800, 480);
+            if (skin == gui::theme::Skin::Classic)
+            {
+                // Track 2 at panel resolution, including its clipped peak and solo tint.
+                const auto pixel = [&](int x, int y) { return frame.px[static_cast<std::size_t>(y * frame.w + x)]; };
+                const auto gap = pixel(173, 385);
+                const auto edge = pixel(172, 385);
+                CHECK(edge != gap);
+                CHECK(pixel(206, 385) == gap);
+                CHECK(pixel(190, 397) == gap);
+                CHECK(pixel(207, 385) == edge);
+                CHECK(pixel(190, 398) == edge);
+                CHECK(pixel(190, 399) == (palette.bg & 0xffffffu));
+                CHECK(pixel(173, 166) == gap);
+                CHECK(pixel(206, 166) == gap);
+            }
             const char* theme = skin == gui::theme::Skin::CloudPop ? "cloud-pop" :
                                 skin == gui::theme::Skin::Noir ? "noir" :
                                 skin == gui::theme::Skin::Light ? "light" :
