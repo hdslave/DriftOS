@@ -14,10 +14,10 @@
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
 #include "gui/widgets/ListPopup.h"
+#include "gui/widgets/Progress.h"
 #include "gui/widgets/SettingPopup.h"
 #include "platform/shared/audio/WavWriter.h"
 #include "services/interop/sp16/StockDisk.h"
-#include "services/library/Workers.h"
 
 #include "../services/LibraryTestAudio.h"
 #include "unit/app/StickPlatform.h"
@@ -29,7 +29,6 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -363,6 +362,37 @@ struct Bench
     fs::path chops(std::string_view file) const { return folder.dir() / "Samples" / "Take chops" / file; }
 };
 using Page = Bench::Page;
+
+// Cancel through the real progress popup before FILES queues the export on its private worker.
+// Holding SampleHost's decode workers cannot prevent the export from finishing first.
+struct CancelExport final : gui::ScreenHost
+{
+    explicit CancelExport(gui::Shell& host) : shell(host) {}
+    gui::Shell& shell;
+    bool cancelled = false;
+    gui::Progress* showProgress(gui::ProgressRequest request) override
+    {
+        auto* popup = shell.showProgress(std::move(request));
+        REQUIRE(popup);
+        popup->cancel();
+        cancelled = popup->closed;
+        return nullptr; // no live popup after cancellation
+    }
+    using gui::ScreenHost::showToast;
+    bool open(std::string_view id) override { return shell.open(id); }
+    void back() override { shell.back(); }
+    void home() override { shell.home(); }
+    void selectTrack(int n) override { shell.selectTrack(n); }
+    void bindStrip(const gui::StripSpec* strip) override { shell.bindStrip(strip); }
+    void showToast(std::string_view text) override { shell.showToast(text); }
+    void dragColumn(int n) override { shell.dragColumn(n); }
+    bool command(const gui::UiCommand& cmd) override { return shell.command(cmd); }
+    const void* view(std::string_view name) const override { return shell.view(name); }
+    gui::UiState& state() override { return shell.state(); }
+    const gui::EngineFeeds& feeds() const override { return shell.feeds(); }
+    gui::ParamSource& values() override { return shell.values(); }
+    const gui::ScreenSpec& current() const override { return shell.current(); }
+};
 } // namespace
 
 TEST_CASE("CHOP keeps the slice edits when a dialog is cancelled or the slices are refused", "[chop][editor]")
@@ -419,26 +449,42 @@ TEST_CASE("CHOP keeps the slice edits when an export fails or is cancelled", "[c
     Bench b;
     b.open();
     b.set(1, "REVERSE");
-    const bool cancelled = GENERATE(false, true);
-    std::promise<void> go;
-    const std::shared_future<void> held = go.get_future().share();
-    if (cancelled) // every worker held: the export waits behind them
-        for (int i = 0; i < services::library::Workers::kDefaultThreads; ++i)
-            b.samples.workers().run([held] { held.wait(); });
-    else
+    const auto when = GENERATE(as<std::string> {}, "missing source", "before export", "after publication");
+    CAPTURE(when);
+    if (when == "missing source")
         fs::remove(b.input);
     b.choose("EXPORT ALL");
+    CancelExport cancel(b.shell);
+    if (when == "before export")
+        b.host.context().host = &cancel;
     b.push();
-    if (cancelled)
+    b.host.context().host = &b.shell;
+    REQUIRE(b.document.fileEditInProgress());
+    REQUIRE(cancel.cancelled == (when == "before export"));
+    if (when == "after publication")
     {
+        // Leave the completion queued until BACK so the progress popup still owns the input.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        while (! fs::exists(b.chops("Take 004.wav")) && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        REQUIRE(fs::exists(b.chops("Take 004.wav")));
         REQUIRE(b.shell.blocksNavigation());
         b.back();
-        go.set_value();
     }
-    REQUIRE(b.wait([&] { return ! b.shell.blocksNavigation(); }));
+    REQUIRE(b.wait([&] { return ! b.document.fileEditInProgress() && ! b.shell.blocksNavigation(); }));
     REQUIRE(b.page() == Page::Slices);
     CHECK(b.on(1, "REVERSE") == "REVERSE ON");
-    CHECK_FALSE(fs::exists(b.chops("Take 001.wav")));
+    if (when == "after publication")
+    {
+        for (const auto* file : {"Take 001.wav", "Take 002.wav", "Take 003.wav", "Take 004.wav"})
+        {
+            const auto info = services::library::probeAudioFile(b.chops(file));
+            REQUIRE(info);
+            CHECK(info->frames == kQuarter);
+        }
+    }
+    else
+        CHECK_FALSE(fs::exists(b.chops("")));
 }
 
 TEST_CASE("CHOP asks before BACK discards slice edits, and a touch beside a list keeps them", "[chop][editor]")
