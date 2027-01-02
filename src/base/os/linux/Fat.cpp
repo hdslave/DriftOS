@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <random>
+#include <set>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -107,6 +108,36 @@ std::int64_t folderBytes(const std::string& folder)
     return ::stat64(folder.c_str(), &info) == 0 ? static_cast<std::int64_t>(info.st_size) : -1;
 }
 
+// The helper can be killed between reserving a directory slot and releasing it. Use a distinct
+// 8.3 name for one slot and pad just the stem for longer names. Generic .tmp files are not ours.
+std::mutex reservationLock;
+// The same folder can be reached through its path or an open directory descriptor.
+std::set<std::string, std::less<>> reservations;
+
+bool reserve(const std::string& path)
+{
+    const std::lock_guard hold(reservationLock);
+    const auto name = path.substr(path.rfind('/') + 1);
+    if (reservations.contains(name))
+    {
+        errno = EEXIST;
+        return false;
+    }
+    const int fd = ::open64(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    if (fd < 0)
+        return false;
+    ::close(fd);
+    reservations.insert(name);
+    return true;
+}
+
+void releaseReservation(const std::string& path)
+{
+    const std::lock_guard hold(reservationLock);
+    ::unlink(path.c_str());
+    reservations.erase(path.substr(path.rfind('/') + 1));
+}
+
 // A new empty file of `folder` that takes as many entries: where the next such name goes. Nothing: it could not be made.
 std::optional<std::string> emptyFile(const std::string& folder, int entries)
 {
@@ -114,19 +145,13 @@ std::optional<std::string> emptyFile(const std::string& folder, int entries)
     for (int i = 0; i < 100; ++i)
     {
         char unique[16];
-        std::snprintf(unique, sizeof unique, "~%07X", next++ * 0x9e3779b1U >> 4); // no two alike in the first letters
+        std::snprintf(unique, sizeof unique, "~DR%05X", next++ * 0x9e3779b1U >> 12);
         std::string name = unique;
         if (entries > 1)
-        {
             name.resize(static_cast<std::size_t>(entries - 1) * 13 - 4, 'x');
-            name += ".tmp";
-        }
-        const auto path = folder + "/" + name;
-        if (const int fd = ::open64(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); fd >= 0)
-        {
-            ::close(fd);
+        const auto path = folder + "/" + name + ".F16";
+        if (reserve(path))
             return path;
-        }
         if (errno != EEXIST)
             break;
     }
@@ -191,7 +216,7 @@ Place placeFor(const std::string& folder, int entries)
         out.whole = there->at / kSectorBytes == (out.end - 1) / kSectorBytes;
     }
     out.longer = folderBytes(folder) != before;
-    ::unlink(file->c_str());
+    releaseReservation(*file);
     return out;
 }
 
@@ -237,6 +262,20 @@ Result<void> syncNameStart(const std::string& path, bool isFolder)
 }
 } // namespace
 
+void discardFatReservation(const std::string& folder, std::string_view name)
+{
+    if (! name.starts_with("~DR") || ! name.ends_with(".F16") || name.size() < 12 ||
+        (name.size() != 12 && (name.size() % 13 != 0 || name.size() > 19 * 13)) ||
+        name.substr(3, 5).find_first_not_of("0123456789ABCDEF") != std::string_view::npos ||
+        name.substr(8, name.size() - 12).find_first_not_of('x') != std::string_view::npos || ! onFat(folder))
+        return;
+    const auto path = folder + "/" + std::string(name);
+    const std::lock_guard hold(reservationLock);
+    struct stat64 info {};
+    if (! reservations.contains(name) && ::lstat64(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) && info.st_size == 0)
+        ::unlink(path.c_str());
+}
+
 Result<void> syncTable(const std::string& folder)
 {
     if (! onFat(folder))
@@ -245,7 +284,7 @@ Result<void> syncTable(const std::string& folder)
     if (! path)
         return {}; // a full disk: what comes next says so
     const int fd = ::open64(path->c_str(), O_RDONLY | O_CLOEXEC);
-    ::unlink(path->c_str()); // no name leads to it, so that its sync writes none
+    releaseReservation(*path); // no name leads to it, so that its sync writes none
     const bool ok = fd >= 0 && ::fsync(fd) == 0;
     const int error = errno;
     if (fd >= 0)
@@ -287,11 +326,8 @@ RoomForName::RoomForName(const std::string& path)
             markUsed(folder, place.end);
         if (place.whole)
             return;
-        if (const int fd = ::open64(place.file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); fd >= 0)
-        {
-            ::close(fd); // the next name goes behind this one
+        if (reserve(place.file)) // the next name goes behind this one
             taken_.push_back(place.file);
-        }
     }
 }
 
@@ -300,7 +336,7 @@ RoomForName::~RoomForName() { release(); }
 void RoomForName::release() noexcept
 {
     for (const auto& file : taken_)
-        ::unlink(file.c_str());
+        releaseReservation(file);
     taken_.clear();
 }
 
@@ -335,7 +371,7 @@ void roomAhead(const std::string& folder, int entries, int spare)
             end = std::max(end, place->at + kMost * kEntryBytes);
     }
     for (const auto& file : files)
-        ::unlink(file.c_str());
+        releaseReservation(file);
     markUsed(folder, end);
 }
 

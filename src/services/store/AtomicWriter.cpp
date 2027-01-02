@@ -1694,6 +1694,8 @@ AtomicWriter::Recovery AtomicWriter::tidyNew(const Path& folder, Mode mode)
     {
         const auto& path = entry.path();
         const auto name = path.filename().string();
+        if (name.starts_with("~DR"))
+            base::os::discardFatReservation(str(folder), name);
         if (const bool staging = ! tmpBase(name).empty(); staging && isFolder(path))
             stagings.insert(path);
         else if (staging && isEmptyFile(path))
@@ -1807,6 +1809,8 @@ AtomicWriter::Recovery AtomicWriter::recoverLeftovers(const Path& folder, Mode m
     for (const auto& entry : fs::directory_iterator(folder, ec))
     {
         const auto name = entry.path().filename().string();
+        if (name.starts_with("~DR"))
+            base::os::discardFatReservation(str(folder), name);
         if (const auto base = tmpBase(name); ! base.empty())
         {
             if (isPlainFile(entry.path()))

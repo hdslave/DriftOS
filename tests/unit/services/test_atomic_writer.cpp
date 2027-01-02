@@ -952,7 +952,63 @@ TEST_CASE("store: a FAT save that adds more samples than there are, or some in a
     CHECK(leftovers(dir, "Song.sixteen", true) == 0);
 }
 
+TEST_CASE("store: reservation cleanup is confined to FAT", "[services][store]")
+{
+    const auto dir = scratch("not-fat-reservations");
+    if (base::os::onFat(dir.string()))
+        SKIP("needs a non-FAT directory");
+    const auto other = dir / "~DR12345.F16";
+    writeText(other, "");
+    AtomicWriter::recoverLeftovers(dir);
+    AtomicWriter::tidyNew(dir);
+    CHECK(fs::is_regular_file(other));
+}
+
 // By hand, as root:  mkfs.vfat an image, mount it, APP_FAT_DIR=<there> tests_services "[.fat]"
+TEST_CASE("store: FAT recovery removes only its own empty reservations", "[.fat]")
+{
+    const char* disk = std::getenv("APP_FAT_DIR");
+    if (disk == nullptr)
+        SKIP("APP_FAT_DIR is not set");
+    const auto dir = fs::path(disk) / "driftos-test-reservations";
+    REQUIRE(fs::create_directory(dir));
+    fs::create_directories(dir / "~DR00000.F16");
+    REQUIRE(base::os::onFat(dir.string()));
+    const auto longName = "~DRABCDE" + std::string(14, 'x') + ".F16";
+    writeText(dir / "~DR01234.F16", "");
+    writeText(dir / "~DR12345x.F16", "");
+    writeText(dir / longName, "");
+    writeText(dir / "~DRABCDEx.F16", "keep");
+    writeText(dir / "~DR00000.tmp", "");
+    writeText(dir / "~DRABCDExx.F16", "");
+    writeText(dir / "~DRZZZZZ.F16", "");
+    writeText(dir / "~1234567", "");
+    if (GENERATE(true, false))
+        AtomicWriter::recoverLeftovers(dir);
+    else
+        AtomicWriter::tidyNew(dir);
+    CHECK_FALSE(fs::exists(dir / "~DR01234.F16"));
+    CHECK_FALSE(fs::exists(dir / "~DR12345x.F16"));
+    CHECK_FALSE(fs::exists(dir / longName));
+    CHECK(fs::is_directory(dir / "~DR00000.F16"));
+    CHECK(readText(dir / "~DRABCDEx.F16") == "keep");
+    for (const char* name : {"~DR00000.tmp", "~DRABCDExx.F16", "~DRZZZZZ.F16", "~1234567"})
+        CHECK(fs::is_regular_file(dir / name));
+
+    // Two dot entries and 13 short names put the next long name across a sector boundary.
+    const auto live = dir / "live";
+    for (int i = 0; i < 13; ++i)
+        writeText(live / ("A" + std::to_string(i)), "");
+    {
+        base::os::RoomForName hold((live / "MixedName").string());
+        REQUIRE(leftovers(live, "", true) == 14);
+        AtomicWriter::recoverLeftovers(live / ".");
+        CHECK(leftovers(live, "", true) == 14);
+    }
+    CHECK(leftovers(live, "", true) == 13);
+    fs::remove_all(dir);
+}
+
 TEST_CASE("store: a FAT disk mixes up no two samples by a short name", "[.fat]")
 {
     const char* disk = std::getenv("APP_FAT_DIR");

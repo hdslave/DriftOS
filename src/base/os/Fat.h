@@ -67,6 +67,9 @@ void roomAhead(const std::string& folder, int entries, int spare = 0);
 // one, both, or the old one and an empty file.
 Result<void> moveInto(const std::string& from, const std::string& to);
 
+// During recovery of a project or import folder, discard only an abandoned, empty FAT name reservation.
+void discardFatReservation(const std::string& folder, std::string_view name);
+
 // How many entries of a folder a name takes: a long name has several, and then comes the one with the length and the place.
 int fatSlots(std::string_view name) noexcept;
 
