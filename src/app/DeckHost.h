@@ -118,6 +118,8 @@ public:
     void follow(int scene, int queued);
     // … and after it: loaded players are installed.
     void install();
+    // The playing scene's decks have their players and first decoded audio. Song analysis can follow.
+    bool projectReady() const noexcept;
     // Tracks a and b of the scene exchanged lanes (domain::EngineSync's hook): their decks go along.
     void exchange(int scene, int a, int b);
     // A stick came or went: songs that could not be opened or read on are tried again, and so is what could not be kept.

@@ -152,14 +152,14 @@ TEST_CASE("snapshot.classic strip: the MIXER's selection outline stays clear of 
     snapshot::ShellFixture fx;
     fx.shell->state().skin = Skin::Classic;
     REQUIRE(fx.shell->open("mixer"));
-    const auto strip = gui::ChannelStrip::mixerLayout(1, true).strip;
-    REQUIRE(strip.x < L::tabTopW); // the first channel stands over the tab's end
+    const auto well = gui::ChannelStrip::classicWell(1, true);
+    REQUIRE(well.x < L::tabTopW); // the first channel stands over the tab's end
     int outlines = 0;
     for (const auto& d : fx.settle().commands())
-        if (d.op == DrawCmd::Op::Stroke && d.rect.x >= strip.x && d.rect.x < strip.x + 2 && d.rect.h > 400)
+        if (d.op == DrawCmd::Op::Stroke && d.rect.x < well.x && d.rect.right() > well.right() && d.rect.h > 400)
         {
             ++outlines;
-            CHECK(d.rect.bottom() < tabY);
+            CHECK(d.rect.bottom() + d.strokeWidth / 2 == Catch::Approx(tabY - gui::touch::kToCanvas));
         }
     CHECK(outlines == 1);
 }
