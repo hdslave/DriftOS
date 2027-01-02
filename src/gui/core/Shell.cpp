@@ -4,6 +4,7 @@
 #include "gui/core/Timing.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/history/HistoryView.h"
 #include "gui/screens/motion/ClipEditor.h"
 #include "gui/screens/lfo/LfoView.h"
@@ -1021,6 +1022,10 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     textScale_ = textScale;
     unseenScreen_ = false; // this frame draws the screen: the next touch is aimed at it
     eraseClosedPopups();
+    // A track change, scene recall or undo can take the audio input away while an insert is open.
+    if (nav_.hasCurrent() && screens::showsRackSlot(current().id) && screens::fxIsInsert(state_.rackSlot) &&
+        values_ != nullptr && ! popupOpen() && screens::midiMixed(*this, state_.selectedTrack))
+        nav_.backTo(screens::fromMixer(current().id) ? "mixer" : "track.menu");
     if (nav_.changes() != seenChanges_)
         enterScreen(nowMs);
     if (! nav_.hasCurrent())

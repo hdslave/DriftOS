@@ -139,8 +139,13 @@ public:
     void clearPlugins() noexcept;
 
     // ---- the stage API (audio thread) ----
-    // The block's context (tempo, triggers, MIDI tracks: ctx.midiTrackMask disables the inserts of a MIDI track,
-    // FX-002); startedThisBlock retriggers the LFO effects (FX-089).
+    // beginBlock applies the MIDI-only mask (FX-002). Sampling may need this block's insert latency sooner.
+    void setMidiTracks(std::uint16_t mask) noexcept
+    {
+        if (mask != midiMask_)
+            changeMidiTracks(mask);
+    }
+    // The block's context (tempo, triggers, MIDI tracks). startedThisBlock retriggers the LFO effects (FX-089).
     const ::fx::ProcessContext& beginBlock(const ::fx::ProcessContext& ctx, bool startedThisBlock) noexcept;
     // A settled controller has no audio or tail. Keep processing any other effect that is fading in or out.
     bool insertProcessesAudio(const ::fx::FxProcessor& p) const noexcept
@@ -432,6 +437,7 @@ private:
     int analogControlType_ = -1;
     int analogControllerSlot_ = -1;
     ::fx::FxMode mode_ = ::fx::FxMode::Both;
+    void changeMidiTracks(std::uint16_t mask) noexcept;
     std::uint16_t midiMask_ = 0;
     std::array<std::uint64_t, base::kTracks> flashUntil_ {};
     std::uint64_t flashBlocks_ = 0;

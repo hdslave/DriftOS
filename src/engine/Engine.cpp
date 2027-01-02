@@ -1289,6 +1289,8 @@ std::uint16_t Engine::stepProducers() noexcept
     const int masterDelay = stockOut12 ? 0 : fx_.masterLatency();
     const int filterDelay = ! afsOnMain12_ || stockOut12 ? afs_.masterLatencyFrames() : 0;
     sampling_.setResampleLatency(masterDelay + filterDelay);
+    // A take can start in the block that changed AUDIO, before the mixer's beginBlock.
+    fx_.setMidiTracks(sources_.midiOnlyMask());
     sampling_.updateTrackLatency([this](int t) { return fx_.insertLatency(t) + afs_.trackLatencyFrames(t); });
     liveQuant_.takePresses(ctx_, router_);  // LIVE QNT: the remaining live pad presses wait for their grid line
     sampling_.schedule(ctx_, b.timing, switcher_, &router_, &sequencer_);
@@ -1491,11 +1493,7 @@ void Engine::stepModulation() noexcept
         const int t = __builtin_ctz(m);
         pc.triggerOffset[static_cast<std::size_t>(t)] = static_cast<std::int16_t>(router_.duckFrame(t));
     }
-    std::uint16_t midi = 0;
-    for (int t = 0; t < kTracks; ++t)
-        if (sources_.type(t) == notes::TrackType::Midi)
-            midi = static_cast<std::uint16_t>(midi | 1u << t);
-    pc.midiTrackMask = midi;
+    pc.midiTrackMask = sources_.midiOnlyMask();
     return pc;
 }
 

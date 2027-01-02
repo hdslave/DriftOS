@@ -125,6 +125,8 @@ public:
                 voice::LayerRead* layer = nullptr) noexcept;
 
     notes::TrackType type(int track) const noexcept { return types_[idx(track)]; }
+    // Use the selected input, independent of level, mute and the THRU source's short fade out.
+    std::uint16_t midiOnlyMask() const noexcept { return midiOnly_; }
     bool sounding(int track) const noexcept;
     // No source needs this block, including handovers and pending events. Once true it stays so, without asking the
     // tracks again, until something reaches one of them: a note, a change of type or input, or any of the accessors
@@ -254,6 +256,7 @@ private:
     std::array<SampleInstrument, kTracks> sample_;
     std::array<ThruSource, kTracks> thru_ {};
     std::array<std::uint8_t, kTracks> thruCode_ {};  // THRU SOURCE (model/InputCodes.h code)
+    std::uint16_t midiOnly_ = 0; // maintained with the THRU routing
     std::array<std::uint8_t, kTracks> synthInput_ {}; // EXTERNAL MIDI AUDIO IN (kSynthInput*)
     std::array<notes::TrackType, kTracks> types_ {};
     std::array<notes::NoteSink*, kTracks> noteSinks_ {};

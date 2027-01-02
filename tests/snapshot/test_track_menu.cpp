@@ -866,7 +866,8 @@ TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track's AUDIO chip cycles OFF, 
 
 namespace
 {
-// The EXTERNAL MIDI row: NOTE, CC1–CC4 as 2 × 2 tiles, a DEVICE CHAIN of three devices, MIDI MIXER above MIDI XY, LFO.
+// CC1–CC4 occupy the full row until the audio return needs the space for its chain.
+constexpr gui::RectF kCcRow[] = {{200, 268, 172, 168}, {380, 268, 172, 168}, {560, 268, 172, 168}, {740, 268, 172, 168}};
 constexpr gui::RectF kCcTiles[] = {{200, 268, 152, 80}, {360, 268, 152, 80}, {200, 356, 152, 80}, {360, 356, 152, 80}};
 constexpr gui::RectF kMixerCard {920, 268, 160, 80};
 constexpr gui::RectF kLfoCard {1088, 268, 160, 168};
@@ -901,27 +902,31 @@ bool textAt(const gui::DrawList& dl, std::string_view text, gui::RectF r)
 }
 } // namespace
 
-TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track shows CC1-CC4 as 2 x 2 tiles and a DEVICE CHAIN",
+TEST_CASE("snapshot.track_menu: EXTERNAL MIDI makes room for DEVICE CHAIN only with an audio return",
           "[snapshot][synthInput][device-rack]")
 {
     const float type = GENERATE(2.0f, 3.0f);
     ChainFixture c(type);
+    const auto input = GENERATE(0.0f, 1.0f, 2.0f, 3.0f);
+    const auto& cards = input == 0 ? kCcRow : kCcTiles;
+    c.fx.values.set("track.synthInput", c.fx.shell->state().trackScope(), input);
     const auto& dl = c.fx.settle();
     CHECK(textAt(dl, type == 3.0f ? "TORAIZ AS-1" : "Generic MIDI", {156, 168, 284, 32}));
     CHECK(textAt(dl, "EXTERNAL MIDI", {0, 0, 1280, 260}));
     CHECK(textAt(dl, "NOTE", gui::ModuleCard::rect(0, true)));
     const char* ccs[] = {"CC1", "CC2", "CC3", "CC4"};
     for (int k = 0; k < 4; ++k)
-        CHECK(textAt(dl, ccs[k], kCcTiles[k]));
-    CHECK(textAt(dl, "DEVICE CHAIN", c.panel()));
-    CHECK(textAt(dl, "MIDI MIXER", kMixerCard));
+        CHECK(textAt(dl, ccs[k], cards[k]));
+    CHECK(textAt(dl, "DEVICE CHAIN", c.panel()) == (input != 0));
+    CHECK(textAt(dl, input == 0 ? "MIDI MIXER" : "MIXER", kMixerCard));
+    CHECK(textAt(dl, "MIDI XY", {920, 356, 160, 80}));
     CHECK(textAt(dl, "LFO", kLfoCard));
 
     // A CC tile takes the focus on the first tap (its page's knobs), and opens its page on the second.
     for (int k = 0; k < 4; ++k)
     {
         CAPTURE(k);
-        const auto r = kCcTiles[k];
+        const auto r = cards[k];
         tapAt(c.fx, r.x + r.w / 2, r.y + r.h / 2);
         CHECK(c.tab() == ccs[k]);
         tapAt(c.fx, r.x + r.w / 2, r.y + r.h / 2);
@@ -932,13 +937,35 @@ TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track shows CC1-CC4 as 2 x 2 ti
         CHECK(c.tab() == ccs[k]); // BACK lands on the tile
     }
     tapAt(c.fx, kMixerCard.x + kMixerCard.w / 2, kMixerCard.y + kMixerCard.h / 2);
-    CHECK(c.tab() == "MIDI MIXER");
+    CHECK(c.tab() == (input == 0 ? "MIDI MIXER" : "MIXER"));
 }
 
-TEST_CASE("snapshot.track_menu: on an EXTERNAL MIDI track the selector steps NOTE, CC1-CC4, the chain, MIDI MIXER",
+TEST_CASE("snapshot.track_menu: the selector skips hidden inserts in both directions", "[snapshot][synthInput][device-rack]")
+{
+    ChainFixture c(GENERATE(2.0f, 3.0f));
+    tapAt(c.fx, 826, 352);
+    REQUIRE(c.tab() == "CC4");
+    c.turn(1);
+    CHECK(c.tab() == "MIDI MIXER");
+    c.turn(-1);
+    CHECK(c.tab() == "CC4");
+    c.fx.values.set("track.synthInput", c.fx.shell->state().trackScope(), 1);
+    c.fx.settle();
+    c.turn(1);
+    REQUIRE(c.tab().starts_with("DEVICE 1 "));
+    c.fx.values.set("track.synthInput", c.fx.shell->state().trackScope(), 0);
+    c.fx.settle();
+    CHECK(c.tab() == "MIDI MIXER");
+    c.turn(-1);
+    CHECK(c.tab() == "CC4");
+}
+
+TEST_CASE("snapshot.track_menu: an audio return puts the chain between CC4 and MIXER",
           "[snapshot][synthInput][device-rack]")
 {
     ChainFixture c(3.0f);
+    c.fx.values.set("track.synthInput", c.fx.shell->state().trackScope(), 1);
+    c.fx.settle();
     // SELECT CH holds the focus on opening; the header, then the row.
     std::vector<std::string> tabs;
     for (int k = 0; k < 17; ++k)
@@ -948,7 +975,7 @@ TEST_CASE("snapshot.track_menu: on an EXTERNAL MIDI track the selector steps NOT
     }
     const auto at = [&](std::string_view t) { return std::find(tabs.begin(), tabs.end(), t) - tabs.begin(); };
     const auto note = at("NOTE"), cc1 = at("CC1"), cc4 = at("CC4"), d1 = at("DEVICE 1 \xC2\xB7 DELAY"),
-               d5 = at("DEVICE 5 \xC2\xB7 LO-FI"), mixer = at("MIDI MIXER"), lfo = at("LFO");
+               d5 = at("DEVICE 5 \xC2\xB7 LO-FI"), mixer = at("MIXER"), lfo = at("LFO");
     REQUIRE(lfo < static_cast<long>(tabs.size()));
     CHECK(cc1 == note + 1);
     CHECK(at("CC2") == cc1 + 1);
@@ -1043,10 +1070,10 @@ TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track with AUDIO IN on shows th
     CHECK(textAt(c.fx.settle(), "MIDI MIXER", kMixerCard));
     CHECK_FALSE(compactAudioMeters(c.fx.settle()));
     CHECK(c.tab() == "MIDI MIXER");
-    // The rest of the row does not move.
+    // The LFO stays put and the four CC cards expand again.
     CHECK(textAt(c.fx.settle(), "LFO", kLfoCard));
     for (int k = 0; k < 4; ++k)
-        CHECK(textAt(c.fx.settle(), std::string("CC") + std::to_string(k + 1), kCcTiles[k]));
+        CHECK(textAt(c.fx.settle(), std::string("CC") + std::to_string(k + 1), kCcRow[k]));
 }
 
 // For a person to judge (hidden: `tests_snapshot '[synth-chain-gallery]'`): an EXTERNAL MIDI track's TRACK MENU with
@@ -1061,6 +1088,8 @@ TEST_CASE("snapshot.track_menu: the EXTERNAL MIDI row in every skin", "[.][synth
         CAPTURE(name);
         ChainFixture c(3.0f);
         c.fx.shell->state().skin = skin;
+        c.fx.values.set("track.synthInput", c.fx.shell->state().trackScope(), 1);
+        c.fx.settle();
         REQUIRE(c.toFirstDevice());
         c.turn(1);
         const auto file = std::string(APP_ARTIFACT_DIR) + "/synth-chain-" + std::string(name) + ".ppm";
@@ -1069,7 +1098,6 @@ TEST_CASE("snapshot.track_menu: the EXTERNAL MIDI row in every skin", "[.][synth
         // track's row with the same level (sample-mixer-<skin>.ppm).
         gui::MeterSnapshot meters;
         meters.trackPeak[0] = {0.5f, 0.35f};
-        c.fx.values.set("track.synthInput", c.fx.shell->state().trackScope(), 1.0f);
         c.fx.shell->feeds().supply(meters, {});
         snapshot::writePpm(snapshot::render(c.fx.settle(), 800, 480),
                            std::string(APP_ARTIFACT_DIR) + "/synth-audio-" + std::string(name) + ".ppm");
@@ -1082,7 +1110,7 @@ TEST_CASE("snapshot.track_menu: the EXTERNAL MIDI row in every skin", "[.][synth
     // Full size, dark: CC2 focused, CC3 bypassed (synth-chain-tiles.ppm).
     ChainFixture c(3.0f);
     c.fx.values.set("midi.cc3Bypass", c.fx.shell->state().trackScope(), 1.0f);
-    tapAt(c.fx, kCcTiles[1].x + 38, kCcTiles[1].y + 40);
+    tapAt(c.fx, kCcRow[1].x + 38, kCcRow[1].y + 40);
     snapshot::writePpm(snapshot::render(c.fx.settle()), std::string(APP_ARTIFACT_DIR) + "/synth-chain-tiles.ppm");
 }
 

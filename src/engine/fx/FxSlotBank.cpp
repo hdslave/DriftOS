@@ -1,6 +1,7 @@
 // FxSlotBank — see FxSlotBank.h.
 #include "engine/fx/FxSlotBank.h"
 
+#include "engine/ExchangeBits.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/Knobs.h"
 #include "fx/effects/Plugin.h"
@@ -605,6 +606,7 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
         giveTracks(static_cast<int>(sa));
         giveTracks(static_cast<int>(sb));
     }
+    midiMask_ = exchangeBits(midiMask_, a, b); // the suspension follows its processors
     refreshHostedInserts(a);
     refreshHostedInserts(b);
     std::swap(insertOrder_[static_cast<std::size_t>(a)], insertOrder_[static_cast<std::size_t>(b)]);
@@ -636,6 +638,25 @@ void FxSlotBank::silenceAndClear() noexcept
         o->silenceAndClear();
 }
 
+void FxSlotBank::changeMidiTracks(std::uint16_t mask) noexcept
+{
+    for (unsigned changed = mask ^ midiMask_; changed; changed &= changed - 1)
+    {
+        const int t = std::countr_zero(changed);
+        const bool off = ((mask >> t) & 1u) != 0;
+        for (int u = 0; u < kInsertUnits; ++u)
+        {
+            const int s = insertSlot(t, u);
+            slot(s).setInsertSuspended(off);
+            // Stop CLAP processing and its delay lines, keeping the instance installed for the next input.
+            if (auto* node = plugin(s); off && node != nullptr)
+                node->drop(ctx_);
+        }
+    }
+    midiMask_ = mask;
+    selectAnalogController();
+}
+
 const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& ctx, bool startedThisBlock) noexcept
 {
     ++blockIndex_;
@@ -644,21 +665,9 @@ const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& c
     for (std::uint32_t m = hits; m != 0; m &= m - 1)
         flashUntil_[static_cast<std::size_t>(std::countr_zero(m))] = blockIndex_ + flashBlocks_;
     tickGlides();
+    setMidiTracks(ctx.midiTrackMask);
     if (startedThisBlock)
         onTransportStart();
-    if (ctx.midiTrackMask != midiMask_) // FX-002: the inserts of a MIDI track are disabled
-    {
-        const auto changed = static_cast<std::uint16_t>(ctx.midiTrackMask ^ midiMask_);
-        for (int t = 0; t < base::kTracks; ++t)
-            if (((changed >> t) & 1u) != 0)
-            {
-                const bool midi = ((ctx.midiTrackMask >> t) & 1u) != 0;
-                for (int u = 0; u < kInsertUnits; ++u)
-                    slot(insertSlot(t, u)).setDisabled(midi);
-            }
-        midiMask_ = ctx.midiTrackMask;
-        selectAnalogController();
-    }
     ctx_ = ctx;
     ctx_.blockIndex = blockIndex_ - 1;
     ctx_.transportStarted = startedThisBlock;

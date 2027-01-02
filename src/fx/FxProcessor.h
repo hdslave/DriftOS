@@ -17,7 +17,7 @@
 //                            activating, FX-046/047)
 //                    The tempo is clamped to 1…999 BPM (FX-049). Bus effects see no triggers (FX-050) unless
 //                    they explicitly request source-track hits, as DUCKER does.
-//   setDisabled(b)   FX-047 (FX mode, MIDI tracks): stop fade; re-enable = full re-activation (+ N_mute unmute on
+//   setDisabled(b)   FX-047 (FX mode): stop fade; re-enable = full re-activation (+ N_mute unmute on
 //   Send). idle()           Off (or disabled and settled) with no ramp: process() returns at once — the idle
 //   slot.
 //
@@ -95,6 +95,7 @@ public:
     void requestType(int type) noexcept; // −1 = Off; out of range = Off
     void setBypass(bool on) noexcept;    // N_mute crossfade to the dry copy (Insert FX-044, Send/Master FX-046)
     void setDisabled(bool on) noexcept;  // FX-047
+    void setInsertSuspended(bool off) noexcept; // no audio input: stop immediately, retain type, controls and instance
     void setParam(int type, int k, float v01) noexcept; // per-type state (FX-006), applied now (block start)
     void setOption(int type, int which, int value) noexcept;
     void setQuirkProfile(std::uint32_t mask) noexcept; // every instance, at its next activation (FX-053)
@@ -156,7 +157,7 @@ public:
     const EffectDescriptor* descriptor(int type) const noexcept;
     int current() const noexcept { return cur_; }
     int pending() const noexcept { return pend_; }
-    bool disabled() const noexcept { return disabled_; }
+    bool disabled() const noexcept { return disabled_ || suspended_; }
     bool bypassed() const noexcept { return bypass_; }
     int latencySamples() const noexcept;
     EffectBase* effect(int type) const noexcept;
@@ -249,6 +250,7 @@ private:
     }
     void setIdle(bool idle) noexcept
     {
+        idle = idle || suspended_; // edits, a late instance or a second STOP cannot wake a MIDI-only track
         if (idle_ == idle)
             return;
         idle_ = idle;
@@ -268,7 +270,7 @@ private:
             *pendingCell_ = static_cast<std::int8_t>(type);
     }
     int cur_ = -1, pend_ = -1;
-    bool bypass_ = false, disabled_ = false, idle_ = true, metered_ = false;
+    bool bypass_ = false, disabled_ = false, suspended_ = false, idle_ = true, metered_ = false;
     // Wakes a sleeping slot; its effect first moves any LFO on by the frames it slept (EffectBase::advance).
     void wake() noexcept;
     bool sleepEnabled_ = false, asleep_ = false;
