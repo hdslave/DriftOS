@@ -548,7 +548,7 @@ int XyPad::format(int effect, int k, float v, char* buf, int n) const
     if (id == "filter" && kk == 3)
     {
         // Like the slot display, show time per decade of cutoff.
-        const double seconds = engine::fxbank::XyFilter::glideSeconds(v);
+        const double seconds = engine::fxbank::XyFilter::glideSeconds(static_cast<double>(v));
         return std::snprintf(buf, size, "%ld ms", std::lround(1000.0 * seconds / 3.0));
     }
     if (id == "filter" && kk == 2)
@@ -561,7 +561,8 @@ int XyPad::format(int effect, int k, float v, char* buf, int n) const
         const bool onY = (ky == -1 ? x.ky : ky) == 0;
         const float cut = onX ? value(keyAt("x")) : onY ? value(keyAt("y")) : engine::fxbank::XyFilter::defaultCutoff;
         const int mode = view_.option(effect, 0);
-        return std::snprintf(buf, size, "%.1f", engine::fxbank::XyFilter::resonance(cut, v, mode));
+        const double q = engine::fxbank::XyFilter::resonance(static_cast<double>(cut), static_cast<double>(v), mode);
+        return std::snprintf(buf, size, "%.1f", q);
     }
     if (id == "delayBus" && kk == 0 && syncOn(effect)) // DELAY SYNC: TIME in beats
     {

@@ -60,7 +60,7 @@ public:
     void setParam(int index, float v) noexcept override
     {
         constexpr double dbScale = std::numbers::log2e * std::numbers::ln10 / 20.0;
-        const double value = v;
+        const double value = static_cast<double>(v);
         switch (index)
         {
         case 0: cutoff_ = v; break;
@@ -218,7 +218,7 @@ private:
 
     Controls design() const noexcept
     {
-        const double q = resonance(position_, resonance_, active_);
+        const double q = resonance(position_, static_cast<double>(resonance_), active_);
         const double k = 1.0 / (cascade_ ? std::sqrt(q) : q);
         constexpr double octaves = 3.0 * std::numbers::log2e * std::numbers::ln10; // 20 Hz to 20 kHz
         const double angle = std::min(angle_ * dsp::dynamics::exp2Normal(position_ * octaves), 1.5);
@@ -314,7 +314,7 @@ private:
 
     void play(float* l, float* r) noexcept
     {
-        const double cutoff = cutoff_;
+        const double cutoff = static_cast<double>(cutoff_);
         if (fresh_ || cutoff != position_ || resonance_ != previousQ_)
         {
             const double delta = seconds_ / glide_;
