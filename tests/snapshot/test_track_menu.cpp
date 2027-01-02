@@ -866,10 +866,10 @@ TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track's AUDIO chip cycles OFF, 
 
 namespace
 {
-// The EXTERNAL MIDI row: NOTE, CC1–CC4 as 2 × 2 tiles, a DEVICE CHAIN of three devices, MIDI MIXER (112 wide), LFO.
-constexpr gui::RectF kCcTiles[] = {{208, 268, 139, 80}, {355, 268, 139, 80}, {208, 356, 139, 80}, {355, 356, 139, 80}};
-constexpr gui::RectF kMixerCard {912, 268, 112, 168};
-constexpr gui::RectF kLfoCard {1040, 268, 208, 168};
+// The EXTERNAL MIDI row: NOTE, CC1–CC4 as 2 × 2 tiles, a DEVICE CHAIN of three devices, MIDI MIXER above MIDI XY, LFO.
+constexpr gui::RectF kCcTiles[] = {{200, 268, 152, 80}, {360, 268, 152, 80}, {200, 356, 152, 80}, {360, 356, 152, 80}};
+constexpr gui::RectF kMixerCard {920, 268, 160, 80};
+constexpr gui::RectF kLfoCard {1088, 268, 160, 168};
 // The MIXER card's L and R meters stand upright: two 10 lpx wide wells, taller than wide, side by side in the card.
 bool uprightMeters(const gui::DrawList& dl, gui::RectF card)
 {
@@ -880,6 +880,17 @@ bool uprightMeters(const gui::DrawList& dl, gui::RectF card)
             std::find(xs.begin(), xs.end(), c.rect.x) == xs.end())
             xs.push_back(c.rect.x);
     return xs.size() == 2;
+}
+// On the compact mixer, L and R run horizontally above MIDI XY.
+bool compactAudioMeters(const gui::DrawList& dl)
+{
+    std::vector<float> ys;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Fill && c.rect.h == 6 && c.rect.w > 100 && c.rect.x >= kMixerCard.x &&
+            c.rect.right() <= kMixerCard.right() && c.rect.y >= kMixerCard.y && c.rect.bottom() <= kMixerCard.bottom() &&
+            std::find(ys.begin(), ys.end(), c.rect.y) == ys.end())
+            ys.push_back(c.rect.y);
+    return ys.size() == 2;
 }
 bool textAt(const gui::DrawList& dl, std::string_view text, gui::RectF r)
 {
@@ -930,7 +941,7 @@ TEST_CASE("snapshot.track_menu: on an EXTERNAL MIDI track the selector steps NOT
     ChainFixture c(3.0f);
     // SELECT CH holds the focus on opening; the header, then the row.
     std::vector<std::string> tabs;
-    for (int k = 0; k < 16; ++k)
+    for (int k = 0; k < 17; ++k)
     {
         c.turn(1);
         tabs.push_back(c.tab());
@@ -947,7 +958,7 @@ TEST_CASE("snapshot.track_menu: on an EXTERNAL MIDI track the selector steps NOT
     CHECK(d5 == d1 + 4);
     CHECK(tabs[static_cast<std::size_t>(d5 + 1)] == "DEVICE CHAIN"); // the place to add one
     CHECK(mixer == d5 + 2);
-    CHECK(lfo == mixer + 1);
+    CHECK(lfo == mixer + 2); // MIDI XY has a selector stop between the mixer and LFO
 
     // A push on a device opens it in the rack, and BACK lands on it again.
     c.turn(static_cast<int>(d1 - static_cast<long>(tabs.size()) + 1));
@@ -1024,13 +1035,13 @@ TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track with AUDIO IN on shows th
         const auto& dl = c.fx.settle();
         CHECK(textAt(dl, "MIXER", kMixerCard));
         CHECK_FALSE(textAt(dl, "MIDI MIXER", kMixerCard));
-        CHECK(uprightMeters(dl, kMixerCard)); // the track's L and R meters, not the MIDI activity
+        CHECK(compactAudioMeters(dl)); // the track's L and R meters, not the MIDI activity
         CHECK(c.tab() == "MIXER");
     }
     // AUDIO IN OFF: MIDI MIXER again.
     c.fx.values.set("track.synthInput", scope, 0.0f);
     CHECK(textAt(c.fx.settle(), "MIDI MIXER", kMixerCard));
-    CHECK_FALSE(uprightMeters(c.fx.settle(), kMixerCard));
+    CHECK_FALSE(compactAudioMeters(c.fx.settle()));
     CHECK(c.tab() == "MIDI MIXER");
     // The rest of the row does not move.
     CHECK(textAt(c.fx.settle(), "LFO", kLfoCard));

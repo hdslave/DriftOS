@@ -460,6 +460,7 @@ TEST_CASE("CC and pad pickers discard edits after a scene change", "[snapshot][m
     {
         REQUIRE(fx.shell->open("track.cc1"));
         fx.settle();
+        fx.tap({428, 152, 200, 320}); // focus the first numbered card after bend and pressure
         fx.tap({428, 152, 200, 320});
         REQUIRE(fx.list());
         fx.send(hal::Control::SelectorPush, Kind::Press);
