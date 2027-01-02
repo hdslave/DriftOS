@@ -175,7 +175,7 @@ bool FxProcessor::prepare(double sampleRate, int maxBlock)
     killPhase_ = 0;
     setCurrent(keep_ = -1);
     setPending(-1);
-    bypass_ = disabled_ = false;
+    bypass_ = disabled_ = suspended_ = false;
     meters_ = {};
     spare_.reset(); // rt-ok: message thread, prepare() (RING instances prepared at the old rate)
     tailFx_.reset(); // rt-ok: message thread, prepare()
@@ -281,6 +281,32 @@ void FxProcessor::setDisabled(bool on) noexcept // FxProcessorBase 0x112a08
         shells_[static_cast<std::size_t>(cur_)].stop();
 }
 
+void FxProcessor::setInsertSuspended(bool off) noexcept
+{
+    if (suspended_ == off)
+        return;
+    suspended_ = off;
+    if (off)
+    {
+        if (valid(cur_))
+            shells_[static_cast<std::size_t>(cur_)].suspend();
+        if (tailFx_)
+            endTail(); // return a RING throw to the spare, without rendering a fade
+        if (killPhase_ != 0) // a second STOP was still fading the old signal
+        {
+            kill_.prepare(dsp::muteFadeSamples(fs_), false);
+            killPhase_ = 0;
+        }
+        asleep_ = false;
+        quietBlocks_ = 0;
+        sleptFrames_ = 0;
+        meters_ = {};
+    }
+    else
+        ms_.prepare(dsp::muteFadeSamples(fs_), bypass_);
+    setIdle(cur_ < 0 && pend_ < 0 && killPhase_ == 0 && ! tailFx_);
+}
+
 void FxProcessor::setParam(int type, int k, float v01) noexcept
 {
     if (valid(type))
@@ -310,6 +336,8 @@ void FxProcessor::wake() noexcept
 
 void FxProcessor::retrigger() noexcept
 {
+    if (suspended_)
+        return;
     // Asleep, the slot stays asleep: the effect marks its LFO restart, and the frames it sleeps from here are the ones
     // its LFO moves on by when it wakes (in step with a slot that ran). Waking every slot on PLAY cost each sleeping
     // slot another 0.5 s of full processing.
@@ -327,7 +355,7 @@ void FxProcessor::silenceAndClear() noexcept
 {
     wake();
     killTail();
-    if (cur_ < 0 && pend_ < 0) // nothing sounds: mark every instance, no fade needed
+    if (suspended_ || (cur_ < 0 && pend_ < 0)) // nothing sounds: mark every instance, no fade needed
     {
         for (auto& s : shells_)
             s.clearOnNextActivation();
@@ -582,7 +610,7 @@ EffectBase* FxProcessor::adoptSpare(int type, EffectBase* e) noexcept
 
 bool FxProcessor::ringOut() noexcept
 {
-    if (kind_ != SlotKind::Insert || ! spare_ || tailFx_ || disabled_ || cur_ < 0 || cur_ != pend_ ||
+    if (kind_ != SlotKind::Insert || ! spare_ || tailFx_ || disabled() || cur_ < 0 || cur_ != pend_ ||
         spareType_ != cur_ || ! hasInstance(cur_))
         return false;
     auto& live = shells_[static_cast<std::size_t>(cur_)];

@@ -1007,6 +1007,10 @@ TEST_CASE("an EXTERNAL MIDI track's DEVICE CHAIN opens its own inserts", "[app][
     synth.type = model::TrackType::As1;
     synth.insertFx[0].type = EffectType::PlateReverb;
     synth.insertFx[1].type = EffectType::Chorus;
+    synth.insertFx[1].bypass = true;
+    synth.insertFx[1].params[2] = 0.625;
+    synth.insertFx[2].type = EffectType::TapeEcho;
+    std::swap(synth.insertOrder[0], synth.insertOrder[2]);
     edit::CommandBus bus(std::move(project));
     app::GuiHost host(bus, nullptr, "");
     auto& shell = host.shell();
@@ -1031,14 +1035,64 @@ TEST_CASE("an EXTERNAL MIDI track's DEVICE CHAIN opens its own inserts", "[app][
             return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label;
         });
     };
+    CHECK_FALSE(drew("DEVICE CHAIN"));
+    tap(703, 382); // the old rack area belongs to CC3 until the synth returns audio
+    REQUIRE(shell.current().id == "track.menu");
+    CHECK(shell.strip().model().tab == "CC3");
+    shell.values().set("track.synthInput", shell.state().trackScope(), 1);
+    draw();
     CHECK(drew("DEVICE CHAIN"));
     tap(703, 382); // the second device: the chain holds three, beside the CC1-CC4 tiles
     REQUIRE(shell.current().id == "track.rack");
     CHECK(shell.state().rackSlot == FxSlot::Fx2);
     CHECK(selectedDevice(dl, 2));
-    shell.back(); // BACK lands on the chain (and leaves no focus behind for the next Track Menu)
+    shell.back();
+    draw();
+    REQUIRE(shell.current().id == "track.menu");
+    REQUIRE(bus.undo()); // undo AUDIO IN while its second device has focus
+    draw();
+    CHECK_FALSE(drew("DEVICE CHAIN"));
+    CHECK(shell.strip().model().tab == "MIDI MIXER");
+    REQUIRE(bus.redo());
+    draw();
+    CHECK(drew("DEVICE CHAIN"));
+    const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[1];
+    CHECK(chorus.type == EffectType::Chorus);
+    CHECK(chorus.bypass);
+    CHECK(chorus.params[2] == 0.625);
+    CHECK(bus.project().scenes[0].tracks[0].insertOrder[0] == 2);
+    tap(703, 382);
+    REQUIRE(shell.current().id == "track.rack");
+    REQUIRE(bus.undo()); // losing AUDIO inside the device also returns to TRACK MENU
     draw();
     CHECK(shell.current().id == "track.menu");
+    CHECK_FALSE(drew("DEVICE CHAIN"));
+
+    const auto bundle = std::filesystem::path(APP_ARTIFACT_DIR) / "midi-audio-off.sixteen";
+    REQUIRE(services::store::saveBundle(bus.project(), bundle));
+    auto reopened = services::store::openBundle(bundle);
+    REQUIRE(reopened);
+    const auto& saved = reopened.value().project->scenes[0].tracks[0];
+    CHECK(saved.synthInput == 0);
+    CHECK(saved.insertOrder[0] == 2);
+    CHECK(saved.insertFx[2].type == EffectType::TapeEcho);
+    CHECK(saved.insertFx[1].bypass);
+    CHECK(saved.insertFx[1].params[2] == 0.625);
+
+    shell.state().rackSlot = FxSlot::Send;
+    REQUIRE(shell.open("mixer.busFx"));
+    draw();
+    tap(100, 174); // TRACK is unavailable, the buses still work
+    CHECK(shell.state().rackSlot == FxSlot::Send);
+    tap(450, 174); // MASTER
+    CHECK(shell.state().rackSlot == FxSlot::Master);
+    REQUIRE(bus.redo());
+    draw();
+    tap(100, 174);
+    CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    REQUIRE(bus.undo());
+    draw();
+    CHECK(shell.current().id == "mixer");
 }
 
 namespace

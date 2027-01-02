@@ -465,9 +465,8 @@ TEST_CASE("Track Menu routes all four CC cards to the strip and guide actions as
     for (int page = 1; page <= 4; ++page)
     {
         CAPTURE(page);
-        // CC1–CC4: 2 × 2 tiles, 139 × 80, from the EXTERNAL MIDI row's second place (the DEVICE CHAIN beside them).
-        const auto place = gui::ModuleCard::rect(1, true);
-        tap(place.x + ((page - 1) % 2 == 0 ? 69.0f : 216.0f), place.y + ((page - 1) / 2 == 0 ? 40.0f : 128.0f));
+        // No audio return. CC1 to CC4 are four full-height cards between NOTE and MIDI MIXER.
+        tap(286.0f + static_cast<float>(page - 1) * 180.0f, 352);
         REQUIRE(shell.current().id == "track.menu");
         CHECK(shell.strip().model().tab == ("CC" + std::to_string(page)));
         REQUIRE(shell.strip().model().columns[2].spec != nullptr);
@@ -480,9 +479,8 @@ TEST_CASE("Track Menu routes all four CC cards to the strip and guide actions as
     CHECK(track.midi.cc2[2].value == 1);
     CHECK(track.midi.cc3[2].value == 1);
     CHECK(track.midi.cc4[2].value == 1);
-    const auto place = gui::ModuleCard::rect(1, true); // CC3: the 2 × 2 tiles' bottom left
-    tap(place.x + 69, place.y + 128);
-    tap(place.x + 69, place.y + 128);
+    tap(646, 352); // CC3
+    tap(646, 352);
     REQUIRE(shell.current().id == "track.cc3");
     const auto cc = gui::CcCard::card(0);
     tap(cc.x + cc.w / 2, cc.y + cc.h / 2);

@@ -106,7 +106,7 @@ namespace env = ::params::display::ampenv;
 using Kind = hal::ControlEvent::Kind;
 using Thumb = ModuleCardModel::Thumb;
 constexpr int kCardSlots = base::kKnobs + 1; // the places across the row
-// The cards of a chain: one per place, and one more for the EXTERNAL MIDI row, whose CC1–CC4 share a place (2 × 2).
+// The cards of a chain: one per place, and one more for the EXTERNAL MIDI row, which keeps a slot for audio inserts.
 constexpr int kCards = kCardSlots + 1;
 constexpr float kMixerFloorDb = -60.0f;
 
@@ -236,16 +236,16 @@ constexpr float kMidiMixerW = 160, kMidiGap = 8;
 constexpr RectF kMidiLfoColumn {kSequenceRow.x + kSequenceRow.w - kMidiMixerW, kSequenceRow.y, kMidiMixerW, kSequenceRow.h};
 constexpr RectF kMidiMixerColumn {kMidiLfoColumn.x - kMidiGap - kMidiMixerW, kSequenceRow.y, kMidiMixerW, kSequenceRow.h};
 
-// An EXTERNAL MIDI track's cards: NOTE, CC1–CC4 (2 × 2 in one block), DEVICE CHAIN (three devices wide), MIDI MIXER,
-// LFO. MIDI XY shares the mixer column. AUDIO IN replaces MIDI MIXER with the track's own MIXER.
-constexpr std::array<Card, kCards> kMidiCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMidiMixer, kLfo};
+// Keep card indices stable when AUDIO IN changes. Only an audio return has a DEVICE CHAIN.
+// The four CC cards fill the space between NOTE and the mixer when AUDIO IN is off.
+constexpr std::array<Card, kCards> kMidiCards {kNote, kCc1, kCc2, kCc3, kCc4, kNoCard, kMidiMixer, kLfo};
 constexpr std::array<Card, kCards> kMidiAudioCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMixer, kLfo};
-constexpr int kMidiRackCard = 5;
+constexpr int kMidiRackCard = 5, kMidiMixerCard = 6;
 // Eight-pixel gutters throughout. The sequence ends under CC2/4. The three-device rack
 // spans Generate + FX1. Mixer, XY, LFO and FX2/3 follow the header columns.
 constexpr float kMidiChainW = kMidiMixerColumn.x - kMidiGap - kExternalGenerate.x;
 static_assert(kMidiChainW >= 2 * ModuleCard::kInset + 2 * kChipPitch + kChipWidth);
-inline RectF midiCardRect(int card) noexcept
+inline RectF midiCardRect(int card, bool audio) noexcept
 {
     constexpr float gap = kMidiGap;
     const auto note = ModuleCard::rect(0, true);
@@ -255,14 +255,19 @@ inline RectF midiCardRect(int card) noexcept
     case 0:
         return note;
     case kMidiRackCard:
-        return {kExternalGenerate.x, note.y, kMidiChainW, note.h};
-    case 6:
+        return audio ? RectF {kExternalGenerate.x, note.y, kMidiChainW, note.h} : RectF {};
+    case kMidiMixerCard:
         return {kMidiMixerColumn.x, note.y, kMidiMixerW, 80};
     case 7:
         return {kMidiLfoColumn.x, note.y, kMidiLfoColumn.w, note.h};
     default:
     {
         const int k = card - 1;
+        if (! audio)
+        {
+            const float pitch = (kMidiMixerColumn.x - ccX) / 4;
+            return {ccX + static_cast<float>(k) * pitch, note.y, pitch - gap, note.h};
+        }
         constexpr float h = 80;
         const float w = (ccW - 8) / 2;
         return {ccX + static_cast<float>(k % 2) * (w + 8), note.y + static_cast<float>(k / 2) * (note.h - h), w, h};
@@ -310,8 +315,7 @@ constexpr Chain kChains[kModes + 2] = {
       Action {AK::Button, "BROWSE", "track.browse", {}, &kBrowseStrip},
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      2},
-    // External MIDI. CC1–CC4 are 2 × 2 tiles beside a three-device DEVICE CHAIN: it holds the inserts AUDIO IN plays
-    // through (midiCardRect).
+    // External MIDI without an audio return.
     {kMidiCards,
      0,
      true,
@@ -428,6 +432,9 @@ public:
             audio_ = audio;
             if (modeChanged)
                 focus_ = chain().openFocus;
+            else if (! hasRack() && focus_ == kCard0 + rackCard())
+                focus_ = kCard0 + kMidiMixerCard; // the mixer beside the hidden chain
+            rackTouch_ = {};
             boundFocus_ = -2;
         }
         settleFocus(); // a Freeze that lands while the focus is on what the print holds
@@ -652,7 +659,9 @@ public:
         const double ms = e.timeNs > 0 ? static_cast<double>(e.timeNs) / 1e6 : ctx.nowMs;
         if (mode_ == kDeckMode && touchDeck(e.value, x, y, ctx.nowMs, ms))
             return true;
-        if (rackTouch_.active || (hasRack() && e.value == touch::kDown && contains(rackRect(), x, y)))
+        if (rackTouch_.active && ! hasRack())
+            rackTouch_ = {};
+        if (rackTouch_.active || (e.value == touch::kDown && hasRack() && contains(rackRect(), x, y)))
             return touchRack(e.value, x, y);
         if (e.value != touch::kDown)
             return false;
@@ -815,13 +824,13 @@ private:
     }
     UiState& state() const noexcept { return host_->state(); }
     bool compactCards() const noexcept { return ! chain().cards[kCardSlots - 1].id.empty(); }
-    bool hasRack() const noexcept { return mode_ == 0 || mode_ == 2 || mode_ == kExternalMidi || mode_ == kPluginMode || mode_ == kDeckMode; }
+    bool hasRack() const noexcept { return chain().cards[static_cast<std::size_t>(rackCard())].id == kDeviceRack.id; }
     // The DEVICE CHAIN: its card (kCard0 + rackCard() is its item) and the first of the three places it spans.
     int rackCard() const noexcept { return mode_ == kExternalMidi ? kMidiRackCard : 2; }
     RectF rackRect() const noexcept
     {
         if (mode_ == kExternalMidi)
-            return midiCardRect(kMidiRackCard);
+            return midiCardRect(kMidiRackCard, audio_);
         if (mode_ == kDeckMode)
             return kDeckChain;
         const auto first = ModuleCard::rect(rackCard(), compactCards());
@@ -832,7 +841,7 @@ private:
     RectF cardRect(int s) const noexcept
     {
         if (mode_ == kExternalMidi)
-            return midiCardRect(s);
+            return midiCardRect(s, audio_);
         if (mode_ == kDeckMode)
         {
             if (s == rackCard())
@@ -1270,7 +1279,7 @@ private:
     const FxSlotsView* rackView() const { return host_->viewAs<FxSlotsView>("fx.slots"); }
 
     // --- The rotary on the DEVICE CHAIN: a cursor on one of its places ----------------------------------------------
-    bool rackFocused() const noexcept { return focus_ == kCard0 + rackCard(); }
+    bool rackFocused() const noexcept { return focus_ == kCard0 + rackCard() && hasRack(); }
     int rackStops() const
     {
         const auto* v = rackView();
@@ -1584,7 +1593,7 @@ private:
         if (focused && classic)
             draw::focusRing(dl, p, panel, tk::radiusM);
     }
-    RackTouch rackTouch_{};
+    mutable RackTouch rackTouch_{};
     float rackScroll_ = 0;
 
     // The MIDI FX tiles' view: EXTERNAL MIDI and PLUGIN tracks (null: another type, or no app behind the screen).
@@ -2391,7 +2400,7 @@ private:
     }
     void fxFrame(double nowMs) const
     {
-        fxAnimOn_ = host_->values().get("ui.fxIconAnim", 0) >= 0.5f;
+        fxAnimOn_ = hasRack() && host_->values().get("ui.fxIconAnim", 0) >= 0.5f;
         fxMoving_ = fxAnimOn_ && fxSounding(nowMs);
         if (! fxMoving_)
         {

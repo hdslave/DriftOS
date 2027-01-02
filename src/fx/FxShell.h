@@ -119,6 +119,14 @@ public:
     void setParam(int k, float v01) noexcept;      // clamps to [0, 1] (FX-057), forwards, retargets dry/wet
     void setOption(int which, int value) noexcept; // stored (0…7) and forwarded; >= 100 forwarded only
     void setQuirkProfile(std::uint32_t mask) noexcept { pendingQuirks_ = mask; } // at the next activation (FX-053)
+    // AUDIO OFF cuts the current gate. Activation restores the knobs and starts with an empty delay line.
+    void suspend() noexcept
+    {
+        gate_.reset(recs_[0]);
+        gate_.pend = 0;
+        if (everActivated_)
+            clearOnNextActivation();
+    }
     void clearOnNextActivation() noexcept { clearPending_ = true; }              // FX-036 for inactive types
     void clearNow() noexcept; // kClearState + full parameter set + reset (FX-036)
 

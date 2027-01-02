@@ -40,7 +40,7 @@ struct Scaler final : fx::HostedEffect
 {
     float gain = 0.5f, mix = -1.0f;
     bool bypass = false;
-    int processed = 0, drops = 0, silences = 0;
+    int processed = 0, drops = 0, silences = 0, latency = 0;
     std::thread::id dropThread{};
     void process(const fx::ProcessContext&, float* l, float* r) noexcept override
     {
@@ -53,7 +53,7 @@ struct Scaler final : fx::HostedEffect
     }
     void setMix(float v) noexcept override { mix = v; }
     void setBypass(bool on) noexcept override { bypass = on; }
-    int latencySamples() const noexcept override { return 0; }
+    int latencySamples() const noexcept override { return latency; }
     void drop(const fx::ProcessContext&) noexcept override
     {
         ++drops;
@@ -264,6 +264,88 @@ void blocks(engine::Engine& e, int n)
     }
 }
 } // namespace
+
+TEST_CASE("EXTERNAL MIDI: AUDIO OFF parks a loaded chain until that track has an input again",
+          "[engine][fx][plugin][midi-chain]")
+{
+    using engine::fxbank::insertSlot;
+    using engine::notes::TrackField;
+    using namespace model::input;
+    Scaler synth, neighbour;
+    synth.latency = 32;
+    auto e = std::make_unique<engine::Engine>();
+    engine::EngineConfig cfg;
+    cfg.fxInstances = GENERATE(fx::Instances::AllTypes, fx::Instances::OnDemand);
+    cfg.fxSleep = cfg.fxInstances == fx::Instances::OnDemand;
+    e->prepare(cfg);
+    auto& bank = e->fx();
+    const int plugin = fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "plugin");
+    REQUIRE(plugin >= 0);
+    const int slot = insertSlot(kTrack, engine::fxbank::kInsertUnits - 1);
+    const int other = insertSlot(kTrack + 1, 0);
+    e->router().setTrackParam(0, kTrack, TrackField::Type, static_cast<float>(model::TrackType::As1));
+    e->setFxPlugin(0, slot, &synth);
+    e->setFxPlugin(0, other, &neighbour);
+    e->setFxType(0, slot, plugin);
+    e->setFxType(0, other, plugin);
+    e->setFxKnob(0, slot, plugin, Plugin::kMix, 0.625f);
+    if (cfg.fxInstances == fx::Instances::OnDemand)
+    {
+        blocks(*e, 1); // the unit's prepared instances arrive after the track is already suspended
+        for (int s : {slot, other})
+        {
+            auto ready = bank.slot(s).makeInstance(plugin);
+            REQUIRE(ready);
+            REQUIRE(bank.adopt(s, plugin, ready.release()) == nullptr);
+        }
+        CHECK(bank.insertIdle(kTrack));
+    }
+    blocks(*e, 8);
+    CHECK(synth.processed == 0);
+    REQUIRE(neighbour.processed > 0);
+    const auto* instance = bank.slot(slot).effect(plugin);
+    REQUIRE(instance != nullptr);
+    for (const int input : {kSynthInputStereo, kSynthInputIn1, kSynthInputIn2})
+    {
+        CAPTURE(input);
+        const auto before = synth.processed;
+        e->router().setTrackParam(0, kTrack, TrackField::SynthInput, static_cast<float>(input));
+        blocks(*e, 8);
+        CHECK(synth.processed > before);
+        CHECK(bank.plugin(slot) == &synth);
+        CHECK(bank.slot(slot).effect(plugin) == instance);
+        CHECK(synth.mix == 0.625f);
+        CHECK(bank.insertLatency(kTrack) == 32);
+
+        const auto live = synth.processed, adjacent = neighbour.processed, stops = synth.drops;
+        e->router().setTrackParam(0, kTrack, TrackField::SynthInput, kSynthInputOff);
+        blocks(*e, 1);
+        CHECK(bank.insertIdle(kTrack));
+        CHECK_FALSE(bank.insertRings(kTrack));
+        CHECK(bank.insertLatency(kTrack) == 0);
+        CHECK(synth.drops == stops + 1);
+        CHECK(bank.slot(slot).pending() == plugin);
+        CHECK(bank.stored(slot, plugin, Plugin::kMix) == 0.625f);
+        e->setFxBypass(0, slot, true);
+        blocks(*e, 8);
+        CHECK(bank.slot(slot).bypassed());
+        CHECK(bank.insertIdle(kTrack));
+        e->setFxBypass(0, slot, false);
+        blocks(*e, 8);
+        CHECK(synth.processed == live);
+        CHECK(neighbour.processed > adjacent);
+    }
+    e->exchangeTracks(0, kTrack, kTrack + 1);
+    const auto live = synth.processed;
+    blocks(*e, 4);
+    CHECK(bank.insertIdle(kTrack + 1));
+    CHECK_FALSE(bank.insertIdle(kTrack));
+    CHECK(synth.processed == live);
+    e->router().setTrackParam(0, kTrack + 1, TrackField::SynthInput, kSynthInputStereo);
+    blocks(*e, 8);
+    CHECK(synth.processed > live);
+    CHECK(synth.mix == 0.625f);
+}
 
 TEST_CASE("fx plugin slots: installed per scene through the bridge; a scene switch drops the outgoing scene's on "
           "the audio thread; replaced ones are retired",

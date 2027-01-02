@@ -707,6 +707,9 @@ void SourceBank::routeThru(int track) noexcept
     settled_ = false;
     const auto t = idx(track);
     auto& thru = thru_[t];
+    const bool midiOnly = types_[t] == notes::TrackType::Midi ||
+                          (types_[t] == notes::TrackType::As1 && synthInput_[t] == model::input::kSynthInputOff);
+    midiOnly_ = static_cast<std::uint16_t>(midiOnly ? midiOnly_ | (1u << t) : midiOnly_ & ~(1u << t));
     if (types_[t] == notes::TrackType::Thru)
     {
         thru.setInput(thruCode_[t]);
@@ -784,6 +787,7 @@ void SourceBank::exchangeTracks(int a, int b) noexcept
     std::swap(thruCode_[i], thruCode_[j]);
     std::swap(synthInput_[i], synthInput_[j]);
     std::swap(types_[i], types_[j]);
+    midiOnly_ = exchangeBits(midiOnly_, static_cast<int>(i), static_cast<int>(j));
     std::swap(instruments_[i], instruments_[j]);
     std::swap(fading_[i], fading_[j]);
     std::swap(heldPrints_[i], heldPrints_[j]);

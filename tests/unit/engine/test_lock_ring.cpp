@@ -125,6 +125,43 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("AUDIO OFF clears a live delay even if the input comes back one block later", "[fx][midi-chain]")
+{
+    Rig r;
+    r.bank.setKnob(r.s, r.delay, kMix, 1.0f);
+    r.silence(4);
+    r.run(2, true); // the impulse has yet to reach the 10 ms delay tap
+    auto ctx = banktest::context();
+    ctx.midiTrackMask = 1u << r.track;
+    r.bank.beginBlock(ctx, false);
+    CHECK(r.bank.insertIdle(r.track));
+    CHECK(r.run(30) == 0.0f);
+    CHECK(r.run(30, true) > 0.05f);
+}
+
+TEST_CASE("AUDIO OFF ends the RING tail and keeps the delay ready for the next input", "[ring][midi-chain]")
+{
+    Rig r;
+    r.throwOnce(true);
+    auto& slot = r.bank.slot(r.s);
+    REQUIRE(slot.ringing());
+    const auto* live = slot.effect(r.delay);
+    auto ctx = banktest::context();
+    ctx.midiTrackMask = 1u << r.track;
+    {
+        base::rt::ScopedRealtimeThread rt;
+        r.bank.beginBlock(ctx, false);
+    }
+    CHECK_FALSE(slot.ringing());
+    CHECK(slot.hasSpare());
+    CHECK(r.bank.insertIdle(r.track));
+    CHECK(r.run(30) == 0.0f);
+    CHECK(slot.effect(r.delay) == live);
+    CHECK(r.param(kFeedback) == 0.7f);
+    r.throwOnce(false);
+    CHECK(r.run(30) > 0.05f);
+}
+
 TEST_CASE("lock ring: a delay throw rings on after its RING lock ends; the live path is at the knob value",
           "[locks][lockend][ring]")
 {

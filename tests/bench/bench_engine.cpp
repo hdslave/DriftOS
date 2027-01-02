@@ -613,6 +613,28 @@ BENCH(deck_block_tempo, 12000) { deckBlocks(state, 44100, 4); }
 BENCH(deck_block_48k, 12000) { deckBlocks(state, 48000, 0); }
 BENCH(deck_block_dearest, 30000) { deckBlocks(state, 192000, 50); }
 
+// A loaded EXTERNAL MIDI track, after switching a full chain of delays off while they still have input.
+BENCH(engine_midi_audio_off, 15000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    using engine::notes::TrackField;
+    e->router().setTrackParam(0, 0, TrackField::Type, static_cast<float>(model::TrackType::As1));
+    e->router().setTrackParam(0, 0, TrackField::SynthInput, model::input::kSynthInputStereo);
+    const int delay = ::fx::typeIndexOf(e->fx().types(::fx::SlotKind::Insert), "delay");
+    for (int u = 0; u < engine::fxbank::kInsertUnits; ++u)
+        e->setFxType(0, engine::fxbank::insertSlot(0, u), delay);
+    Io io;
+    io.inL[0] = 0.5f;
+    for (int i = 0; i < 8; ++i)
+        e->process(io.io);
+    e->router().setTrackParam(0, 0, TrackField::SynthInput, model::input::kSynthInputOff);
+    state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
 BENCH(engine_empty, 15000)
 {
     auto e = std::make_unique<Engine>();

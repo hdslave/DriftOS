@@ -1023,9 +1023,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **EXTERNAL MIDI audio**. To hear the synth through the SP-16, plug its output into INPUT 1-2 and set AUDIO in
   the track's TRACK MENU (under MUTE MODE): IN 1-2 for stereo, IN 1 or IN 2 for a mono synth (played on
   both sides), OFF by default. The input then plays through the track like a THRU track: its MUTE, SOLO, level, pan,
-  send and OUT ASSIGN, which the AUDIO knobs set, and through the track's DEVICE CHAIN, in the middle of the TRACK
-  MENU row (CC1–CC4 share one place there, 2 × 2). While AUDIO is on, the MIXER fader and TRACK MENU's MIXER card set that
-  audio's level. With AUDIO OFF they are the MIDI mixer.
+  send and OUT ASSIGN, which the AUDIO knobs set. With AUDIO on, TRACK MENU shows DEVICE CHAIN beside the four CC
+  tiles and the MIXER controls the return level. Set AUDIO to OFF to hide the chain and spread CC1–CC4 across the row.
+  The mixer then controls MIDI. The effects stop processing and their tails end. Choose an input again to resume
+  the same chain with its device order, settings and bypass switches intact.
 - **EXTERNAL MIDI on stock and EMBER16**. Both read the same project file, which has two types: MIDI and TORAIZ AS-1.
   SAVE AS PACKAGE writes a track as TORAIZ AS-1 only when its SYNTH PRESET is TORAIZ AS-1 and its AUDIO is on. That
   type plays one note at a time there and shows the AS-1's control names. Generic MIDI and every other preset are

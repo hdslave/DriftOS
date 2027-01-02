@@ -1175,6 +1175,8 @@ private:
     bool rackKeyEnabled(int key, std::span<const FxSlot> slots, const FxSlotView& selected) const
     {
         const bool occupied = ! fxIsNone(selected.effect);
+        if (key == Track)
+            return ! midiMixed(*host_, track());
         if (key == Earlier || key == Later)
             return canMove(slots, key == Earlier ? -1 : 1);
         if (key == Remove)
