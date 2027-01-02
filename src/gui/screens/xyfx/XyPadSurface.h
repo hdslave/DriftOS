@@ -66,14 +66,14 @@ private:
     struct TrailPoint
     {
         float x = 0, y = 0;
-        double ms = -1;
+        double ms = -1, sampleMs = 0;
     };
     static constexpr auto noTrail = static_cast<std::uint64_t>(-1);
     // On a card it has neighbours: its marker is a small one that stays inside, as the marble does everywhere.
     bool small() const noexcept { return area_.h < 320; }
     RectF travel() const noexcept; // of that one's middle: its rim meets the wall at the full range
     void moveTo(float x, float y, double nowMs, double sampleMs);
-    void addTrail(float x, float y, double nowMs) const;
+    void addTrail(float x, float y, double nowMs, double sampleMs) const;
     int pulse(double nowMs, bool plays) const;
     std::uint64_t trailTick(double nowMs) const;
 
@@ -81,9 +81,6 @@ private:
     XyKeys keys_;
     RectF area_;
     bool touching_ = false, latched_ = false;
-    // A panel sample about every 3 ms can fill the 16 visible dots in half
-    // the 85 ms flick window. Keep the finger's own times apart from paint.
-    std::array<TrailPoint, 32> stroke_ {};
     std::size_t strokePoints_ = 0;
     mutable std::uint64_t drawnTrailTick_ = noTrail;
     mutable int drawnPulse_ = 0;
