@@ -370,7 +370,13 @@ void DeckSource::switchTo(bool on) noexcept
     if (on && ! playing_ && diversion_ == Slip::Pause && loop_.returning >= frames_ * kernels::kOne)
         goTo(frames_); // SLIP's song has ended unheard
     if (on && ! playing_ && jump_ >= frames_)
+    {
+        // PLAY during the end-of-SLIP fade starts the new timeline immediately.
+        // Finish fading the old loop, then enter the new run at the elapsed frame.
         jump_ = 0;
+        if (gain_ > 0.0f)
+            chase_ = 0;
+    }
     if (on && ended_ && jump_ == kNoCue) // from the top again; a file that broke off is tried again where it did
         jump_ = frames_ - kernels::indexOf(pos_) < static_cast<std::int64_t>(sampleRate_) ? 0 : kernels::indexOf(pos_);
     if (on && ! playing_)

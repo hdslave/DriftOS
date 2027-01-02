@@ -1688,3 +1688,41 @@ TEST_CASE("deck: a loop at the end of a file that is cut to length keeps its bea
     (void) player.run(10);
     CHECK(std::abs(d.state().loop.out - d.state().loop.in - (song.frames - first) / 2) <= 1);
 }
+
+TEST_CASE("deck: immediate PLAY keeps time through the end of a slipping loop", "[deck][sync][loop]")
+{
+    Song song(44100, 44100, tone(300), 18);
+    Player player(song);
+    auto& deck = *song.deck;
+    song.grid->publish({22050, 0});
+    deck.loop(base::LoopAction::Slip);
+    deck.loop(base::LoopAction::Auto, 16);
+    player.run(10);
+    deck.setPlaying(true);
+    player.run(1000);
+    deck.loop(base::LoopAction::Reloop);
+    player.run(1);
+    REQUIRE_FALSE(deck.state().playing);
+    deck.setPlaying(true);
+    const auto out = player.run(10);
+    CHECK(deck.state().position == 10 * kBlockFrames);
+    CHECK(worstStep(out) < 0.05f);
+    CHECK(peak(out) > 0.4f);
+}
+
+TEST_CASE("deck: key commands keep their octave and respect the panel range", "[deck][key]")
+{
+    Song song(44100, 44100, tone(300), 18);
+    Player player(song);
+    for (const int key : {-99, -27, -15, -12, 0, 12, 14, 15, 28, 99})
+    {
+        song.deck->setKey(key);
+        player.run(1);
+        auto expected = key;
+        while (expected > base::kDeckKeyRange)
+            expected -= 12;
+        while (expected < -base::kDeckKeyRange)
+            expected += 12;
+        CHECK(song.deck->state().key == expected);
+    }
+}

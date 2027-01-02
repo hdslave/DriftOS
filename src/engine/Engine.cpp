@@ -1152,6 +1152,9 @@ void Engine::stepTransport() noexcept
     // (not while a MIDI clock's START owns it: the bridge's drain refuses PLAY then too).
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
+    // The sequencer owns the sampler clock. A synced PLAY can join its bar.
+    ctx_.internalDeckClock = midi_.syncSource() == midi_rt::SyncSource::Internal && ! transport_.preCount();
+    ctx_.deckStartBars = deckStartBars_.load(std::memory_order_relaxed);
     transport_.process(ctx_, b);
     ctx_.releaseInstrumentsThisBlock = false;
     if (ctx_.stoppedThisBlock || ctx_.hardStopThisBlock)
