@@ -479,6 +479,33 @@ TEST_CASE("voice.sinc16: stereo matches independent mono bit for bit and agrees 
     }
 }
 
+TEST_CASE("voice.sinc16: a complete deck window matches the checked reader in either direction", "[voice][interp][sinc][deck]")
+{
+    constexpr int after = k::kSincTaps / 2, before = after - 1;
+    for (const double rate : {0.5, 1.0, 1.04, 48000.0 / 44100, 1.5, 192000.0 / 44100 * 1.5})
+        for (int direction : {-1, 1})
+            for (int frames : {1, 2, 3, 4, 5, 63, 64, 65, 127, 128})
+                for (const double phase : {0.0, 0.731})
+                {
+                    const auto step = direction * k::toFixed(rate), delta = step * (frames - 1);
+                    const auto start = before * k::kOne + k::toFixed(phase) - std::min<k::Fixed>(delta, 0);
+                    const int n = static_cast<int>(k::indexOf(std::max(start, start + delta))) + after + 1;
+                    const auto left = noise(n, 19), right = noise(n, 57);
+                    const float* src[] = {left.data(), right.data()};
+                    const auto size = static_cast<std::size_t>(frames + 2);
+                    std::vector<float> l(size, -2.0f), r(size, -2.0f), ref(size, -2.0f);
+                    float* mono[] = {ref.data() + 1};
+                    k::sinc16Stereo(src[0], src[1], start, step, l.data() + 1, r.data() + 1, frames);
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        k::sinc16Checked(src + c, 1, n, 0, start, step, mono, frames);
+                        const auto& output = c == 0 ? l : r;
+                        CAPTURE(rate, direction, frames, phase, c);
+                        CHECK(std::memcmp(output.data(), ref.data(), size * sizeof(float)) == 0);
+                    }
+                }
+}
+
 TEST_CASE("voice.sinc16: a step that glides, without a bend the same as ever", "[voice][interp][sinc]")
 {
     const int n = 4096, frames = 64;

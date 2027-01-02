@@ -11,7 +11,7 @@
 //   copy       the fast path rate == ±1, fraction 0 (unpitched one-shots): a plain (or reversed) copy
 //   linear     2-point linear (2000 mode)
 //   sinc16     16-tap Kaiser-windowed sinc (render / quality mode, PLY-021 P2): 256 phases, linear between phases,
-//              cutoff lowered with the rate (5 tables up to 4×) so transposing up does not alias; always checked
+//              cutoff lowered with the rate (5 tables up to 4×) so transposing up does not alias
 //   sinc16Glide, halve   the DECK's hand: a step that moves, and what comes before it beyond twice the speed
 //   *Checked   any position: taps outside [−pad, srcFrames + pad) read as zero (generic Interpolator::render)
 //
@@ -107,6 +107,10 @@ void linearChecked(const float* const* src, int channels, std::int64_t srcFrames
                    float* const* dst, int frames) noexcept;
 void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames, int pad, Fixed pos, Fixed step,
                    float* const* dst, int frames) noexcept;
+
+// Fixed step, stereo only. The deck has already fetched every tap from index - 7 through
+// index + 8 at both ends of the run, including any zero padding at the file edges.
+void sinc16Stereo(const float* left, const float* right, Fixed pos, Fixed step, float* l, float* r, int frames) noexcept;
 
 // The same kernel for a hand on a song: the step itself moves, by `bend` a frame, so a change of speed has no stairs in
 // it. Two channels, every tap must be readable; `rate` picks the cutoff (the fastest it gets).

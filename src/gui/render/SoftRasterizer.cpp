@@ -288,7 +288,8 @@ private:
         const int iy1 = std::min(clip_.y1, static_cast<int>(std::ceil(y0 + h - 0.5f)));
         if (ix1 <= ix0 || iy1 <= iy0)
             return;
-        const float du = static_cast<float>(img.width) / w, dv = static_cast<float>(img.height) / h;
+        const bool ring = img.smoothRing();
+        const float du = static_cast<float>(ring ? img.width - 2 : img.width) / w, dv = static_cast<float>(img.height) / h;
         const auto step = std::llround(static_cast<double>(du) * 65536.0);
         const std::uint32_t opacity = c.argb >> 24;
         if (c.imageFilter == ImageFilter::Linear)
@@ -297,7 +298,8 @@ private:
             // exactly the same neighbours and weights as a full frame, even far from the left edge.
             const int left = static_cast<int>(std::ceil(x0 - 0.5f));
             const float first = (static_cast<float>(left) + 0.5f - x0) * du - 0.5f;
-            const auto start = std::llround(static_cast<double>(first) * 65536.0) + (ix0 - left) * step;
+            const auto shift = ring ? (static_cast<long long>(img.turn) * 65536 + img.phase * 256) : 0LL;
+            const auto start = std::llround(static_cast<double>(first) * 65536.0) + (ix0 - left) * step + shift;
             for (int y = iy0; y < iy1; ++y)
             {
                 const float v = std::clamp((static_cast<float>(y) + 0.5f - y0) * dv - 0.5f, 0.0f,
@@ -308,9 +310,26 @@ private:
                 const auto* b = top + 1 < img.height ? a + img.stride : a;
                 auto* row = px_ + static_cast<std::ptrdiff_t>(y) * stride_;
                 auto u = start;
+                // At panel scale only the horizontal blend is needed. Split once per row at the seam.
+                if (ring && step == 65536 && fy == 0 && start >= 0)
+                {
+                    const auto fx = static_cast<std::uint32_t>(((start & 65535) + 128) >> 8);
+                    int i = static_cast<int>(start >> 16);
+                    if (i >= img.width - 1)
+                        i -= img.width - 1;
+                    for (int x = ix0; x < ix1;)
+                    {
+                        const int end = std::min(ix1, x + img.width - 1 - i);
+                        for (; x < end; ++x, ++i)
+                            putImagePixel(row[x], lerpArgb(a[i], a[i + 1], fx), opacity);
+                        i = 0;
+                    }
+                    continue;
+                }
+                const auto period = (img.width - 1) * 65536LL;
                 for (int x = ix0; x < ix1; ++x, u += step)
                 {
-                    const auto pos = std::clamp(u, 0LL, (img.width - 1) * 65536LL);
+                    const auto pos = ring && u >= period ? u - period : std::clamp(u, 0LL, period);
                     const int i = static_cast<int>(pos >> 16), j = std::min(i + 1, img.width - 1);
                     const auto fx = static_cast<std::uint32_t>(((pos & 65535) + 128) >> 8);
                     putImagePixel(row[x], lerpArgb(lerpArgb(a[i], a[j], fx), lerpArgb(b[i], b[j], fx), fy), opacity);

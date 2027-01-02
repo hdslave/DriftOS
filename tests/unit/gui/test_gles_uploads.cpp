@@ -925,3 +925,33 @@ TEST_CASE("GlesRenderer: more persistent images in one frame than textures: the 
     CHECK(fakegles::record().texturesMade == 0);
     CHECK(fakegles::record().imageAtDraw == drawn);
 }
+
+TEST_CASE("GlesRenderer: a smooth ring shares the seam and changes phase without an upload", "[render][gles-uploads][deck]")
+{
+    Rig rig;
+    Canvas c;
+    c.image.turn = 195;
+    c.image.phase = 0;
+    gui::DrawList dl;
+    dl.fill({0, 0, 1280, 768}, 0xFF0B0D10u);
+    dl.image({16, 152, (kW - 2) * 1.6f, 456}, c.image);
+    REQUIRE(dl.commands().back().imageFilter == gui::ImageFilter::Linear);
+    REQUIRE(rig.render(dl).textureBytes == std::size_t {kW} * kH * 4);
+    c.image.phase = 64;
+    const auto t = rig.render(dl);
+    CHECK(t.textureBytes == 0);
+    CHECK(t.textureAllocs == 0);
+    const auto& v = fakegles::record().vertices;
+    REQUIRE(v.size() == 12 * kVertexBytes);
+    const auto corner = [&](std::size_t i) {
+        std::array<float, 4> vertex;
+        std::memcpy(vertex.data(), v.data() + (4 + i) * kVertexBytes, sizeof vertex);
+        return vertex;
+    };
+    CHECK(corner(0)[2] * kW == Catch::Approx(195.25f).margin(0.001));
+    CHECK(corner(1)[0] == Catch::Approx(10 + kW - 0.5f - 195.25f).margin(0.001));
+    CHECK(corner(1)[0] == corner(4)[0]);
+    CHECK(corner(1)[2] * kW == Catch::Approx(kW - 0.5f).margin(0.001));
+    CHECK(corner(4)[2] * kW == Catch::Approx(0.5f).margin(0.001));
+    CHECK(corner(5)[2] * kW == Catch::Approx(194.25f).margin(0.001));
+}

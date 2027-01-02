@@ -48,7 +48,7 @@ struct Part
                     continue;
                 for (const auto& p : f.plugins)
                 {
-                    if (! p.usable() || ! (p.info.instrument || p.notes))
+                    if (! p.usable() || ! p.offersInstrument())
                         continue;
                     if (std::any_of(owned.begin(), owned.end(), [&](const Owned& o) { return o.id == p.info.id; }))
                         continue; // the first binary that has it, as the scanner's plugin() lookup
