@@ -2701,4 +2701,4 @@ TEST_CASE("deck: a jump by beats keeps the song's place in the beat, inside the 
 
 // What SLIP keeps going on unheard, brought back when the decoder is elsewhere by then.
 
-#include "deck_playback_cases.inc"
+#include "test_deck_source.inc"
