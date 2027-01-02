@@ -93,8 +93,8 @@ public:
             for (int j = 0; j < frames; ++j)
             {
                 const double t = ease(static_cast<double>(j + 1) / frames);
-                l[j] = static_cast<float>(oldL[j] + static_cast<double>(l[j] - oldL[j]) * t);
-                r[j] = static_cast<float>(oldR[j] + static_cast<double>(r[j] - oldR[j]) * t);
+                l[j] = static_cast<float>(static_cast<double>(oldL[j]) + static_cast<double>(l[j] - oldL[j]) * t);
+                r[j] = static_cast<float>(static_cast<double>(oldR[j]) + static_cast<double>(r[j] - oldR[j]) * t);
             }
             return;
         }
