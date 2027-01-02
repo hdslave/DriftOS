@@ -20,6 +20,7 @@
 #include "app/EngineHost.h"
 #include "app/PluginReleases.h"
 #include "app/PluginHost.h"
+#include "app/ProjectAudioReady.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
 #include "app/UiRouter.h"
@@ -374,41 +375,9 @@ public:
         if (stopReading_ && stopReading_->load(std::memory_order_relaxed)) // POWER: it is open, and nobody will play it
             return finishOpen(false, true);
 
-        auto& bridge = context_.engine->bridge();
-        const auto pending = samples_->pool().pendingCount();
-        if (! job.started)
-        {
-            job.started = nowMs;
-            job.lastProgress = nowMs;
-        }
-        // Let a shrinking sample queue extend a slow USB load. A running audio callback
-        // or a redraw alone cannot extend the wait, and there is still an overall deadline.
-        if (pending < job.pending || (package_ && context_.plugins && ! context_.plugins->scanned())) // the first scan
-            job.lastProgress = nowMs;
-        job.pending = pending;
-        const bool ready = samples_->workers().idle() &&
-                           (! context_.plugins ||
-                            (context_.plugins->projectReady() && (! package_ || context_.plugins->scanned())));
-        if (! ready)
-            job.afterBlock.reset();
-        else if (! job.afterBlock)
-            job.afterBlock = bridge.engineBlock();
-        else if (bridge.drainedBlock() > *job.afterBlock && bridge.engineBlock() >= *job.afterBlock + 2)
-        {
-            const bool dropped = job.dropped != bridge.dropped();
-            if (dropped)
-                APP_LOG_WARN("project", "audio setup lost %llu bridge messages",
-                             static_cast<unsigned long long>(bridge.dropped() - job.dropped));
-            return finishOpen(false, dropped);
-        }
-
-        constexpr double kStallMs = 30000.0, kMaximumMs = 120000.0;
-        if (nowMs - job.lastProgress >= kStallMs || nowMs - *job.started >= kMaximumMs)
-        {
-            APP_LOG_WARN("project", "audio setup timeout after %.0f ms, %zu pending samples, waiting for %s",
-                         nowMs - *job.started, pending, ready ? "audio blocks" : "workers or plug-ins");
-            finishOpen(false, true);
-        }
+        const auto state = job.audio.poll(nowMs, context_, package_.has_value());
+        if (state != ProjectAudioReady::State::Waiting)
+            finishOpen(false, state == ProjectAudioReady::State::Incomplete);
     }
 
     void open(const ProjectEntry& entry, std::function<void(float)> progress,
@@ -524,7 +493,7 @@ public:
             self.package_ = std::move(loaded->package);
             if (self.package_ && self.context_.plugins != nullptr)
                 self.context_.plugins->requestScan(); // for packagePlugins(), if there was none yet
-            self.preparing_.emplace(Preparing {bus.generation(), dropped, {}, {}, std::move(progress),
+            self.preparing_.emplace(Preparing {bus.generation(), ProjectAudioReady(dropped), std::move(progress),
                                                 std::move(done), std::move(loaded->missing),
                                                 std::move(loaded->notice)});
             if (! self.samples_ || ! engine || engine->bridge().engineBlock() == 0)
@@ -1993,15 +1962,12 @@ private:
     AppContext& context_;
     struct Preparing
     {
-        std::uint64_t generation, dropped;
-        std::optional<double> started;
-        std::optional<std::uint64_t> afterBlock;
+        std::uint64_t generation;
+        ProjectAudioReady audio;
         std::function<void(float)> progress;
         std::function<void(bool, std::string, std::vector<std::string>)> done;
         std::vector<std::string> missing;
         std::string notice;
-        double lastProgress = 0.0;
-        std::size_t pending = 0;
     };
 
     void finishOpen(bool replaced, bool incomplete)
@@ -2017,7 +1983,7 @@ private:
         {
             if (! warning.empty())
                 warning += " ";
-            warning += "Audio setup incomplete. Check the project before playing.";
+            warning += ProjectAudioReady::kWarning;
         }
         if (context_.performer)
             context_.performer->endProjectOpen(! replaced && warning.empty() && job.missing.empty());

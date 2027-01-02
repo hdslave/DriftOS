@@ -191,6 +191,21 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("app: a project waits for DECK audio, but a broken song cannot hold it open", "[app][deck][boot-deck]")
+{
+    Rig r("deck-boot-ready");
+    r.project({{0, "one"}, {1, "broken"}});
+    CHECK_FALSE(r.decks->projectReady());
+    r.decks->follow(0, -1);
+    r.decks->install();
+    r.samples.workers().drain();
+    REQUIRE(r.status(0).load == Load::Ready);
+    CHECK_FALSE(r.decks->projectReady()); // opened but not yet installed
+    REQUIRE(r.wait([&] { return r.decks->projectReady(); }));
+    CHECK_FALSE(r.status(0).waiting);
+    CHECK(r.status(1).load == Load::Failed);
+}
+
 TEST_CASE("app: a song is loaded onto a DECK track in one undo step, and plays", "[app][deck]")
 {
     Rig rig("decks-load");

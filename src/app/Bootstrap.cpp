@@ -13,6 +13,7 @@
 #include "app/StartLog.h"
 #include "app/PackagedFile.h"
 #include "app/PowerHost.h"
+#include "app/ProjectAudioReady.h"
 #include "app/PresetsRoot.h"
 #include "audio/bridge/MasterRateConverter.h"
 #include "app/GuiHost.h"
@@ -558,6 +559,7 @@ int run(hal::PlatformSettings settings)
     }
 
     startLog.step("plug-ins");
+    const auto droppedBeforeProject = engine->bridge().dropped();
     // Start the project's early-exit watch after discovery. Slow probes must not consume its recovery window.
     if (document)
     {
@@ -717,10 +719,19 @@ int run(hal::PlatformSettings settings)
     const bool hasCvWriter = filterBoard && filterCv.start(map, engine->engine(), *filterBoard);
     WebDisplay web(map, unit ? "eth0" : get(settings, "network_interface"));
     std::unique_ptr<GuiHost> gui;
-    loop.setFirstFrameHook([&firstFrame, &startLog, &gui] {
+    std::optional<ProjectAudioReady> bootAudio;
+    int updates = 0; // passes of the loop, up to 2
+    loop.setFirstFrameHook([&] {
         if (firstFrame.send() && gui)
             gui->filmPresented(static_cast<double>(base::os::monotonicNs()) / 1e6);
         startLog.picture();
+        if (updates >= 2) // the interfaces were attached while the launcher still covered the screen
+            APP_LOG_INFO("start", "%s", startLog.text().c_str());
+        if (bootAudio)
+        {
+            gui->context().performer->endProjectOpen(! gui->shell().popupOpen());
+            bootAudio.reset();
+        }
     });
     if (get(settings, "gui", "1") != "0")
     {
@@ -755,6 +766,14 @@ int run(hal::PlatformSettings settings)
         context.atlas = &readyAtlas;
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
         gui->playFilm(std::move(film));
+        // An untitled autosave is dirty on resume. A new project (including recovery to a blank)
+        // has no audio to wait for. A started device can still be on block zero here.
+        if ((unit || firstFrame.wanted()) && document && (! document->untitled() || bus.dirty()) &&
+            audio && audio->info().id != "offline" && toneHz <= 0 && platform.display())
+        {
+            bootAudio.emplace(droppedBeforeProject);
+            gui->context().performer->beginProjectOpen();
+        }
         const auto caution = [&gui](const char* title, std::vector<std::string> lines) {
             gui::MessageRequest notice;
             notice.icon = gui::glyph::Kind::Caution;
@@ -790,7 +809,26 @@ int run(hal::PlatformSettings settings)
             web.localTouch(*gui, t);
             gui->touch(t, now());
         });
-        loop.setDrawHook([&gui, &web, &audio, &ethernet, &loop, now](hal::RenderSurface& s) {
+        loop.setDrawHook([&, now](hal::RenderSurface& s) {
+            // Leave the launcher's VHS (or its last picture) in place. The frame hook keeps
+            // delivering completions and servicing POWER. Only a real draw sends the receipt.
+            if (bootAudio)
+            {
+                if (standby.ready() || standby.alone())
+                    return false;
+                auto& ctx = gui->context();
+                ctx.engine->collect(); // normally done in GuiHost::frame, including FX requests
+                const auto state = audio->lost() ? ProjectAudioReady::State::Incomplete : bootAudio->poll(now(), ctx);
+                if (state == ProjectAudioReady::State::Waiting)
+                    return false;
+                if (state == ProjectAudioReady::State::Incomplete)
+                {
+                    ctx.performer->endProjectOpen(false);
+                    bootAudio.reset();
+                    gui->shell().showToast(ProjectAudioReady::kWarning);
+                }
+                startLog.step("project audio");
+            }
             web.pump(*gui);
             if (audio && web.watching())
             {
@@ -944,7 +982,6 @@ int run(hal::PlatformSettings settings)
     };
     ThermalWatch thermal;
     bool idleInhibited = false; // the screensaver is held off while the transport runs (plan §13.2 Power)
-    int updates = 0; // passes of the loop, up to 2
     std::uint64_t savesEnded = 0;
     loop.setFrameHook(
         [&]
@@ -1065,8 +1102,8 @@ int run(hal::PlatformSettings settings)
                 keysSaved = keys->revision();
                 utility.setText("keyboard.map", keys->save());
             }
-            // The first pass of the loop leaves the sound cards alone: asking them for ports and interfaces takes long on
-            // the unit, and the first picture waits for this pass. The next one attaches them.
+            // Leave the sound cards alone on the first pass. On resume their discovery then
+            // overlaps project setup. A blank project can already show its first picture.
             const int pass = std::exchange(updates, std::min(updates + 1, 2));
             if (pass == 0)
                 startLog.step("pages");
@@ -1079,7 +1116,8 @@ int run(hal::PlatformSettings settings)
             if (pass == 1)
             {
                 startLog.step("audio interfaces");
-                APP_LOG_INFO("start", "%s", startLog.text().c_str());
+                if (! bootAudio)
+                    APP_LOG_INFO("start", "%s", startLog.text().c_str());
             }
             if (machineRevision != utility.revision())
             {

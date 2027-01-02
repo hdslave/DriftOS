@@ -633,6 +633,18 @@ void DeckHost::install()
         }
 }
 
+bool DeckHost::projectReady() const noexcept
+{
+    if (! settled_ || generation_ != bus_.generation())
+        return false;
+    for (const auto& deck : decks_)
+        if (names(trackAt(bus_.project(), scene_, deck->track), deck->song) &&
+            (deck->load == DeckStatus::Load::Loading ||
+             (deck->player && ! deck->feed->failed() && deck->player->state().waiting)))
+            return false;
+    return true;
+}
+
 void DeckHost::exchange(int scene, int a, int b)
 {
     if (! inRange(scene, a) || ! inRange(scene, b) || a == b)
