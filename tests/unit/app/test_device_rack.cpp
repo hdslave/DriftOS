@@ -1089,7 +1089,7 @@ TEST_CASE("an EXTERNAL MIDI track's DEVICE CHAIN opens its own inserts", "[app][
     REQUIRE(bus.redo());
     draw();
     tap(100, 174);
-    CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    CHECK(shell.state().rackSlot == FxSlot::Fx3); // Tape Echo is first in the restored chain
     REQUIRE(bus.undo());
     draw();
     CHECK(shell.current().id == "mixer");
