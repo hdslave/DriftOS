@@ -475,3 +475,33 @@ TEST_CASE("EMBER16: motion and follow actions without a place here are reported"
     CHECK(report.notices()[0].find("some recorded motion") != std::string::npos);
     CHECK(report.notices()[0].find("follow actions to banks B–D") != std::string::npos);
 }
+
+TEST_CASE("EMBER16: five additional MIDI effects retain edits and bypass in an existing slot",
+          "[universal][sp16app]")
+{
+    const int id = GENERATE(9, 10, 11, 12, 13);
+    const std::array names {"Harmonize", "Quantize", "Strum", "Humanize", "Chance"};
+    const auto* name = names[static_cast<std::size_t>(id - 9)];
+    INFO(name);
+    Node slot {"Slot", {{"index", Var::ofInt(2)}, {"type", Var::ofString(name)}, {"p0", Var::ofInt(1)}}, {}};
+    slot.props.emplace_back("extra", Var::ofString("keep"));
+    slot.children.push_back(Node {"Extension", {}, {}});
+    auto tree = project({Node {"TrackData0", {}, {{"Sp16MidiFx", {}, {slot}}}}});
+    auto imported = importTree(tree);
+    REQUIRE(imported);
+    auto& p = *imported->project;
+    restoreTristanInline(tree, p);
+    auto& fx = p.scenes[0].tracks[0].midiFx[2];
+    REQUIRE(fx.type == id);
+    REQUIRE(fx.values[0] == 1);
+    fx.values[0] = 2;
+    fx.bypass = true;
+    MigrationReport report;
+    REQUIRE(updateTristanExtras(tree, p, report));
+    auto copy = model::newProject();
+    restoreTristanInline(tree, *copy);
+    CHECK(copy->scenes[0].tracks[0].midiFx[2] == fx);
+    const auto& saved = tree.children.at(0).children.at(0).children.at(0).children.at(0);
+    CHECK(std::ranges::find(saved.props, slot.props.back()) != saved.props.end());
+    CHECK(saved.children == slot.children);
+}

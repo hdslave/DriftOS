@@ -163,6 +163,20 @@ BENCH(midifx_stage_16x3, 120000)
     });
 }
 
+BENCH(midifx_harmony_strum_delay, 120000)
+{
+    StageRun r;
+    r.notes = true;
+    for (int t = 0; t < base::kTracks; ++t)
+        r.stage->setTrack(0, t, {slotOf(fxp::Type::Harmonize), slotOf(fxp::Type::Strum), slotOf(fxp::Type::Delay)});
+    for (int i = 0; i < 2000; ++i)
+        r.block();
+    state.run([&] {
+        r.block();
+        bench::doNotOptimize(r.stage->outputs().size());
+    });
+}
+
 BENCH(plugin_track_velocity, 3000)
 {
     auto e = std::make_unique<Engine>();

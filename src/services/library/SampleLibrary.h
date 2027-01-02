@@ -129,8 +129,10 @@ public:
     static std::optional<std::size_t> countChildren(const std::filesystem::path&, bool libraryRoot,
                                                     std::span<const std::filesystem::path> older = {},
                                                     BrowseFiles files = {});
+    // With sortedNames, only probe and return those filenames (bookmarks on a large volume).
     static std::vector<Entry> listIn(const std::vector<Location>&, std::string_view aliasPath, SortOrder,
-                                     std::stop_token stop = {}, BrowseFiles files = {});
+                                     std::stop_token stop = {}, BrowseFiles files = {},
+                                     std::span<const std::string_view> sortedNames = {});
     static std::vector<Entry> searchIn(const std::vector<Location>&, std::string_view text, std::size_t maxResults,
                                        std::stop_token stop = {}, BrowseFiles files = {});
 

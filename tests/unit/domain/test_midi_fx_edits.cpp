@@ -99,3 +99,24 @@ TEST_CASE("MIDI FX edits: a pattern's MIDI FX OFF, and it travels with the track
     domain::scenes::putColumn(pat, 2, column);
     CHECK_FALSE(pat.midiFxOff[2]);
 }
+
+TEST_CASE("Grid Groove keeps the selected step and each cell in sync through edits and undo", "[domain][midi-fx]")
+{
+    edit::CommandBus bus(model::newProject());
+    REQUIRE(run(bus, mfx::setType(bus.project(), 0, 0, 0, static_cast<int>(fxp::Type::Grid))));
+    const auto edit = [&](int k, int value) { return run(bus, mfx::setValue(bus.project(), 0, 0, 0, k, value)); };
+    REQUIRE(edit(1, 7));
+    REQUIRE(edit(0, 16));
+    CHECK(slotOf(bus, 0, 0, 0).values[1] == 0);
+    REQUIRE(edit(2, -1000));
+    REQUIRE(edit(4, 20));
+    const auto last = slotOf(bus, 0, 0, 0);
+    CHECK(last.groove[0] == 7);
+    CHECK(last.groove[61] == -60);
+    CHECK(last.groove[63] == 20);
+    REQUIRE(edit(0, 1));
+    CHECK(slotOf(bus, 0, 0, 0).values[1] == 7);
+    CHECK(slotOf(bus, 0, 0, 0).values[2] == 0);
+    REQUIRE(bus.undo());
+    CHECK(slotOf(bus, 0, 0, 0) == last);
+}

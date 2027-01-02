@@ -90,6 +90,15 @@ std::unique_ptr<edit::Command> setValue(const model::Project& p, int scene, int 
         return nullptr;
     auto next = now;
     next.values[static_cast<std::size_t>(k)] = v;
+    if (d->type == fxp::Type::Grid)
+    {
+        const auto start = static_cast<std::size_t>(fxp::clampValue(d->type, 0, next.values[0]) - 1) * 4;
+        if (k != 0)
+            next.groove[start + static_cast<std::size_t>(k - 1)] = v;
+        else
+            for (std::size_t i = 0; i < 4; ++i)
+                next.values[1 + i] = next.groove[start + i];
+    }
     const auto name = d->values[static_cast<std::size_t>(k)].name;
     return put(scene, track, slot, next, edit::Coalesce::Yes, name.empty() ? std::string_view("MIDI FX") : name,
                static_cast<std::uint64_t>(k) + 1);

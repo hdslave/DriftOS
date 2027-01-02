@@ -422,6 +422,7 @@ struct MidiFxSlot
 {
     int type = 0;
     std::array<int, kMidiFxValues> values {};
+    std::array<int, 64> groove {}; // four signed offsets for each sixteenth
     bool bypass = false;
     Unknown unknown {};
     friend bool operator== (const MidiFxSlot&, const MidiFxSlot&) = default;

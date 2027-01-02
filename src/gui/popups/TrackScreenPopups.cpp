@@ -1,7 +1,7 @@
 // The popups the Track area's screens open (setslice, setscale, ampenvelope, lfo, motion, browse and sampling
 // Commands.md; v1 registered them next to each screen): lists over a parameter's enum (SCALE, SHAPE), SETTING popups
 // over a few parameters (AMP ENVELOPE's and the LFO's SETTING), and the lists the app's views feed (DESTINATION,
-// ADD PARAMETER, FILTER TYPE) whose choice is a UiCommand. Every value goes through the host's
+// ADD PARAMETER, BROWSE BY) whose choice is a UiCommand. Every value goes through the host's
 // ParamSource or a command; nothing here knows the model.
 //
 // v2 differs from v1: the SCALE list has no per-row degree strip yet and BROWSE's SETTING shows PREVIEW MONITOR as a
@@ -14,6 +14,7 @@
 #include "gui/popups/SampleName.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/ampenvelope/Mode2000View.h"
+#include "gui/screens/browse/BrowseView.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/sampling/SamplingView.h"
@@ -246,12 +247,14 @@ std::unique_ptr<PopupWidget> makeAddParameter(const PopupSpec& s, ScreenHost& h)
     return std::make_unique<ListPopup>(std::move(req));
 }
 
-// ---- BROWSE: FILTER TYPE (TEXT asks for the search text) and SETTING.
+// ---- BROWSE: BROWSE BY (SEARCH opens the keyboard) and SETTING.
 void searchDialog(ScreenHost& h)
 {
     DialogRequest d;
     d.title = "Search samples";
-    d.prompt = "Search for:";
+    d.searchFields = true;
+    d.hint = "Tap 123 for the colon. Try loop bpm:117-123";
+    d.prompt = "Name, kind:, bpm:, key:, pack:, location:";
     d.buttons = {{"CANCEL", ButtonStyle::Plain}, {"GO", ButtonStyle::Primary}};
     d.onResult = [&h](int button, std::string_view text)
     {
@@ -267,17 +270,21 @@ std::unique_ptr<PopupWidget> makeFilterType(const PopupSpec& s, ScreenHost& h)
 {
     ListRequest req;
     req.title = s.title;
-    req.items = {{"FOLDER", {}, {}, 0}, {"TEXT", {}, {}, 1}};
-    req.current = h.values().spec("browse.filterType") != nullptr && h.values().get("browse.filterType", 0) >= 0.5f;
+    req.touchScroll = true;
+    const auto* view = h.viewAs<screens::BrowseView>("browse");
+    const int last = view && view->instrumentsOnly ? 1 : screens::kLastFilter;
+    for (int i = 0; i <= last; ++i)
+        req.items.push_back({screens::kBrowseFilters[i], {}, {}, i});
+    if (h.values().spec("browse.filterType"))
+        req.current = std::clamp(static_cast<int>(h.values().get("browse.filterType", 0)), 0, last);
     req.onChoose = [&h](int, const ListItem& it)
     {
         if (it.value == 0)
-        {
-            h.values().set("browse.filterType", 0, 0.0f);
             h.command({"browse.setting", 0, 0});
-        }
-        else
+        else if (it.value == 1)
             searchDialog(h);
+        else
+            h.command({"browse.collection", it.value});
     };
     return std::make_unique<ListPopup>(std::move(req));
 }
@@ -370,7 +377,7 @@ void registerTrackScreenPopups(PopupRegistry& r)
     r.add({.kind = K::List, .id = "lfo.envelopeDestination", .title = "ENV DEST", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "lfo.aftertouchDestination", .title = "AT DEST", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "motion.addParameter", .title = "ADD PARAMETER", .create = &makeAddParameter});
-    r.add({.kind = K::List, .id = "browse.filterType", .title = "FILTER TYPE", .create = &makeFilterType});
+    r.add({.kind = K::List, .id = "browse.filterType", .title = screens::kBrowseBy, .create = &makeFilterType});
     r.add({.kind = K::Setting, .id = "browse.setting", .title = "SETTING", .create = &makeBrowseSetting});
     r.add({.kind = K::Message, .id = "sampling.discard", .title = "Unsaved recording", .create = &makeSamplingDiscard});
     r.add({.kind = K::Setting, .id = "sampling.editList", .title = "EDIT", .create = &makeEditList});

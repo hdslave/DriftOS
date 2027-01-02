@@ -129,10 +129,11 @@ void Engine::stepMidiFxBegin() noexcept
     }
     mfxChained_ = chained;
     sources_.setNoteDivert(chained);
-    // Include lanes leaving SHIFT so their final zero reaches the sequencer before it runs.
-    for (auto left = sequencer_.earlyShiftTracks() | routed; left != 0; left &= left - 1)
+    // Restore normal timing once when a track leaves its chain. Idle tracks need no updates.
+    for (auto left = sequencer_.earlyShiftTracks() | sequencer_.stretchedTracks() | routed; left != 0; left &= left - 1)
     {
         const int t = std::countr_zero(left);
+        sequencer_.setStretch(t, mfx_.stretch(t));
         sequencer_.setEarlyShift(t, mfx_.earlySteps(t));
     }
     if (c.stopped)

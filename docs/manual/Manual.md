@@ -121,7 +121,7 @@ HOME shows the 16 tracks in one scene. Use it to select a sound, check levels or
 The easiest first test is one kick. It should play once, at the same pitch each time, whenever you strike pad 1.
 
 1. On HOME turn the selector to track **1**. Push it. Check **TRACK TYPE > SAMPLE**. Tap **BROWSE**. On a Sample track you can also hold SHIFT and push the selector on HOME.
-2. Set **FILTER TYPE** to **FOLDER** and **LOAD TO** to **TRACK**. Keep PREVIEW VOLUME low. Turn the selector to a location and push to expand it. Open **USB SAMPLES**, then **First Beat**. (In 0.0.7, copy the folder to the top level of the stick and open the stick by its name.)
+2. Set **BROWSE BY** to **FOLDERS** and **LOAD TO** to **TRACK**. Keep PREVIEW VOLUME low. Turn the selector to a location and push to expand it. Open **USB SAMPLES**, then **First Beat**. (In 0.0.7, copy the folder to the top level of the stick and open the stick by its name.)
 3. Turn **PREVIEW** on to listen as you move between files. Highlight the kick and push the selector to load. Check for the assigned-file mark. A preview alone leaves the pad unchanged.
 4. Return HOME. Leave TRACK, MUTE, SLICE and SCALE modes off. Strike pad 1 and raise your listening level gradually. Look for activity on track 1 and MASTER. If only the preview worked, see [[silent]].
 5. Select track **2** on the screen and load the snare the same way. Put the closed hat on track **3**. Play the bottom row from left to right. You should hear three distinct sounds.
@@ -665,16 +665,14 @@ Choose sounds in **BROWSE** and manage files in **FILES**. Both use the same pre
 
 ![Green PREVIEW means you’re auditioning a file. Push the selector to load it.](images/browse-track3.png)
 
-1. Select a Sample track on HOME. Hold SHIFT and push the selector. BROWSE opens at the linked file or the last view for an empty track. Use **ASSIGNED SAMPLE** to find the file again.
-2. For a search across locations, set **FILTER TYPE** to TEXT, enter part of a name and tap GO. Results can persist when you leave. Choose FOLDER to return to the tree.
-3. **SORT** by name, size or newest. Drag to scroll. Enable PREVIEW. On SP-16 use **SETTING > PREVIEW MONITOR > HEADPHONES** to keep previews out of MAIN and resamples. Without a headphone bus they play on MAIN.
-4. Set **LOAD TO**. TRACK loads one file. SLICES resets the slice layout. FOLDER TO TRACKS fills tracks from this one onwards. In a search, only matching files in the chosen folder load.
+1. On HOME select a Sample track. Hold SHIFT and push the selector for its file or the last view. **ASSIGNED SAMPLE** finds the file again.
+2. Open **BROWSE BY > SEARCH**. Try **loop bpm:117-123**. Tap **123** for the colon and **GO** to search. Press **BACK** for folders.
+3. Drag to scroll. **SORT** by name, size or newest. Turn on PREVIEW. **SETTING > PREVIEW MONITOR > HEADPHONES** keeps previews out of MAIN and resamples. Without a headphone bus they play on MAIN.
+4. Under **LOAD TO**, TRACK loads one file. SLICES resets the slices. FOLDER TO TRACKS fills tracks from here with matching files in this folder.
 
-### Library locations
+Hold **SHIFT** and push the selector on a sample to toggle **FAV**. **BROWSE BY** lists favorites, the last 64 loads, sound groups and tempo or tempo + key matches.
 
-Browse Samples, Recordings, RenderedAudio and other mounted locations. Preview or load WAV, AIFF, FLAC and MP3. Hidden files stay hidden. You can browse during loading.
-
-Samples longer than 40 seconds play from the drive. See [[storage]].
+Browse Samples, Recordings, RenderedAudio and mounted drives, even while loading. Hidden files stay hidden. Preview or load WAV, AIFF, FLAC and MP3. Samples over 40 seconds play from the drive. See [[storage]].
 
 > **UNLOAD TRACK** in SAMPLE ACTIONS clears a pad for a new take. **MOVE TO TRASH** acts on the file itself.
 
@@ -1108,7 +1106,7 @@ Waveform markers, envelope handles, modulation controls and plug-in parameter bo
 
 ## MIDI effects {midifx}
 
-MIDI FX change the notes on EXTERNAL MIDI and PLUGIN tracks. Each track processes three slots in order.
+EXTERNAL MIDI and PLUGIN tracks process three slots in order. See also [[midiextra]].
 
 In TRACK MENU tap a slot once for its knobs and again to open the page. Choose **SELECT FX**. Hold SHIFT for controls beyond the sixth.
 
@@ -1116,12 +1114,33 @@ In TRACK MENU tap a slot once for its knobs and again to open the page. Choose *
 | VELOCITY | Scale the strike, offset it, vary it with RANDOM or bend the curve. Compare soft and hard strikes with the same notes. |
 | SHIFT | Move note time with ticks or milliseconds. Use a few positive milliseconds to sit behind the beat. |
 | NOTE ECHO | Generate up to 16 delayed notes. Adjust time, feedback, pitch, gate and scale following. SYNC off selects TIME MS. |
-| ARP | Play held pitches one by one. Pick up, down, up-down, random or played order. Set rate, octaves, gate and latch. |
+| ARP | Play held notes in sequence. ORDER selects pitch or arrival order. ALT 2 repeats the end notes. LATCH holds the chord. |
 | RATCHET | Divide a note or step into 2 to 8 strokes. Set a velocity ramp, probability and gate. |
 | SWING | Choose the grid and a swing or groove shape, including Laid Back, Shuffle and Drunk. Check against the original. |
 | PITCH | Transpose by up to two octaves, quantize to the scale or randomize pitches within range. |
 
 **BYPASS** skips one slot. **PATTERN OFF** makes the pattern play its dry steps. On EXTERNAL MIDI use **FREEZE TO PATTERN** to write the result to the next empty pattern and queue it. Holding SHIFT or having no empty slot asks before replacing. Whole conditional cycles and echoes must fit BAR MODE. Incompatible pass-specific notes can be refused. Read the results before confirming. This writes events and includes a running generator.
+
+## More MIDI effects {midiextra}
+
+Open **SELECT FX** on the [[midifx]] page. Swipe to scroll. Tap an effect to focus it, then tap again to assign it. Or turn the selector and push to confirm. Choose NONE to clear a slot.
+
+### Pitch and feel
+
+| HARMONIZER | Add up to three voices. Set LEVEL and use DRY to include the original. SCALE follows the master key. Without a key, intervals are semitones. |
+| QUANTIZER | Snap pitches to a scale. Choose NEAREST, UP or DOWN. SCALE set to KEY leaves notes alone when the master key is off. |
+| STRUM | Play a chord together and spread it in milliseconds. Choose the order and adjust the velocity ramp. |
+| HUMANIZE | Vary velocity, length and the delay before each attack. |
+| CHANCE | Set the probability of playing a note. EVERY 3 gives the first, fourth and seventh notes a chance and skips the others. |
+| UNISON | Stack up to eight voices and add octaves or harmonies. Some instruments combine voices at the same pitch. |
+
+### Rhythm
+
+| GRID GROOVE | Choose STEP 1–16. Set note, clock, gate and velocity offsets for each position. The grid repeats each bar. |
+| PLAY FX | Stretch the step spacing and note lengths from 25% to 400%. The first active PLAY FX sets the stretch. Use CLOCK to shift, GATE to scale lengths and VEL OFFSET to change velocity. |
+| MIDI DELAY | Set repeat spacing and level. Adjust pitch, velocity and gate feedback. Hold SHIFT for FB CLOCK. Turn FB NOTE beyond +24 for random pitch. |
+
+A quarter note is 480 clocks. Only sequenced notes can play early. A note shifted before the start of playback waits for the next pass.
 
 # Plug-in instruments
 
@@ -1565,7 +1584,7 @@ Enable Link on the other machine and choose it as SYNC SOURCE. Look for peers or
 
 1. Open **UTILITY > DISPLAY** and turn on **WEB DISPLAY**. Enter the displayed **BROWSER ADDRESS** in your browser, including port 8080. The page connects straight away; DriftOS 0.0.7 and earlier ask for the 8-digit code shown on the sampler first. One browser at a time can control the screen. The hardware panel has priority.
 2. Click to tap and drag to move a finger. Scroll to turn the selector and right-click to press it.
-3. When a text field opens, type or paste from your computer. In **BROWSE > FILTER TYPE > TEXT**, type a sample name and press **Enter** to search. Use the left and right arrows to move the cursor, **Backspace** or **Delete** to edit, and **Ctrl+A** (**Command+A** on Mac) to select all. **Escape** cancels the dialog.
+3. When a text field opens, type or paste from your computer. In **BROWSE > BROWSE BY > SEARCH**, type a sample name and press **Enter** to search. Use the left and right arrows to move the cursor, **Backspace** or **Delete** to edit, and **Ctrl+A** (**Command+A** on Mac) to select all. **Escape** cancels the dialog.
 4. Select **Disconnect** or turn the service off at the sampler.
 
 Below the connected screen, **Source code for this build** opens the exact development revision or the source archive for a release.
@@ -1882,7 +1901,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | LV2 | [[plugin]] |
 | Marble | [[marble]] |
 | Metronome | [[record]], [[tempo]] |
-| MIDI | [[midi]], [[keyboard]], [[learn]], [[midifx]] |
+| MIDI | [[midi]], [[keyboard]], [[learn]], [[midifx]], [[midiextra]] |
 | Mixer | [[signal]], [[mixer]], [[output]] |
 | Modulation matrix | [[matrix]] |
 | Mute | [[mute]], [[keys]] |

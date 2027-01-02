@@ -1699,3 +1699,41 @@ TEST_CASE("A written sample chord keeps its gate open through the strum and rele
     CHECK(offs.front().e.noteId == ons[0].e.noteId);
     CHECK(offs.front().frame == ons[0].frame + 8820 + frameOf(0.0625));
 }
+
+TEST_CASE("Play FX changes one track's grid and honors pattern bypass", "[seq][midifx]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 3, {0, 1, 2, 3})); // lint-ok: one bar
+    r.seq.setStretch(3, 2.0);
+    SECTION("stretched")
+    {
+        r.clock.play();
+        r.runUntilPpq(1.75);
+        const auto ons = r.of(NoteKind::On, 3);
+        REQUIRE(ons.size() == 4);
+        for (std::size_t i = 0; i < ons.size(); ++i)
+            CHECK(ons[i].frame == frameOf(static_cast<double>(i) * 0.5));
+    }
+    SECTION("bypassed")
+    {
+        r.seq.setMidiFxOff(0, 0, 1 << 3);
+        r.clock.play();
+        r.runUntilPpq(1.0);
+        const auto ons = r.of(NoteKind::On, 3);
+        REQUIRE(ons.size() == 4);
+        CHECK(ons[1].frame == frameOf(0.25));
+    }
+}
+
+TEST_CASE("Play FX can advance a step by 480 clocks", "[seq][midifx]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 3, {4, 6})); // lint-ok: one bar
+    r.seq.setEarlyShift(3, -4);
+    r.clock.play();
+    r.runUntilPpq(1.0);
+    const auto ons = r.of(NoteKind::On, 3);
+    REQUIRE(ons.size() == 2);
+    CHECK(ons[0].frame == 0);
+    CHECK(ons[1].frame == frameOf(0.5));
+}
