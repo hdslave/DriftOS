@@ -1108,7 +1108,7 @@ Waveform markers, envelope handles, modulation controls and plug-in parameter bo
 
 ## MIDI effects {midifx}
 
-MIDI FX change the notes on EXTERNAL MIDI and PLUGIN tracks. Each track processes three slots in order.
+EXTERNAL MIDI and PLUGIN tracks process three slots in order. See also [[midiextra]].
 
 In TRACK MENU tap a slot once for its knobs and again to open the page. Choose **SELECT FX**. Hold SHIFT for controls beyond the sixth.
 
@@ -1116,12 +1116,33 @@ In TRACK MENU tap a slot once for its knobs and again to open the page. Choose *
 | VELOCITY | Scale the strike, offset it, vary it with RANDOM or bend the curve. Compare soft and hard strikes with the same notes. |
 | SHIFT | Move note time with ticks or milliseconds. Use a few positive milliseconds to sit behind the beat. |
 | NOTE ECHO | Generate up to 16 delayed notes. Adjust time, feedback, pitch, gate and scale following. SYNC off selects TIME MS. |
-| ARP | Play held pitches one by one. Pick up, down, up-down, random or played order. Set rate, octaves, gate and latch. |
+| ARP | Play held notes in sequence. ORDER selects pitch or arrival order. ALT 2 repeats the end notes. LATCH holds the chord. |
 | RATCHET | Divide a note or step into 2 to 8 strokes. Set a velocity ramp, probability and gate. |
 | SWING | Choose the grid and a swing or groove shape, including Laid Back, Shuffle and Drunk. Check against the original. |
 | PITCH | Transpose by up to two octaves, quantize to the scale or randomize pitches within range. |
 
 **BYPASS** skips one slot. **PATTERN OFF** makes the pattern play its dry steps. On EXTERNAL MIDI use **FREEZE TO PATTERN** to write the result to the next empty pattern and queue it. Holding SHIFT or having no empty slot asks before replacing. Whole conditional cycles and echoes must fit BAR MODE. Incompatible pass-specific notes can be refused. Read the results before confirming. This writes events and includes a running generator.
+
+## More MIDI effects {midiextra}
+
+Open **SELECT FX** on the [[midifx]] page. Swipe through the list or turn the selector. Tap an effect or push the selector to assign it. Choose NONE to clear a slot.
+
+### Pitch and feel
+
+| HARMONIZER | Add up to three voices. Set LEVEL and use DRY to include the original. SCALE follows the master key. Without a key, intervals are semitones. |
+| QUANTIZER | Snap pitches to a scale. Choose NEAREST, UP or DOWN. SCALE set to KEY leaves notes alone when the master key is off. |
+| STRUM | Play a chord together and spread it in milliseconds. Choose the order and adjust the velocity ramp. |
+| HUMANIZE | Vary velocity, length and the delay before each attack. |
+| CHANCE | Set the probability of playing a note. EVERY 3 gives the first, fourth and seventh notes a chance and skips the others. |
+| UNISON | Stack up to eight voices and add octaves or harmonies. Some instruments combine voices at the same pitch. |
+
+### Rhythm
+
+| GRID GROOVE | Choose STEP 1–16. Set note, clock, gate and velocity offsets for each position. The grid repeats each bar. |
+| PLAY FX | Stretch the step spacing and note lengths from 25% to 400%. The first active PLAY FX sets the stretch. Use CLOCK to shift, GATE to scale lengths and VEL OFFSET to change velocity. |
+| MIDI DELAY | Set repeat spacing and level. Adjust pitch, velocity and gate feedback. Hold SHIFT for FB CLOCK. Turn FB NOTE beyond +24 for random pitch. |
+
+A quarter note is 480 clocks. Only sequenced notes can play early. A note shifted before the start of playback waits for the next pass.
 
 # Plug-in instruments
 
@@ -1882,7 +1903,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | LV2 | [[plugin]] |
 | Marble | [[marble]] |
 | Metronome | [[record]], [[tempo]] |
-| MIDI | [[midi]], [[keyboard]], [[learn]], [[midifx]] |
+| MIDI | [[midi]], [[keyboard]], [[learn]], [[midifx]], [[midiextra]] |
 | Mixer | [[signal]], [[mixer]], [[output]] |
 | Modulation matrix | [[matrix]] |
 | Mute | [[mute]], [[keys]] |
