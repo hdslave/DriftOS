@@ -85,6 +85,7 @@
 //   scope_capture_block        two stereo inputs folded to mono and delivered as one scope chunk
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
 //   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
+//   engine_xyfx_filter*        FILTER held and swept, with left and right input and the wet limiter
 //   engine_xyfx_marble         XY FX FILTER, continuous two-axis throw on HOLD
 //   engine_xyfx_gravity        the same throw with a sustained ballistic bounce
 //   engine_xyfx_zero*          ZERO without HOLD, then each generator with and without half-beat ECHO
@@ -2506,6 +2507,43 @@ BENCH(engine_xyfx_zero_synth_echo, 50000)
 {
     marbleThrow(state, base::xy::Gravity::Zero, engine::fxbank::xyIndexOf("SYNTH SWEEP"), true);
 }
+
+static void xyFilter(bench::State& state, bool sweep, bool steep)
+{
+    using F = engine::fxbank::XyField;
+    engine::fxbank::XyFx xy;
+    xy.build(fx::EffectRegistry::builtin());
+    xy.prepare(base::kEngineRate, engine::kBlockFrames);
+    fx::ProcessContext ctx {};
+    ctx.sampleRate = base::kEngineRate;
+    ctx.bpm = 120.0;
+    xy.setContext(&ctx);
+    xy.onField(F::Option, steep ? 1.0f : 0.0f, 1);
+    xy.onField(F::Touch, 1);
+    xy.onField(F::X, 0.566f);
+    xy.onField(F::Y, 0.8f);
+    std::array<float, engine::kBlockFrames> tone {};
+    for (int i = 0; i < engine::kBlockFrames; ++i)
+        tone[i] = 0.7f * std::sin(6.2831853f * static_cast<float>(i) / engine::kBlockFrames);
+    int b = 0;
+    state.run([&] {
+        auto l = tone, r = tone;
+        if (sweep)
+        {
+            const float t = static_cast<float>(std::abs(b - 64)) / 64.0f;
+            xy.onField(F::X, 0.1f + 0.85f * t);
+            xy.onField(F::Y, 1.0f - t);
+            b = (b + 1) % 128;
+        }
+        xy.process(l.data(), r.data());
+        bench::doNotOptimize(l[0]);
+        bench::doNotOptimize(r[0]);
+    });
+}
+
+BENCH(engine_xyfx_filter_hold, 19500) { xyFilter(state, false, false); }
+BENCH(engine_xyfx_filter_sweep, 19500) { xyFilter(state, true, false); }
+BENCH(engine_xyfx_filter_sweep24, 19500) { xyFilter(state, true, true); }
 
 BENCH(engine_xyfx_limiter, 19500)
 {

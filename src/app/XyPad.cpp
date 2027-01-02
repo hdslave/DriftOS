@@ -4,6 +4,7 @@
 #include "base/XyGravity.h"
 #include "engine/Engine.h"
 #include "engine/fx/FxModel.h"
+#include "engine/fx/XyFilter.h"
 #include "fx/EffectRegistry.h"
 #include "fx/Knobs.h"
 #include "gui/core/Feeds.h"
@@ -541,6 +542,24 @@ int XyPad::format(int effect, int k, float v, char* buf, int n) const
     if (id.empty())
         return std::snprintf(buf, size, "--");
     const int kk = second ? k - base::kKnobs : k;
+    if (id == "filter" && kk == 3)
+    {
+        // Like the slot display, show time per decade of cutoff.
+        const double seconds = engine::fxbank::XyFilter::glideSeconds(v);
+        return std::snprintf(buf, size, "%ld ms", std::lround(1000.0 * seconds / 3.0));
+    }
+    if (id == "filter" && kk == 2)
+    {
+        // Velvet's Q depends on the selected type and cutoff. X wins when
+        // both axes select cutoff, as in XyFx::pushXY.
+        const int kx = static_cast<int>(value(keyAt("xParam")));
+        const int ky = static_cast<int>(value(keyAt("yParam")));
+        const bool onX = (kx == -1 ? x.kx : kx) == 0;
+        const bool onY = (ky == -1 ? x.ky : ky) == 0;
+        const float cut = onX ? value(keyAt("x")) : onY ? value(keyAt("y")) : engine::fxbank::XyFilter::defaultCutoff;
+        const int mode = view_.option(effect, 0);
+        return std::snprintf(buf, size, "%.1f", engine::fxbank::XyFilter::resonance(cut, v, mode));
+    }
     if (id == "delayBus" && kk == 0 && syncOn(effect)) // DELAY SYNC: TIME in beats
     {
         const auto l = kSyncLabels[std::clamp(static_cast<int>(std::lround(v * 7.0f)), 0, 7)];

@@ -1161,18 +1161,20 @@ TEST_CASE("xyfx own: SPIRAL (feedback past 1) and PING-PONG stay bounded", "[xyf
 // ---- the safety limiter (XyField::Limiter, xy.limiter, dsp/kernels/xy_limiter_kernels.h) ----
 namespace
 {
-// XyFx alone at 48 kHz: FILTER wide open (X = cutoff top, Y = Q bottom), the pad held, full wet.
+// XyFx alone, by default at 48 kHz: FILTER wide open (X = cutoff top, Y = Q bottom), the pad held, full wet.
 struct XyDirect
 {
     engine::fxbank::XyFx xy;
     ::fx::ProcessContext ctx {};
     double phase = 0.0;
+    double step;
 
-    XyDirect()
+    explicit XyDirect(double rate = 48000.0, double hz = 100.0)
+        : step(2.0 * 3.141592653589793 * hz / rate)
     {
         xy.build(::fx::EffectRegistry::builtin());
-        xy.prepare(48000.0, engine::kBlockFrames);
-        ctx.sampleRate = 48000.0;
+        xy.prepare(rate, engine::kBlockFrames);
+        ctx.sampleRate = rate;
         ctx.bpm = 120.0;
         ctx.transportRunning = false;
         ctx.triggerMask = 0;
@@ -1184,14 +1186,14 @@ struct XyDirect
         xy.onField(XyField::X, 1.0f);
         xy.onField(XyField::Y, 0.0f);
     }
-    // One block of a 100 Hz tone at `peak` through (in place); the output peak. The block is kept in
+    // One block of a sine tone at `peak` through (in place); the output peak. The block is kept in
     // lastL/lastR for exact comparisons.
     float block(float peak, float rightGain = 1.0f)
     {
         float l[engine::kBlockFrames], r[engine::kBlockFrames];
         for (int n = 0; n < engine::kBlockFrames; ++n)
         {
-            phase += 2.0 * 3.141592653589793 / 480.0;
+            phase += step;
             l[n] = peak * static_cast<float>(std::sin(phase));
             r[n] = rightGain * l[n];
         }
@@ -1217,6 +1219,108 @@ struct XyDirect
     float lastL[engine::kBlockFrames] {}, lastR[engine::kBlockFrames] {};
 };
 } // namespace
+
+TEST_CASE("xyfx: resonance has headroom before the limiter on both slopes", "[xyfx][filter]")
+{
+    for (double rate : {44100.0, 48000.0})
+        for (int type : {0, 1, 2})
+            for (int slope : {0, 1})
+            {
+                CAPTURE(rate, type, slope);
+                XyDirect d(rate, 1000.0);
+                d.xy.onField(XyField::Option, static_cast<float>(type), 0);
+                d.xy.onField(XyField::Option, static_cast<float>(slope), 1);
+                d.xy.onField(XyField::X, static_cast<float>(std::log(50.0) / std::log(1000.0)));
+                d.xy.onField(XyField::Y, 1.0f);
+                d.xy.onField(XyField::Limiter, 0);
+                const float peak = d.settled(0.7f, 64);
+                // At cutoff the untrimmed response is Q. Check the voiced
+                // resonance and level compensation independently of LIMIT.
+                const double expected = type == 2 ? 0.70 : (slope == 0 ? 0.72003 : 0.67953);
+                CHECK(peak == Catch::Approx(expected).margin(0.002));
+                d.xy.onField(XyField::Limiter, 1);
+                d.settled(0.7f);
+                CHECK(d.xy.limiterGain() == 1.0f);
+            }
+}
+
+TEST_CASE("xyfx: both open ends return to unity even at maximum resonance", "[xyfx][filter]")
+{
+    for (int type : {0, 1})
+        for (int slope : {0, 1})
+        {
+            CAPTURE(type, slope);
+            XyDirect d(48000.0, type == 0 ? 12000.0 : 100.0);
+            d.xy.onField(XyField::Option, static_cast<float>(type), 0);
+            d.xy.onField(XyField::Option, static_cast<float>(slope), 1);
+            d.xy.onField(XyField::X, type == 0 ? 1.0f : 0.0f);
+            d.xy.onField(XyField::Y, 1.0f);
+            d.xy.onField(XyField::Limiter, 0);
+            d.settled(0.7f, 160);
+            float peak = 0;
+            for (int i = 0; i < 8; ++i)
+                peak = std::max(peak, d.block(0.7f));
+            // The final 10 Hz DC blocker stays in circuit.
+            CHECK(peak == Catch::Approx(type == 0 ? 0.7 : 0.6965).margin(0.001));
+        }
+}
+
+TEST_CASE("xyfx: live type and slope changes follow the filter response on both sides of cutoff", "[xyfx][filter]")
+{
+    constexpr double pi = 3.141592653589793, rate = 48000.0;
+    XyDirect d(rate, 1000.0);
+    d.xy.onField(XyField::Y, 5.0f / 98.0f); // neutral Q, no level compensation
+    d.xy.onField(XyField::Limiter, 0);
+    for (int type : {0, 1, 2})
+        for (int slope : {0, 1})
+        {
+            d.xy.onField(XyField::Option, static_cast<float>(type), 0);
+            d.xy.onField(XyField::Option, static_cast<float>(slope), 1);
+            for (double hz : {250.0, 4000.0})
+            {
+                CAPTURE(type, slope, hz);
+                d.xy.onField(XyField::X, static_cast<float>(std::log(hz / 20.0) / std::log(1000.0)));
+                const double w = std::tan(pi * 1000.0 / rate) / std::tan(pi * hz / rate);
+                const double band = w / (slope ? std::sqrt(0.7) : 0.7);
+                const double numerator = type == 0 ? 1.0 : (type == 1 ? w * w : band);
+                const double magnitude = numerator / std::hypot(1.0 - w * w, band);
+                const double expected = 0.5 * (slope ? magnitude * magnitude : magnitude);
+                CHECK(d.settled(0.5f, 48) == Catch::Approx(expected).margin(0.002));
+            }
+        }
+}
+
+TEST_CASE("xyfx: jumping across the pad leaves the low-pass passband continuous", "[xyfx][filter]")
+{
+    XyDirect d;
+    d.xy.onField(XyField::Y, 5.0f / 98.0f);
+    for (int b = 0; b < 64; ++b)
+        d.block(0.6f, 0.0f);
+    float previous = d.lastL[engine::kBlockFrames - 1];
+    float worst = 0.0f;
+    double energy = 0.0;
+    for (int block = 0; block < 96; ++block)
+    {
+        // Both endpoints pass 100 Hz. No gated dip or sudden phase step.
+        if (block % 24 == 0)
+            d.xy.onField(XyField::X, block % 48 == 0 ? 0.54f : 0.95f);
+        d.block(0.6f, 0.0f);
+        for (float sample : d.lastL)
+        {
+            energy += static_cast<double>(sample) * static_cast<double>(sample);
+            worst = std::max(worst, std::abs(sample - previous));
+            previous = sample;
+        }
+        if (block % 8 == 7)
+        {
+            CHECK(std::sqrt(energy / (8 * engine::kBlockFrames)) > 0.36);
+            energy = 0;
+        }
+    }
+    CHECK(worst < 0.012f);
+    for (float sample : d.lastR)
+        CHECK(std::abs(sample) < 0.001f);
+}
 
 TEST_CASE("xyfx limiter: a hot wet signal is capped at the ceiling; off, it passes", "[xyfx][limiter]")
 {
