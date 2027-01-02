@@ -74,6 +74,6 @@ private:
     std::int64_t column_ = 0; // under the playhead
     double at_ = 0, atMs_ = 0, wholeMs_ = -1e9, lastSeconds_ = 0;
     bool ran_ = false;
-    bool filled_ = false; // every visible column was already known
+    int missing_ = 0; // zero words in the ring, including the duplicate at its seam
 };
 } // namespace gui::screens

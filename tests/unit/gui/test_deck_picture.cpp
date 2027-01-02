@@ -424,3 +424,32 @@ TEST_CASE("deck picture: stop, wait, short loops and a different song reset the 
     CHECK(draw(other.view, 6.1875) == 742);
     CHECK_FALSE(picture.dirty(other.view, f.ctx.nowMs));
 }
+
+TEST_CASE("deck picture: a missing peak at the seam fills before the next progress count", "[gui][deck]")
+{
+    Song song(32);
+    for (int i = 1; i <= 8; ++i)
+        song.know(i);
+    song.view.seconds = 4.25 / song.view.wave.perSecond; // the gap is at column zero and its copy
+    Frame f;
+    DeckPicture picture(8, 8);
+    Kept kept;
+    const auto draw = [&](DeckPicture::Inks inks) {
+        picture.update(song.view, f.ctx, inks);
+        kept.follow(picture.near());
+        REQUIRE(kept.holds(picture.near()));
+    };
+    draw(kInks);
+    auto inks = kInks;
+    inks.low = 0xFF123456u;
+    draw(inks);
+    REQUIRE(at(picture, 0, 0) == inks.ground);
+    // The decoder publishes the peak before incrementing the count read by the view.
+    song.words[0] = 0x010000FFu;
+    draw(inks);
+    CHECK(at(picture, 0, 0) == inks.low);
+    CHECK(picture.near().pixels[9] == inks.low);
+    CHECK(kept.uploaded == 2 * 8);
+    draw(inks);
+    CHECK(kept.uploaded == 0);
+}

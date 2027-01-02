@@ -35,6 +35,7 @@ void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& in
     if (afresh)
     {
         inks_ = inks;
+        missing_ = 0;
         std::ranges::fill(drawn_, kNever);
         std::ranges::fill(drawnWhole_, kNever);
     }
@@ -47,7 +48,7 @@ void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& in
     // entering on the right. Revisit a gap until the decoder has filled it, even during playback.
     const int ring = width_ + 1;
     const auto moved = column_ - last;
-    const bool reuse = filled_ && ! afresh && ! changed && v.wave.known == known_;
+    const bool reuse = missing_ == 0 && ! afresh && ! changed && v.wave.known == known_;
     const int entering = reuse && moved >= 0 && moved < ring ? static_cast<int>(moved) : ring;
     if (const auto n = paintNear(v.wave, first, entering); n > 0)
     {
@@ -103,7 +104,6 @@ std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first, 
     nearImage_.turn = static_cast<std::uint16_t>(turn);
     if (entering == 0)
         return 0;
-    filled_ = true;
     std::size_t n = 0;
     int from = 0, to = 0; // the part being collected
     const auto part = [&] {
@@ -115,6 +115,7 @@ std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first, 
         auto& shown = drawn_[static_cast<std::size_t>(at)];
         if (shown == word)
             return;
+        missing_ += (word == 0) - (shown == 0);
         shown = word;
         paint(pixels_.data() + at, near_, true, word);
         if (at > to + kNext && n + 1 < changed_.size())
@@ -132,7 +133,6 @@ std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first, 
         {
             const auto c = base + at;
             const auto word = c < 0 || c >= w.count ? kOutside : w.columns[c].load(std::memory_order_relaxed);
-            filled_ &= word != 0;
             put(at, word);
         }
     };
