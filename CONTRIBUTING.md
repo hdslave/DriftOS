@@ -45,7 +45,10 @@ Run from either checkout with both paths in this order. Local edits count.
 python3 -B tools/lint/check_audio_sync.py /path/to/DriftOS /path/to/DriftMix
 ```
 
-An offline build can also print its own ID with `python3 -B tools/lint/check_audio_sync.py --id OS .`.
+An offline build can also print its own ID with `python3 -B tools/lint/check_audio_sync.py --id DriftOS .`.
+The SP-16 build script writes `driftos.audio` next to the executable in `deliverables/unit-armel`.
+Run `sha256sum -c driftos.audio` in that directory before comparing the first line of the two files.
+An unverified build can still run during development. Only compare verified IDs.
 Record the printed audio pair ID and both Git revisions with listening tests. The ID covers the actual
 sources and tests, including the reviewed differences. A matching version number on the two apps alone
 does not establish audio parity.

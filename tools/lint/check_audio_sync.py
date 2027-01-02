@@ -29,6 +29,7 @@ FILES = (
     "src/gui/screens/trackmenu/DeckWave.cpp", "src/gui/screens/trackmenu/DeckWave.h",
     "tests/unit/gui/test_deck_picture.cpp",
     "src/gui/widgets/LfoGraph.cpp", "src/gui/widgets/LfoGraph.h",
+    "src/services/library/Hash.cpp", "src/services/library/Hash.h",
     "src/services/library/AnalysisLoad.h", "src/services/library/StreamCursor.h",
     "src/services/library/StreamScheduler.cpp", "src/services/library/StreamScheduler.h",
     "src/services/library/CompressedAudio.cpp", "src/services/library/CompressedAudio.h",
@@ -45,7 +46,8 @@ FILES = (
 REQUIRED = (*FILES, "src/engine/sources/DeckSource.cpp", "src/engine/sources/DeckSource.h",
             "src/engine/fx/XyFx.cpp", "src/engine/fx/XyFilter.h", "src/engine/fx/FxBus.h", "src/engine/fx/FxSlotBank.cpp",
             "src/engine/mod/ModMatrix.cpp", "src/engine/mod/LfoStage.cpp", "src/engine/mod/PressureFollow.cpp",
-            "src/engine/Engine.cpp", "src/services/decks/DeckStreamer.cpp", "src/dsp/stretch/WsolaStretcher.cpp")
+            "src/services/decks/SongAnalysis.h", "src/engine/Engine.cpp",
+            "src/services/decks/DeckStreamer.cpp", "src/dsp/stretch/WsolaStretcher.cpp")
 
 
 def audio_changes(repo, base):
