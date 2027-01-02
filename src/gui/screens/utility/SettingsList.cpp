@@ -125,6 +125,7 @@ constexpr RowSpec kSequence[] = {
     {kValue, "RESTART FX LFOS ON PLAY", "fx.restartLfoOnPlay"},
     {kValue, "MUTE / SOLO MEMORY", "seq.muteMemory"},
     {kValue, "REC INTO OFF LANE", "motion.recOffLane"},
+    {kValue, "DECK SYNC START", "deck.syncStart"},
 };
 constexpr RowSpec kMetronome[] = {
     {kValue, "MONITOR", "transport.metronomeMonitor"},
@@ -1531,7 +1532,8 @@ private:
         // A network route too: turning past MULTICAST, or through an address, must not send there.
         return page_ == "utility.outputMap" || row.bind.store == Binding::Store::Interface ||
                row.bind.store == Binding::Store::Pitch || projectStored(row.bind.key) ||
-               row.bind.key == "pads.shiftLatch" || startsWith(row.bind.key, "driftnet.");
+               row.bind.key == "deck.syncStart" || row.bind.key == "pads.shiftLatch" ||
+               startsWith(row.bind.key, "driftnet.");
     }
 
     // ---- editing ----

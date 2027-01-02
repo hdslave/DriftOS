@@ -28,6 +28,16 @@ struct LineInput
     base::TrackInputs tracks; // the other tracks it may listen to
 };
 
+// Position at the next render boundary. A held deck can still own the project
+// clock while its position is unavailable. A free song supplies its own tempo.
+struct DeckClock
+{
+    double ppq = -1, songBeat = 0, bpm = 0;
+    double wrapped = 0; // quarters skipped backwards by a loop in the last block
+    std::uint64_t started = 0; // first playing block, so arming SYNC late still respects start order
+    bool synced = false;
+};
+
 class InstrumentSource : public notes::NoteSink
 {
 public:
@@ -41,12 +51,18 @@ public:
     }
     // Still producing sound (held notes or a tail): the engine keeps rendering a fading instrument while true.
     virtual bool sounding() const noexcept = 0;
+    // A sequence can keep the internal clock through a rest. Sounding tails alone cannot.
+    virtual bool playsSequence(bool hostPattern) const noexcept { return hostPattern; }
+    // Read after both audio partitions have joined. CUE alone never leads.
+    virtual bool deckPlaying(DeckClock* /*clock*/, bool /*includeFree*/) const noexcept { return false; }
+    // Sampled for the UI after both audio partitions have joined.
+    virtual bool deckPadHeld() const noexcept { return false; }
     // The engine renders this instrument no more although it may still sound (a fade-out pushed out by newer ones, a
     // muted track's at a scene switch): it lets go now, as in a last block (ctx: this block's context), ending what it
     // holds. Default: nothing to end.
-    virtual void drop(const BlockContext& ctx) noexcept { (void)ctx; }
     // DriftOS was stopped, before this block's notes are routed. `all`: the STOP that cuts what still sounds.
     virtual void transportStopped(bool all) noexcept { (void)all; }
+    virtual void drop(const BlockContext& ctx) noexcept { (void)ctx; }
     // It adds the track's TRANSPOSE to every note it starts, one of its own sequence too: the router leaves it out of
     // the notes, and the current instrument is given the playing scene's value before it renders (a fading one is not,
     // so it keeps the one it had).

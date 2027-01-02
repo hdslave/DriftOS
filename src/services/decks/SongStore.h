@@ -3,7 +3,7 @@
 // (SongReader.h songIdOf: its content, not its place or name).
 //
 //   <id>.song   text: its name and last place, length, beats and cues, a line each
-//   <id>.wave   the picture: "DWV1", then 3 bytes a column (dsp/SongPeaks.h)
+//   <id>.wave   the picture: "DWV2", 3 bytes a column and a checksum (dsp/SongPeaks.h)
 //
 // About 25 KB a minute of music. Nothing is ever deleted here but by remove() (UTILITY's SONG DATA page).
 //
@@ -60,8 +60,8 @@ public:
 
     // Writes ask for their turn first, where they are ordered: one that comes after a later one's is left out.
     std::uint64_t turn() noexcept { return ++turns_; }
-    // `peaks`: written once, with the first data that is `analysed`. Data that is not leaves what is known of the song's
-    // picture and beats as it is: the song may be in two decks.
+    // A complete picture can be saved before the grid is ready. An unfinished
+    // scan on another deck preserves any completed grid.
     base::Result<void> write(std::string_view song, const SongData& data, const dsp::SongPeaks* peaks,
                              std::uint64_t turn);
 

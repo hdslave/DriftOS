@@ -1,6 +1,7 @@
 #include "base/os/Fpu.h"
 #include "base/simd/F32x2.h"
 #include "base/simd/F32x4.h"
+#include "base/simd/StereoPair.h"
 #include "base/simd/Stream.h"
 #include "base/simd/U16x4.h"
 #include "base/simd/U16x8.h"
@@ -160,6 +161,23 @@ TEST_CASE("F32x4: a product added in two roundings, the size of a difference, an
     REQUIRE_FALSE(std::signbit(absDiff(F32x4::splat(1.5f), F32x4::splat(1.5f)).lane(0)));
 }
 
+TEST_CASE("F32x4: four stereo frames use successive coefficients in time order")
+{
+    float l[] = {1, 2, 3, 4}, r[] = {4, 3, 2, 1};
+    const auto weights = F32x4::set(1, 2, 3, 4);
+    auto sum = F32x2::set(0, 0);
+    processStereoFour(l, r, [&]<int J>(F32x2 in) noexcept {
+        sum = plusLane<J>(sum, in, weights);
+        return sum;
+    });
+    const float left[] = {1, 5, 14, 30}, right[] = {4, 10, 16, 20};
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(l[i] == left[i]);
+        CHECK(r[i] == right[i]);
+    }
+}
+
 TEST_CASE("F32x4: pairs in and out of memory; F32x2: a product with one lane")
 {
     const float p[10] = {1.0f, -2.0f, 3.5f, -0.0f, 5.0f, 6.0f, -7.25f, 8.0f, 99.0f, 98.0f};
@@ -180,10 +198,15 @@ TEST_CASE("F32x4: pairs in and out of memory; F32x2: a product with one lane")
     const auto a = F32x2::set(1.1f, -2.3f);
     const auto b = F32x4::set(0.7f, 1.9f, -3.3f, 0.01f);
     const F32x2 products[4] = {mulLane<0>(a, b), mulLane<1>(a, b), mulLane<2>(a, b), mulLane<3>(a, b)};
+    const auto sum = F32x2::set(-0.77f, 4.37f);
+    const F32x2 added[4] = {plusLane<0>(sum, a, b), plusLane<1>(sum, a, b),
+                            plusLane<2>(sum, a, b), plusLane<3>(sum, a, b)};
     for (int i = 0; i < 4; ++i)
     {
         CHECK(products[i].lo() == 1.1f * b.lane(i));
         CHECK(products[i].hi() == -2.3f * b.lane(i));
+        CHECK(added[i].lo() == refMulAdd(a.lo(), b.lane(i), sum.lo()));
+        CHECK(added[i].hi() == refMulAdd(a.hi(), b.lane(i), sum.hi()));
     }
 }
 

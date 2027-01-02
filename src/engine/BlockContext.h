@@ -25,6 +25,7 @@ struct TransportCmd
         Locate
     } kind;
     double value;
+    int pluginDeck = -1; // unshifted panel transport on a plug-in strip, otherwise global
 };
 
 struct BlockContext
@@ -51,6 +52,14 @@ struct BlockContext
     int startFrame = 0; // first playing frame of a start block (pre-count, MIDI Start / Continue)
     double startPpq = 0.0; // transport position at that edge, before rounding to a frame
 
+    bool internalDeckClock = false; // a quantized PLAY may join the internal bar
+    bool deckOnly = false; // songs carry the internal clock after an explicit sequencer stop
+    int deckStartBars = base::kStockBarsPerPattern; // SYNC START at PLAY, zero for BEAT
+    bool deckClockArmed = false; // a ready synced deck can start the internal sequencer at its own position
+
+    bool pluginClockArmed = false; // a free song with a grid can start the selected plug-in sequences
+
+    double deckBeat() const noexcept { return playing ? ppqStart : beats; }
     double barTempo() const noexcept { return barBpm > 0.0 ? barBpm : bpm; }
 };
 } // namespace engine

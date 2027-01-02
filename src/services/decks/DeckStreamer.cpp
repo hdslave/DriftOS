@@ -38,21 +38,21 @@ SongFeed::Need SongFeed::serve() noexcept
     read_ = false;
     if (! analysed()) // (then its picture is there)
         windowScan_.take(reader_->position() - held_, chunk_.data(), held_);
-    if (held_ < chunk)
+    if (held_ < chunk || reader_->broken())
     {
         if (! analysed())
             windowScan_.finish();
         // An MP3 may hold a little less than its header says; more than that missing is a file that broke off.
         const auto missing = static_cast<double>(reader_->frames() - reader_->position());
-        failed_.store(missing > reader_->sampleRate(), std::memory_order_relaxed);
+        failed_.store(reader_->broken() || missing > reader_->sampleRate(), std::memory_order_relaxed);
         over_ = true;
         window_->finish();
         return Need::Nothing;
     }
-    return window_->playableAhead() < safe() ? Need::Now : Need::More;
+    return window_->playableAhead() < safeFrames_ ? Need::Now : Need::More;
 }
 
-std::int64_t SongFeed::safe() const noexcept
+std::int64_t SongFeed::reserveFrames() const noexcept
 {
     return std::min(static_cast<std::int64_t>(DeckStreamer::kSafeSeconds * reader_->sampleRate()),
                     window_->capacity() / 8 * 3);
@@ -62,9 +62,8 @@ bool SongFeed::urgent() const noexcept
 {
     std::int64_t frame = 0;
     std::uint32_t serial = 0;
-    // (A loop keeps its beginning: with a long one the window can be full before the margin is there.)
-    return window_->asked(frame, serial) ||
-           (! over_ && window_->playableAhead() < safe() && window_->ahead() < window_->capacity() / 4 * 3);
+    return window_->asked(frame, serial) || (! over_ && window_->playableAhead() < safeFrames_ &&
+                                               window_->ahead() < window_->capacity() / 4 * 3);
 }
 
 bool SongFeed::picture() noexcept
@@ -72,7 +71,10 @@ bool SongFeed::picture() noexcept
     if (whole_ == nullptr)
         return false;
     if (whole_->next(wholeScan_))
+    {
+        scanned_ += SongListener::kChunkFrames;
         return true;
+    }
     const bool cutOff = whole_->broken();
     whole_.reset();
     beats_.release();
@@ -295,20 +297,44 @@ bool DeckStreamer::serveUrgent(std::int64_t nowMs) noexcept
 
 bool DeckStreamer::serveAhead(std::int64_t nowMs) noexcept
 {
-    (void) nowMs;
     const auto n = active_.size();
     if (n == 0)
         return false;
-    const auto start = aheadCursor_ % n;
-    for (std::size_t k = 0; k < n; ++k)
+    // Filling all four long windows can consume every paced pass. Once each deck has its
+    // safety margin, share the same budget with one cue chunk per two read-ahead chunks.
+    // Urgent refills still preempt both, even under sustained seek activity.
+    if (aheadChunks_ >= 2)
     {
-        const auto idx = (start + k) % n;
-        auto& feed = *active_[idx];
-        if (feed.serve() == SongFeed::Need::Nothing)
-            continue;
-        aheadCursor_ = (idx + 1) % n;
-        store::Pace::point(static_cast<std::size_t>(SongFeed::kChunkFrames) * 2 * sizeof(std::int16_t));
-        return true;
+        aheadChunks_ = 0;
+        if (! hasUrgent())
+        {
+            if (servePrewarm(nowMs))
+                return true;
+            // New songs would otherwise wait for all four 35-second windows before the first
+            // grid estimate. Use only spare paced turns, never the busy or urgent budget.
+            if (scheduler_->audioLoad() < kBusyLoad &&
+                std::ranges::all_of(active_, [](const auto& f) { return f->buffered(); }) &&
+                pictureChunk(true))
+                return true;
+        }
+    }
+    const auto start = aheadCursor_ % n;
+    // Recover a recently sought deck's three-second reserve before adding
+    // surplus to the other windows. A pinned loop may have no writable room,
+    // so fall through to the other decks if no short window can make progress.
+    for (bool surplus : {false, true})
+    {
+        for (std::size_t k = 0; k < n; ++k)
+        {
+            const auto idx = (start + k) % n;
+            auto& feed = *active_[idx];
+            if ((! surplus && feed.buffered()) || feed.serve() == SongFeed::Need::Nothing)
+                continue;
+            aheadCursor_ = (idx + 1) % n;
+            ++aheadChunks_;
+            store::Pace::point(static_cast<std::size_t>(SongFeed::kChunkFrames) * 2 * sizeof(std::int16_t));
+            return true;
+        }
     }
     return false;
 }
@@ -316,19 +342,40 @@ bool DeckStreamer::serveAhead(std::int64_t nowMs) noexcept
 bool DeckStreamer::servePrewarm(std::int64_t nowMs) noexcept
 {
     (void) nowMs;
-    for (const auto& feed : active_)
-        if (feed->prewarmCue())
+    // A deck with all sixteen hot cues must not monopolise the cache work.
+    const auto n = active_.size();
+    for (std::size_t k = 0; k < n; ++k)
+    {
+        const auto idx = (cueCursor_ + k) % n;
+        if (active_[idx]->prewarmCue())
+        {
+            cueCursor_ = (idx + 1) % n;
             return true;
+        }
+    }
     return false;
 }
 
 bool DeckStreamer::serveBackground(std::int64_t nowMs) noexcept
 {
     (void) nowMs;
-    for (const auto& feed : active_)
+    // A late period latches the load above one until the audio thread recovers.
+    // Keep serving playback and cue data, but leave the whole-song reader parked.
+    if (scheduler_->audioLoad() >= 1.0f)
+        return false;
+    return pictureChunk(false);
+}
+
+bool DeckStreamer::pictureChunk(bool introOnly) noexcept
+{
+    // Give every song a chance to find its grid before the longest one finishes scanning.
+    const auto n = active_.size();
+    for (std::size_t k = 0; k < n; ++k)
     {
-        if (feed->picture())
+        const auto idx = (pictureCursor_ + k) % n;
+        if ((! introOnly || active_[idx]->needsIntro()) && active_[idx]->picture())
         {
+            pictureCursor_ = (idx + 1) % n;
             store::Pace::point(static_cast<std::size_t>(SongListener::kChunkFrames) * 2 * sizeof(std::int16_t));
             return true;
         }

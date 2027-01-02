@@ -200,6 +200,7 @@ private:
         std::unique_ptr<Player, Release> player;
         services::decks::SongData data; // what was known about the song
         bool known = false;
+        bool restoredPicture = false;
         base::Error error;
         std::string id; // the song's
     };
@@ -231,6 +232,7 @@ private:
         bool retry = false; // the same while it was being opened: once more, should that fail
         services::decks::SongData data; // as the store has it, or will in …
         int unsaved = 0;                // … so many UI frames (0: it has)
+        bool restoredPicture = false;
         bool owed = false;              // … or could not: with the next change
     };
     struct Key
@@ -253,6 +255,7 @@ private:
     void latestCues(std::string_view song, services::decks::SongData& data) const; // as another deck has them
     void followTrack(Deck& deck);
     void takeMarks(Deck& deck);
+    static void captureAnalysis(Deck& deck);
     void keep(Deck& deck); // its data, in the store
     std::unique_ptr<XyPad> makePad(Deck& deck);
     void followLoad();

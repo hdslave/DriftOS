@@ -9,6 +9,7 @@
 #include "base/os/Thread.h"
 #include "base/threads/ThreadMap.h"
 #include "dsp/SampleStream.h"
+#include "services/library/AnalysisLoad.h"
 #include "services/store/Pace.h"
 
 #include <atomic>
@@ -22,7 +23,7 @@ namespace services::library
 class StreamScheduler
 {
 public:
-    static constexpr float kBusyLoad = 0.7f;
+    static constexpr float kBusyLoad = AnalysisLoad::kBusy;
     static constexpr std::int64_t kPollNs = 10'000'000; // 10 ms monotonic poll while active
 
     struct Config
@@ -65,11 +66,12 @@ public:
     void removeClient(Client* client);
 
     // Message thread: 0.0 … 1.0 of the audio thread's deadline.
-    void setAudioLoad(float load) noexcept { audioLoad_.store(load, std::memory_order_relaxed); }
+    void setAudioLoad(float load) noexcept { load_->audio.store(load, std::memory_order_relaxed); }
     // Message thread: smooths per-period audio load (peak hold ~0.5 s) and latches xruns (~2 s) so
     // brief spikes or late periods keep background I/O paced long enough for audio to recover.
     void observeAudioStats(float load, std::uint64_t xruns) noexcept;
-    float audioLoad() const noexcept { return audioLoad_.load(std::memory_order_relaxed); }
+    float audioLoad() const noexcept { return load_->audio.load(std::memory_order_relaxed); }
+    const std::shared_ptr<AnalysisLoad>& analysisLoad() const noexcept { return load_; }
 
     // Runs one prioritized scheduling round. Returns true while more work or polling is needed.
     bool cycle(std::int64_t nowMs);
@@ -80,14 +82,14 @@ private:
 
     Config config_;
     std::shared_ptr<dsp::StreamWake> wake_ = std::make_shared<dsp::StreamWake>();
-    std::atomic<float> audioLoad_ {0.0f};
+    std::shared_ptr<AnalysisLoad> load_ = std::make_shared<AnalysisLoad>();
     std::atomic<std::uint64_t> xruns_ {0};
     std::atomic<bool> quit_ {false};
 
     std::mutex clientsMutex_;
     std::mutex passMutex_; // held while a cycle iterates client pointers, so removeClient synchronizes cleanly
     std::vector<Client*> clients_;
-    std::vector<Client*> passClients_;
+    std::vector<Client*> passClients_; // reused under passMutex_, even on the 10 ms idle poll
     std::size_t roundStart_ = 0;
 
     base::os::Thread thread_;

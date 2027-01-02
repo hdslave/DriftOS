@@ -9,10 +9,10 @@
 
 namespace gui::screens
 {
-DeckPicture::DeckPicture(int width, int near)
+DeckPicture::DeckPicture(int width, int near, bool overview)
     : width_(width), near_(near), pixels_(static_cast<std::size_t>(width + 2) * static_cast<std::size_t>(near)),
-      wholePixels_(static_cast<std::size_t>(width) * static_cast<std::size_t>(kWhole)),
-      drawn_(static_cast<std::size_t>(width + 2), kNever), drawnWhole_(static_cast<std::size_t>(width), kNever)
+      wholePixels_(overview ? static_cast<std::size_t>(width) * kWhole : 0u),
+      drawn_(static_cast<std::size_t>(width + 2), kNever), drawnWhole_(overview ? static_cast<std::size_t>(width) : 0u, kNever)
 {
     // Splitting the sound leaves the lows less than the whole had, and what lies in front is kept lower, so that as a
     // rule all three show.
@@ -29,8 +29,16 @@ DeckPicture::DeckPicture(int width, int near)
     wholeImage_ = {wholePixels_.data(), w, static_cast<std::uint16_t>(kWhole), w, serials(), {}, true};
 }
 
-void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& inks)
+void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& inks, int beats)
 {
+    const auto rate = beats > 0 && v.beat > 0 ? width_ / (v.beat * beats) : v.wave.perSecond;
+    const auto stepSize = rate > 0 ? v.wave.perSecond / rate : 1;
+    const bool changed = another(v) || v.wave.known < known_;
+    const bool rescaled = rate != rate_ || stepSize != stepSize_;
+    if (changed || rescaled)
+        ran_ = false; // no smoothing across a song change, zoom or the first grid arriving
+    rate_ = rate;
+    stepSize_ = stepSize;
     const bool afresh = ! std::exchange(painted_, true) || inks != inks_;
     if (afresh)
     {
@@ -39,16 +47,13 @@ void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& in
         std::ranges::fill(drawn_, kNever);
         std::ranges::fill(drawnWhole_, kNever);
     }
-    const bool changed = another(v) || v.wave.known < known_;
-    if (changed)
-        ran_ = false;
     const auto last = column_;
     const auto first = follow(v, ctx) - playhead();
-    // Known peaks are immutable. While all the visible peaks are known, look only at the ones
-    // entering on the right. Revisit a gap until the decoder has filled it, even during playback.
+    // During a scan the decoder only fills gaps. Once the scan is complete any further change
+    // to its count invalidates the cache, as do a different song, scale or palette.
     const int ring = width_ + 1;
     const auto moved = column_ - last;
-    const bool reuse = missing_ == 0 && ! afresh && ! changed && v.wave.known == known_;
+    const bool reuse = ! afresh && ! changed && ! rescaled && (known_ < count_ || v.wave.known == known_);
     const int entering = reuse && moved >= 0 && moved < ring ? static_cast<int>(moved) : ring;
     if (const auto n = paintNear(v.wave, first, entering); n > 0)
     {
@@ -61,14 +66,14 @@ void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& in
         count_ = v.wave.count;
         known_ = v.wave.known;
         wholeMs_ = ctx.nowMs;
-        if (paintWhole(v.wave))
+        if (! wholePixels_.empty() && paintWhole(v.wave))
             ++wholeImage_.serial;
     }
 }
 
-std::int64_t DeckPicture::columnAt(const DeckView& v, double seconds) noexcept
+std::int64_t DeckPicture::columnAt(double seconds) const noexcept
 {
-    return static_cast<std::int64_t>(std::floor(seconds * v.wave.perSecond));
+    return static_cast<std::int64_t>(std::floor(seconds * rate_));
 }
 
 // Follow the display clock between audio blocks. At 59.5 Hz even normal speed is slightly over two
@@ -77,21 +82,46 @@ std::int64_t DeckPicture::follow(const DeckView& v, const UiContext& ctx) noexce
 {
     constexpr double kLean = 0.03, kFarSeconds = 0.12, kLongMs = 250;
     const double ms = ctx.refreshMs > 0 ? ctx.refreshMs : ctx.nowMs, gone = ms - std::exchange(atMs_, ms);
-    const double told = v.seconds * v.wave.perSecond;
+    const double told = v.seconds * rate_;
     const bool run = runs(v);
     // Even a loop shorter than the seek threshold must snap back at its wrap.
     const bool wrapped = std::exchange(lastSeconds_, v.seconds) > v.seconds && v.loop.active;
     double position = told;
     if (std::exchange(ran_, run) && run && ! wrapped && gone >= 0 && gone < kLongMs)
     {
-        const double next = at_ + gone * 0.001 * v.wave.perSecond * (v.speed + v.bend), off = told - next;
-        if (std::abs(off) < kFarSeconds * v.wave.perSecond)
+        const double next = at_ + gone * 0.001 * rate_ * (v.speed + v.bend), off = told - next;
+        if (std::abs(off) < kFarSeconds * rate_)
             position = gone > 0 ? std::max(at_, next + kLean * off) : at_;
     }
     at_ = position;
     const double whole = std::floor(at_);
     nearImage_.phase = run ? static_cast<std::int16_t>((at_ - whole) * 256) : 0;
     return column_ = static_cast<std::int64_t>(whole);
+}
+
+// Combine peaks in a pixel without losing a short transient between grid lines. The indices
+// are absolute song positions so the ring keeps identical pixels as it scrolls.
+std::uint32_t DeckPicture::peak(const DeckView::Wave& w, std::int64_t pixel) const noexcept
+{
+    if (pixel < 0 || ! w.columns || stepSize_ <= 0)
+        return kOutside;
+    if (stepSize_ == 1)
+        return pixel >= w.count ? kOutside : w.columns[pixel].load(std::memory_order_relaxed);
+    const auto first = static_cast<std::int64_t>(static_cast<double>(pixel) * stepSize_);
+    if (first >= w.count)
+        return kOutside;
+    const auto end = std::min(w.count, static_cast<std::int64_t>(static_cast<double>(pixel + 1) * stepSize_));
+    auto word = w.columns[first].load(std::memory_order_relaxed);
+    auto complete = word;
+    for (auto i = first + 1; i < end; ++i)
+    {
+        const auto next = w.columns[i].load(std::memory_order_relaxed);
+        complete &= next;
+        for (const auto part : {0x00FF0000u, 0x0000FF00u, 0x000000FFu})
+            word = std::max(word & part, next & part) | (word & ~part);
+    }
+    // Keep the peaks already available, but only mark the pixel complete after every source peak arrived.
+    return (word & 0x00FFFFFFu) | (complete & 0xFF000000u);
 }
 
 // One column ahead at the right edge, then a duplicate of the ring's first texel for the seam.
@@ -102,7 +132,7 @@ std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first, 
     const auto left = first % ring;
     const auto turn = static_cast<int>(left < 0 ? left + ring : left);
     nearImage_.turn = static_cast<std::uint16_t>(turn);
-    if (entering == 0)
+    if (entering == 0 && missing_ == 0)
         return 0;
     std::size_t n = 0;
     int from = 0, to = 0; // the part being collected
@@ -111,11 +141,12 @@ std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first, 
             changed_[n++] = {static_cast<std::uint16_t>(from), 0, static_cast<std::uint16_t>(to - from),
                              static_cast<std::uint16_t>(near_)};
     };
+    constexpr std::uint32_t kKnown = 0x01000000u; // top byte clear until every contributing peak is known
     const auto put = [&](int at, std::uint32_t word) {
         auto& shown = drawn_[static_cast<std::size_t>(at)];
         if (shown == word)
             return;
-        missing_ += (word == 0) - (shown == 0);
+        missing_ += (word < kKnown) - (shown < kKnown);
         shown = word;
         paint(pixels_.data() + at, near_, true, word);
         if (at > to + kNext && n + 1 < changed_.size())
@@ -127,18 +158,19 @@ std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first, 
             from = at;
         to = at + 1;
     };
-    // Visit the changed interval in texture order, also when it crosses the seam.
-    const auto scan = [&](int begin, int end, std::int64_t base) {
-        for (int at = begin; at < end; ++at)
-        {
-            const auto c = base + at;
-            const auto word = c < 0 || c >= w.count ? kOutside : w.columns[c].load(std::memory_order_relaxed);
-            put(at, word);
-        }
+    // Work in texture order so adjacent uploads stay together. Each side of the seam holds
+    // retained columns followed by new ones. Only incomplete pixels need their peaks combined again.
+    const auto scan = [&](int begin, int end, std::int64_t base, int incoming) {
+        const int split = std::clamp(incoming, begin, end);
+        if (missing_ != 0)
+            for (int at = begin; at < split; ++at)
+                if (drawn_[static_cast<std::size_t>(at)] < kKnown)
+                    put(at, peak(w, base + at));
+        for (int at = split; at < end; ++at)
+            put(at, peak(w, base + at));
     };
-    scan(std::max(0, turn - entering), turn, first - turn + ring);
-    if (entering > turn)
-        scan(turn + ring - entering, ring, first - turn);
+    scan(0, turn, first - turn + ring, turn - entering);
+    scan(turn, ring, first - turn, turn + ring - entering);
     put(ring, drawn_[0]);
     part();
     return n;

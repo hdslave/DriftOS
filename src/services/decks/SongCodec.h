@@ -14,6 +14,7 @@
 
 namespace services::decks
 {
+class Mp3Index;
 class SongCodec
 {
 public:
@@ -27,6 +28,8 @@ public:
     virtual bool seek(std::int64_t frame) noexcept = 0;
     // A second decoder on the very same source. Never build a new index on the streaming thread.
     virtual bool copyMp3Index(const SongCodec&) { return false; }
+    virtual std::shared_ptr<const Mp3Index> mp3Index() const { return {}; }
+    virtual bool restoreMp3Index(const Mp3Index&) { return false; }
     // Up to n frames; fewer: the end, or it cannot be read on.
     virtual std::int64_t read(std::int64_t n, std::int16_t* stereo) noexcept = 0;
     virtual bool broken() const noexcept = 0; // the file gave less than it holds: a pulled stick
@@ -38,8 +41,12 @@ protected:
 class Mp3Listener
 {
 public:
+    // A bounded browser excerpt ends before the trailer. Avoid probing the end of the file again.
+    enum class Range { Song, Excerpt };
+
     // Null: not an MP3 at 44.1 or 48 kHz, or it cannot be read.
-    static std::unique_ptr<Mp3Listener> open(library::ByteSource& source, const library::AudioFileInfo& info);
+    static std::unique_ptr<Mp3Listener> open(library::ByteSource& source, const library::AudioFileInfo& info,
+                                             Range range = Range::Song);
     ~Mp3Listener();
     Mp3Listener(const Mp3Listener&) = delete;
     Mp3Listener& operator= (const Mp3Listener&) = delete;

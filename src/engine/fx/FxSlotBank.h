@@ -34,13 +34,14 @@
 #pragma once
 
 #include "base/rt/CaptureHub.h"
-#include "dsp/Ramps.h"
+#include "engine/fx/FxBus.h"
 #include "engine/BlockBuffers.h"
 #include "engine/fx/FxSlotState.h"
 #include "engine/mix/Mixer.h"
 #include "fx/FxMode.h"
 #include "fx/FxProcessor.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <memory>
@@ -231,8 +232,8 @@ public:
         reorder(send_, base::inOrder(base::kSendFxSlots, send));
         reorder(master_, base::inOrder(base::kMasterFxSlots, master));
     }
-    bool processSend(float* l, float* r) noexcept { return processBus(send_, l, r); }
-    void processMaster(float* l, float* r) noexcept { processBus(master_, l, r); }
+    bool processSend(float* l, float* r) noexcept { return send_.process(*this, l, r); }
+    void processMaster(float* l, float* r) noexcept { master_.process<true>(*this, l, r); }
     // Only the metered dynamic EQ writes this ring. Readers take a short window on the UI thread.
     const base::capture::CaptureRing& eqInput() const noexcept { return eqInput_; }
     void publish(FxMeterFeed&) noexcept;
@@ -330,80 +331,12 @@ private:
                 frames += p.latencySamples();
         return frames;
     }
-    // A bus's slots in the order they run and in the order asked for. The two differ only while the dip closes: every
-    // device runs once per block, so two orders cannot be crossfaded.
     template <std::size_t N>
-    struct BusChain
-    {
-        std::array<base::FxSlot, N> running, wanted;
-        dsp::MuteSmoother dip;
-        std::array<float, base::kBlockFrames> gain; // of the dip over this block
-    };
-    template <std::size_t N>
-    void setOrder(BusChain<N>& bus, const std::array<base::FxSlot, N>& order) noexcept // at once, without the dip
-    {
-        bus.running = bus.wanted = order;
-        bus.dip.prepare(dipSamples_, false);
-    }
+    friend struct BusChain;
     template <std::size_t N>
     void reorder(BusChain<N>& bus, const std::array<base::FxSlot, N>& order) noexcept
     {
-        if (busIdle(order))
-        {
-            setOrder(bus, order);
-            return;
-        }
-        bus.wanted = order;
-        bus.dip.setMuted(bus.wanted != bus.running);
-    }
-    // The dip's next block of gains, flat where the fade starts and ends: the fades of the devices' inputs multiply
-    // along the chain, and straight ones would add up to a steep one that clicks itself.
-    template <std::size_t N>
-    static void advanceDip(BusChain<N>& bus) noexcept
-    {
-        bus.gain.fill(1.0f);
-        auto right = bus.gain;
-        bus.dip.process(bus.gain.data(), right.data(), base::kBlockFrames);
-        for (auto& g : bus.gain)
-            g *= g * (3.0f - 2.0f * g);
-    }
-    template <std::size_t N>
-    bool processBus(BusChain<N>& bus, float* l, float* r) noexcept
-    {
-        bool active = false;
-        const bool dipping = bus.dip.state() != dsp::MuteSmoother::Open;
-        if (dipping)
-            advanceDip(bus);
-        const auto fade = [&bus, l, r]() noexcept {
-            for (std::size_t i = 0; i < bus.gain.size(); ++i)
-            {
-                l[i] *= bus.gain[i];
-                r[i] *= bus.gain[i];
-            }
-        };
-        for (const auto address : bus.running)
-        {
-            const int s = busSlot(address);
-            auto& p = slot(s);
-            if (! p.idle())
-            {
-                if (dipping)
-                    fade();
-                if (s == metered_)
-                    captureEq(p, l, r);
-                active |= p.process(l, r, ctx_);
-            }
-        }
-        if (dipping)
-        {
-            fade();
-            if (bus.dip.state() == dsp::MuteSmoother::Closed)
-            {
-                bus.running = bus.wanted;
-                bus.dip.setMuted(false);
-            }
-        }
-        return active;
+        bus.reorder(dipSamples_, busIdle(order), order);
     }
     int dipSamples_ = 1;
     BusChain<base::kSendFxSlots.size()> send_ {base::kSendFxSlots, base::kSendFxSlots, {}, {}};

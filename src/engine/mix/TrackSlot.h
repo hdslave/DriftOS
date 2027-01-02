@@ -60,9 +60,9 @@ namespace engine::mix
 class TrackSlots
 {
 public:
-    static constexpr std::uint32_t kAllTracks = (1u << kTracks) - 1u;
+    static constexpr std::uint32_t kAllTracks = (1u << base::kPlaybackTracks) - 1u;
 
-    static constexpr std::uint32_t kDefaultHelperTracks = kAllTracks & ~((1u << (kTracks / 2)) - 1u); // 9–16
+    static constexpr std::uint32_t kDefaultHelperTracks = kAllTracks & ~((1u << (base::kPlaybackTracks / 2)) - 1u); // second half
 
     enum class HelperSplit
     {

@@ -260,17 +260,20 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
     // of more than 0.5 needs the 64-bit division (perFrame), in both directions.
     const double steps[] = {1.0, 1.0003, 0.9998, 1.0884, 0.9187, 0.5, 2.0, 1.25, 0.7, 1.0, 3.9, 0.26, 1.0};
     const int lengths[] = {1, 2, 3, 7, 16, 37, 64, 128, 256};
+    // Also sweep the DDJ feedback range, starting just before the phase wraps.
+    const bool ddj = GENERATE(false, true);
+    const std::uint64_t start = ddj ? 0xffffffffu : (1u << 30);
     int bad = 0, frames = 0, adv = 0;
     for (const auto q : {dsp::AsrcQuality::Standard, dsp::AsrcQuality::High})
-        for (const int channels : {1, 2, 5})
+        for (const int channels : {1, 2, 4, 5})
             for (const bool skipOne : {false, true})
             {
                 dsp::AsrcTable t;
                 t.build(q);
                 dsp::Asrc a;
                 a.prepare(t, 1.0);
-                a.reset(1.0, 0.25);
-                std::uint64_t pos = std::uint64_t {1} << 30, step = std::uint64_t {1} << 32;
+                a.reset(1.0, static_cast<double>(start) * 0x1p-32);
+                std::uint64_t pos = start, step = std::uint64_t {1} << 32;
                 std::size_t base = 64;
                 std::vector<float> got[5], want[5];
                 for (int c = 0; c < 5; ++c)
@@ -280,7 +283,7 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
                 }
                 for (int call = 0; call < 60; ++call)
                 {
-                    const int n = lengths[static_cast<std::size_t>(call) % std::size(lengths)];
+                    const int n = ddj ? 80 + call % 17 : lengths[static_cast<std::size_t>(call) % std::size(lengths)];
                     const double target = steps[static_cast<std::size_t>(call) % std::size(steps)];
                     const auto s1 = static_cast<std::uint64_t>(std::llround(target * 4294967296.0)) + (rng() % 9) - 4;
                     const double stepEnd = static_cast<double>(s1) * (1.0 / 4294967296.0);
@@ -315,7 +318,7 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
 TEST_CASE("asrc: framesNeeded and advance agree with process across many slewed calls", "[dsp][asrc]")
 {
     dsp::AsrcTable t;
-    t.build(dsp::AsrcQuality::Standard);
+    t.build(GENERATE(dsp::AsrcQuality::Standard, dsp::AsrcQuality::High, dsp::AsrcQuality::LowCpu));
     dsp::Asrc a;
     a.prepare(t, 1.0);
     std::vector<float> in(1 << 16, 0.0f), out(300);
@@ -420,4 +423,46 @@ TEST_CASE("asrc: the polyphase paths give the bits of the documented lane order 
             for (const int c : {2, 5}) // unrouted: untouched
                 CHECK(out[static_cast<std::size_t>(c)][0] == -9.0f);
         }
+}
+
+TEST_CASE("asrc: four outputs match two stereo pairs through packet size and rate changes", "[dsp][asrc]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    // Include the last 0.32 fraction, which rounds up when converted to float.
+    const double start = GENERATE(0.0, 0.5 + 0x1p-25, 1.0 - 0x1p-32);
+    std::array<std::array<float, 160>, 4> input {};
+    std::array<std::array<float, 96>, 4> joined {}, split {};
+    const float* src[4];
+    float* group[4];
+    float* pair[4];
+    std::mt19937 rng(1234);
+    for (int c = 0; c < 4; ++c)
+    {
+        for (float& sample : input[c])
+            sample = static_cast<float>(static_cast<std::int32_t>(rng())) * 0x1p-31f;
+        src[c] = input[c].data() + 32;
+        group[c] = joined[c].data();
+        pair[c] = split[c].data();
+    }
+    for (const auto q : {dsp::AsrcQuality::LowCpu, dsp::AsrcQuality::Standard, dsp::AsrcQuality::High})
+    {
+        dsp::AsrcTable table;
+        table.build(q);
+        dsp::Asrc all, master, cue;
+        for (auto* converter : {&all, &master, &cue})
+        {
+            converter->prepare(table, 1.0);
+            converter->reset(1.0, start);
+        }
+        for (int i = 0; i < 40; ++i)
+        {
+            const int n = i % 5 == 4 ? 89 : 88;
+            const double ratio = i % 3 == 0 ? 0.999 : 1.0003;
+            const int used = all.process(src, group, 4, n, ratio);
+            REQUIRE(master.process(src, pair, 2, n, ratio) == used);
+            REQUIRE(cue.process(src + 2, pair + 2, 2, n, ratio) == used);
+            for (int c = 0; c < 4; ++c)
+                CHECK(std::memcmp(group[c], pair[c], static_cast<std::size_t>(n) * sizeof(float)) == 0);
+        }
+    }
 }

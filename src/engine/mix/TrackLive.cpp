@@ -13,7 +13,7 @@ void publishTrackLive(const Mixer& mixer, const sources::SourceBank& sources, Tr
     if (refreshLevels)
     {
         out.movedVolume = out.movedPan = out.movedSend = 0;
-        for (int t = 0; t < base::kTracks; ++t)
+        for (int t = 0; t < base::kPlaybackTracks; ++t)
         {
             const auto i = static_cast<std::size_t>(t);
             const auto bit = static_cast<std::uint16_t>(1u << t);
@@ -28,7 +28,7 @@ void publishTrackLive(const Mixer& mixer, const sources::SourceBank& sources, Tr
         }
     }
     out.movedPitch = 0;
-    for (int t = 0; t < base::kTracks; ++t)
+    for (int t = 0; t < base::kPlaybackTracks; ++t)
     {
         const auto i = static_cast<std::size_t>(t);
         const auto bit = static_cast<std::uint16_t>(1u << t);

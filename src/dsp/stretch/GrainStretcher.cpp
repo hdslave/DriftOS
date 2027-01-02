@@ -47,7 +47,7 @@ void GrainStretcher::prepare(double sampleRate, int maxBlock, int channels)
     const std::int64_t grainsPerCall = maxWarm + (maxBlock_ + minHop - 1) / minHop + 2; // + 1 for the compute-ahead
     const double maxHa = maxHop / (kMinTimeRatio * kMinPitch);
     const auto coreSpan = static_cast<std::int64_t>(grainsPerCall * maxHa) + maxW + 2 * maxSearch + 64;
-    // (In spread mode one grain at the most, at no less than half the speed, and what is read ahead of it: seven windows
+    // (In spread mode one grain at the most, at no less than kMinSpread, and what is read ahead of it: seven windows
     // with the five hops before a grain that the bass is looked for in.)
     const std::int64_t coreSize = nextPow2(spread_ ? 8 * maxW : coreSpan);
     coreMask_ = coreSize - 1;
@@ -115,8 +115,8 @@ void GrainStretcher::reset() noexcept
 
 void GrainStretcher::setRatios(double timeRatio, double pitchScale) noexcept
 {
-    timeRatio_ = std::isfinite(timeRatio) ? std::clamp(timeRatio, spread_ ? kMinPitch : kMinTimeRatio,
-                                                       spread_ ? kMaxPitch : kMaxTimeRatio) : 1.0;
+    timeRatio_ = std::isfinite(timeRatio) ? std::clamp(timeRatio, spread_ ? kMinSpread : kMinTimeRatio,
+                                                       spread_ ? kMaxSpread : kMaxTimeRatio) : 1.0;
     pitch_ = std::isfinite(pitchScale) ? std::clamp(pitchScale, kMinPitch, kMaxPitch) : 1.0;
     ratio_ = timeRatio_ * pitch_;
     anaHop_ = toFixed(geo_.hop / ratio_);

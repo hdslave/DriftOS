@@ -32,6 +32,7 @@ class GrainStretcher : public TimeStretcher
 public:
     static constexpr double kMinTimeRatio = 0.25, kMaxTimeRatio = 4.0;
     static constexpr double kMinPitch = 0.5, kMaxPitch = 2.0;
+    static constexpr double kMinSpread = 0.42, kMaxSpread = 2.4; // setSpread()'s: ±15 semitones
     static constexpr int kTiers = 2;
 
     struct Geometry
@@ -56,9 +57,9 @@ public:
     // output timing is unchanged; only when the work happens moves.
     void setComputeAhead(int frames) noexcept override { ahead_ = frames < 0 ? 0 : frames; }
     // For a caller who can read anywhere in its input (DECK tracks): the same work in every call, a start included. Set
-    // before prepare(). The caller resamples to the pitch itself, setRatios(pitch, 1) with 0.5 … 2. In a call it gives
-    // process() what framesNeeded() says and then feed()s framesToSpare() more until that is none, each from the place
-    // where soundsIn() says it will be heard.
+    // before prepare(). The caller resamples to the pitch itself, setRatios(pitch, 1) with kMinSpread … kMaxSpread. In a
+    // call it gives process() what framesNeeded() says and then feed()s framesToSpare() more until that is none, each
+    // from the place where soundsIn() says it will be heard.
     //   The first hop after a reset() needs no grains: the windows of the first two sum to one, and nothing lies before
     // them that they would have to go on from. The input is played as it comes, while what is read ahead grows to a
     // grain's length. A grain is made in parts. A call has its share of what is to be read and made until the next two
@@ -225,7 +226,8 @@ private:
     std::int64_t fifoMask_ = 0, fifoRead_ = 0, fifoWrite_ = 0;
     std::uint64_t grains_ = 0, firstGrainIndex_ = 0;
     // The first hop, in spread mode.
-    static constexpr int kSpreadInput = 1024; // the most framesToSpare() says
+    // The most framesNeeded() and framesToSpare() say: a hop's input at kMinSpread, if nothing was read ahead of it.
+    static constexpr int kSpreadInput = 1280;
     static constexpr int kReadAhead = 128;    // … beyond the pace that it is used at
     bool runIn_ = false;
     std::int64_t shift_ = 0, shiftTo_ = 0;
