@@ -145,19 +145,27 @@ void XyPadSurface::release(double liftMs)
         return stroke_[(strokePoints_ - n) % stroke_.size()];
     };
     const auto& end = recent(1);
-    // Keep the deck's original flick response on both cards and its full-size pad.
-    constexpr std::size_t kDeckSamples = 16;
-    const auto limit = keys_.view == kDeckXyKeys.view ? kDeckSamples : stroke_.size();
-    const auto count = std::min(strokePoints_, limit);
-    std::size_t n = 1;
-    while (n < count && end.ms - recent(n + 1).ms <= 85.0)
-        ++n;
-    const auto& start = recent(n);
-    const float dx = end.x - start.x, dy = end.y - start.y;
-    const float distance = std::hypot(dx * travel().w, dy * travel().h);
     const double pause = liftMs - end.ms;
     if (pause < 0.0)
         return;
+    // Keep the same speed and direction as DECK for every flick the original window recognises.
+    // Only the master can look farther back when dense samples hide a flick inside the tap slop.
+    constexpr std::size_t kOriginalSamples = 16;
+    const auto count = std::min(strokePoints_, stroke_.size());
+    const auto area = travel();
+    const auto distanceFrom = [&](const TrailPoint& p) {
+        return std::hypot((end.x - p.x) * area.w, (end.y - p.y) * area.h);
+    };
+    std::size_t n = 1;
+    while (n < count && end.ms - recent(n + 1).ms <= 85.0)
+    {
+        if (n == kOriginalSamples && (keys_.view != kXyFxKeys.view || distanceFrom(recent(n)) > kTapSlop))
+            break;
+        ++n;
+    }
+    const auto& start = recent(n);
+    const float dx = end.x - start.x, dy = end.y - start.y;
+    const float distance = distanceFrom(start);
     if (distance <= kTapSlop || pause >= 95.0)
     {
         if (base::xy::gravity(get(keys_.gravity)) == base::xy::Gravity::On)
