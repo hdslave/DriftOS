@@ -142,13 +142,34 @@ struct MidiFxFixture
 
 constexpr gui::RectF tile(int slot) noexcept
 {
-    return slot == 0 ? gui::RectF {720, 448, 192, 88} : gui::RectF {slot == 1 ? 920.0f : 1088.0f, 448, 160, 88};
+    return {752 + 168 * static_cast<float>(slot), 448, 160, 88};
 }
 gui::RectF rail(int i)
 {
     return gui::layout::railItem(i, true);
 }
 } // namespace
+
+TEST_CASE("midi fx: EXTERNAL MIDI gives GENERATE the space left of three equal tiles", "[snapshot][midi-fx]")
+{
+    MidiFxFixture fx;
+    fx.values.set("track.synthInput", fx.shell->state().trackScope(), GENERATE(0.0f, 1.0f));
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    const auto labelAt = [&](std::string_view text, float x) {
+        return std::ranges::any_of(fx.dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == text && c.rect.x == x;
+        });
+    };
+    CHECK(labelAt("GENERATE", 632)); // midpoint of 520…744
+    for (int i = 0; i < 3; ++i)
+        CHECK(labelAt("MIDI FX" + std::to_string(i + 1), tile(i).x + 10));
+
+    fx.tap({720, 448, 24, 88}); // space formerly occupied by the left edge of MIDI FX1
+    CHECK(fx.shell->strip().model().tab == "GENERATE");
+    fx.tap({752, 448, 16, 88});
+    CHECK(fx.shell->strip().model().tab == "MIDI FX1 : ARP");
+}
 
 TEST_CASE("midi fx: the TRACK MENU tiles bind the slot's values, open its page, toggle BYPASS", "[snapshot][midi-fx]")
 {
