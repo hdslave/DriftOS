@@ -331,3 +331,67 @@ TEST_CASE("XY FX sends pad flicks and gravity drops to the engine and follows th
     CHECK(values.get("xy.touch", 0) == 0);
     CHECK_FALSE(xy.rolling());
 }
+
+TEST_CASE("XY FX measures the last part of a flick even with a dense panel stream", "[app][xyfx][marble]")
+{
+    using K = hal::TouchEvent::Kind;
+    edit::CommandBus bus;
+    app::EngineHost engine(12, 4, 44100.0, app::EngineHost::ChannelMap::UnitCodecs);
+    app::GuiHost host(bus, &engine, {});
+    auto& values = host.router().values();
+    auto& xy = engine.engine().xyFx();
+    gui::DrawList dl;
+    const auto frame = [&](int ms) {
+        engine::AudioIO io;
+        io.frames = engine::kBlockFrames;
+        for (int i = 0; i < 12; ++i)
+            engine.engine().process(io);
+        host.router().frame(ms);
+        dl.clear();
+        host.shell().frame(dl, ms);
+    };
+    const auto sample = [&](K kind, int x, int y, int ms) {
+        host.touch({kind, x, y, 0, ms * 1'000'000LL}, ms);
+    };
+    REQUIRE(host.shell().open("xyfx"));
+    for (int i = 0; i < 10; ++i)
+        frame(1000 + i * 50);
+    sample(K::Down, 637, 367, 1500);
+    sample(K::Up, 637, 367, 1510);
+    frame(1512);
+    REQUIRE(values.get("xy.marble", 0) == 1);
+    REQUIRE(xy.releaseMs() == 1500);
+
+    // The same swipe at two reporting rates. The longer stream wraps the
+    // history. Its last 16 samples cover just 20 px after 8 px of lift wobble.
+    const int stride = GENERATE(1, 2);
+    CAPTURE(stride);
+    sample(K::Down, 212, 240, 1528);
+    for (int i = stride; i <= 50; i += stride)
+    {
+        sample(K::Move, 212 + 2 * i, 240, 1528 + 3 * i);
+        if (i % 6 == 0)
+            frame(1528 + 3 * i);
+    }
+    sample(K::Move, 304, 240, 1681);
+    const float x = values.get("xy.x", 0);
+    sample(K::Up, 304, 240, 1687);
+    frame(1700);
+    CHECK_FALSE(xy.held());
+    CHECK(xy.rolling());
+    CHECK(xy.x() > x);
+    CHECK(values.get("xy.x", 0) == xy.x());
+    const float after = xy.x();
+    frame(1718);
+    CHECK(values.get("xy.x", 0) > after);
+
+    // Catch it, swipe, then rest with a little drift before lifting.
+    sample(K::Down, 320, 240, 1730);
+    sample(K::Move, 240, 240, 1790);
+    frame(1800);
+    CHECK_FALSE(xy.rolling());
+    sample(K::Move, 244, 240, 1900);
+    sample(K::Up, 244, 240, 1906);
+    frame(1920);
+    CHECK_FALSE(xy.rolling());
+}

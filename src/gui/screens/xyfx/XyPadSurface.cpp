@@ -107,9 +107,9 @@ void XyPadSurface::drag(float x, float y, double nowMs, double sampleMs)
         moveTo(x, y, nowMs, sampleMs);
 }
 
-void XyPadSurface::addTrail(float x, float y, double nowMs, double sampleMs) const
+void XyPadSurface::addTrail(float x, float y, double nowMs) const
 {
-    trail_[trailAt_] = {x, y, nowMs, sampleMs};
+    trail_[trailAt_] = {x, y, nowMs};
     trailAt_ = (trailAt_ + 1) % trail_.size();
     lastMoveMs_ = nowMs;
 }
@@ -121,8 +121,9 @@ void XyPadSurface::moveTo(float x, float y, double nowMs, double sampleMs)
     const float fy = std::clamp(1.0f - (y - area.y) / area.h, 0.0f, 1.0f);
     set(keys_.x, fx);
     set(keys_.y, fy);
-    addTrail(fx, fy, nowMs, sampleMs);
-    strokePoints_ = std::min(strokePoints_ + 1, trail_.size());
+    addTrail(fx, fy, nowMs);
+    stroke_[strokePoints_ % stroke_.size()] = {fx, fy, sampleMs};
+    ++strokePoints_;
 }
 
 void XyPadSurface::release(double liftMs)
@@ -141,16 +142,16 @@ void XyPadSurface::release(double liftMs)
     // Measure just the end of this stroke, using input timestamps even
     // when several samples arrive in one UI frame. A pause catches it.
     const auto recent = [&](std::size_t n) -> const TrailPoint& {
-        return trail_[(trailAt_ + trail_.size() - n) % trail_.size()];
+        return stroke_[(strokePoints_ - n) % stroke_.size()];
     };
     const auto& end = recent(1);
     std::size_t n = 1;
-    while (n < strokePoints_ && end.sampleMs - recent(n + 1).sampleMs <= 85.0)
+    while (n < std::min(strokePoints_, stroke_.size()) && end.ms - recent(n + 1).ms <= 85.0)
         ++n;
     const auto& start = recent(n);
     const float dx = end.x - start.x, dy = end.y - start.y;
     const float distance = std::hypot(dx * travel().w, dy * travel().h);
-    const double pause = liftMs - end.sampleMs;
+    const double pause = liftMs - end.ms;
     if (pause < 0.0)
         return;
     if (distance <= kTapSlop || pause >= 95.0)
@@ -161,7 +162,7 @@ void XyPadSurface::release(double liftMs)
     }
     // Cap the vector in screen space so even a fast diagonal keeps its angle.
     // Ease into a gentle roll just beyond the panel's tap slop.
-    const float rate = 1000.0f / static_cast<float>(std::max(16.0, end.sampleMs - start.sampleMs));
+    const float rate = 1000.0f / static_cast<float>(std::max(16.0, end.ms - start.ms));
     const float coast = static_cast<float>(std::min(1.0, (95.0 - pause) / 70.0));
     const float strength = std::min(1.0f, (distance - kTapSlop) / kTapSlop);
     const float scale = std::min(rate, 2000.0f / distance) * coast * strength;
@@ -197,7 +198,7 @@ void XyPadSurface::draw(DrawList& dl, const UiContext& ctx, bool plays) const
     const float x = get(keys_.x), y = get(keys_.y);
     const bool marble = get(keys_.marble) >= 0.5f;
     if (marble && ! touching_ && drawnX_ >= 0 && (drawnX_ != x || drawnY_ != y) && ! host_->state().reduceMotion)
-        addTrail(x, y, ctx.nowMs, 0.0);
+        addTrail(x, y, ctx.nowMs);
     drawnX_ = x;
     drawnY_ = y;
     drawnPulse_ = pulse(ctx.nowMs, plays);
