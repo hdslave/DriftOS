@@ -365,7 +365,7 @@ TEST_CASE("xyfx: a knob turn sounds for a moment; the touch strip in XY mode pla
     CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03));
 }
 
-TEST_CASE("xyfx: only the master pad starts PHASER at 0.50 Hz", "[xyfx][phaser]")
+TEST_CASE("xyfx: master and deck pads start PHASER at 0.50 Hz", "[xyfx][phaser]")
 {
     using namespace engine::fxbank;
     constexpr int phaser = xyIndexOf("PHASER");
@@ -383,8 +383,12 @@ TEST_CASE("xyfx: only the master pad starts PHASER at 0.50 Hz", "[xyfx][phaser]"
     CHECK(master.knobX() == 0);
 
     XyFx deck;
-    deck.build(::fx::EffectRegistry::builtin(), XyFx::Pad::Deck);
-    CHECK(::fx::stepIndex(deck.knobDefault(phaser, 0), rate) == 200);
+    deck.build(::fx::EffectRegistry::builtin());
+    CHECK(::fx::stepIndex(deck.knobDefault(phaser, 0), rate) == 50);
+
+    const auto* slotRate = ::fx::paramByK(::fx::kPhaserParamSet, 0);
+    REQUIRE(slotRate != nullptr);
+    CHECK(::fx::stepIndex(::fx::defaultFor(*slotRate, ::fx::kSlotMaster), rate) == 200);
 }
 
 TEST_CASE("xyfx: every listed effect is a registered master type and runs without blowing up", "[xyfx]")
