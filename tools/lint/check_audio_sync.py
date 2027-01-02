@@ -177,11 +177,30 @@ def paired(roots):
     return (left, right), approved
 
 
+def revision(app, files, processors):
+    """Derive the same ID from either checkout, even on an offline build host."""
+    approved = json.loads(files[LOCK])
+    index = APPS.index(app)
+    entries = {}
+    for path, hashes in approved.items():
+        pair = hashes.split()
+        if len(pair) != 2 or digest(files.get(path)) != pair[index]:
+            raise ValueError(f"{app}: unreviewed adapter change in {path}")
+        entries[path] = hashes
+    for path, data in {**files, **processors}.items():
+        if path not in approved and path != LOCK:
+            # The slot checker canonicalizes the two Ducker selector layouts.
+            if not isinstance(data, bytes):
+                data = json.dumps(data, sort_keys=True).encode()
+            entries[path] = digest(data)
+    return digest(json.dumps(entries, sort_keys=True).encode())[:16]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("driftos", type=Path)
-    parser.add_argument("driftmix", type=Path)
+    parser.add_argument("checkout", type=Path, nargs="+", help="DriftOS then DriftMix, or one checkout with --id")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--id", choices=APPS, help="print just the audio ID from one checkout")
     mode.add_argument("--from", dest="source", choices=APPS, help="preview shared changes from this checkout")
     mode.add_argument("--review-adapter", action="append", metavar="PATH",
                       help="record both versions of one existing specialization after reviewing its diff")
@@ -190,7 +209,15 @@ def main():
     args = parser.parse_args()
     if bool(args.source) != bool(args.base) or (args.write and not args.source):
         parser.error("use --from APP --base REF [--write]")
-    roots = (args.driftos.resolve(), args.driftmix.resolve())
+    roots = tuple(root.resolve() for root in args.checkout)
+    if args.id:
+        if len(roots) != 1:
+            parser.error("--id requires exactly one checkout")
+        print(revision(args.id, inventory(roots[0]), slots(roots[0], args.id)))
+        return
+    if len(roots) != 2:
+        parser.error("supply the DriftOS and DriftMix checkout paths")
+
     if roots[0] == roots[1]:
         parser.error("use two different checkouts")
     maps, approved = paired(roots)
@@ -213,16 +240,11 @@ def main():
     errors = [*verify(*maps, approved), *routing(*maps), *differences(*processors)]
     if errors:
         sys.exit("\n".join(errors) + "\nReconcile both checkouts. See CONTRIBUTING.md.")
-    # Version the actual source including both sides of reviewed differences.
-    content = hashlib.sha256()
-    paths = set()
-    for root, app, files, fx in zip(roots, APPS, maps, processors):
-        for p in fx:
-            files[p] = (root / p).read_bytes()
-        for p, data in sorted(files.items()):
-            content.update(f"{app}/{p}\0{digest(data)}\n".encode())
-            paths.add(p)
-    print(f"Audio pair {content.hexdigest()[:16]} across {len(paths)} paths, {len(approved)} reviewed adapters.")
+    ids = [revision(*parts) for parts in zip(APPS, maps, processors)]
+    if ids[0] != ids[1]:
+        sys.exit(f"Inconsistent audio IDs: {ids}")
+    paths = set().union(*maps, *processors)
+    print(f"Audio pair {ids[0]} across {len(paths)} paths, {len(approved)} reviewed adapters.")
 
 
 if __name__ == "__main__":

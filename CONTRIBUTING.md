@@ -45,6 +45,7 @@ Run from either checkout with both paths in this order. Local edits count.
 python3 -B tools/lint/check_audio_sync.py /path/to/DriftOS /path/to/DriftMix
 ```
 
+An offline build can also print its own ID with `python3 -B tools/lint/check_audio_sync.py --id OS .`.
 Record the printed audio pair ID and both Git revisions with listening tests. The ID covers the actual
 sources and tests, including the reviewed differences. A matching version number on the two apps alone
 does not establish audio parity.

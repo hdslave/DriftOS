@@ -1,10 +1,11 @@
 """Regression tests for paired edits, version checks and the PR scope filter."""
+import json
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from check_audio_sync import SECTIONS, audio_changes, boundaries, review, routing, transfer, verify
+from check_audio_sync import LOCK, SECTIONS, audio_changes, boundaries, review, revision, routing, transfer, verify
 
 
 class AudioPair(unittest.TestCase):
@@ -55,6 +56,18 @@ class AudioPair(unittest.TestCase):
             with self.assertRaises(ValueError):
                 transfer(self.source, self.peer, "HEAD", [self.lfo], True)
             self.assertEqual((self.peer / self.lfo).read_bytes(), b"old")
+
+    def test_each_build_can_identify_its_audio_offline(self):
+        left = {"deck": b"same", "strips": b"16", "sampler": b"only"}
+        right = {"deck": b"same", "strips": b"4"}
+        left[LOCK] = right[LOCK] = json.dumps(boundaries(left, right)).encode()
+        first = revision("DriftOS", left, {})
+        self.assertEqual(first, revision("DriftMix", right, {}))
+        right["deck"] = b"changed"
+        self.assertNotEqual(first, revision("DriftMix", right, {}))
+        right["strips"] = b"other"
+        with self.assertRaises(ValueError):
+            revision("DriftMix", right, {})
 
     def test_review_is_specific_to_both_versions(self):
         left, right = {"mixer": b"16", "clock": b"internal"}, {"mixer": b"4"}
