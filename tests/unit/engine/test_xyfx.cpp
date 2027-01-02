@@ -11,6 +11,7 @@
 #include "engine/fx/SweepKernels.h"
 #include "engine/fx/XyFx.h"
 #include "fx/EffectRegistry.h"
+#include "fx/Knobs.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -362,6 +363,28 @@ TEST_CASE("xyfx: a knob turn sounds for a moment; the touch strip in XY mode pla
     CHECK(r.e->xyFx().y() == Catch::Approx(5.0f / 127.0f));
     r.strip(5, false);
     CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03));
+}
+
+TEST_CASE("xyfx: only the master pad starts PHASER at 0.50 Hz", "[xyfx][phaser]")
+{
+    using namespace engine::fxbank;
+    constexpr int phaser = xyIndexOf("PHASER");
+    static_assert(phaser >= 0);
+    const auto rate = ::fx::freeGrid(::fx::Family::Phaser); // hundredths of a hertz
+    Rig r;
+    r.set(XyField::Effect, phaser);
+    r.run(engine::kBlockFrames);
+    const auto& master = r.e->xyFx();
+    CHECK(master.knobX() == 3);
+    CHECK(master.knobY() == 4);
+    CHECK(::fx::stepIndex(master.knobDefault(phaser, 0), rate) == 50);
+    r.set(XyField::XParam, 0); // a custom axis can still take over RATE
+    r.run(engine::kBlockFrames);
+    CHECK(master.knobX() == 0);
+
+    XyFx deck;
+    deck.build(::fx::EffectRegistry::builtin(), XyFx::Pad::Deck);
+    CHECK(::fx::stepIndex(deck.knobDefault(phaser, 0), rate) == 200);
 }
 
 TEST_CASE("xyfx: every listed effect is a registered master type and runs without blowing up", "[xyfx]")
