@@ -665,18 +665,14 @@ Choose sounds in **BROWSE** and manage files in **FILES**. Both use the same pre
 
 ![Green PREVIEW means you’re auditioning a file. Push the selector to load it.](images/browse-track3.png)
 
-1. Select a Sample track on HOME. Hold SHIFT and push the selector. BROWSE opens at the linked file or the last view for an empty track. Use **ASSIGNED SAMPLE** to find the file again.
-2. Choose **BROWSE BY > SEARCH**. Enter part of a name or try **loop bpm:117-123**. Tap **123** for the colon, then **GO** to search. Use **BACK** for the folder tree.
-3. **SORT** by name, size or newest. Drag to scroll. Enable PREVIEW. On SP-16 use **SETTING > PREVIEW MONITOR > HEADPHONES** to keep previews out of MAIN and resamples. Without a headphone bus they play on MAIN.
-4. Set **LOAD TO**. TRACK loads one file. SLICES resets the slice layout. FOLDER TO TRACKS fills tracks from this one onwards. In a search, only matching files in the chosen folder load.
+1. On HOME select a Sample track. Hold SHIFT and push the selector for its file or the last view. **ASSIGNED SAMPLE** finds the file again.
+2. Open **BROWSE BY > SEARCH**. Try **loop bpm:117-123**. Tap **123** for the colon and **GO** to search. Press **BACK** for folders.
+3. Drag to scroll. **SORT** by name, size or newest. Turn on PREVIEW. **SETTING > PREVIEW MONITOR > HEADPHONES** keeps previews out of MAIN and resamples. Without a headphone bus they play on MAIN.
+4. Under **LOAD TO**, TRACK loads one file. SLICES resets the slices. FOLDER TO TRACKS fills tracks from here with matching files in this folder.
 
-Hold **SHIFT** and push the selector on a sample to toggle **FAV**. **BROWSE BY** lists favorites, the last 64 loads and sound groups. Match the project tempo within three BPM, with or without a key in the filename.
+Hold **SHIFT** and push the selector on a sample to toggle **FAV**. **BROWSE BY** lists favorites, the last 64 loads, sound groups and tempo or tempo + key matches.
 
-### Library locations
-
-Browse Samples, Recordings, RenderedAudio and other mounted locations. Preview or load WAV, AIFF, FLAC and MP3. Hidden files stay hidden. You can browse during loading.
-
-Samples longer than 40 seconds play from the drive. See [[storage]].
+Browse Samples, Recordings, RenderedAudio and mounted drives, even while loading. Hidden files stay hidden. Preview or load WAV, AIFF, FLAC and MP3. Samples over 40 seconds play from the drive. See [[storage]].
 
 > **UNLOAD TRACK** in SAMPLE ACTIONS clears a pad for a new take. **MOVE TO TRASH** acts on the file itself.
 
