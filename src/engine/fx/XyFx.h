@@ -23,11 +23,10 @@
 // A pair (FILTER / REVERB, FILTER / DELAY) runs two effects in series on two Master processors: knobs 0–5 are the
 // first's, 6–11 the second's (kXyKnobs); by default X sweeps the filter and Y the second effect's MIX.
 //
-// Effects start from their Master-slot defaults, with full-wet MIX where marked and a slower PHASER on the master
-// pad (see build()). X and Y override the knobs named by XParam / YParam (−1 = the effect's kx / ky, kXyAxisOff
-// = the axis moves nothing). The fields arrive as ControlId::Xy
-// (bridge, block start), the strip stream through onStrip (ControlId::RibbonStrip while Strip is on, instead of the
-// ribbon).
+// Both master and deck pads start from the Master-slot defaults, with full-wet MIX where marked and PHASER at
+// 0.50 Hz. XParam and YParam override the assigned knobs (−1 = the effect's kx / ky, kXyAxisOff = no assignment).
+// The fields arrive as ControlId::Xy at block start. With STRIP on, onStrip takes ControlId::RibbonStrip instead
+// of the ribbon.
 //
 // Real-time: process() and the setters allocate nothing; build() / prepare() run on the message thread.
 #pragma once
@@ -165,9 +164,8 @@ public:
     static constexpr double kFadeSeconds = 0.010, kNudgeSeconds = 0.6;
     static constexpr int kOptions = 16; // 0–7 the effect's own, 8–15 a pair's second effect's
 
-    enum class Pad { Master, Deck };
-    // Message thread: the effects' Master processors and the defaults for this pad.
-    void build(const ::fx::EffectRegistry& registry, Pad pad = Pad::Master);
+    // Message thread: the effects' Master processors and their XY defaults.
+    void build(const ::fx::EffectRegistry& registry);
     bool prepare(double sampleRate, int maxBlock);
 
     // Audio thread, block start.

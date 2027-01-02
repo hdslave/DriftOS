@@ -105,7 +105,7 @@ DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t fra
     reach_ = shifter_->geometry().window * 3 + 8 * kBlockFrames; // (at the highest key; and a block's)
     for (auto& in : shiftIn_)
         in.resize(static_cast<std::size_t>(shifter_->maxInputFrames())); // rt-ok: as above
-    pad_->build(::fx::EffectRegistry::builtin(), fxbank::XyFx::Pad::Deck);
+    pad_->build(::fx::EffectRegistry::builtin());
     pad_->prepare(base::kEngineRate, kBlockFrames);
     pad_->setContext(&padContext_);
     pad_->setBlock(&padBlock_);
