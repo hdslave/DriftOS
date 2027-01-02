@@ -257,6 +257,10 @@ public:
                 out.push_back(std::move(pkg)); // OPEN imports a package as a new project
             }
         }
+        // Document listed the boot stick's old Projects folder as spelled on disk. On FAT, foldersOn's
+        // default spelling can open that same folder a second time (for example, PROJECTS).
+        if (! bootStickLabel.empty())
+            listed.insert((session / pj::kUsbProjectsFolder).lexically_normal());
         for (auto& usb : onUsb(volumes, listed))
             out.push_back(std::move(usb)); // native USB bundles open and save in place
         for (auto& stock : stockOnVolumes(volumes)) // the stock disk's and sticks' projects and packages (PRJ-060)
