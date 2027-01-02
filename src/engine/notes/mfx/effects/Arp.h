@@ -44,7 +44,7 @@ static_assert(sizeof(State) <= kStateBytes);
 inline void init(void* st) noexcept { std::construct_at(static_cast<State*>(st)); }
 
 // The played order of the held notes: entry = held index | octave << 5.
-inline int sequence(const State& s, int mode, int octaves, std::uint8_t* out) noexcept
+inline int sequence(const State& s, int mode, int octaves, std::uint8_t* out, bool played = false) noexcept
 {
     int idx[kHeld], m = 0;
     for (int i = 0; i < s.n; ++i)
@@ -54,7 +54,7 @@ inline int sequence(const State& s, int mode, int octaves, std::uint8_t* out) no
         {
             const auto& a = s.h[idx[j - 1]];
             const auto& b = s.h[idx[j]];
-            const bool swap = mode == Played ? b.order < a.order
+            const bool swap = (played || mode == Played) ? b.order < a.order
                                              : (b.e.key < a.e.key || (b.e.key == a.e.key && b.order < a.order));
             if (! swap)
                 break;
@@ -67,6 +67,12 @@ inline int sequence(const State& s, int mode, int octaves, std::uint8_t* out) no
                 out[k++] = static_cast<std::uint8_t>(idx[i] | o << 5);
     if (mode == Down)
         std::reverse(out, out + k);
+    if (mode == Alternate && k > 1)
+    {
+        const int up = k;
+        for (int i = up - 1; i >= 0; --i)
+            out[k++] = out[i];
+    }
     if (mode == UpDown && k > 2)
     {
         const int up = k;
@@ -111,7 +117,7 @@ inline void process(void* sv, const int* p, const Ctx& c, Rng& rng, const Ev* in
         const std::int64_t now = c.t0 + off;
         expire(now + 1);
         std::uint8_t seq[kHeld * kMaxOctaves * 2];
-        const int k = sequence(s, p[Mode], octaves, seq);
+        const int k = sequence(s, p[Mode], octaves, seq, p[Order] != 0);
         if (k == 0)
         {
             s.missedAt = now;

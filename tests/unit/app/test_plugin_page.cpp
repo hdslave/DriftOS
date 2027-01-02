@@ -796,7 +796,7 @@ TEST_CASE("plugin page: a plug-in opens BROWSE for a file, gets the one the play
     draw();
     REQUIRE(shell.command({"browse.search.clap"}));
     draw();
-    REQUIRE(browser()->title == "TEXT: \"clap\"");
+    REQUIRE(browser()->title == "SEARCH: \"clap\"");
     REQUIRE(shell.open("track.plugin"));
     draw();
     REQUIRE(fx.askMenu(2, "Kick", kick.c_str(), "wav"));

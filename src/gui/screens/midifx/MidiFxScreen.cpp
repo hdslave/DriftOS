@@ -287,6 +287,7 @@ private:
             return;
         const int slot = selectedOf(*v);
         ListRequest r;
+        r.touchScroll = true;
         r.title = kMidiFxTitles[static_cast<std::size_t>(slot)];
         r.items.push_back({"NONE", {}, {}, 0});
         for (const auto& d : fxp::all())
@@ -344,7 +345,10 @@ private:
         std::array<int, fxp::kValues> cols {};
         const int n = MidiFxKnobs::columns(type, slot.values, cols);
         if (n > kKnobs)
-            dl.text(240, 404, Align::Left, TextStyleId::Caption, p.text3, "SHIFT");
+        {
+            constexpr auto first = valueRect(0), second = valueRect(kKnobs);
+            dl.text(first.x, CapMid{(first.bottom() + second.y) / 2}, Align::Left, TextStyleId::Caption, p.text2, "SHIFT");
+        }
         for (int i = 0; i < n; ++i)
         {
             const int k = cols[static_cast<std::size_t>(i)];

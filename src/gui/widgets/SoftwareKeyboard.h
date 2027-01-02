@@ -46,7 +46,7 @@ public:
     // Backspace, Done, Left, Right through `kind`).
     std::string_view press(int index) noexcept;
 
-    bool shift = false, digits = false, doneEnabled = true;
+    bool shift = false, digits = false, doneEnabled = true, searchFields = false;
     int pressedKey = -1;
     double pressedAtMs = -1e9;
     std::string_view doneLabel = "DONE";

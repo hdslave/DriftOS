@@ -791,8 +791,20 @@ void Update::track(Node& node, const model::Track& to, const model::Track& from,
             };
             group(is.type == was.type && is.values == was.values && is.bypass == was.bypass, "MIDI FX", where + " › Sp16MidiFx", [&] {
                 const auto* d = is.type == 0 ? nullptr : params::midifx::def(static_cast<params::midifx::Type>(is.type));
-                if (d == nullptr || d->treeName.empty())
+                if (d == nullptr || d->type > params::midifx::Type::Chance || d->treeName.empty())
                     return false;
+                // Keep extension fields and child nodes when editing a recognized effect in place.
+                for (auto& slot : chain->children)
+                    if (slot.type == "Slot" && integer(&slot, "index", -1) == s &&
+                        string(&slot, "type") == d->treeName)
+                    {
+                        for (int k = 0; k < d->count; ++k)
+                            if (is.values[static_cast<std::size_t>(k)] != was.values[static_cast<std::size_t>(k)])
+                                set(slot, "p" + std::to_string(k), is.values[static_cast<std::size_t>(k)]);
+                        if (is.bypass != was.bypass)
+                            set(slot, "bBypass", is.bypass ? 1 : 0);
+                        return true;
+                    }
                 drop();
                 Node slot {"Slot", {{"index", Var::ofInt(s)}, {"type", Var::ofString(std::string(d->treeName))}}, {}};
                 for (int k = 0; k < d->count; ++k)

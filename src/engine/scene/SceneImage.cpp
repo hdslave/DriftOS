@@ -147,6 +147,9 @@ notes::mfx::TrackImage midiFxOf(const model::Track& t) noexcept
                                                                    : params::midifx::Type::None;
         dst.type = static_cast<std::uint8_t>(type);
         dst.bypass = src.bypass;
+        if (type == params::midifx::Type::Grid)
+            for (std::size_t j = 0; j < dst.groove.size(); ++j)
+                dst.groove[j] = params::midifx::clampValue(type, 1 + static_cast<int>(j % 4), src.groove[j]);
         for (int v = 0; v < model::kMidiFxValues; ++v)
             dst.values[static_cast<std::size_t>(v)] =
                 params::midifx::clampValue(type, v, src.values[static_cast<std::size_t>(v)]);

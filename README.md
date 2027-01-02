@@ -379,8 +379,11 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
 - **BROWSE starts at the track's sample**. From a SAMPLE track, by TRACK MENU › BROWSE, SHIFT + pushing the
   selector on HOME or a BROWSE key, BROWSE opens the folder that holds the track's sample, on the library or a
   stick, with the file focused. On an empty track, or when the sample's file was moved or deleted, it opens where
-  you last left it; the first time after power-on, at the locations. A TEXT search stays on its results until
-  FILTER TYPE goes back to FOLDER.
+  you last left it; the first time after power-on, at the locations. Search results stay open until
+  you press **BACK** or choose **BROWSE BY › FOLDERS**.
+- **[Sample search](docs/sample-search.md)**. Hold SHIFT and push the selector on a file to toggle its FAV mark.
+  BROWSE BY opens favorites, recent loads, sound groups and matches for the project tempo and key.
+  In SEARCH, use the **123** keyboard for queries such as `kind:loop bpm:117-123`.
 
 ### Mixer and MIDI controls
 
@@ -692,8 +695,9 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   that choice alone. Old machine-wide PAD VELOCITY settings are ignored. PAD CURVE still shapes the pads.
 - **EXTERNAL MIDI velocity** defaults to 100 for pads and steps. Set the track's NOTE velocity to OFF
   to follow the pad or step velocity. Set a step's own VELOCITY lock to OFF to silence its notes.
-- **MIDI FX** from tristantinus's EMBER16: three slots in series on EXTERNAL MIDI
-  and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
+- **[MIDI FX](docs/performance-midi.md)**. EXTERNAL MIDI and PLUGIN tracks have three slots per scene.
+  Choose from 17 effects, including HARMONIZER, QUANTIZER, STRUM, HUMANIZE, CHANCE, UNISON, PLAY FX,
+  MIDI DELAY and GRID GROOVE. The first 13 follow tristantinus's EMBER16. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
   SELECT FX, BYPASS, PATTERN OFF and FREEZE TO PATTERN. Hold SHIFT for values past the sixth. PATTERN OFF plays the
   current pattern's steps dry. FREEZE TO PATTERN (EXTERNAL MIDI tracks) writes what the effects play into the next
@@ -1692,7 +1696,7 @@ It opens the matching release source archive or the exact commit for a developme
 | Right-click | Press and release the selector |
 
 When a text field opens, type or paste directly from your computer. For example,
-choose **BROWSE › FILTER TYPE › TEXT**, type a sample name and press **Enter** to search.
+choose **BROWSE › BROWSE BY › SEARCH**, type a sample name and press **Enter** to search.
 **Escape** cancels. You can still click the on-screen keyboard.
 
 One browser tab controls the screen at a time. The physical touch panel takes priority.

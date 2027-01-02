@@ -18,6 +18,7 @@
 
 #include "params/MidiFx.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -69,6 +70,8 @@ struct Ctx
     bool playing = false, started = false;
     int keyRoot = -1;          // MASTER KEY pitch class (−1 = off): scale-aware pitch steps
     bool keyMinor = false;
+    const int* groove = nullptr;
+    int gridLead = 0;
     std::uint32_t* nextId = nullptr;
     std::uint32_t newId() const noexcept { return ++*nextId; }
     double samplesPerMs() const noexcept { return sampleRate / 1000.0; }
@@ -110,7 +113,10 @@ struct Queue
     };
     Q q[kQueue];
     int n = 0, drops = 0;
-    void clear() noexcept { n = 0; }
+    struct Child { std::uint32_t owner, id; };
+    Child voices[kQueue] {};
+    int children = 0;
+    void clear() noexcept { n = children = 0; }
     void push(const Ev& e, double wait, bool synced, std::int64_t born = 0) noexcept
     {
         if (n >= kQueue)
@@ -138,13 +144,16 @@ struct Queue
     // The release of held note `id` left the slot at `now` while its start still waits here (the slot's SHIFT or SWING
     // changed, or the slot was bypassed or given another effect, in between): the start becomes a note as long as the
     // key was held, and the release is spent. False when no such start waits.
+    static std::int32_t heldLength(std::int64_t born, std::int64_t now) noexcept
+    {
+        return static_cast<std::int32_t>(std::clamp<std::int64_t>(now - born, 32, INT32_MAX));
+    }
     bool adoptRelease(std::uint32_t id, std::int64_t now) noexcept
     {
         for (int i = 0; i < n; ++i)
             if (q[i].e.kind == On && q[i].e.id == id && q[i].e.len < 0)
             {
-                const std::int64_t held = now - q[i].born;
-                q[i].e.len = static_cast<std::int32_t>(held < 32 ? 32 : held > INT32_MAX ? INT32_MAX : held);
+                q[i].e.len = heldLength(q[i].born, now);
                 return true;
             }
         return false;
@@ -182,8 +191,29 @@ public:
         else
             q_.push(e, s, true, c_.t0 + e.off);
     }
+    void child(const Ev& e, std::uint32_t owner) noexcept
+    {
+        if (e.len < 0)
+        {
+            if (q_.children == kQueue || n_ == cap_) { ++drops; return; }
+            q_.voices[q_.children++] = {owner, e.id};
+        }
+        now(e);
+    }
+    void releaseChildren(Ev e) noexcept
+    {
+        const auto owner = e.id;
+        for (int i = q_.children - 1; i >= 0; --i)
+            if (q_.voices[i].owner == owner)
+            {
+                e.id = q_.voices[i].id;
+                q_.voices[i] = q_.voices[--q_.children];
+                now(e);
+            }
+    }
     void now(const Ev& e) noexcept { put(e, e.off); }
-    void put(const Ev& e, int off) noexcept
+    void put(const Ev& e, int off) noexcept { put(e, off, c_.t0 + e.off); }
+    void put(const Ev& e, int off, std::int64_t born) noexcept
     {
         if (n_ >= cap_)
         { // full: an Off replaces the latest On
@@ -200,7 +230,38 @@ public:
         }
         out_[n_] = e;
         out_[n_].off = off;
+        if (e.kind == On && e.len < 0)
+        {
+            born_[n_] = born;
+            held_ = true;
+        }
         ++n_;
+    }
+    // A delayed attack may already have left the queue when its release overtakes it. Pair
+    // them before sorting (Off precedes On at equal offsets) and keep the actual held time.
+    void pairReleases() noexcept
+    {
+        if (!held_ || n_ < 2)
+            return;
+        bool spent = false;
+        for (int i = 0; i < n_; ++i)
+        {
+            auto& release = out_[i];
+            if (release.kind != Off)
+                continue;
+            for (int j = 0; j < n_; ++j)
+            {
+                auto& attack = out_[j];
+                if (attack.id != release.id || attack.kind != On || attack.len >= 0 || attack.off < release.off)
+                    continue;
+                attack.len = Queue::heldLength(born_[j], c_.t0 + release.off);
+                release.off = -1;
+                spent = true;
+                break;
+            }
+        }
+        if (spent)
+            n_ = static_cast<int>(std::remove_if(out_, out_ + n_, [](const Ev& e) { return e.off < 0; }) - out_);
     }
     int count() const noexcept { return n_; }
     void keep(int n) noexcept { n_ = n < n_ ? n : n_; } // the first n events stay
@@ -209,6 +270,8 @@ public:
     int drops = 0;
 
 private:
+    std::int64_t born_[kBlockMax]; // only written and read for held attacks
+    bool held_ = false;
     Ev* out_;
     int cap_, n_ = 0;
     Queue& q_;
@@ -249,6 +312,8 @@ struct Slot
 {
     const Kernel* kernel = nullptr;
     int values[kValues] {};
+    std::array<int, 64> groove {};
+    int gridLead = 0;
     Queue queue;
     Rng rng;
     std::uint32_t seed = 1;
@@ -276,7 +341,7 @@ struct Chain
     bool pending() const noexcept
     {
         for (const auto& s : slot)
-            if (s.queue.n > 0)
+            if (s.queue.n > 0 || s.queue.children > 0)
                 return true;
         return false;
     }

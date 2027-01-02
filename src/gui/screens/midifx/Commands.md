@@ -12,6 +12,6 @@ Every command works on the UI's selection: the selected track, the current scene
 
 After a freeze into another pattern the page sends `scene.queue` (a = scene, b = the target); the report's UNDO sends `edit.undo` and `scene.queue` back to the source.
 
-Popups opened: SELECT FX (a list: NONE, then the eight effects; its choice sends `midiFx.setType`), the FREEZE TO PATTERN report (UNDO / OK), its refusal (OK) and the REPLACE question (CANCEL / REPLACE).
+Popups opened: SELECT FX (a list: NONE, then 17 effects, swipe to scroll or turn the selector; its choice sends `midiFx.setType`), the FREEZE TO PATTERN report (UNDO / OK), its refusal (OK) and the REPLACE question (CANCEL / REPLACE).
 
 The strip's keys `midiFx.<slot>.<value>` (1-based) are the page's own (MidiFxKnobs.h), not parameters: a turn sends `midiFx.setValue`.

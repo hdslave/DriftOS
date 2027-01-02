@@ -361,6 +361,7 @@ APP_MODEL_STRUCT(MidiFxSlot)
 APP_FIELD(MidiFxSlot, type,   1, "")
 APP_FIELD(MidiFxSlot, values, 2, "")
 APP_FIELD(MidiFxSlot, bypass, 3, "")
+APP_FIELD(MidiFxSlot, groove, 4, "")
 APP_MODEL_END(MidiFxSlot)
 
 APP_MODEL_STRUCT(Track)

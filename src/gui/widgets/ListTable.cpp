@@ -97,7 +97,10 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     if (r.kind == TreeRowModel::Kind::File)
     {
         constexpr std::string_view previewLabel = "\xE2\x96\xB6 PREVIEW";
-        const float badgeLeft = kX + kW - (r.assigned ? 100.0f : r.usb ? 64.0f : 16.0f);
+        const float badgeRight = kX + kW - (r.assigned ? 100.0f : r.usb ? 64.0f : 16.0f);
+        const float badgeWidth = r.badge.empty() ? 0 : textW(ctx, TextStyleId::Caption, r.badge) + 16;
+        // Leave room for the file badge after either the folder's filename or a search hit's path.
+        const float badgeLeft = badgeRight - (r.badge.empty() ? 0 : badgeWidth + 12);
         const float textRight = r.value.empty() ? badgeLeft : kX + 520 - 12;
         const float previewWidth = focused && previewing ? textW(ctx, TextStyleId::Caption, previewLabel) + 16 : 0;
         const auto name = TrackTile::middleTruncate(r.name, textRight - (ix + 28) - previewWidth, style,
@@ -117,6 +120,11 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
             const auto value = TrackTile::middleTruncate(r.value, badgeLeft - kValueX, TextStyleId::Body,
                                                         ctx.measure, fit, sizeof fit);
             dl.text(kValueX, CapMid{ry + 22}, Align::Left, TextStyleId::Body, p.text2, value);
+        }
+        if (! r.badge.empty())
+        {
+            dl.fill({badgeRight - badgeWidth, ry + 11, badgeWidth, 22}, p.surface3, tk::radiusXs);
+            dl.text(badgeRight - badgeWidth / 2, CapMid{ry + 22}, Align::Centre, TextStyleId::Caption, p.accent, r.badge);
         }
         if (r.usb)
             dl.text(kX + kW - 28, CapMid{ry + 22}, Align::Right, TextStyleId::Caption, p.text3, "USB");
