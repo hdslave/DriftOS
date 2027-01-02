@@ -1165,7 +1165,18 @@ private:
                 if (! visible(x0, y0, x1, y1))
                     continue;
                 cut(&c);
-                if (c.image->turn == 0)
+                if (c.image->smoothRing())
+                {
+                    // Split at the centre of the repeated texel. Both quads see the same colour there,
+                    // even on GLES2 where a non-power-of-two texture must clamp at its edges.
+                    const float w = c.image->width, start = c.image->turn + c.image->offset();
+                    const float span = w - 2, end = start + span, split = w - 0.5f;
+                    const float seam = end <= split ? x1 : x0 + (split - start) * (x1 - x0) / span;
+                    quad(x0, y0, seam, y1, start / w, 0, std::min(end, split) / w, 1, 0, 0, 0, 0, 0, -1, c.argb);
+                    if (end > split)
+                        quad(seam, y0, x1, y1, 0.5f / w, 0, (end - (w - 1)) / w, 1, 0, 0, 0, 0, 0, -1, c.argb);
+                }
+                else if (c.image->turn == 0)
                     quad(x0, y0, x1, y1, 0, 0, 1, 1, 0, 0, 0, 0, 0, -1, c.argb);
                 else // the ring from its turn to its end, then from its start
                 {

@@ -20,6 +20,7 @@
 #include "app/EngineHost.h"
 #include "app/PluginReleases.h"
 #include "app/PluginHost.h"
+#include "app/ProjectAudioReady.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
 #include "app/UiRouter.h"
@@ -168,7 +169,7 @@ public:
     {
         recoverSticks();
         tidyImported();
-        return scanProjects(doc_.projectFolders(), doc_.place().inside(), stockVolumes(), sort);
+        return scanProjects(doc_.projectFolders(), doc_.place().inside(), doc_.place().session(), stockVolumes(), sort);
     }
 
     void requestList(ProjectSort sort, bool scenes, Listed done) override
@@ -189,10 +190,12 @@ public:
         // the platform's volume list, or a screen that may have closed by the time it finishes.
         auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
         samples_->workers().run([rows, sort, scenes, folders = scenes ? sceneFolders() : doc_.projectFolders(),
-                                 inside = doc_.place().inside(), volumes = stockVolumes()] {
+                                 inside = doc_.place().inside(), session = doc_.place().session(),
+                                 volumes = stockVolumes()] {
             try
             {
-                rows->emplace(scenes ? scanScenes(folders, volumes) : scanProjects(folders, inside, volumes, sort));
+                rows->emplace(scenes ? scanScenes(folders, volumes)
+                                     : scanProjects(folders, inside, session, volumes, sort));
             }
             catch (...)
             {
@@ -208,10 +211,20 @@ public:
         });
     }
 
-    // `folders`: Document::projectFolders(). `inside`: SavePlace::inside().
+    // The session's own folders (including the bound data folder) are scanned before onUsb skips duplicate paths.
+    // Only a USB start gives those folders a stick label. SAVE TO can point at a different disk.
     static std::vector<ProjectEntry> scanProjects(const std::vector<fs::path>& folders, const fs::path& inside,
-                                                  const std::vector<hal::Volume>& volumes, ProjectSort sort)
+                                                  const fs::path& session, const std::vector<hal::Volume>& volumes,
+                                                  ProjectSort sort)
     {
+        std::string bootStickLabel;
+        if (! session.empty() && session != inside)
+        {
+            const auto stick = std::ranges::find_if(volumes, [&](const auto& v) {
+                return v.removable && fs::path(v.mountPoint).lexically_normal() == session;
+            });
+            bootStickLabel = stick == volumes.end() ? "USB" : volumeDisplayLabel(*stick);
+        }
         std::vector<ProjectEntry> out;
         std::set<fs::path> listed;
         for (const auto& local : folders)
@@ -219,6 +232,7 @@ public:
             if (! listed.insert(local.lexically_normal()).second)
                 continue;
             const bool internal = ! inside.empty() && local.parent_path().parent_path() == inside;
+            const auto label = internal ? std::string_view {} : std::string_view(bootStickLabel);
             for (auto& info : pj::list(local))
             {
                 ProjectEntry e;
@@ -226,6 +240,7 @@ public:
                 e.sequence = info.modifiedSeconds;
                 e.scenes = info.scenesWithContent;
                 e.path = info.path.string();
+                e.bootStickLabel = label;
                 if (info.v1)
                 {
                     e.v1 = true;
@@ -238,8 +253,15 @@ public:
                 out.push_back(std::move(e));
             }
             for (auto& pkg : packages(local))
+            {
+                pkg.bootStickLabel = label;
                 out.push_back(std::move(pkg)); // OPEN imports a package as a new project
+            }
         }
+        // Document listed the boot stick's old Projects folder as spelled on disk. On FAT, foldersOn's
+        // default spelling can open that same folder a second time (for example, PROJECTS).
+        if (! bootStickLabel.empty())
+            listed.insert((session / pj::kUsbProjectsFolder).lexically_normal());
         for (auto& usb : onUsb(volumes, listed))
             out.push_back(std::move(usb)); // native USB bundles open and save in place
         for (auto& stock : stockOnVolumes(volumes)) // the stock disk's and sticks' projects and packages (PRJ-060)
@@ -374,41 +396,9 @@ public:
         if (stopReading_ && stopReading_->load(std::memory_order_relaxed)) // POWER: it is open, and nobody will play it
             return finishOpen(false, true);
 
-        auto& bridge = context_.engine->bridge();
-        const auto pending = samples_->pool().pendingCount();
-        if (! job.started)
-        {
-            job.started = nowMs;
-            job.lastProgress = nowMs;
-        }
-        // Let a shrinking sample queue extend a slow USB load. A running audio callback
-        // or a redraw alone cannot extend the wait, and there is still an overall deadline.
-        if (pending < job.pending || (package_ && context_.plugins && ! context_.plugins->scanned())) // the first scan
-            job.lastProgress = nowMs;
-        job.pending = pending;
-        const bool ready = samples_->workers().idle() &&
-                           (! context_.plugins ||
-                            (context_.plugins->projectReady() && (! package_ || context_.plugins->scanned())));
-        if (! ready)
-            job.afterBlock.reset();
-        else if (! job.afterBlock)
-            job.afterBlock = bridge.engineBlock();
-        else if (bridge.drainedBlock() > *job.afterBlock && bridge.engineBlock() >= *job.afterBlock + 2)
-        {
-            const bool dropped = job.dropped != bridge.dropped();
-            if (dropped)
-                APP_LOG_WARN("project", "audio setup lost %llu bridge messages",
-                             static_cast<unsigned long long>(bridge.dropped() - job.dropped));
-            return finishOpen(false, dropped);
-        }
-
-        constexpr double kStallMs = 30000.0, kMaximumMs = 120000.0;
-        if (nowMs - job.lastProgress >= kStallMs || nowMs - *job.started >= kMaximumMs)
-        {
-            APP_LOG_WARN("project", "audio setup timeout after %.0f ms, %zu pending samples, waiting for %s",
-                         nowMs - *job.started, pending, ready ? "audio blocks" : "workers or plug-ins");
-            finishOpen(false, true);
-        }
+        const auto state = job.audio.poll(nowMs, context_, package_.has_value());
+        if (state != ProjectAudioReady::State::Waiting)
+            finishOpen(false, state == ProjectAudioReady::State::Incomplete);
     }
 
     void open(const ProjectEntry& entry, std::function<void(float)> progress,
@@ -524,7 +514,7 @@ public:
             self.package_ = std::move(loaded->package);
             if (self.package_ && self.context_.plugins != nullptr)
                 self.context_.plugins->requestScan(); // for packagePlugins(), if there was none yet
-            self.preparing_.emplace(Preparing {bus.generation(), dropped, {}, {}, std::move(progress),
+            self.preparing_.emplace(Preparing {bus.generation(), ProjectAudioReady(dropped), std::move(progress),
                                                 std::move(done), std::move(loaded->missing),
                                                 std::move(loaded->notice)});
             if (! self.samples_ || ! engine || engine->bridge().engineBlock() == 0)
@@ -1993,15 +1983,12 @@ private:
     AppContext& context_;
     struct Preparing
     {
-        std::uint64_t generation, dropped;
-        std::optional<double> started;
-        std::optional<std::uint64_t> afterBlock;
+        std::uint64_t generation;
+        ProjectAudioReady audio;
         std::function<void(float)> progress;
         std::function<void(bool, std::string, std::vector<std::string>)> done;
         std::vector<std::string> missing;
         std::string notice;
-        double lastProgress = 0.0;
-        std::size_t pending = 0;
     };
 
     void finishOpen(bool replaced, bool incomplete)
@@ -2017,7 +2004,7 @@ private:
         {
             if (! warning.empty())
                 warning += " ";
-            warning += "Audio setup incomplete. Check the project before playing.";
+            warning += ProjectAudioReady::kWarning;
         }
         if (context_.performer)
             context_.performer->endProjectOpen(! replaced && warning.empty() && job.missing.empty());

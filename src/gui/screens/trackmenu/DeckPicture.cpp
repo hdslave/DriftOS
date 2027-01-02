@@ -10,9 +10,9 @@
 namespace gui::screens
 {
 DeckPicture::DeckPicture(int width, int near)
-    : width_(width), near_(near), pixels_(static_cast<std::size_t>(width) * static_cast<std::size_t>(near)),
+    : width_(width), near_(near), pixels_(static_cast<std::size_t>(width + 2) * static_cast<std::size_t>(near)),
       wholePixels_(static_cast<std::size_t>(width) * static_cast<std::size_t>(kWhole)),
-      drawn_(static_cast<std::size_t>(width), kNever), drawnWhole_(static_cast<std::size_t>(width), kNever)
+      drawn_(static_cast<std::size_t>(width + 2), kNever), drawnWhole_(static_cast<std::size_t>(width), kNever)
 {
     // Splitting the sound leaves the lows less than the whole had, and what lies in front is kept lower, so that as a
     // rule all three show.
@@ -24,7 +24,8 @@ DeckPicture::DeckPicture(int width, int near)
     // Serials that no other picture ever has, each one more than the last: a renderer keeps both between frames.
     const auto w = static_cast<std::uint16_t>(width);
     const auto serials = [] { return nextPictureSerial() << 32; };
-    nearImage_ = {pixels_.data(), w, static_cast<std::uint16_t>(near), w, serials(), {}, true};
+    const auto stride = static_cast<std::uint16_t>(width + 2);
+    nearImage_ = {pixels_.data(), stride, static_cast<std::uint16_t>(near), stride, serials(), {}, true, 0, 0};
     wholeImage_ = {wholePixels_.data(), w, static_cast<std::uint16_t>(kWhole), w, serials(), {}, true};
 }
 
@@ -37,12 +38,23 @@ void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& in
         std::ranges::fill(drawn_, kNever);
         std::ranges::fill(drawnWhole_, kNever);
     }
-    if (const auto n = paintNear(v.wave, follow(v, ctx) - playhead()); n > 0)
+    const bool changed = another(v) || v.wave.known < known_;
+    if (changed)
+        ran_ = false;
+    const auto last = column_;
+    const auto first = follow(v, ctx) - playhead();
+    // Known peaks are immutable. While all the visible peaks are known, look only at the ones
+    // entering on the right. Revisit a gap until the decoder has filled it, even during playback.
+    const int ring = width_ + 1;
+    const auto moved = column_ - last;
+    const bool reuse = filled_ && ! afresh && ! changed && v.wave.known == known_;
+    const int entering = reuse && moved >= 0 && moved < ring ? static_cast<int>(moved) : ring;
+    if (const auto n = paintNear(v.wave, first, entering); n > 0)
     {
         ++nearImage_.serial;
         nearImage_.dirty = std::span<const ImageRect>(changed_.data(), afresh ? 0 : n); // none: all of it
     }
-    if (afresh || another(v) || (v.wave.known != known_ && ctx.nowMs - wholeMs_ >= kWholeMs) || v.wave.known < known_)
+    if (afresh || changed || (v.wave.known != known_ && ctx.nowMs - wholeMs_ >= kWholeMs))
     {
         columns_ = v.wave.columns;
         count_ = v.wave.count;
@@ -58,40 +70,40 @@ std::int64_t DeckPicture::columnAt(const DeckView& v, double seconds) noexcept
     return static_cast<std::int64_t>(std::floor(seconds * v.wave.perSecond));
 }
 
-// The column under the playhead. The audio thread says so a block at a time, and a frame falls anywhere into one: taken
-// as it is, the picture would move by one, two or three pixels in turn. So while the song runs the picture goes at its
-// speed from one refresh of the display to the next, and only leans toward the place that is told. And it keeps the step
-// it took last while that is right to seven tenths of a pixel: near two pixels a refresh, the usual speed, rounding alone
-// would give one and three in turn for a while.
+// Follow the display clock between audio blocks. At 59.5 Hz even normal speed is slightly over two
+// columns per refresh. Carry that fraction to the texture sampler and the beat marks together.
 std::int64_t DeckPicture::follow(const DeckView& v, const UiContext& ctx) noexcept
 {
-    constexpr double kLean = 0.03, kKeep = 0.7, kFarSeconds = 0.12, kLongMs = 250;
+    constexpr double kLean = 0.03, kFarSeconds = 0.12, kLongMs = 250;
     const double ms = ctx.refreshMs > 0 ? ctx.refreshMs : ctx.nowMs, gone = ms - std::exchange(atMs_, ms);
     const double told = v.seconds * v.wave.perSecond;
     const bool run = runs(v);
-    if (std::exchange(ran_, run) && run && gone >= 0 && gone < kLongMs)
+    // Even a loop shorter than the seek threshold must snap back at its wrap.
+    const bool wrapped = std::exchange(lastSeconds_, v.seconds) > v.seconds && v.loop.active;
+    double position = told;
+    if (std::exchange(ran_, run) && run && ! wrapped && gone >= 0 && gone < kLongMs)
     {
         const double next = at_ + gone * 0.001 * v.wave.perSecond * (v.speed + v.bend), off = told - next;
         if (std::abs(off) < kFarSeconds * v.wave.perSecond)
-        {
-            at_ = std::max(at_, next + kLean * off);
-            if (gone > 0 && std::abs(at_ - static_cast<double>(column_ + step_) - 0.5) > kKeep)
-                step_ = static_cast<std::int64_t>(std::floor(at_)) - column_;
-            return column_ += gone > 0 ? step_ : 0;
-        }
+            position = gone > 0 ? std::max(at_, next + kLean * off) : at_;
     }
-    at_ = told;
-    step_ = 0;
-    return column_ = static_cast<std::int64_t>(std::floor(at_));
+    at_ = position;
+    const double whole = std::floor(at_);
+    nearImage_.phase = run ? static_cast<std::int16_t>((at_ - whole) * 256) : 0;
+    return column_ = static_cast<std::int64_t>(whole);
 }
 
-// The columns from `first` on. A column's place in the ring is its number modulo the width.
-std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first)
+// One column ahead at the right edge, then a duplicate of the ring's first texel for the seam.
+std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first, int entering)
 {
     constexpr int kNext = 4; // columns: changes nearer to each other are one part
-    const auto left = first % width_;
-    const auto turn = static_cast<int>(left < 0 ? left + width_ : left);
+    const int ring = width_ + 1;
+    const auto left = first % ring;
+    const auto turn = static_cast<int>(left < 0 ? left + ring : left);
     nearImage_.turn = static_cast<std::uint16_t>(turn);
+    if (entering == 0)
+        return 0;
+    filled_ = true;
     std::size_t n = 0;
     int from = 0, to = 0; // the part being collected
     const auto part = [&] {
@@ -99,13 +111,10 @@ std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first)
             changed_[n++] = {static_cast<std::uint16_t>(from), 0, static_cast<std::uint16_t>(to - from),
                              static_cast<std::uint16_t>(near_)};
     };
-    for (int at = 0; at < width_; ++at)
-    {
-        const auto c = first - turn + at + (at < turn ? width_ : 0);
-        const auto word = c < 0 || c >= w.count ? kOutside : w.columns[c].load(std::memory_order_relaxed);
+    const auto put = [&](int at, std::uint32_t word) {
         auto& shown = drawn_[static_cast<std::size_t>(at)];
         if (shown == word)
-            continue;
+            return;
         shown = word;
         paint(pixels_.data() + at, near_, true, word);
         if (at > to + kNext && n + 1 < changed_.size())
@@ -116,7 +125,21 @@ std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first)
         else if (to == 0)
             from = at;
         to = at + 1;
-    }
+    };
+    // Visit the changed interval in texture order, also when it crosses the seam.
+    const auto scan = [&](int begin, int end, std::int64_t base) {
+        for (int at = begin; at < end; ++at)
+        {
+            const auto c = base + at;
+            const auto word = c < 0 || c >= w.count ? kOutside : w.columns[c].load(std::memory_order_relaxed);
+            filled_ &= word != 0;
+            put(at, word);
+        }
+    };
+    scan(std::max(0, turn - entering), turn, first - turn + ring);
+    if (entering > turn)
+        scan(turn + ring - entering, ring, first - turn);
+    put(ring, drawn_[0]);
     part();
     return n;
 }
@@ -153,7 +176,8 @@ void DeckPicture::paint(std::uint32_t* top, int rows, bool fromMiddle, std::uint
         return word == kOutside ? 0 : (heights_[band][word >> (8 * band) & 255u] * room + 127) / 255; // lint-ok: bits
     };
     const int high = height(2), mid = height(1), low = std::max(height(0), word == kOutside ? 0 : 1);
-    for (int y = 0; y < rows; ++y, top += width_)
+    const int stride = fromMiddle ? nearImage_.stride : wholeImage_.stride;
+    for (int y = 0; y < rows; ++y, top += stride)
     {
         const int away = ! fromMiddle ? rows - 1 - y : y < room ? room - 1 - y : y - room;
         *top = away < high ? inks_.high : away < mid ? inks_.mid : away < low ? inks_.low : inks_.ground;

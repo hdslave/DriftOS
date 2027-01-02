@@ -851,6 +851,12 @@ void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames
         });
 }
 
+void sinc16Stereo(const float* left, const float* right, Fixed pos, Fixed step, float* l, float* r, int frames) noexcept
+{
+    if (frames > 0)
+        sincStereo<false>(gSinc.coef[sincBand(step)], left, right, pos, step, 0, l, r, frames);
+}
+
 void sinc16Glide(const float* const* src, double rate, Fixed pos, Fixed step, Fixed bend, float* const* dst,
                  int frames) noexcept
 {

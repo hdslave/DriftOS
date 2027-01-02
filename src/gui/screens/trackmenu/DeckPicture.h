@@ -3,8 +3,8 @@
 // each other in three shades, the highs in front.
 //
 // Every column of the song has its own pixels, so its height never flickers on the way. The upper picture is a ring
-// (Image::turn): a column of the song keeps its place in it, so a frame paints and uploads the two or three that came
-// in, and columns that become known later.
+// (Image::turn): a column keeps its place in memory as the image scrolls by fractions of a pixel. Only new peaks and
+// the occasional duplicate at the seam need an upload.
 #pragma once
 
 #include "gui/core/Widget.h"
@@ -35,15 +35,15 @@ public:
     // Whether a frame now would show something else.
     bool dirty(const DeckView& v, double nowMs) const noexcept
     {
-        return runs(v) || another(v) || columnAt(v, v.seconds) != column_ ||
+        return runs(v) || ran_ || another(v) || columnAt(v, v.seconds) != column_ ||
                (v.wave.known != known_ && nowMs - wholeMs_ >= kWholeMs);
     }
     const Image& near() const noexcept { return nearImage_; }
     const Image& whole() const noexcept { return wholeImage_; }
     // The pixel at which a place of the song is in the part around the playhead now; outside 0 … width it is not in it.
-    std::int64_t pixelOf(const DeckView& v, double seconds) const noexcept
+    double pixelOf(const DeckView& v, double seconds) const noexcept
     {
-        return columnAt(v, seconds) - column_ + playhead();
+        return static_cast<double>(columnAt(v, seconds) - column_ + playhead()) - static_cast<double>(nearImage_.offset());
     }
     int playhead() const noexcept { return width_ / 2; }
 
@@ -57,7 +57,7 @@ private:
     static constexpr int kParts = 4; // of the ring that a frame uploads, at most: more go together
 
     std::int64_t follow(const DeckView& v, const UiContext& ctx) noexcept;
-    std::size_t paintNear(const DeckView::Wave& w, std::int64_t first); // how many of changed_ it filled
+    std::size_t paintNear(const DeckView::Wave& w, std::int64_t first, int entering);
     bool paintWhole(const DeckView::Wave& w);
     void paint(std::uint32_t* top, int rows, bool fromMiddle, std::uint32_t word) const noexcept;
 
@@ -71,8 +71,9 @@ private:
     const DeckView::Wave::Word* columns_ = nullptr; // of the song it shows; compared only
     std::int64_t count_ = 0;
     std::int64_t known_ = -1;            // how many columns the whole song's strip shows
-    std::int64_t column_ = 0, step_ = 0;  // under the playhead, and how far it moved there
-    double at_ = 0, atMs_ = 0, wholeMs_ = -1e9;
+    std::int64_t column_ = 0; // under the playhead
+    double at_ = 0, atMs_ = 0, wholeMs_ = -1e9, lastSeconds_ = 0;
     bool ran_ = false;
+    bool filled_ = false; // every visible column was already known
 };
 } // namespace gui::screens

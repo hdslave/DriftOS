@@ -105,7 +105,7 @@ DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t fra
     reach_ = shifter_->geometry().window * 3 + 8 * kBlockFrames; // (at the highest key; and a block's)
     for (auto& in : shiftIn_)
         in.resize(static_cast<std::size_t>(shifter_->maxInputFrames())); // rt-ok: as above
-    pad_->build(::fx::EffectRegistry::builtin());
+    pad_->build(::fx::EffectRegistry::builtin(), fxbank::XyFx::Pad::Deck);
     pad_->prepare(base::kEngineRate, kBlockFrames);
     pad_->setContext(&padContext_);
     pad_->setBlock(&padBlock_);
@@ -1036,16 +1036,21 @@ void DeckSource::fetch(std::int64_t first, int n, float* l, float* r) const noex
 
 void DeckSource::resample(Fixed pos, Fixed step, float* l, float* r, int n, bool quick) noexcept
 {
+    if (step == kernels::kOne && static_cast<std::uint32_t>(pos) == 0)
+        return fetch(kernels::indexOf(pos), n, l, r);
     const auto index = kernels::indexOf(pos), last = kernels::indexOf(pos + step * (n - 1));
-    if (step == kernels::kOne && pos == index << kernels::kFracBits)
-        return fetch(index, n, l, r);
     const auto first = std::min(index, last) - kTapsBefore;
-    const auto count = static_cast<int>(std::min<std::int64_t>(std::max(index, last) + kTapsAfter - first + 1, kScratch));
+    const auto need = std::max(index, last) + kTapsAfter - first + 1;
+    const auto count = static_cast<int>(std::min<std::int64_t>(need, kScratch));
     fetch(first, count, left_.data(), right_.data());
+    const Fixed start = pos - first * kernels::kOne;
+    // A fixed step stays between its endpoints in either direction. Only a capped window
+    // can leave a sinc tap outside the stereo buffers we just filled.
+    if (! quick && need <= kScratch)
+        return kernels::sinc16Stereo(left_.data(), right_.data(), start, step, l, r, n);
     const float* const src[2] = {left_.data(), right_.data()};
     float* const dst[2] = {l, r};
-    (quick ? kernels::hermite4Checked : kernels::sinc16Checked)(src, 2, count, 0, pos - (first << kernels::kFracBits),
-                                                                step, dst, n);
+    (quick ? kernels::hermite4Checked : kernels::sinc16Checked)(src, 2, count, 0, start, step, dst, n);
 }
 
 // The shifter is about to start in another key: its sound in this one, for goOver().

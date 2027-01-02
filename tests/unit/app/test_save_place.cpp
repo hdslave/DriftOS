@@ -252,8 +252,10 @@ TEST_CASE("SAVE TO: what the player makes goes where it says, whichever disk Dri
     REQUIRE(rig.ok);
     const auto package = (internal ? rig.emmc : rig.stick) / kPlayer / "Projects" / "Pack.tpkg";
     CHECK(fs::is_regular_file(package));
-    REQUIRE(rig.row("Pack"));
-    CHECK(rig.row("Pack")->path == package.string());
+    const auto pack = rig.row("Pack");
+    REQUIRE(pack);
+    CHECK(pack->path == package.string());
+    CHECK(pack->locationLabel() == (internal ? "Internal" : "STICK 1"));
     CHECK_FALSE(fs::exists(rig.inside / kPlayer / "Projects" / "Pack.tpkg"));
     CHECK_FALSE(fs::exists(other / kPlayer));
     CHECK(fs::exists(rig.emmc / kPlayer) == internal);
@@ -270,9 +272,9 @@ TEST_CASE("SAVE TO: what the player makes goes where it says, whichever disk Dri
         INFO(rig.why);
         CHECK(rig.ok);
         const auto rows = rig.src->list(gui::screens::ProjectSort::Name);
-        CHECK(std::ranges::count(rows, "Saved", &gui::screens::ProjectEntry::name) == 1);
+        REQUIRE(std::ranges::count(rows, "Saved", &gui::screens::ProjectEntry::name) == 1);
         const auto row = std::ranges::find(rows, "Saved", &gui::screens::ProjectEntry::name);
-        CHECK((row->location == "INTERNAL") == internal);
+        CHECK(row->locationLabel() == (internal ? "Internal" : "STICK 1"));
     }
     CHECK_FALSE(fs::exists(other / kPlayer / "Projects" / "Saved.sixteen"));
 }
@@ -331,6 +333,16 @@ TEST_CASE("SAVE TO follows the setting while DriftOS runs", "[save-to]")
     CHECK(rig.samples->samplesDirectory() == rig.inside / kPlayer / "Samples");
     CHECK(fs::is_directory(rig.project(rig.stick, "One")));
     CHECK(fs::is_directory(rig.project(rig.inside, "Two")));
+    // OPEN sorts by the disk of each file, even after SAVE TO has changed.
+    std::vector<gui::screens::ProjectEntry> rows;
+    rig.src->requestList(gui::screens::ProjectSort::Location, false, [&](auto list) { rows = std::move(list); });
+    rig.samples->workers().drain();
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].name == "Two");
+    CHECK(rows[1].name == "One");
+    gui::screens::sortProjects(rows, gui::screens::ProjectSort::Location, true);
+    CHECK(rows[0].name == "One");
+    CHECK(rows[1].name == "Two");
     // A project stays where it is: the setting is for new ones.
     rig.open("One");
     REQUIRE(rig.ok);

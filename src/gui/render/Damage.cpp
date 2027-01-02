@@ -189,6 +189,8 @@ std::uint64_t FrameDiff::contentHash(const DrawList& list, const DrawCmd& c) noe
     if (c.op == DrawCmd::Op::Image && c.image != nullptr) // its pixels are followed by serial (diffImages)
     {
         h = mix(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(c.image)));
+        if (c.image->smoothRing())
+            h = mix(h, static_cast<std::uint64_t>(c.image->phase));
         h = mix(h, static_cast<std::uint64_t>(c.imageFilter) << 48 | static_cast<std::uint64_t>(c.image->width) << 32 |
                        static_cast<std::uint64_t>(c.image->turn) << 16 | c.image->height);
     }
@@ -278,7 +280,7 @@ void FrameDiff::diffImages(DamageTracker& out) const
             if (p.serial == n.serial)
                 break;
             const auto& img = *n.image;
-            if (n.serial != p.serial + 1 || img.dirty.empty() || img.turn != 0) // (a ring's parts lie elsewhere)
+            if (n.serial != p.serial + 1 || img.dirty.empty() || img.turn != 0 || img.smoothRing())
             {
                 out.invalidate(n.rect);
                 break;
