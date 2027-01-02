@@ -3,6 +3,7 @@
 #include "app/FirstFrameReceipt.h"
 #include "app/StandbyHandoff.h"
 #include "base/os/File.h"
+#include "edit/CommandBus.h"
 #include "model/Project.h"
 #include "platform/shared/audio/WavWriter.h"
 #include "services/store/Autosave.h"
@@ -77,11 +78,15 @@ TEST_CASE("boot: the launcher cannot uncover the resumed project on its first up
     SECTION("an untitled autosave is also a resume")
     {
         const auto system = launch.data / "System";
-        const auto copy = services::store::Autosave::fileFor(system / "autosave", "Untitled", true);
-        fs::create_directories(copy.parent_path());
-        fs::rename(launch.data / "Projects" / "Start.sixteen", copy);
         services::store::Resume resume({system, system / "autosave"});
-        REQUIRE(resume.recordUntitled());
+        edit::CommandBus bus;
+        services::store::Autosave autosave(bus, {.folder = system / "autosave",
+                                                  .recordUntitled = [&] { return resume.recordUntitled(); }});
+        autosave.setTarget("Untitled", {});
+        bus.markModified(edit::DirtyChunks::all());
+        autosave.setUnsaved(bus.dirtyChunks());
+        REQUIRE(autosave.writeBlocking());
+        REQUIRE(resume.atStartup(true).source == autosave.file());
         REQUIRE(launch.run() == 0);
         CHECK_FALSE(fs::exists(launch.receipt));
     }
