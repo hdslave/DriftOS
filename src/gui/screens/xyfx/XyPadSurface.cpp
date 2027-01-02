@@ -145,8 +145,12 @@ void XyPadSurface::release(double liftMs)
         return stroke_[(strokePoints_ - n) % stroke_.size()];
     };
     const auto& end = recent(1);
+    // Keep the deck's original flick response on both cards and its full-size pad.
+    constexpr std::size_t kDeckSamples = 16;
+    const auto limit = keys_.view == kDeckXyKeys.view ? kDeckSamples : stroke_.size();
+    const auto count = std::min(strokePoints_, limit);
     std::size_t n = 1;
-    while (n < std::min(strokePoints_, stroke_.size()) && end.ms - recent(n + 1).ms <= 85.0)
+    while (n < count && end.ms - recent(n + 1).ms <= 85.0)
         ++n;
     const auto& start = recent(n);
     const float dx = end.x - start.x, dy = end.y - start.y;

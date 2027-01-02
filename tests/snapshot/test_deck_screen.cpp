@@ -679,6 +679,47 @@ TEST_CASE("snapshot.deck: DECK XY is the deck's own pad", "[snapshot][deck]")
     fx.picture("xy-" + std::to_string(static_cast<int>(skin)));
 }
 
+TEST_CASE("snapshot.deck: Marble keeps the same gentle flick on both cards and the full pad", "[snapshot][deck]")
+{
+    using namespace gui::screens;
+    const auto page = GENERATE(std::string_view("track.menu"), kDeckScreen, kDeckXyScreen);
+    CAPTURE(page);
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    fx.view = playing(song);
+    fx.values.own[std::string(kDeckXyKeys.marble)] = {{.label = "MARBLE", .kind = gui::ColumnSpec::Kind::Bool}, 1};
+    float speed = 0;
+    fx.pad.fling = [&](float vx, float vy) {
+        speed = vx;
+        CHECK(vy == 0.0f);
+    };
+    if (page != "track.menu")
+        REQUIRE(fx.shell->open(page));
+    fx.settle();
+
+    const int start = page == kDeckXyScreen ? 212 : 624;
+    const auto sample = [&](std::int16_t phase, int dx, int ms) {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Touch;
+        e.control = hal::Control::Screen;
+        e.value = phase;
+        e.x = static_cast<std::int16_t>(start + dx);
+        e.y = page == kDeckScreen ? 336 : 240;
+        e.timeNs = (1000 + ms) * 1'000'000LL;
+        fx.shell->dispatch(e, fx.now);
+    };
+    sample(gui::touch::kDown, 0, 0);
+    REQUIRE(fx.values.get(kDeckXyKeys.touch, 0) == 1.0f);
+    for (int i = 1; i <= 50; ++i)
+        sample(gui::touch::kDrag, 2 * i, 3 * i);
+    sample(gui::touch::kUp, 100, 156);
+    CHECK(fx.values.get(kDeckXyKeys.touch, 0) == 0.0f);
+    // The deck measures the last 30 pixels in 45 ms. At 5 pixels beyond tap slop it launches at 20% speed.
+    const float width = page == kDeckXyScreen ? 600.0f : page == kDeckScreen ? 198 * gui::touch::kToCanvas : 340.0f;
+    const float travelPx = (width - 30.0f) / gui::touch::kToCanvas;
+    CHECK(speed * travelPx == Catch::Approx(0.2f * 30.0f / 0.045f).margin(0.1));
+}
+
 TEST_CASE("snapshot.deck: the small pad's marker stays on it, and its walls are the full range", "[snapshot][deck]")
 {
     const bool full = GENERATE(false, true);
