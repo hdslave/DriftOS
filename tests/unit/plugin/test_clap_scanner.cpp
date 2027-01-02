@@ -178,6 +178,7 @@ TEST_CASE("probe: every plug-in of a binary with its ports and roles", "[plugin]
     REQUIRE(synth != nullptr);
     CHECK(synth->usable());
     CHECK(synth->info.instrument);
+    CHECK(synth->offersInstrument());
     CHECK(synth->notes);
     CHECK(synth->outChannels == 2);
     CHECK(byId(r.value(), "test.synth.midi") != nullptr);
@@ -186,6 +187,7 @@ TEST_CASE("probe: every plug-in of a binary with its ports and roles", "[plugin]
     REQUIRE(dual != nullptr);
     REQUIRE(live != nullptr);
     CHECK(dual->info.instrument);
+    CHECK(dual->offersInstrument());
     CHECK(dual->info.effect);
     CHECK(live->info.instrument);
     CHECK_FALSE(live->info.effect);
@@ -211,6 +213,31 @@ TEST_CASE("probe: every plug-in of a binary with its ports and roles", "[plugin]
     CHECK(back.info.version == p.info.version);
     CHECK(back.info.features == p.info.features);
     CHECK(back.outChannels == 2);
+}
+
+TEST_CASE("probe: Spirals and re:encode are offered only as effects even from an older scan", "[plugin][scan]")
+{
+    ScannedPlugin fx;
+    fx.info.instrument = fx.info.effect = fx.notes = true;
+    fx.inChannels = fx.outChannels = 2;
+    fx.info.features = {"audio-effect", "stereo"};
+    for (const char* id : {"com.hdslave.spirals", "com.hdslave.re-encode"})
+    {
+        INFO(id);
+        fx.info.id = id;
+        if (fx.info.id == "com.hdslave.re-encode")
+            fx.info.features.emplace_back("instrument");
+        CHECK_FALSE(fx.offersInstrument());
+
+        ScannedPlugin cached;
+        REQUIRE(parsePluginLine(splitFields(pluginLine(fx)), cached));
+        CHECK(cached.usable());
+        CHECK(cached.notes);
+        CHECK(cached.info.effect);
+        CHECK_FALSE(cached.offersInstrument());
+        cached.info.id += ".other";
+        CHECK(cached.offersInstrument());
+    }
 }
 
 // [serial]: on a busy machine, a crash or a good plug-in can take longer than the 1.5 s that a hang is told by.
