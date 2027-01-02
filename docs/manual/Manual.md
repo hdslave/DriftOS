@@ -121,7 +121,7 @@ HOME shows the 16 tracks in one scene. Use it to select a sound, check levels or
 The easiest first test is one kick. It should play once, at the same pitch each time, whenever you strike pad 1.
 
 1. On HOME turn the selector to track **1**. Push it. Check **TRACK TYPE > SAMPLE**. Tap **BROWSE**. On a Sample track you can also hold SHIFT and push the selector on HOME.
-2. Set **FILTER TYPE** to **FOLDER** and **LOAD TO** to **TRACK**. Keep PREVIEW VOLUME low. Turn the selector to a location and push to expand it. Open **USB SAMPLES**, then **First Beat**. (In 0.0.7, copy the folder to the top level of the stick and open the stick by its name.)
+2. Set **BROWSE BY** to **FOLDERS** and **LOAD TO** to **TRACK**. Keep PREVIEW VOLUME low. Turn the selector to a location and push to expand it. Open **USB SAMPLES**, then **First Beat**. (In 0.0.7, copy the folder to the top level of the stick and open the stick by its name.)
 3. Turn **PREVIEW** on to listen as you move between files. Highlight the kick and push the selector to load. Check for the assigned-file mark. A preview alone leaves the pad unchanged.
 4. Return HOME. Leave TRACK, MUTE, SLICE and SCALE modes off. Strike pad 1 and raise your listening level gradually. Look for activity on track 1 and MASTER. If only the preview worked, see [[silent]].
 5. Select track **2** on the screen and load the snare the same way. Put the closed hat on track **3**. Play the bottom row from left to right. You should hear three distinct sounds.
@@ -666,9 +666,11 @@ Choose sounds in **BROWSE** and manage files in **FILES**. Both use the same pre
 ![Green PREVIEW means you’re auditioning a file. Push the selector to load it.](images/browse-track3.png)
 
 1. Select a Sample track on HOME. Hold SHIFT and push the selector. BROWSE opens at the linked file or the last view for an empty track. Use **ASSIGNED SAMPLE** to find the file again.
-2. For a search across locations, set **FILTER TYPE** to TEXT, enter part of a name and tap GO. Results can persist when you leave. Choose FOLDER to return to the tree.
+2. Choose **BROWSE BY > SEARCH**. Enter part of a name or try **loop bpm:117-123**. Tap **123** for the colon, then **GO** to search. Use **BACK** for the folder tree.
 3. **SORT** by name, size or newest. Drag to scroll. Enable PREVIEW. On SP-16 use **SETTING > PREVIEW MONITOR > HEADPHONES** to keep previews out of MAIN and resamples. Without a headphone bus they play on MAIN.
 4. Set **LOAD TO**. TRACK loads one file. SLICES resets the slice layout. FOLDER TO TRACKS fills tracks from this one onwards. In a search, only matching files in the chosen folder load.
+
+Hold **SHIFT** and push the selector on a sample to toggle **FAV**. **BROWSE BY** lists favorites, the last 64 loads and sound groups. Match the project tempo within three BPM, with or without a key in the filename.
 
 ### Library locations
 
@@ -1565,7 +1567,7 @@ Enable Link on the other machine and choose it as SYNC SOURCE. Look for peers or
 
 1. Open **UTILITY > DISPLAY** and turn on **WEB DISPLAY**. Enter the displayed **BROWSER ADDRESS** in your browser, including port 8080. The page connects straight away; DriftOS 0.0.7 and earlier ask for the 8-digit code shown on the sampler first. One browser at a time can control the screen. The hardware panel has priority.
 2. Click to tap and drag to move a finger. Scroll to turn the selector and right-click to press it.
-3. When a text field opens, type or paste from your computer. In **BROWSE > FILTER TYPE > TEXT**, type a sample name and press **Enter** to search. Use the left and right arrows to move the cursor, **Backspace** or **Delete** to edit, and **Ctrl+A** (**Command+A** on Mac) to select all. **Escape** cancels the dialog.
+3. When a text field opens, type or paste from your computer. In **BROWSE > BROWSE BY > SEARCH**, type a sample name and press **Enter** to search. Use the left and right arrows to move the cursor, **Backspace** or **Delete** to edit, and **Ctrl+A** (**Command+A** on Mac) to select all. **Escape** cancels the dialog.
 4. Select **Disconnect** or turn the service off at the sampler.
 
 Below the connected screen, **Source code for this build** opens the exact development revision or the source archive for a release.

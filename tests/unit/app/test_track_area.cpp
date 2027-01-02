@@ -2173,7 +2173,7 @@ TEST_CASE("track area: the first preview uses the saved gain even when startup f
     CHECK(engine.engine().previewPhonesOnly());
 }
 
-TEST_CASE("track area: BROWSE preferences are a parameter layer; TEXT search lists the hits", "[app][track]")
+TEST_CASE("track area: BROWSE preferences are a parameter layer; SEARCH lists the hits", "[app][track]")
 {
     const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-search";
     fs::remove_all(lib);
@@ -2191,11 +2191,16 @@ TEST_CASE("track area: BROWSE preferences are a parameter layer; TEXT search lis
     CHECK(std::string_view(text, static_cast<std::size_t>(values.spec("browse.loadTo")->formatValue(1.0f, text, 32))) ==
           "SLICES");
 
+    const auto* browseBy = values.spec("browse.filterType");
+    REQUIRE(browseBy != nullptr);
+    CHECK(browseBy->label == "BROWSE BY");
+    CHECK(std::string_view(text, static_cast<std::size_t>(browseBy->formatValue(0.0f, text, 32))) == "FOLDERS");
+    CHECK(std::string_view(text, static_cast<std::size_t>(browseBy->formatValue(1.0f, text, 32))) == "SEARCH");
     REQUIRE(a.cmd("browse.search.kick"));
     const auto* v = a.view<gui::screens::BrowseView>("browse");
     REQUIRE(v->rows.size() == 1);
     CHECK(v->rows[0].name == "kick 01.wav");
-    CHECK(v->title == "TEXT: \"kick\"");
+    CHECK(v->title == "SEARCH: \"kick\"");
     CHECK(values.get("browse.filterType", 0) == 1.0f);
     fs::create_directories(lib / "Samples" / "Bass");
     writeWav(lib / "Samples" / "Bass" / "kick 02.wav", 882);
@@ -2210,7 +2215,7 @@ TEST_CASE("track area: BROWSE preferences are a parameter layer; TEXT search lis
     v = a.view<gui::screens::BrowseView>("browse");
     REQUIRE(v->rows.size() == 1);
     CHECK(v->rows[0].kind == gui::TreeRowModel::Kind::Message);
-    values.set("browse.filterType", 0, 0.0f); // FOLDER: the tree again
+    values.set("browse.filterType", 0, 0.0f); // FOLDERS restores the tree
     v = a.view<gui::screens::BrowseView>("browse");
     CHECK(v->title.empty());
     CHECK(v->rows.size() == 1); // the library location
@@ -3395,4 +3400,157 @@ TEST_CASE("app: SET SCALE's MAP list opens on a PLUGIN track and offers FOUNDRY 
     CHECK(scale.rootNote == 60); // the player's ROOT NOTE stays
     REQUIRE(bus.undo());
     CHECK(scale.drumNotes == model::scales::kDefaultDrumNotes);
+}
+
+TEST_CASE("BROWSE collections retain the selected filter and keep RECENT in load order", "[app][track][collections]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "browse-collections";
+    fs::create_directories(lib / "Samples" / "Drums");
+    fs::create_directories(lib / "Samples" / "Bass");
+    writeWav(lib / "Samples" / "Drums" / "Snare_Am_120BPM.wav", 441);
+    writeWav(lib / "Samples" / "Bass" / "Bass.wav", 882);
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    app::SettingsValues settings;
+    Area a(&samples);
+    a.ctx.settings = &settings;
+    a.edit().settings.tempo = 120;
+    a.edit().settings.masterKey = 15; // Am
+    const auto view = [&] { return a.view<gui::screens::BrowseView>("browse"); };
+    const auto filter = [&] { return a.router.values().get("browse.filterType", 0); };
+    REQUIRE(a.cmd("browse.collection", 6));
+    REQUIRE(view()->rows.size() == 1);
+    CHECK(view()->title == "DRUMS");
+    CHECK(filter() == 6);
+    REQUIRE(a.cmd("browse.favorite", 0));
+    CHECK(view()->rows[0].badge == "FAV");
+    REQUIRE(a.cmd("browse.collection", 2));
+    REQUIRE(view()->rows.size() == 1);
+    CHECK(view()->title == "FAVORITES");
+    CHECK(view()->rows[0].name == "Snare_Am_120BPM.wav");
+    CHECK(filter() == 2);
+    REQUIRE(a.cmd("browse.favorite", 0));
+    CHECK(view()->rows[0].kind == gui::TreeRowModel::Kind::Message);
+    CHECK(filter() == 2);
+    REQUIRE(a.cmd("browse.collection", 5));
+    REQUIRE(view()->rows.size() == 1);
+    CHECK(view()->rows[0].name == "Snare_Am_120BPM.wav");
+    CHECK(filter() == 5);
+    a.edit().settings.tempo = 85;
+    REQUIRE(a.cmd("browse.resume", 0));
+    REQUIRE(view()->rows.size() == 1);
+    CHECK(view()->rows[0].kind == gui::TreeRowModel::Kind::Message);
+    a.edit().settings.tempo = 120;
+    REQUIRE(a.cmd("browse.resume", 0));
+    CHECK(view()->rows[0].name == "Snare_Am_120BPM.wav");
+    a.edit().settings.masterKey = 0;
+    REQUIRE(a.cmd("browse.resume", 0));
+    CHECK(filter() == 0);
+    settings.setList("browse.recent", {"$Lib/Samples/Drums/Snare_Am_120BPM.wav", "$Ext:Missing/Hit.wav",
+                                       "$Lib/Samples/Bass/Bass.wav"});
+    REQUIRE(a.cmd("browse.collection", 3));
+    REQUIRE(view()->rows.size() == 2);
+    CHECK(view()->rows[0].name == "Snare_Am_120BPM.wav");
+    CHECK(view()->rows[1].name == "Bass.wav");
+    CHECK(filter() == 3);
+    CHECK(settings.list("browse.recent").size() == 3);
+    REQUIRE(a.cmd("browse.search.@recent"));
+    CHECK(filter() == 1);
+    CHECK(view()->rows[0].kind == gui::TreeRowModel::Kind::Message);
+    REQUIRE(a.cmd("browse.setting", 0, 0));
+    CHECK(filter() == 0);
+    CHECK(view()->title.empty());
+}
+
+TEST_CASE("BROWSE four sample groups and project tempo endpoints", "[app][track][collections]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "feature-groups";
+    fs::create_directories(lib / "Samples");
+    for (const char* name : {"Kick_C_117.wav", "Bass_C_123.wav", "Loop_G_124.wav", "Vox_C_116.wav"})
+        writeWav(lib / "Samples" / name, 441);
+    app::SampleHost samples(base::threads::ThreadMap{}, lib, [] { return fs::path{}; });
+    app::SettingsValues settings;
+    Area a(&samples);
+    a.ctx.settings = &settings;
+    const auto view = [&] { return a.view<gui::screens::BrowseView>("browse"); };
+    int group = 6;
+    for (const char* name : {"Kick_C_117.wav", "Bass_C_123.wav", "Loop_G_124.wav", "Vox_C_116.wav"})
+    {
+        INFO(name);
+        REQUIRE(a.cmd("browse.collection", group));
+        REQUIRE(view()->rows.size() == 1);
+        CHECK(view()->rows[0].name == name);
+        CHECK(a.router.values().get("browse.filterType", 0) == group);
+        ++group;
+    }
+    a.edit().settings.tempo = 120;
+    REQUIRE(a.cmd("browse.collection", 4));
+    REQUIRE(view()->rows.size() == 2);
+    CHECK(view()->rows[0].name == "Bass_C_123.wav");
+    CHECK(view()->rows[1].name == "Kick_C_117.wav");
+    a.edit().settings.tempo = 127;
+    REQUIRE(a.cmd("browse.resume", 0));
+    REQUIRE(view()->rows.size() == 1);
+    CHECK(view()->rows[0].name == "Loop_G_124.wav");
+}
+
+TEST_CASE("BROWSE recent loads cap, deduplicate and keep latest first", "[app][track][collections]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "feature-recent";
+    fs::create_directories(lib / "Samples");
+    writeWav(lib / "Samples" / "Hit_A.wav", 441);
+    writeWav(lib / "Samples" / "Hit_B.wav", 882);
+    app::SampleHost samples(base::threads::ThreadMap{}, lib, [] { return fs::path{}; });
+    app::SettingsValues settings;
+    Area a(&samples);
+    a.ctx.settings = &settings;
+    std::vector<std::string> history;
+    for (int i = 0; i < 64; ++i)
+        history.push_back("$Ext:Missing/" + std::to_string(i) + ".wav");
+    settings.setList("browse.recent", history);
+    const auto view = [&] { return a.view<gui::screens::BrowseView>("browse"); };
+    REQUIRE(a.cmd("browse.search.Hit_"));
+    REQUIRE(view()->rows.size() == 2);
+    for (int row : {1, 0, 1})
+    {
+        REQUIRE(a.cmd("browse.load", 0, row, 0));
+        samples.workers().drain();
+        samples.frame();
+        const auto recent = settings.list("browse.recent");
+        REQUIRE(recent.size() == 64);
+        CHECK(recent[0] == (row == 1 ? "$Lib/Samples/Hit_B.wav" : "$Lib/Samples/Hit_A.wav"));
+    }
+    CHECK(settings.list("browse.recent").back() == "$Ext:Missing/61.wav");
+    REQUIRE(a.cmd("browse.collection", 3));
+    REQUIRE(view()->rows.size() == 2);
+    REQUIRE(a.cmd("browse.setting", 1, 0));
+    CHECK(view()->rows[0].name == "Hit_B.wav");
+    CHECK(view()->rows[1].name == "Hit_A.wav");
+    CHECK(settings.list("browse.recent").size() == 64);
+}
+
+TEST_CASE("BROWSE favorites use full paths and can be removed individually", "[app][track][collections]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "feature-favorites";
+    for (const char* name : {"Kit1", "Kit2"})
+    {
+        fs::create_directories(lib / "Samples" / name);
+        writeWav(lib / "Samples" / name / "Hit.wav", 441);
+    }
+    app::SampleHost samples(base::threads::ThreadMap{}, lib, [] { return fs::path{}; });
+    app::SettingsValues settings;
+    Area a(&samples);
+    a.ctx.settings = &settings;
+    const auto view = [&] { return a.view<gui::screens::BrowseView>("browse"); };
+    REQUIRE(a.cmd("browse.search.Hit"));
+    REQUIRE(view()->rows.size() == 2);
+    const std::string selected(view()->rows[1].value);
+    REQUIRE(a.cmd("browse.favorite", 1));
+    REQUIRE(view()->rows[0].badge.empty());
+    REQUIRE(view()->rows[1].badge == "FAV");
+    REQUIRE(a.cmd("browse.collection", 2));
+    REQUIRE(view()->rows.size() == 1);
+    REQUIRE(view()->rows[0].value == selected);
+    REQUIRE(a.cmd("browse.favorite", 0));
+    CHECK(settings.list("browse.favorites").empty());
+    CHECK(view()->rows[0].kind == gui::TreeRowModel::Kind::Message);
 }

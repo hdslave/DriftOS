@@ -91,7 +91,7 @@ SoftwareKeyboard::Key SoftwareKeyboard::key(int i) const noexcept
         else if (s.col <= 7)
             k.text = one(shift ? kRow2Upper : kRow2, s.col - 1);
         else
-            k.text = one(kRow2Tail, s.col - 8);
+            k.text = one(digits && searchFields ? "-_:" : kRow2Tail, s.col - 8);
         break;
     default:
     {
