@@ -274,3 +274,30 @@ TEST_CASE("lib.library: instrument files are opt-in for listings, folder counts 
     CHECK(names(f.library.searchNow("Keys")) == std::vector<std::string> {"Keys.wav"});
     CHECK_FALSE(f.library.listNow("$Lib/Samples", SortOrder::AToZ).front().readable);
 }
+
+TEST_CASE("Library tempo filters honor sidecars before limiting results and keep audio metadata", "[library][tree]")
+{
+    Fixture f;
+    const auto named = f.samples() / "Break_Am_120BPM.wav";
+    const auto tagged = f.samples() / "Break_Am_90.wav";
+    writeSample(named, 441);
+    writeSample(tagged, 882);
+    REQUIRE(names(f.library.searchNow("key:am bpm:120")) == std::vector<std::string>{named.filename().string()});
+    writeDat(named, 1, 95);
+    writeDat(tagged, 2, 120);
+    const auto hits = f.library.searchNow("bpm:117-123 key:Am pack:Samples", 1);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].file == tagged);
+    CHECK(hits[0].frames == 882);
+    CHECK(hits[0].bpm == 120);
+    CHECK(hits[0].bars == 2);
+    REQUIRE(f.library.searchNow("bpm:90").empty());
+    REQUIRE(f.library.searchNow("location:usb bpm:120").empty());
+    const auto roots = f.library.locations();
+    const std::string_view wanted[] {"Break_Am_120BPM.wav", "missing.wav"};
+    const auto saved = SampleLibrary::listIn({roots.begin(), roots.end()}, "$Lib/Samples", SortOrder::AToZ, {}, {}, wanted);
+    REQUIRE(saved.size() == 1);
+    CHECK(saved[0].file == named);
+    CHECK(saved[0].frames == 441);
+    CHECK(saved[0].bpm == 95);
+}

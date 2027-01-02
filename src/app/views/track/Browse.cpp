@@ -2,7 +2,7 @@
 // the preview through the SampleHost's PreviewService (installed into the engine's preview voice), loads through
 // TrackSamples::loadFile and domain/SampleEdits (one undo step), unload.
 // Folder reads and searches use a snapshot of the locations. Only the message thread publishes a finished tree.
-// FILTER TYPE = TEXT lists matches across locations for "browse.search.<text>" (the search dialog's
+// BROWSE BY › SEARCH lists matches across locations for "browse.search.<text>" (the search dialog's
 // GO). The browse.* preferences are a parameter layer (no catalogue rows), so the screen, its strip and the SETTING
 // popup read and write the same values.
 // Opened for a plug-in (the screen "plugin.browse", SamplePick.h) the same tree shows the plug-in's file as the
@@ -23,6 +23,7 @@
 #include "gui/core/ScreenHost.h"
 #include "gui/screens/browse/BrowseView.h"
 #include "model/Project.h"
+#include "params/MasterKey.h"
 
 #include <algorithm>
 #include <array>
@@ -59,7 +60,6 @@ constexpr std::array<std::string_view, kSettings> kKeys = {{"browse.filterType",
                                                             "browse.previewVolume", "browse.loadTo", "browse.info",
                                                             "browse.previewMonitor"}};
 constexpr std::array<float, kSettings> kDefaults = {{0, 0, 1, 50, 0, 0, 0}};
-constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
 constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
 constexpr std::string_view kMonitorLabels[] = {"MASTER + HEADPHONES", "HEADPHONES"};
@@ -106,7 +106,7 @@ template <std::size_t N> int formatLabel(const std::string_view (&labels)[N], fl
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%.*s", static_cast<int>(labels[i].size()),
                          labels[i].data());
 }
-int formatFilter(const void*, float v, char* buf, int n) noexcept { return formatLabel(kFilterLabels, v, buf, n); }
+int formatFilter(const void*, float v, char* buf, int n) noexcept { return formatLabel(gui::screens::kBrowseShort, v, buf, n); }
 int formatSort(const void*, float v, char* buf, int n) noexcept { return formatLabel(base::kFileOrderLabels, v, buf, n); }
 int formatOffOn(const void*, float v, char* buf, int n) noexcept { return formatLabel(kOffOnLabels, v, buf, n); }
 int formatLoadTo(const void*, float v, char* buf, int n) noexcept { return formatLabel(kLoadToLabels, v, buf, n); }
@@ -127,7 +127,7 @@ gui::ColumnSpec column(std::string_view label, gui::ColumnSpec::Kind kind, float
     return c;
 }
 const std::array<gui::ColumnSpec, kSettings> kColumns = {
-    {column("FILTER TYPE", gui::ColumnSpec::Kind::Enum, 1, &formatFilter),
+    {column(gui::screens::kBrowseBy, gui::ColumnSpec::Kind::Enum, gui::screens::kLastFilter, &formatFilter),
      column("SORT", gui::ColumnSpec::Kind::Enum, static_cast<float>(base::FileOrder::Sequence), &formatSort),
      column("PREVIEW", gui::ColumnSpec::Kind::Bool, 1, &formatOffOn),
      column("PREVIEW VOLUME", gui::ColumnSpec::Kind::Integer, 127, &formatInt),
@@ -217,21 +217,22 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     std::array<float, kSettings> values = kDefaults;
     bool gainPending = false;
     bool monitorPending = false;
-    std::string query, title; // FILTER TYPE = TEXT: the last search ("" = FOLDER)
+    std::string query, title;
+    int filter = 0; // the last completed search, kept while a worker reads the next one
 
     struct TreeState
     {
         std::vector<std::string> open;
         std::string focus;
     };
-    TreeState folderTree; // the FOLDER tree while a search shows its hits
+    TreeState folderTree; // the folder tree while a search shows its hits
     // Keep the user's audio folder or text search separate from an instrument picker.
     struct AudioBrowser
     {
         std::vector<Node> nodes;
         TreeState tree;
         std::string query, title;
-        int focus;
+        int filter, focus;
         bool visited;
     };
     std::optional<AudioBrowser> audioBrowser;
@@ -317,6 +318,90 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         ++view.focusSerial;
     }
 
+    static constexpr std::string_view favorites = "browse.favorites", recent = "browse.recent";
+
+    void remember(const std::string& alias)
+    {
+        if (!sh.ctx.settings || alias.empty())
+            return;
+        auto list = sh.ctx.settings->list(recent);
+        std::erase(list, alias);
+        list.insert(list.begin(), alias);
+        if (list.size() > 64)
+            list.resize(64);
+        sh.ctx.settings->setList(recent, list);
+    }
+
+    void updateBookmarks(const std::string& before, const std::string& after)
+    {
+        if (!sh.ctx.settings || before.empty() || before == after)
+            return;
+        for (auto key : {favorites, recent})
+        {
+            auto list = sh.ctx.settings->list(key);
+            if (std::ranges::find(list, before) == list.end())
+                continue;
+            std::erase(list, after);
+            std::ranges::replace(list, before, after);
+            std::erase(list, std::string {});
+            sh.ctx.settings->setList(key, list);
+        }
+        rowsDirty = true;
+    }
+
+    bool favorite(int row)
+    {
+        if (!sh.ctx.settings || !validRow(row))
+            return false;
+        const auto& n = nodes[static_cast<unsigned>(row)];
+        if (n.folder || n.message || !n.readable || n.instrument)
+            return false;
+        auto list = sh.ctx.settings->list(favorites);
+        const bool removed = std::erase(list, n.alias) != 0;
+        if (!removed)
+            list.push_back(n.alias);
+        sh.ctx.settings->setList(favorites, list);
+        sh.toast(removed ? "Removed from favorites" : "Added to favorites");
+        rowsDirty = true;
+        if (filter == 2)
+            search(query, filter);
+        return true;
+    }
+
+    void collection(int index, bool resuming = false)
+    {
+        if (index == 4 || index == 5)
+        {
+            const auto& settings = sh.project().settings;
+            const int bpm = static_cast<int>(std::lround(settings.tempo));
+            std::string text = "bpm:" + std::to_string(std::max(20, bpm - 3)) + "-" + std::to_string(std::min(400, bpm + 3));
+            if (index == 5)
+            {
+                if (settings.masterKey <= 0 || settings.masterKey > params::masterKey::kLast)
+                {
+                    sh.toast("Set the project master key first");
+                    if (resuming)
+                        setting(kFilterType, 0);
+                    return;
+                }
+                const auto label = params::masterKey::kLabels[static_cast<unsigned>(settings.masterKey)];
+                text += " key:" + std::string(label.substr(label.rfind(' ') + 1));
+            }
+            if (resuming && text == query)
+            {
+                view.focusRow = std::max(0, focus);
+                ++view.focusSerial;
+                return;
+            }
+            search(text, index, resuming && validRow(focus) ? nodes[static_cast<std::size_t>(focus)].alias : "");
+            return;
+        }
+        constexpr const char* labels[] = {"", "", "@favorites", "@recent", "", "", "kind:drums",
+                                          "kind:bass", "kind:loop", "kind:vocal"};
+        if (index >= 2 && index < static_cast<int>(std::size(labels)))
+            search(labels[index], index);
+    }
+
     struct Scan
     {
         lib::BrowseFiles files;
@@ -325,6 +410,41 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         std::stop_source stop;
         gui::Progress* popup = nullptr; // message thread only
         bool failed = false;
+
+        void collection(const std::string& name, const std::vector<std::string>& aliases)
+        {
+            // Read each folder once. Retain only bookmarked files, in saved order, across volumes.
+            std::map<std::string_view, std::vector<std::string_view>> folders;
+            std::map<std::string_view, std::size_t> order;
+            for (const std::string_view alias : aliases)
+            {
+                const auto slash = alias.rfind('/');
+                if (slash != alias.npos && slash && order.emplace(alias, order.size()).second)
+                    folders[alias.substr(0, slash)].push_back(alias.substr(slash + 1));
+            }
+            auto& items = listings[name];
+            for (auto& [parent, names] : folders)
+            {
+                if (stop.stop_requested())
+                    return;
+                std::ranges::sort(names);
+                const auto entries = lib::SampleLibrary::listIn(locations, parent, lib::SortOrder::AToZ,
+                                                                stop.get_token(), files, names);
+                for (const auto& entry : entries)
+                {
+                    if (stop.stop_requested())
+                        return;
+                    if (entry.folder || !order.contains(entry.aliasPath))
+                        continue;
+                    auto& node = items.emplace_back(nodeOf(entry, 0));
+                    node.prepare(node.file);
+                }
+            }
+            if (name == "@recent")
+                std::sort(items.begin(), items.end(), [&](const Node& a, const Node& b) {
+                    return order.at(a.alias) < order.at(b.alias);
+                });
+        }
 
         void read(const std::string& alias, bool search = false)
         {
@@ -354,7 +474,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (active->popup)
             active->popup->done();
         active.reset();
-        values[kFilterType] = query.empty() ? 0 : 1;
+        values[kFilterType] = static_cast<float>(filter);
     }
 
     template<class Read, class Apply>
@@ -421,17 +541,27 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         host()->workers().run(std::move(work), std::move(complete));
     }
 
-    void search(std::string text, std::string selected = {})
+    void search(std::string text, int index = 1, std::string selected = {})
     {
-        scan("SEARCHING", text, [text](Scan& task) { task.read(text, true); },
-             [this, text, selected](Scan& task) {
+        const bool saved = index == 2 || index == 3;
+        std::vector<std::string> aliases;
+        if (saved && sh.ctx.settings)
+            aliases = sh.ctx.settings->list(index == 2 ? favorites : recent);
+        scan("SEARCHING", index == 1 ? text : std::string(gui::screens::kBrowseFilters[index]), [text, saved, savedAliases = std::move(aliases)](Scan& task) {
+            if (saved)
+                task.collection(text, savedAliases);
+            else
+                task.read(text, true);
+        },
+             [this, text, selected, index](Scan& task) {
             if (query.empty())
                 folderTree = treeState();
             rowsDirty = true;
             query = text;
-            values[kFilterType] = 1;
+            filter = index;
+            values[kFilterType] = static_cast<float>(filter);
             nodes = std::move(task.listings[text]);
-            if (sort != base::FileOrder::AToZ)
+            if (filter != 3 && (filter == 2 || sort != base::FileOrder::AToZ))
                 orderListing(nodes);
             if (nodes.empty())
             {
@@ -440,7 +570,15 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 none.message = true;
                 nodes.push_back(std::move(none));
             }
-            title = "TEXT: \"" + query + "\"";
+            if (filter == 1)
+                title = std::string(gui::screens::kBrowseSearch) + ": \"" + query + "\"";
+            else
+            {
+                title = gui::screens::kBrowseFilters[filter];
+                if (nodes.front().message)
+                    nodes.front().name = filter == 2 ? "Use SAMPLE ACTIONS to add favorites" :
+                                         filter == 3 ? "No recent samples available" : "No matching samples";
+            }
             view.focusRow = selected.empty() ? 0 : std::max(0, find(selected));
             focusRow(view.focusRow);
             ++view.focusSerial;
@@ -552,6 +690,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             for (const auto& alias : state->open)
                 task.read(alias);
         }, [this, state, fallback](Scan& task) {
+            filter = 0;
             query.clear();
             title.clear();
             values[kFilterType] = 0;
@@ -568,12 +707,16 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     }
 
     // browse.resume, every entry to BROWSE: opens at the track's sample (its folder open, the file focused), else the
-    // tree as it was last left (the last folder browsed, this run), else the roots. TEXT keeps its hits and focus,
+    // tree as it was last left (the last folder browsed, this run), else the roots. SEARCH keeps its hits and focus,
     // except when choosing for a plug-in: that starts at the plug-in's file.
     void resume(int track)
     {
         if (picking && ! query.empty())
             return restore(folderTree, 0, assignedRow(sh.scene(), track & (base::kTracks - 1)));
+        if (filter == 4 || filter == 5)
+            return collection(filter, true); // a project tempo or master key may have changed
+        if (filter == 2 || filter == 3)
+            return search(query, filter, validRow(focus) ? nodes[static_cast<std::size_t>(focus)].alias : "");
         if (! query.empty())
         {
             view.focusRow = std::max(0, focus);
@@ -712,12 +855,14 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     void setting(int k, int v)
     {
-        if (k >= 0 && k < kSettings)
+        if (k == kSort && filter == 3)
+            return; // RECENT always follows load order
+        if (k > kFilterType && k < kSettings)
             values[static_cast<std::size_t>(k)] = static_cast<float>(v);
         switch (k)
         {
         case kFilterType:
-            if (v == 0 && ! query.empty()) // back to FOLDER: the tree again
+            if (v == 0 && filter != 0) // back to FOLDERS: the tree again
             {
                 restore(folderTree);
             }
@@ -802,6 +947,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                                 syncOnLoad(loaded, load.frames, slices))
                                 load.stretch = model::StretchMode::MasterTempo;
                             domain::assignSample(part->sh.bus(), s.value(), t.value(), load);
+                            if (auto alias = part->library().aliasPathOf(loaded.file))
+                                part->remember(*alias);
                         });
     }
 
@@ -832,8 +979,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         {
             cancelScan();
             audioBrowser.emplace(AudioBrowser {std::move(nodes), std::move(folderTree), std::move(query),
-                                                std::move(title), focus, visited});
+                                                std::move(title), filter, focus, visited});
             nodes.clear();
+            filter = 0;
             query.clear();
             title.clear();
             focus = -1;
@@ -846,12 +994,13 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             folderTree = std::move(audioBrowser->tree);
             query = std::move(audioBrowser->query);
             title = std::move(audioBrowser->title);
+            filter = audioBrowser->filter;
             focus = audioBrowser->focus;
             visited = audioBrowser->visited;
             audioBrowser.reset();
         }
         files = next;
-        values[kFilterType] = query.empty() ? 0 : 1;
+        values[kFilterType] = static_cast<float>(filter);
     }
 
     // The rows, title and assigned mark follow sh.pick.
@@ -988,9 +1137,10 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         for (auto& node : nodes)
             if (! node.folder && node.file == source)
             {
+                updateBookmarks(node.alias, alias.value_or(""));
                 if (! query.empty())
                 {
-                    search(query, alias.value_or(""));
+                    search(query, filter, alias.value_or(""));
                 }
                 else if (alias && source.parent_path() == target.parent_path())
                 {
@@ -1020,11 +1170,12 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             sh.toast("The plug-in uses this file");
             return false;
         }
-        return sh.ctx.trashSample(file, [weak = weak_from_this(), file] {
+        return sh.ctx.trashSample(file, [weak = weak_from_this(), file, alias = node.alias] {
             if (auto part = weak.lock())
             {
+                part->updateBookmarks(alias, {});
                 if (! part->query.empty())
-                    part->search(part->query);
+                    part->search(part->query, part->filter);
                 else
                 {
                     part->rowsDirty = true;
@@ -1053,6 +1204,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     void rebuildRows(const std::string& assigned)
     {
+        auto stars = sh.ctx.settings ? sh.ctx.settings->list(favorites) : std::vector<std::string> {};
+        std::ranges::sort(stars);
         rows.resize(nodes.size());
         info.resize(nodes.size());
         for (std::size_t i = 0; i < nodes.size(); ++i)
@@ -1072,6 +1225,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             // The tree root's locations carry v1's badge: "Samples [INTERNAL]", "Samples [USB]" (addendum p.80).
             if (n.level == 0 && n.folder && ! n.message)
                 r.badge = internal ? std::string_view("INTERNAL") : n.removable ? std::string_view("USB") : std::string_view {};
+            if (!n.folder && std::ranges::binary_search(stars, n.alias))
+                r.badge = "FAV";
             r.assigned = ! n.folder && ! assigned.empty() && n.alias == assigned;
             const bool file = ! n.folder && ! n.message;
             const bool otherType = file && ! takes(n);
@@ -1219,11 +1374,16 @@ void registerBrowse(UiRouter& r, Shared& sh)
     on("browse.unload", [](BrowsePart& p, const gui::UiCommand& c) {
         return domain::unloadSample(p.sh.bus(), p.sh.scene(), c.a & (base::kTracks - 1));
     });
+    on("browse.favorite", [](BrowsePart& p, const gui::UiCommand& c) { return p.favorite(c.a); });
+    on("browse.collection", [](BrowsePart& p, const gui::UiCommand& c) {
+        p.collection(c.a);
+        return true;
+    });
     on("browse.setting", [](BrowsePart& p, const gui::UiCommand& c) {
         p.setting(c.a, c.b);
         return true;
     });
-    // The search dialog's GO: the text is the id's tail ("browse.search.kick"); empty = back to FOLDER.
+    // The search dialog's GO: the text is the id's tail ("browse.search.kick"); empty = back to FOLDERS.
     on("browse.search.", [](BrowsePart& p, const gui::UiCommand& c) {
         const auto text = c.id.substr(std::string_view("browse.search.").size());
         if (text.empty())

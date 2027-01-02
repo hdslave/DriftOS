@@ -1,9 +1,11 @@
 // BROWSE asks for a preview of the focused file whenever the focus lands on another file (UI-313), also when the list
-// changed under the same row index: a TEXT search, a SORT change or ASSIGNED SAMPLE can put another file where the
+// changed under the same row index: a text search, a SORT change or ASSIGNED SAMPLE can put another file where the
 // previewed one was. The screen used to compare row indices only, so that file stayed silent.
 #include "gui/screens/browse/BrowseView.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
+#include "gui/widgets/ListPopup.h"
+#include "gui/widgets/SoftwareKeyboard.h"
 #include "snapshot/Fixture.h"
 
 #include <catch_amalgamated.hpp>
@@ -120,7 +122,7 @@ TEST_CASE("browse: the focus landing on another file at the previewed row's inde
     CHECK(rig.previews.back() == 2); // snare, by the selector
     const auto sent = rig.previews.size();
 
-    // A TEXT search (or SORT, or ASSIGNED SAMPLE) lists other files and asks for the focus on the same index.
+    // A text search (or SORT, or ASSIGNED SAMPLE) lists other files and asks for the focus on the same index.
     rig.list({"clap.wav", "rim.wav"}, 2);
     rig.settle();
     REQUIRE(rig.previews.size() == sent + 1);
@@ -160,7 +162,7 @@ TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files betwee
     const auto row = [&]
     {
         rig.settle();
-        const bool shift = std::exchange(rig.shell->state().shift, false); // SHIFT + push is the metronome
+        const bool shift = std::exchange(rig.shell->state().shift, false); // use an ordinary push to identify the row
         const auto toggled = rig.toggles.size();
         const int loads = rig.loads;
         rig.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++rig.now);
@@ -398,4 +400,169 @@ TEST_CASE("browse: the BACK button opens the TRACK MENU however BROWSE was reach
         back();
         CHECK(r.shell->current().id == "home");
     }
+}
+
+TEST_CASE("BROWSE reopens on the current collection and hides sample filters for instruments", "[browse][collections]")
+{
+    BrowseRig r;
+    r.list({"voice.wav"}, 1);
+    auto& control = r.values.own["browse.filterType"];
+    control.column.maxValue = gui::screens::kLastFilter;
+    control.value = 9;
+    REQUIRE(r.shell->open("track.browse"));
+    r.settle();
+    REQUIRE(r.shell->open("browse.filterType"));
+    r.settle();
+    auto* list = dynamic_cast<gui::ListPopup*>(r.shell->topPopup());
+    REQUIRE(list);
+    CHECK(list->focusedItem() == 9);
+    CHECK(list->firstVisibleRow() > 0);
+    list->cancel();
+    r.settle();
+    r.view.instrumentsOnly = true;
+    REQUIRE(r.shell->open("browse.filterType"));
+    r.settle();
+    list = dynamic_cast<gui::ListPopup*>(r.shell->topPopup());
+    REQUIRE(list);
+    CHECK(list->rowCount() == 2);
+    const auto drawn = [&](std::string_view label) {
+        return std::ranges::any_of(r.dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && r.dl.textOf(cmd) == label;
+        });
+    };
+    CHECK(drawn("BROWSE BY"));
+    CHECK(drawn("FOLDERS"));
+    CHECK(drawn("SEARCH"));
+}
+
+TEST_CASE("BROWSE draws file badges and never labels Recent as alphabetically sorted", "[browse][collections]")
+{
+    BrowseRig r;
+    r.list({"A long sample name that must fit beside the preview and favorite indicators.wav"}, 1);
+    auto& file = r.rows[1];
+    file.badge = "FAV";
+    file.assigned = file.usb = r.view.previewing = true;
+    auto& control = r.values.own["browse.filterType"];
+    control.column.maxValue = gui::screens::kLastFilter;
+    SECTION("folder") { control.value = 0; }
+    SECTION("recent")
+    {
+        control.value = 3;
+        file.value = "$Lib/Samples/Drums/An unusually long location name for this sample";
+        r.view.title = "RECENT";
+    }
+    REQUIRE(r.shell->open("track.browse"));
+    r.settle();
+    const auto drawn = [&](std::string_view text) {
+        return std::ranges::any_of(r.dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && r.dl.textOf(cmd) == text;
+        });
+    };
+    CHECK(drawn("FAV"));
+    CHECK(drawn("USB"));
+    CHECK(drawn("▶ PREVIEW"));
+    CHECK(drawn("A→Z") == (control.value == 0));
+    CHECK(drawn("SORT   A→Z") == (control.value == 0));
+}
+
+TEST_CASE("browse: SHIFT + push and SAMPLE ACTIONS favorite the same sample without loading it",
+          "[browse][collections]")
+{
+    BrowseRig r;
+    r.list({"Kick.wav", "Clap.wav"}, 2);
+    std::vector<int> toggled;
+    r.onCommand = [&](const gui::UiCommand& c) {
+        if (c.id == "browse.favorite")
+            toggled.push_back(c.a);
+    };
+    using K = hal::ControlEvent::Kind;
+    using C = hal::Control;
+    const auto push = [&](bool shifted) {
+        if (shifted)
+            r.shell->dispatch({K::Press, C::Shift}, ++r.now);
+        r.shell->dispatch({K::Press, C::SelectorPush}, ++r.now);
+        r.shell->dispatch({K::Release, C::SelectorPush}, ++r.now);
+        if (shifted)
+            r.shell->dispatch({K::Release, C::Shift}, ++r.now);
+        r.settle();
+    };
+    SECTION("sample")
+    {
+        REQUIRE(r.shell->open("track.browse"));
+        r.settle();
+        push(true);
+        CHECK(toggled == std::vector<int>{2});
+        CHECK(r.shell->focus().focused < 0);
+
+        const auto box = gui::layout::railItem(4, true);
+        for (const std::int16_t phase : {gui::touch::kDown, gui::touch::kUp})
+            r.shell->dispatch({K::Touch, C::Screen, phase, 0, 0,
+                               static_cast<std::int16_t>((box.x + box.w / 2) / gui::touch::kToCanvas),
+                               static_cast<std::int16_t>((box.y + box.h / 2) / gui::touch::kToCanvas)}, ++r.now);
+        r.settle();
+        REQUIRE(dynamic_cast<gui::ListPopup*>(r.shell->topPopup()) != nullptr);
+        r.turn(8);
+        r.settle();
+        push(false);
+        CHECK(toggled == std::vector<int>{2, 2});
+    }
+    SECTION("other rows keep the shortcut to and from the rail")
+    {
+        const char* screen = "track.browse";
+        SECTION("folder") { r.view.focusRow = 0; }
+        SECTION("unavailable file") { r.info[2].loadable = false; }
+        SECTION("instrument")
+        {
+            screen = "plugin.browse";
+            r.info[2].instrument = true;
+        }
+        REQUIRE(r.shell->open(screen));
+        r.settle();
+        push(true);
+        CHECK(r.shell->focus().focused >= 0);
+        push(true);
+        CHECK(r.shell->focus().focused < 0);
+        CHECK(toggled.empty());
+    }
+    CHECK(r.loads == 0);
+}
+
+TEST_CASE("BROWSE SEARCH accepts field filters from the touch keyboard", "[browse][collections]")
+{
+    BrowseRig r;
+    r.list({"Loop.wav"}, 1);
+    std::string command;
+    r.onCommand = [&](const gui::UiCommand& c) {
+        if (c.id.starts_with("browse.search."))
+            command = c.id;
+    };
+    REQUIRE(r.shell->open("track.browse"));
+    r.settle();
+    REQUIRE(r.shell->open("browse.filterType"));
+    r.settle();
+    r.turn(1);
+    using K = hal::ControlEvent::Kind;
+    using C = hal::Control;
+    r.shell->dispatch({K::Press, C::SelectorPush}, ++r.now);
+    r.shell->dispatch({K::Release, C::SelectorPush}, ++r.now);
+    r.settle();
+    gui::SoftwareKeyboard keys;
+    const auto tap = [&](int index) {
+        const auto b = keys.key(index).rect;
+        for (const std::int16_t phase : {gui::touch::kDown, gui::touch::kUp})
+            r.shell->dispatch({K::Touch, C::Screen, phase, 0, 0,
+                               static_cast<std::int16_t>((b.x + b.w / 2) / gui::touch::kToCanvas),
+                               static_cast<std::int16_t>((b.y + b.h / 2) / gui::touch::kToCanvas)}, ++r.now);
+        r.settle();
+    };
+    for (int key : {26, 9, 28, 32}) // b p m 123
+        tap(key);
+    REQUIRE(std::ranges::any_of(r.dl.commands(), [&](const auto& cmd) {
+        return cmd.op == gui::DrawCmd::Op::Text && r.dl.textOf(cmd) == ":";
+    }));
+    keys.digits = true;
+    CHECK(keys.key(31).text == "."); // ordinary filename dialogs
+    for (int key : {31, 0, 1, 9, 20}) // : 1 2 0 GO
+        tap(key);
+    CHECK(command == "browse.search.bpm:120");
 }

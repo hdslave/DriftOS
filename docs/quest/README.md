@@ -509,6 +509,8 @@ You record the track after its FX and fader, without the other tracks or the SEN
 
 **Changing projects (new in 0.0.8).** Every finished take is already a file in `Recordings/`. OPEN and CREATE NEW keep those files and drop only unsaved project changes, including which pad plays the take. A take that is armed or recording has to stop first, as it does before the exit to the menu. In 0.0.7, save or unload pending live takes first.
 
+**Find a sample.** Hold SHIFT and push the selector on a file in BROWSE to mark a favorite. BROWSE BY lists favorites, recent loads, sound groups and matches for the project tempo and key. In SEARCH, tap 123 for the colon and try kind:loop bpm:117-123. Press BACK for the folder tree.
+
 **Renaming later.** Connect the sticks containing projects that use the sound. In **BROWSE › SAMPLE ACTIONS › RENAME FILE**, review the links before tapping **APPLY**. DriftOS renames the tempo file too. Updating the open project clears its undo history. A stock project or recovery copy that uses the sample blocks the rename.
 
 ### Slice and chop

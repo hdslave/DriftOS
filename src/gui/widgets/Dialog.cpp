@@ -16,6 +16,7 @@ using Kind = hal::ControlEvent::Kind;
 Dialog::Dialog(DialogRequest request)
     : PopupWidget(PopupSpec::Kind::Dialog), req_(std::move(request)), field_(L::textField)
 {
+    keyboard_.searchFields = req_.searchFields;
     field_.setText(req_.text, true);
     if (req_.buttons.empty())
         req_.buttons = {{"CANCEL", ButtonStyle::Plain}, {"OK", ButtonStyle::Primary}};

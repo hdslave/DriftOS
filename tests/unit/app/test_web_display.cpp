@@ -777,8 +777,8 @@ TEST_CASE("Web display connects before sending pixels or operating the GUI", "[w
         REQUIRE(shell.open("browse.filterType"));
         REQUIRE(host.frame(surface, ms += 300));
         CHECK(nextFocus().empty()); // a regular list can interpret letters and Enter, but has no field
-        REQUIRE(shell.textKey(gui::TextKey::End));
-        REQUIRE(shell.textKey(gui::TextKey::Return)); // TEXT opens Search samples
+        REQUIRE(shell.typeText("S")); // Select SEARCH by its initial.
+        REQUIRE(shell.textKey(gui::TextKey::Return)); // SEARCH opens Search samples
         REQUIRE(host.frame(surface, ms += 300));
         const auto id = nextFocus();
         REQUIRE_FALSE(id.empty());
