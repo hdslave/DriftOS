@@ -13,7 +13,7 @@
 //   - CREATE NEW, OPEN and IMPORT SCENE are refused before their question while a take is in the way (blocked()).
 //   - SAVE of a saved project asks nothing: a blocking Progress and a Toast; the list stays (UID-857). SAVE AS onto an
 //     existing name asks REPLACE (destructive).
-//   - OPEN PROJECT / DELETE PROJECT: a table NAME · TIME · SIZE · SCENES · LOCATION (USB badge for external projects, the
+//   - OPEN PROJECT / DELETE PROJECT: a table NAME · TIME · SIZE · SCENES · LOCATION (USB badge even on the boot stick, the
 //     open project in accent with `✓ open`; tap a column heading to sort or reverse, UID-853); push asks first (OPEN:
 //     "Open …?" + unsaved warning; DELETE: destructive, the open project disabled); SHIFT + push opens the project
 //     actions list OPEN · RENAME… · DUPLICATE · DELETE… (UID-861; SHOW IN FINDER is host-only, not listed here).
@@ -825,17 +825,16 @@ public:
                 scenes_.format("%d", *r.scenes);
             dl.text(956, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2,
                     r.scenes ? scenes_.view() : "—");
-            if (r.external || r.v1)
+            if (r.hasLocationBadge())
             {
-                const std::string_view badge =
-                    r.location.empty() ? std::string_view("USB") : std::string_view(r.location);
-                const auto label = TrackTile::middleTruncate(badge, 120, TextStyleId::Caption, ctx.measure, fit, sizeof fit);
+                const auto label = TrackTile::middleTruncate(r.locationLabel(), 120, TextStyleId::Caption, ctx.measure,
+                                                             fit, sizeof fit);
                 const float w = std::max(48.0f, (ctx.measure ? ctx.measure(TextStyleId::Caption, label) : 24.0f) + 16);
                 dl.fill({1116, y + 11, w, 22}, p.surface3, tk::radiusXs);
                 dl.text(1116 + w / 2, CapMid{y + 22}, Align::Centre, TextStyleId::Caption, p.text1, label);
             }
             else
-                dl.text(1116, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3, "Internal");
+                dl.text(1116, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3, r.locationLabel());
         }
         // Scrollbar (UID-904): thumb over a 300 lpx track at x 1256.
         const float frac = std::min(1.0f, static_cast<float>(kVisible) / static_cast<float>(rows_.size()));
