@@ -25,6 +25,7 @@ inline constexpr int kEffectTelemetry = 8; // four dynamic gain changes and four
 inline constexpr int kLegacyInsertsPerTrack = 3; // fixed front-panel MIDI CC aliases
 inline constexpr int kInsertsPerTrack = 6;       // stable device addresses inside a track rack
 inline constexpr int kPads = 16;
+inline constexpr int kDeckKeyRange = 12; // semitones either side of the recorded key
 inline constexpr int kMidiChannels = 16;
 inline constexpr int kMidiNotesPerStep = 8;   // NOTE + NOTE2..8
 inline constexpr int kArrangerRows = 999;     // A: arranger rows

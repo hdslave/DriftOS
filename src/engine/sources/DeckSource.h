@@ -13,7 +13,7 @@
 //           while CUE is held; PLAY meanwhile keeps it playing.
 //   hot cue an empty one is set here; a set one is played from at once.
 //   SYNC    the song's beats (dsp/SongGrid.h) run at DriftOS's tempo, or at half or twice it if that is closer, and on
-//           its beats. The first synced player starts the internal sequencer at its own grid position.
+//           its beats. With the deck clock armed, the first player can start the sequencer on its grid.
 //           Later players can move by up to half a beat to join it. While playing, wait for the final analysis
 //           before replacing a provisional grid. Small grid corrections settle with less than a cent of bend.
 //   hand    the song follows a finger: grab, drag, let go (it takes its speed up again, or runs out when paused).
@@ -79,7 +79,7 @@ class DeckSource final : public InstrumentSource
 {
 public:
     static constexpr double kMaxTempo = 50.0; // percent, both ways
-    static constexpr int kMaxKey = base::kPads - 1; // semitones, both ways; SCALE's pads reach 11 of them
+    static constexpr int kMaxKey = base::kDeckKeyRange;
     static constexpr double kMaxRate = 192000.0;
     static constexpr int kFadeFrames = 256;        // 5.8 ms
     static constexpr double kStartSeconds = 0.25;  // decoded ahead before it (re)starts

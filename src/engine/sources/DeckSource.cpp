@@ -358,7 +358,6 @@ void DeckSource::goTo(std::int64_t frame) noexcept
     diversion_ = Slip::Off;
     loop_.returning = chase_ = -1;
     jump_ = frame;
-    chase_ = -1;
     lean_ = 0.0;
 }
 
@@ -761,10 +760,11 @@ void DeckSource::act(const Command& c) noexcept
             break;
         case Do::Key:
             key_ = c.value;
-            while (key_ > kMaxKey)
-                key_ -= 12;
-            while (key_ < -kMaxKey)
-                key_ += 12;
+            // Fold by whole octaves in bounded time, including extreme controller values.
+            if (key_ > kMaxKey)
+                key_ = kMaxKey - 11 + (key_ - kMaxKey - 1) % 12;
+            else if (key_ < -kMaxKey)
+                key_ = -kMaxKey + 11 + (key_ + kMaxKey + 1) % 12;
             break;
     }
 }

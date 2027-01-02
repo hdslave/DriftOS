@@ -54,8 +54,8 @@ void StreamScheduler::observeAudioStats(float load, std::uint64_t xruns) noexcep
 {
     constexpr float kLess = 0.97f, kLate = 20.0f;
     const auto prevXruns = xruns_.exchange(xruns, std::memory_order_relaxed);
-    const float prevLoad = audioLoad_.load(std::memory_order_relaxed);
-    audioLoad_.store(std::max(prevLoad * kLess, xruns != prevXruns ? kLate : load), std::memory_order_relaxed);
+    const float prevLoad = audioLoad();
+    load_->audio.store(std::max(prevLoad * kLess, xruns != prevXruns ? kLate : load), std::memory_order_relaxed);
 }
 
 bool StreamScheduler::cycle(std::int64_t nowMs)
@@ -73,8 +73,12 @@ bool StreamScheduler::step(std::int64_t nowMs, bool& immediate)
         std::lock_guard lock(clientsMutex_);
         clients = clients_;
     }
+    using Stream = AnalysisLoad::Stream;
     if (clients.empty())
+    {
+        load_->stream.store(Stream::Idle, std::memory_order_relaxed);
         return false;
+    }
 
     const auto n = clients.size();
     const auto start = roundStart_ % n;
@@ -98,7 +102,7 @@ bool StreamScheduler::step(std::int64_t nowMs, bool& immediate)
             c->adopt(nowMs);
     }
 
-    const bool busy = audioLoad_.load(std::memory_order_relaxed) >= kBusyLoad;
+    const bool busy = audioLoad() >= kBusyLoad;
     store::Pace aheadPace(busy ? config_.busyAheadRate : config_.aheadRate);
     store::Pace bgPace(busy ? config_.busyBackgroundRate : config_.backgroundRate);
 
@@ -134,7 +138,11 @@ bool StreamScheduler::step(std::int64_t nowMs, bool& immediate)
             for (std::size_t k = 0; k < n; ++k)
             {
                 auto* c = clients[(start + k) % n];
-                if (stillValid(c) && c->hasUrgent() && c->serveUrgent(nowMs))
+                if (! stillValid(c) || ! c->hasUrgent())
+                    continue;
+                // Stop competing reads before the first urgent request touches the disk.
+                load_->stream.store(Stream::Urgent, std::memory_order_relaxed);
+                if (c->serveUrgent(nowMs))
                 {
                     didWork = true;
                     progressed = true;
@@ -245,6 +253,8 @@ bool StreamScheduler::step(std::int64_t nowMs, bool& immediate)
         if (c->idleCleanup(nowMs) || c->wantsPoll(nowMs))
             pending = true;
     }
+    load_->stream.store(urgentNow ? Stream::Urgent : pending ? Stream::Active : Stream::Idle,
+                        std::memory_order_relaxed);
     return pending;
 }
 

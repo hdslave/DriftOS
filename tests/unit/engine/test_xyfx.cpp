@@ -67,8 +67,16 @@ struct Rig
     }
     // In EXTERNAL each channel owns one pair. Keep channel 1 sounding
     // on OUT 1-2 while testing channel 2 and its headphone copy on OUT 3-4.
+    // DriftOS assigns a track to the pair. DriftMix routes the second deck there.
+    static constexpr int external = base::kPlaybackTracks == base::kTracks ? 0 : 1;
     void externalPair()
     {
+        if constexpr (external == 0)
+        {
+            const auto first = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+            REQUIRE(b->setParam(params::ParamId::TrackOutput, first, 2.0f));
+            return;
+        }
         const auto scene = base::Scope::ofScene(base::SceneIndex {0});
         const auto second = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {1});
         REQUIRE(b->setParam(params::ParamId::RoutingAssign, scene, 1.0f));
@@ -1514,12 +1522,12 @@ TEST_CASE("xyfx: an output assignment filters just the selected track's copy", "
     REQUIRE(dry > 0.05f);
     r.set(XyField::Output, static_cast<float>(output));
     r.run(1024);
-    r.set(XyField::Tracks, 0b0001);
+    r.set(XyField::Tracks, 1 << (1 - Rig::external));
     r.set(XyField::Touch, 1);
     r.set(XyField::X, 0.05f);
     r.set(XyField::Y, 0);
     CHECK(r.peak(1024, 2) == Catch::Approx(dry).epsilon(0.03));
-    r.set(XyField::Tracks, 0b0010);
+    r.set(XyField::Tracks, 1 << Rig::external);
     CHECK(r.peak(1024, 2) == Catch::Approx(output == 8 ? dry : 0.0f).margin(dry * 0.2f));
     CHECK(r.peak(1024, 3) == Catch::Approx(output == 7 ? dry : 0.0f).margin(dry * 0.2f));
     CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03));
@@ -1547,18 +1555,19 @@ TEST_CASE("xyfx: one submix of selected strips reaches Master FX alongside dry s
     engine::mix::Hooks hooks;
     hooks.xyFx = &xy;
     hooks.masterFx = &master;
-    b->activeTracks = 0b1011;
+    constexpr auto last = base::kPlaybackTracks - 1;
+    b->activeTracks = (1u << last) | 3u;
     const auto fill = [](engine::StereoBlock& block, float v) {
         std::fill_n(block.l, engine::kBlockFrames, v);
         std::fill_n(block.r, engine::kBlockFrames, -v);
     };
     fill(b->track[0], 0.125f);
     fill(b->track[1], 0.25f);
-    fill(b->track[3], 0.375f);
+    fill(b->track[last], 0.375f);
     engine::StereoBlock monitor {};
     fill(monitor, 0.125f);
     mixer->setMonitorInput(monitor.l, monitor.r);
-    mixer->setXyTracks(0b1001);
+    mixer->setXyTracks((1u << last) | 1u);
     mixer->process(*b, hooks);
     CHECK(xy.calls == 1);
     CHECK(master.calls == 1);
@@ -1566,7 +1575,7 @@ TEST_CASE("xyfx: one submix of selected strips reaches Master FX alongside dry s
     CHECK(master.in == 0.5f);
     CHECK(b->master.l[0] == 0.375f);
     CHECK(b->master.r[0] == -0.375f);
-    CHECK(b->track[3].l[0] == 0.375f); // post-fader output feed stays dry
+    CHECK(b->track[last].l[0] == 0.375f); // post-fader output feed stays dry
     b->activeTracks = 0;
     mixer->process(*b, hooks);
     CHECK(xy.calls == 2); // tails keep running on silence
