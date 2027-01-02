@@ -18,7 +18,7 @@ inline void v1PlaybackDefaults(ShellFixture& fx)
 
 inline void selectFixtureTrack(ShellFixture& fx, std::string_view screen)
 {
-    if (screen.starts_with("track.cc") || screen == "track.note" || screen == "track.midiFx" ||
+    if (screen.starts_with("track.cc") || screen == "track.note" || screen == "track.midiFx" || screen == "track.midiXy" ||
         screen == "track.setScaleMidi")
     {
         // Use the fixture's dedicated MIDI track so the header and the underlying parameter mode agree.

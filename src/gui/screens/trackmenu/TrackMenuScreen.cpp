@@ -116,10 +116,8 @@ constexpr RectF kSequence{32, 448, 1016, 88}, kGenerate{1056, 448, 192, 88};
 // With MIDI FX: SEQUENCE and GENERATE on the left, the three MIDI FX tiles on their right (8 lpx apart).
 constexpr RectF kSequenceMidiFx{32, 448, 436, 88}, kGenerateMidiFx{476, 448, 160, 88};
 constexpr int kMidiFxSlots = params::midifx::kSlots;
-constexpr RectF midiFxTile(int slot) noexcept
-{
-    return {644 + 204 * static_cast<float>(slot), 448, 196, 88};
-}
+// Controls are derived from the same rectangles for touch, focus and drawing.
+constexpr RectF kExternalSequence {32, 448, 480, 88}, kExternalGenerate {520, 448, 192, 88};
 constexpr RectF kSynthPreset {156, 168, 284, 32};
 // Four devices fit the card (8 lpx inside its edges; three on the EXTERNAL MIDI row, midiCardRect). Only the top-left grip starts a reorder.
 constexpr float kChipWidth = 118, kChipHeight = ModuleCard::kThumbH, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
@@ -231,33 +229,37 @@ constexpr Card kCc3 {"cc3", "CC3", Thumb::Port, "track.cc3", &MidiCcStrip::page(
 constexpr Card kCc4 {"cc4", "CC4", Thumb::Port, "track.cc4", &MidiCcStrip::page(4), false, 4};
 constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Instrument, "track.plugin", &kPluginStrip};
 
-// The MIXER / MIDI MIXER card is narrower than a place (its meters stand upright); the card after it, LFO on every
+// The MIXER / MIDI MIXER card is narrower than a place. The card after it, LFO on every
 // row, starts that much earlier and is that much wider.
 constexpr float kMixerW = 112, kMixerFreed = 160 - kMixerW;
+constexpr float kMidiMixerW = 160, kMidiGap = 8;
+constexpr RectF kMidiLfoColumn {kSequenceRow.x + kSequenceRow.w - kMidiMixerW, kSequenceRow.y, kMidiMixerW, kSequenceRow.h};
+constexpr RectF kMidiMixerColumn {kMidiLfoColumn.x - kMidiGap - kMidiMixerW, kSequenceRow.y, kMidiMixerW, kSequenceRow.h};
 
 // An EXTERNAL MIDI track's cards: NOTE, CC1–CC4 (2 × 2 in one block), DEVICE CHAIN (three devices wide), MIDI MIXER,
-// LFO. While AUDIO IN plays, the regular MIXER (the track's own level and meters) takes MIDI MIXER's place.
+// LFO. MIDI XY shares the mixer column. AUDIO IN replaces MIDI MIXER with the track's own MIXER.
 constexpr std::array<Card, kCards> kMidiCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMidiMixer, kLfo};
 constexpr std::array<Card, kCards> kMidiAudioCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMixer, kLfo};
 constexpr int kMidiRackCard = 5;
-// Where each of kMidiCards is drawn. NOTE keeps place 0, MIXER starts at place 5 and LFO fills the rest of the row;
-// between them the DEVICE CHAIN shows three devices (kChipPitch) and CC1–CC4 take the room left, 2 × 2 tiles 8 lpx apart.
-constexpr float kMidiChainW = 2 * ModuleCard::kInset + 2 * kChipPitch + kChipWidth;
+// Eight-pixel gutters throughout. The sequence ends under CC2/4. The three-device rack
+// spans Generate + FX1. Mixer, XY, LFO and FX2/3 follow the header columns.
+constexpr float kMidiChainW = kMidiMixerColumn.x - kMidiGap - kExternalGenerate.x;
+static_assert(kMidiChainW >= 2 * ModuleCard::kInset + 2 * kChipPitch + kChipWidth);
 inline RectF midiCardRect(int card) noexcept
 {
-    constexpr float gap = ModuleCard::gap(true);
-    const auto note = ModuleCard::rect(0, true), mixer = ModuleCard::rect(5, true), last = ModuleCard::rect(6, true);
-    const float ccX = note.right() + gap, chainX = mixer.x - gap - kMidiChainW, ccW = chainX - gap - ccX;
+    constexpr float gap = kMidiGap;
+    const auto note = ModuleCard::rect(0, true);
+    const float ccX = note.right() + gap, ccW = kExternalSequence.right() - ccX;
     switch (card)
     {
     case 0:
         return note;
     case kMidiRackCard:
-        return {chainX, note.y, kMidiChainW, note.h};
+        return {kExternalGenerate.x, note.y, kMidiChainW, note.h};
     case 6:
-        return {mixer.x, mixer.y, kMixerW, mixer.h};
+        return {kMidiMixerColumn.x, note.y, kMidiMixerW, 80};
     case 7:
-        return {mixer.x + kMixerW + gap, mixer.y, last.right() - (mixer.x + kMixerW + gap), mixer.h};
+        return {kMidiLfoColumn.x, note.y, kMidiLfoColumn.w, note.h};
     default:
     {
         const int k = card - 1;
@@ -267,6 +269,9 @@ inline RectF midiCardRect(int card) noexcept
     }
     }
 }
+
+// The lower half of the EXTERNAL MIDI mixer column opens the controller pad.
+constexpr RectF kMidiXy {kMidiMixerColumn.x, ModuleCard::kY + 88, kMidiMixerW, 80};
 
 // A DECK track's cards, a slim row under the song: DEVICE CHAIN with its title beside the devices, all three
 // at once, MIXER and LFO.
@@ -283,12 +288,12 @@ constexpr RectF kDeckSequence {kDeckPad.x, kDeckRowY, kDeckPad.w, kDeckRowH}; //
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
               kNameItem = kMuteItem + 1, kSynthItem = kNameItem + 1, kFreezeItem = kSynthItem + 1,
               kAudioInItem = kFreezeItem + 1, kGenerateItem = kAudioInItem + 1, kDeckItem = kGenerateItem + 1,
-              kDeckPadItem = kDeckItem + 1, kDeckStopItem = kDeckPadItem + 1, kMidiFx0 = kDeckStopItem + 1,
-              kLastItem = kMidiFx0 + kMidiFxSlots - 1;
+              kDeckPadItem = kDeckItem + 1, kDeckStopItem = kDeckPadItem + 1, kMidiXyItem = kDeckStopItem + 1,
+              kMidiFx0 = kMidiXyItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
 constexpr int kFocusOrder[] = {
     kFreezeItem, kMuteItem, kNameItem, kAudioInItem, kDeckStopItem, kSynthItem, 0, 1, 2, 3,
     kDeckItem, kDeckPadItem, // over the cards
-    4, 5, 6, 7, 8, 9, 10, 11, kSeqItem, kGenerateItem, kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
+    4, 5, 6, 7, 8, 9, 10, kMidiXyItem, 11, kSeqItem, kGenerateItem, kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 constexpr int kActionsAt = 6; // the header controls before the actions in kFocusOrder
 static_assert(kFocusOrder[kActionsAt] == 0);
 
@@ -465,6 +470,18 @@ public:
             deckPad_.draw(dl, ctx, deck(), focus_ == kDeckPadItem);
             Button::draw(dl, ctx, kDeckSequence, {.label = "SEQUENCE", .focused = focus_ == kSeqItem});
             return;
+        }
+        if (mode_ == kExternalMidi)
+        {
+            draw::panelFace(dl, p, kMidiXy, p.surface2, tk::radiusM, focus_ == kMidiXyItem);
+            dl.text(kMidiXy.x + kMidiXy.w / 2, kMidiXy.y + 16, Align::Centre, TextStyleId::Label, p.text1, "MIDI XY");
+            const auto pad = ModuleCard::thumb(kMidiXy);
+            dl.fill(pad, p.surface1, tk::radiusS);
+            const float x = pad.x + pad.w * 0.67f, y = pad.y + pad.h * 0.4f;
+            dl.fill({x, pad.y, 1, pad.h}, colour);
+            dl.fill({pad.x, y, pad.w, 1}, colour);
+            dl.fill({x - 5, y - 5, 11, 11}, colour, 5);
+            dl.fill({x - 2, y - 2, 5, 5}, p.surface1, 2);
         }
         sequence(dl, ctx, c.sequence);
         if (c.sequence)
@@ -650,8 +667,10 @@ public:
             else if (focusable(i) && contains(itemRect(i), x, y))
             {
                 // GENERATE, the AUTOMATION bar and the name row (its dialog) open on the first tap.
-                const bool card = i >= kCard0 && i != kGenerateItem && i != kMotionItem && i != kNameItem &&
-                                  i != kSynthItem && i != kFreezeItem && ! (i == kSeqItem && mode_ == kDeckMode);
+                const bool card = i >= kCard0 && i != kMidiXyItem &&
+                                  i != kGenerateItem && i != kMotionItem &&
+                                  i != kNameItem && i != kSynthItem && i != kFreezeItem &&
+                                  ! (i == kSeqItem && mode_ == kDeckMode);
                 if (toggleBypass(i, state().shift))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
@@ -874,6 +893,8 @@ private:
                 add(cardRect(slot));
         if (hasRack())
             add(rackRect());
+        if (mode_ == kExternalMidi)
+            add(kMidiXy);
         if (mode_ == kDeckMode)
             add(kDeckSequence);
         else if (c.sequence)
@@ -909,6 +930,7 @@ private:
                : i == kGenerateItem ? generateRect()
                : i == kDeckItem     ? DeckDisplay::kArea
                : i == kDeckPadItem  ? kDeckPad
+               : i == kMidiXyItem   ? kMidiXy
                : i >= kMidiFx0      ? midiFxTile(i - kMidiFx0)
                : i == kMotionItem   ? kMotion
                : i == kMuteItem     ? kMuteModeHit
@@ -927,7 +949,7 @@ private:
             return mode_ == kPluginMode && freezeState() != PluginFreezeState::Empty;
         if (i == kMuteItem || i == kNameItem)
             return true;
-        if (i == kSynthItem || i == kAudioInItem)
+        if (i == kSynthItem || i == kAudioInItem || i == kMidiXyItem)
             return mode_ == kExternalMidi;
         if (i == kDeckItem || i == kDeckPadItem || i == kDeckStopItem)
             return mode_ == kDeckMode;
@@ -989,7 +1011,10 @@ private:
     {
         constexpr int n = static_cast<int>(std::size(kFocusOrder));
         const auto line = [](int at)
-        { return at < kActionsAt ? 0 : kFocusOrder[at] < kCard0 ? 1 : kFocusOrder[at] < kSeqItem ? 2 : 3; };
+        {
+            const auto item = kFocusOrder[at];
+            return at < kActionsAt ? 0 : item < kCard0 ? 1 : (item < kSeqItem || item == kMidiXyItem) ? 2 : 3;
+        };
         const auto takesFocus = [this](int at) { return focusable(kFocusOrder[at]); };
         int at = 0;
         while (at < n - 1 && kFocusOrder[at] != focus_)
@@ -1040,7 +1065,7 @@ private:
             return nullptr;
         if (i == kNameItem)
             return &kNameStrip;
-        if (i == kSynthItem)
+        if (i == kSynthItem || i == kMidiXyItem)
             return nullptr;
         if (i == kAudioInItem)
             return &kAudioInStrip;
@@ -1184,6 +1209,12 @@ private:
         if (i == kDeckItem || i == kDeckPadItem || (noSong && i < kCard0)) // a page; without a song, one is chosen first
         {
             if (host_->open(i == kDeckPadItem ? kDeckXyScreen : noSong ? std::string_view("track.browse") : kDeckScreen))
+                rememberReturn(i);
+            return;
+        }
+        if (i == kMidiXyItem)
+        {
+            if (host_->open("track.midiXy"))
                 rememberReturn(i);
             return;
         }
@@ -1566,9 +1597,29 @@ private:
     }
     RectF sequenceRect() const
     {
-        return mode_ == kDeckMode ? kDeckSequence : midiFx() != nullptr ? kSequenceMidiFx : kSequence;
+        if (mode_ == kDeckMode)
+            return kDeckSequence;
+        if (midiFx() == nullptr)
+            return kSequence;
+        return mode_ == kExternalMidi ? kExternalSequence : kSequenceMidiFx;
     }
-    RectF generateRect() const { return midiFx() != nullptr ? kGenerateMidiFx : kGenerate; }
+    RectF generateRect() const
+    {
+        if (midiFx() == nullptr)
+            return kGenerate;
+        return mode_ == kExternalMidi ? kExternalGenerate : kGenerateMidiFx;
+    }
+    RectF midiFxTile(int slot) const noexcept
+    {
+        if (mode_ == kExternalMidi)
+        {
+            const auto r = slot == 0 ? kExternalGenerate : slot == 1 ? kMidiMixerColumn : kMidiLfoColumn;
+            return {slot == 0 ? r.right() + kMidiGap : r.x, kSequenceRow.y, r.w, kSequenceRow.h};
+        }
+        const auto gen = kGenerateMidiFx;
+        const float pitch = (kSequenceRow.right() - gen.right()) / kMidiFxSlots;
+        return {gen.right() + 8 + pitch * static_cast<float>(slot), gen.y, pitch - 8, gen.h};
+    }
 
     // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in
     // warn at the right (the name in text-3 then); BYPASS mode: the warn outline on a slot that holds an effect.

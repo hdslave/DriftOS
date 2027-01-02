@@ -113,6 +113,7 @@ public:
     struct Config
     {
         std::array<bool, 4> in {}, out {};      // midi_rt::Enable order
+        std::array<int, 5> xy {};
         std::array<int, base::kTracks> inChannel {}, outChannel {};
         bool linkStartStop = false;
         int syncSource = 0;                     // midi_rt::SyncSource

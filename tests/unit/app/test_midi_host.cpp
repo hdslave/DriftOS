@@ -973,3 +973,43 @@ TEST_CASE("Touch-n-Turn: panel, touchscreen and real MIDI readers", "[midi-map]"
         }
     }
 }
+
+TEST_CASE("MidiHost: XY settings and the latest track gesture reach the output through the bridge", "[midi][xy]")
+{
+    Rig r;
+    r.start();
+    r.step();
+    auto& e = r.engine.engine();
+    auto& midi = e.midi();
+    r.settings.set("midi.out.xyChannel", 0, 5);
+    r.settings.set("midi.out.xyX", 0, 74);
+    r.settings.set("midi.out.xyY", 0, -1);
+    r.settings.set("midi.out.xyTouch", 0, 70);
+    r.settings.set("midi.out.channel", 2, 14);
+    r.step();
+    midi.setUnitOutPorts(1);
+    midi.hub().setOutputMask(1);
+    e.router().setTrackParam(0, 2, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+    e.processBlock();
+    auto pull = [&] {
+        engine::midi_rt::MidiOutEvent msg;
+        std::vector<std::array<std::uint8_t, 3>> bytes;
+        while (midi.hub().popOut(0, msg))
+            if ((msg.bytes[0] & 0xf0) == 0xb0)
+                bytes.push_back(msg.bytes);
+        return bytes;
+    };
+    pull();
+    using engine::fxbank::XyField;
+    e.xyFx().onField(XyField::Touch, 1);
+    e.xyFx().onField(XyField::X, 0);
+    r.engine.bridge().trackPad({3, 11, 0, 85, -1, 87});
+    r.engine.bridge().trackPad({3, 42, 0, 85, -1, 87});
+    e.processBlock();
+    using Messages = std::vector<std::array<std::uint8_t, 3>>;
+    CHECK(pull() == Messages{{0xb4, 70, 127}, {0xb4, 74, 0}, {0xbd, 87, 127}, {0xbd, 85, 42}});
+    r.engine.bridge().trackPad({});
+    e.processBlock();
+    CHECK(pull() == Messages{{0xbd, 87, 0}});
+    midi.hub().setOutputMask(0);
+}

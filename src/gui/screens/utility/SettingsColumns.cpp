@@ -117,6 +117,7 @@ constexpr std::string_view kStretch[] = {"WSOLA", "PVOC", "NONE", "TWO BAND"};
 constexpr std::string_view kBuffer[] = {"64", "128", "256", "512"};
 constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10", "11/12", "13/14", "15/16"}; // MIX-032
 constexpr std::string_view kMuteMemory[] = {"PATTERN", "SCENE"}; // model::mutes::Memory
+constexpr std::string_view kXyInvert[] = {"OFF", "X", "Y", "BOTH"};
 constexpr std::string_view kProgramScopes[] = {"SCENE", "PATTERN"};
 constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
 constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
@@ -182,6 +183,7 @@ APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
 APP_LABELS(lMuteMemory, kMuteMemory)
+APP_LABELS(lXyInvert, kXyInvert)
 APP_LABELS(lProgramScope, kProgramScopes)
 APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
 APP_LABELS(lWaveStyle, kWaveStyle)
@@ -253,6 +255,11 @@ constexpr Setting normalised(std::string_view key, std::string_view label, float
     return s;
 }
 
+int formatXyCc(const void*, float v, char* buf, int n) noexcept
+{
+    return v < 0 ? put(buf, n, "OFF") : put(buf, n, "CC %d", static_cast<int>(v));
+}
+
 constexpr Setting kSettings[] = {
     choice("browse.preview", "PREVIEW", lOffOn, 1, Kind::Bool),
     integer("browse.previewVolume", "PREVIEW VOLUME", 0, 127, 50),
@@ -267,6 +274,15 @@ constexpr Setting kSettings[] = {
     choice("midi.out.startStop", "START/STOP/CONTINUE", lEnable, 1),
     choice("midi.out.noteCc", "NOTE/CC", lEnable, 1),
     choice("midi.out.songPosition", "SONG POSITION", lEnable, 1),
+    integer("midi.out.xyChannel", "XY MIDI CHANNEL", 0, 16, 0, &formatChannel),
+    integer("midi.out.xyX", "XY X CC", -1, 119, 85, &formatXyCc),
+    integer("midi.out.xyY", "XY Y CC", -1, 119, 86, &formatXyCc),
+    integer("midi.out.xyTouch", "XY TOUCH CC", -1, 119, -1, &formatXyCc),
+    choice("midi.out.xyInvert", "XY REVERSE", lXyInvert, 0),
+    integer("midi.out.padX", "X CC", -1, 119, 85, &formatXyCc),
+    integer("midi.out.padY", "Y CC", -1, 119, 86, &formatXyCc),
+    integer("midi.out.padTouch", "TOUCH CC", -1, 119, -1, &formatXyCc),
+    choice("midi.out.padInvert", "REVERSE", lXyInvert, 0),
     choice("midi.out.programScope", "PROGRAM CHANGE", lProgramScope, 0),
     channelMap("midi.in.channel", "RECEIVE CH"),
     channelMap("midi.out.channel", "SEND CH"),

@@ -1016,6 +1016,10 @@ and open `docs/quest/index.html` in a browser. Keep the folder together for the 
   saved with those, and stock projects with MIDI or TORAIZ AS-1 tracks, open and play as they did, with one difference:
   a DUCKER whose SOURCE is a MIDI track now ducks. It follows the track's hits, from steps, pads and MIDI IN, not its
   audio.
+- **[MIDI XY and CC numbers](docs/performance-midi.md#midi-xy)**. Open MIDI XY below the mixer in an EXTERNAL MIDI
+  track's TRACK MENU. Drag to send two controllers on the track's channel. Set TOUCH CC for a switch, or leave
+  it OFF. Swipe the controller lists on MIDI XY, CC1 and CC2, or hold SHIFT and turn the selector to move ten
+  rows. The shared XY FX pad has separate MIDI OUT settings in UTILITY and starts with MIDI output off.
 - **EXTERNAL MIDI audio**. To hear the synth through the SP-16, plug its output into INPUT 1-2 and set AUDIO in
   the track's TRACK MENU (under MUTE MODE): IN 1-2 for stereo, IN 1 or IN 2 for a mono synth (played on
   both sides), OFF by default. The input then plays through the track like a THRU track: its MUTE, SOLO, level, pan,

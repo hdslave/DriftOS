@@ -47,6 +47,7 @@
 
 #include "engine/BlockContext.h"
 #include "engine/midi_rt/ClockFollower.h"
+#include "engine/midi_rt/PerformanceMidi.h"
 #include "engine/midi_rt/ClockOut.h"
 #include "engine/midi_rt/EchoGuard.h"
 #include "engine/midi_rt/InQueue.h"
@@ -117,6 +118,8 @@ public:
         return (output ? out_ : in_)[static_cast<std::size_t>(which)];
     }
     void setInChannel(int track, int channel) noexcept;  // 0 = OFF, 1–16
+    void setTrackPad(TrackPad pad) noexcept { trackPad_ = pad; }
+    void setXyMidi(int index, int value) noexcept;
     void setOutChannel(int track, int channel) noexcept; // 1–16
     int inChannel(int track) const noexcept { return inChannel_[static_cast<std::size_t>(track & (kTracksMask))]; }
     int outChannel(int track) const noexcept { return outChannel_[static_cast<std::size_t>(track & (kTracksMask))]; }
@@ -281,6 +284,10 @@ private:
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
     void sendCc(std::uint32_t ports, int ch, int cc, int value, std::int64_t at) noexcept;
 
+    TrackPad trackPad_ {};
+    XyMidi padMidi_;
+    XyMidi xyMidi_;
+    void performanceOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
     Engine* engine_ = nullptr;
     MidiHub hub_;
     double sampleRate_ = base::kEngineRate;

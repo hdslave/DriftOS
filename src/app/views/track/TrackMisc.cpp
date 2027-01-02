@@ -6,6 +6,7 @@
 // channel mapping (one undo step). Also the per-track session values the screens bind that have no catalogue row:
 // PLAYBACK's GRID SNAP ("playback.gridSnap", v1 kept it unsaved too).
 // The wave screens share ZERO SNAP ("wave.zeroSnap", ON at start, unsaved).
+#include "app/EngineHost.h"
 #include "app/SampleHost.h"
 #include "app/views/track/TrackShared.h"
 
@@ -97,6 +98,37 @@ struct MiscPart
     gui::screens::TrackNameView trackName;
     TrackUiKeys keys;
 
+    // MIDI XY is independent of the shared audio FX pad. Re-read mappings while held, including undo.
+    int padScope = -1, padX = 0, padY = 0;
+    engine::midi_rt::TrackPad published {};
+    void publishPad(engine::midi_rt::TrackPad pad)
+    {
+        if (published != pad)
+        {
+            sh.ctx.engine->bridge().trackPad(pad);
+            published = pad;
+        }
+    }
+    void updatePad()
+    {
+        if (padScope < 0 || sh.ctx.engine == nullptr)
+            return;
+        const auto* state = sh.ctx.state();
+        const auto t = static_cast<std::size_t>(sh.track());
+        if (!state || state->trackScope() != padScope || !sh.ctx.host ||
+            sh.ctx.host->current().id != "track.midiXy" ||
+            !model::isExternalMidi(sh.project().scenes[static_cast<std::size_t>(sh.scene())].tracks[t].type))
+        {
+            padScope = -1;
+            publishPad({});
+            return;
+        }
+        const auto& out = sh.project().midi.output;
+        const auto cc = [](int n) { return static_cast<std::int8_t>(std::clamp(n, -1, 119)); };
+        publishPad({static_cast<std::uint8_t>(t + 1), static_cast<std::uint8_t>(padX),
+            static_cast<std::uint8_t>(padY), cc(out.padX[t]), cc(out.padY[t]), cc(out.padTouch[t]),
+            static_cast<std::uint8_t>(out.padInvert[t] & 3), static_cast<std::uint8_t>(sh.scene())});
+    }
     // A key or a scale pad on the glass, on the selected track: velocity 0 lets go.
     bool playAudition(const gui::UiCommand& c)
     {
@@ -199,7 +231,22 @@ void registerTrackMisc(UiRouter& r, Shared& sh)
     auto part = std::make_shared<MiscPart>(sh);
     r.addValues(&part->keys);
     r.addCommand("note.audition", [part](const gui::UiCommand& c) { return part->playAudition(c); });
-    r.addFrame([part](double) { part->sh.touchNote.update(); });
+    r.addCommand("midi.xy", [part](const gui::UiCommand& c) {
+        if (!part->sh.ctx.engine)
+            return false;
+        part->padScope = c.a;
+        part->padX = std::clamp(c.b, 0, 127);
+        part->padY = std::clamp(c.c, 0, 127);
+        if (c.a < 0)
+            part->publishPad({});
+        else
+            part->updatePad();
+        return true;
+    });
+    r.addFrame([part](double) {
+        part->sh.touchNote.update();
+        part->updatePad();
+    });
     r.addView("samples", [part] { return static_cast<const void*>(part->fillSamples()); });
     r.addCommand("samples.channels", [part](const gui::UiCommand& c) {
         part->channelsTrack = c.a > 0 ? (c.a - 1) & (base::kTracks - 1) : -1;

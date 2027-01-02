@@ -338,3 +338,32 @@ BENCH(engine_chord_strum, 60000)
         bench::doNotOptimize(router.performanceEvents().size());
     });
 }
+
+// Two moving XY pads, with a touch down and lift every 16 blocks. Drain both real output queues.
+BENCH(engine_midi_xy, 60000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto& midi = e->midi();
+    midi.hub().setOutputMask(3);
+    midi.setUnitOutPorts(3);
+    e->router().setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+    midi.setXyMidi(0, 2);
+    midi.setXyMidi(3, 87);
+    using engine::fxbank::XyField;
+    unsigned step = 0;
+    state.run([&] {
+        const auto x = static_cast<std::uint8_t>(step++ & 127u);
+        const bool down = (step & 15u) != 0;
+        e->xyFx().onField(XyField::Touch, down ? 1.0f : 0.0f);
+        e->xyFx().onField(XyField::X, x / 127.0f);
+        e->xyFx().onField(XyField::Y, 1.0f - x / 127.0f);
+        using engine::midi_rt::TrackPad;
+        midi.setTrackPad(down ? TrackPad {1, x, x, 74, 71, 87, 2, 0} : TrackPad {});
+        e->processBlock();
+        engine::midi_rt::MidiOutEvent event;
+        for (int port = 0; port < 2; ++port)
+            while (midi.hub().popOut(port, event))
+                bench::doNotOptimize(event.bytes);
+    });
+}

@@ -142,7 +142,7 @@ struct MidiFxFixture
 
 constexpr gui::RectF tile(int slot) noexcept
 {
-    return {644 + 204 * static_cast<float>(slot), 448, 196, 88};
+    return slot == 0 ? gui::RectF {720, 448, 192, 88} : gui::RectF {slot == 1 ? 920.0f : 1088.0f, 448, 160, 88};
 }
 gui::RectF rail(int i)
 {
@@ -312,4 +312,163 @@ TEST_CASE("MIDI FX: swipe to the last effect without changing the slot, then foc
     CHECK(fx.list() == nullptr);
     REQUIRE(fx.sent.size() == before + 1);
     CHECK(fx.sent.back() == "midiFx.setType 0 " + std::to_string(grid) + " 0");
+}
+
+TEST_CASE("External MIDI has a playable XY page below its compact mixer", "[snapshot][midi-xy]")
+{
+    MidiFxFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    CHECK(fx.drew("MIDI MIXER"));
+    CHECK(fx.drew("MIDI XY"));
+    fx.tap({912, 356, 112, 80});
+    REQUIRE(fx.shell->current().id == "track.midiXy");
+    CHECK(fx.drew("TOUCH CC"));
+    CHECK(fx.drew("REVERSE"));
+    REQUIRE(fx.column(1).spec);
+    fx.send(hal::Control::Knob2, Kind::Turn, 1);
+    CHECK(fx.values.get("midi.out.padX", 0) == 86);
+    CHECK(fx.drew("USE DIFFERENT CC NUMBERS"));
+    CHECK(fx.values.get("midi.out.padX", 1) == 85);
+    CHECK(fx.values.get("midi.out.xyX", 0) == 85);
+    fx.touch(32, 164, gui::touch::kDown);
+    CHECK(fx.drew("USE DIFFERENT CC NUMBERS"));
+    fx.touch(820, 620, gui::touch::kDrag);
+    CHECK(fx.sentAny("midi.xy 0 127 0"));
+    fx.touch(820, 620, gui::touch::kUp);
+    CHECK(fx.drew("USE DIFFERENT CC NUMBERS"));
+    CHECK(fx.sentAny("midi.xy -1 0 0"));
+    fx.tap({848, 307, 416, 76});
+    REQUIRE(fx.list() != nullptr);
+    fx.send(hal::Control::Selector, Kind::Turn, -1);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    CHECK(fx.values.get("midi.out.padX", 0) == 85);
+    CHECK(fx.drew("PAD IDLE"));
+
+    fx.values.set("track.type", 1, 2);
+    fx.touch(240, 260, gui::touch::kDown);
+    CHECK(fx.drew("PAD ACTIVE"));
+    fx.sent.clear();
+    fx.shell->selectTrack(2);
+    fx.settle();
+    CHECK(fx.sentAny("midi.xy -1 0 0"));
+    fx.send(hal::Control::Knob3, Kind::Turn, 1);
+    CHECK(fx.values.get("midi.out.padY", 0) == 86);
+    CHECK(fx.values.get("midi.out.padY", 1) == 87);
+    fx.touch(200, 350, gui::touch::kDown);
+    fx.sent.clear();
+    fx.send(hal::Control::Back, Kind::Press);
+    CHECK(fx.sentAny("midi.xy -1 0 0"));
+    CHECK(fx.shell->current().id == "track.menu");
+}
+
+TEST_CASE("MIDI XY CC picker supports ten-step turns and touch scrolling without assigning on drag", "[snapshot][midi-xy]")
+{
+    MidiFxFixture fx;
+    REQUIRE(fx.shell->open("track.midiXy"));
+    fx.settle();
+    CHECK(fx.column(3).value == -1);
+    fx.tap({848, 307, 416, 76});
+    auto* list = fx.list();
+    REQUIRE(list);
+    CHECK(list->rowCount() == 121);
+    const int start = list->focusedItem();
+    fx.send(hal::Control::Shift, Kind::Press);
+    fx.send(hal::Control::Selector, Kind::Turn, 1);
+    CHECK(list->focusedItem() == start + 10);
+    fx.send(hal::Control::Selector, Kind::Turn, -2);
+    CHECK(list->focusedItem() == start - 10);
+    fx.send(hal::Control::Selector, Kind::Turn, 8);
+    CHECK(list->focusedItem() == 120);
+    fx.send(hal::Control::Selector, Kind::Turn, -14);
+    CHECK(list->focusedItem() == 0);
+    fx.send(hal::Control::Shift, Kind::Release);
+    fx.send(hal::Control::Selector, Kind::Turn, 1);
+    CHECK(list->focusedItem() == 1);
+    const auto box = list->bounds();
+    fx.touch(600, box.bottom() - 24, gui::touch::kDown);
+    fx.touch(600, box.bottom() - 200, gui::touch::kDrag);
+    fx.touch(600, box.bottom() - 200, gui::touch::kUp);
+    REQUIRE(fx.list() == list);
+    CHECK(list->firstVisibleRow() == 4);
+    CHECK(fx.values.get("midi.out.padX", 0) == 85);
+    fx.tap({500, box.y + 48, 200, 44});
+    CHECK(fx.list() == nullptr);
+    CHECK(fx.values.get("midi.out.padX", 0) == 3);
+    CHECK(fx.values.get("midi.out.padTouch", 0) == -1);
+}
+
+TEST_CASE("MIDI CC2 uses the scrollable CC list with the full seven-bit address range", "[snapshot][midi-xy]")
+{
+    MidiFxFixture fx;
+    REQUIRE(fx.shell->open("track.cc2"));
+    fx.settle();
+    fx.tap({20, 152, 200, 320});
+    REQUIRE(fx.list());
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    auto* list = fx.list();
+    REQUIRE(list);
+    CHECK(list->rowCount() == 128);
+    fx.send(hal::Control::Shift, Kind::Press);
+    fx.send(hal::Control::Selector, Kind::Turn, -13);
+    fx.send(hal::Control::Selector, Kind::Turn, 3);
+    CHECK(list->focusedItem() == 30);
+    fx.send(hal::Control::Shift, Kind::Release);
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    CHECK(fx.values.get("midi.cc2.p1.cc", 0) == 30);
+}
+
+TEST_CASE("External MIDI mixer and effects retain independent touch areas", "[snapshot][midi-xy]")
+{
+    MidiFxFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    CHECK_FALSE(fx.drew("NOTE THRU"));
+    fx.tap({1025, 296, 12, 14});
+    CHECK(fx.shell->strip().model().tab == "MIDI MIXER");
+    fx.tap({1228, 458, 10, 60});
+    CHECK(fx.shell->strip().model().tab == "MIDI FX3 : ECHO");
+    fx.tap({1025, 388, 12, 14});
+    CHECK(fx.shell->current().id == "track.midiXy");
+}
+
+TEST_CASE("CC and pad pickers discard edits after a scene change", "[snapshot][midi-xy]")
+{
+    MidiFxFixture fx;
+    SECTION("pad")
+    {
+        REQUIRE(fx.shell->open("track.midiXy"));
+        fx.settle();
+        fx.tap({848, 307, 416, 76});
+        REQUIRE(fx.list());
+        fx.send(hal::Control::Selector, Kind::Turn, 2);
+        fx.shell->state().scene = 2;
+        fx.send(hal::Control::SelectorPush, Kind::Press);
+        CHECK(fx.values.get("midi.out.padX", 0) == 85);
+    }
+    SECTION("controller menu")
+    {
+        REQUIRE(fx.shell->open("track.cc2"));
+        fx.settle();
+        fx.tap({20, 152, 200, 320});
+        REQUIRE(fx.list());
+        fx.shell->state().scene = 2;
+        fx.send(hal::Control::SelectorPush, Kind::Press);
+        CHECK_FALSE(fx.list());
+    }
+    SECTION("CC1 number")
+    {
+        REQUIRE(fx.shell->open("track.cc1"));
+        fx.settle();
+        fx.tap({428, 152, 200, 320}); // focus the first numbered card after bend and pressure
+        fx.tap({428, 152, 200, 320});
+        REQUIRE(fx.list());
+        fx.send(hal::Control::SelectorPush, Kind::Press);
+        REQUIRE(fx.list());
+        REQUIRE(fx.list()->rowCount() == 128);
+        fx.send(hal::Control::Selector, Kind::Turn, 130);
+        CHECK(fx.list()->focusedItem() == 127);
+        fx.send(hal::Control::SelectorPush, Kind::Press);
+        CHECK(fx.values.get("midi.cc1.p3.cc", 0) == 127);
+    }
 }

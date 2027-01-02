@@ -1211,6 +1211,8 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         for (auto& ch : ccCache_[p])
             ch.fill(-1);
     }
+    xyMidi_.refresh |= changedPorts_;
+    padMidi_.refresh |= changedPorts_;
     changedPorts_ = 0;
     auto& ts = engine_->transport();
     const auto& tr = ts.transport();
@@ -1242,6 +1244,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     if (! ctx.playing && s.clock && s.whileStopped && following_ && follower_.locked())
         clockCtx.bpm = follower_.tempo();
     clockOut_.process(clockCtx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
+    performanceOut(ctx, ports & hub_.outputMask());
     trackOut(ctx, ports);
     if (arp.fired() && ! arp.plugin() && ! loadingPrograms_ && out_[static_cast<std::size_t>(Enable::NoteCc)])
     {
@@ -1264,10 +1267,15 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     }
     markSent();
     outSched_.endBlock();
-    if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)
-        for (auto& track : mixerSent_)
-            for (auto& control : track)
-                control.ports &= ~failed;
+    if (const auto failed = outSched_.failedPorts())
+    {
+        xyMidi_.refresh |= failed;
+        padMidi_.refresh |= failed;
+        if (mixerActive_)
+            for (auto& track : mixerSent_)
+                for (auto& control : track)
+                    control.ports &= ~failed;
+    }
     if (outSched_.dropped() != dropped && ccResend_ == CcResend::OnChange)
         setCcResend(ccResend_); // a later trigger must retry values whose messages could not be queued
 }

@@ -22,6 +22,7 @@
 #include "base/rt/SpscQueue.h"
 #include "engine/bridge/EngineMsg.h"
 #include "engine/fx/FxSlotState.h"
+#include "engine/midi_rt/PerformanceMidi.h"
 #include "engine/notes/NoteRouter.h"
 
 #include <array>
@@ -79,6 +80,8 @@ public:
         return post(ParamMsg {id, scope, value});
     }
     bool transport(TransportCmd::Kind k, double value = 0.0) noexcept { return post(TransportCmd {k, value}); }
+    // Like a physical control, only the latest position matters. Release cannot fail on a full queue.
+    void trackPad(midi_rt::TrackPad pad) noexcept { trackPad_.store(pad, std::memory_order_relaxed); }
     bool control(ControlId id, float value, bool flag = false, int a = 0, int b = 0) noexcept
     {
         return post(ControlMsg {id, static_cast<std::uint8_t>(a), static_cast<std::uint8_t>(b), flag, value});
@@ -203,6 +206,8 @@ private:
     std::array<FxSent, fxbank::kInsertSlots> spareSent_ {};
     bool sendSpare(int slot, int type);
 
+    static_assert(std::atomic<midi_rt::TrackPad>::is_always_lock_free);
+    std::atomic<midi_rt::TrackPad> trackPad_ {};
     std::atomic<std::uint64_t> block_ {0}, drainedBlock_ {0};
     std::atomic<std::uint64_t> dropped_ {0}, applied_ {0}, deferred_ {0}, ignored_ {0};
     std::atomic<std::int64_t> countedFrom_ {-1}; // the audio thread writes these four
