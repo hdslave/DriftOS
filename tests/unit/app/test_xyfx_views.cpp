@@ -248,6 +248,10 @@ TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with
     const int n = view->format(0, 0, 0.566f, buf, sizeof buf); // the filter's Master default cutoff ≈ 1 kHz
     CHECK(std::string(buf, static_cast<std::size_t>(n)).find("Hz") != std::string::npos);
 
+    view->format(0, 3, 0.0f, buf, sizeof buf);
+    CHECK(std::string(buf) == "20 ms");
+    view->format(10, 3, 1.0f, buf, sizeof buf);
+    CHECK(std::string(buf) == "191 ms");
     const auto resonance = [&](int effect) {
         const int q = view->format(effect, 2, 1.0f, buf, sizeof buf);
         return std::string(buf, static_cast<std::size_t>(q));

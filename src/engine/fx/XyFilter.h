@@ -17,6 +17,9 @@ class XyFilter final : public ::fx::EffectBase
 public:
     static constexpr float defaultCutoff = 0.566f;
 
+    // Time for the target to traverse all three decades of cutoff.
+    static constexpr double glideSeconds(double value) noexcept { return 0.060 + 0.512 * value; }
+
     // Bass and treble get a gentler resonance contour. Band-pass keeps its
     // range throughout the sweep. Use the same mapping on the pad readout.
     static double resonance(double pos, double value, int mode) noexcept
@@ -63,7 +66,7 @@ public:
         case 0: cutoff_ = v; break;
         case 1: gain_ = dsp::dynamics::exp2Normal((45.0 * value - 30.0) * dbScale); break;
         case 2: resonance_ = v; break;
-        case 3: glide_ = 0.060 + 0.512 * value; break;
+        case 3: glide_ = glideSeconds(value); break;
         }
     }
 
@@ -90,11 +93,15 @@ public:
             active_ = mode_;
             cascade_ = steep_;
             play(l, r);
-            for (int j = 0; j < frames; ++j)
+            // The 64 evenly spaced cubic weights are exact in float.
+            auto x = Quad::set(1, 2, 3, 4) * (1.0f / frames);
+            for (int j = 0; j < frames; j += 4)
             {
-                const double t = ease(static_cast<double>(j + 1) / frames);
-                l[j] = static_cast<float>(static_cast<double>(oldL[j]) + static_cast<double>(l[j] - oldL[j]) * t);
-                r[j] = static_cast<float>(static_cast<double>(oldR[j]) + static_cast<double>(r[j] - oldR[j]) * t);
+                const auto t = x * x * (Quad::splat(3.0f) - (x + x));
+                const auto a = Quad::load(oldL + j), b = Quad::load(oldR + j);
+                addProduct(a, Quad::load(l + j) - a, t).store(l + j);
+                addProduct(b, Quad::load(r + j) - b, t).store(r + j);
+                x = x + Quad::splat(4.0f / frames);
             }
             return;
         }
@@ -339,7 +346,7 @@ private:
     Path path_ {};
     Controls first_ {}, last_ {}, target_ {};
     double seconds_ = 0, angle_ = 0, lag_ = 0;
-    double gain_ = 1, glide_ = 0.060, position_ = 0, remaining_ = 0;
+    double gain_ = 1, glide_ = glideSeconds(0), position_ = 0, remaining_ = 0;
     float dcIn_ = 1, dcStep_ = 0;
     float cutoff_ = defaultCutoff, resonance_ = 5.0f / 98.0f, previousQ_ = 0;
     int mode_ = 0, active_ = 0;
