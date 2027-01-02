@@ -23,12 +23,11 @@ namespace engine::seq
 namespace
 {
 constexpr double kEps = 1e-9;
-constexpr int kMaxOwnPoints = 16;   // lint-ok: grid points per segment per block (≥ the window at 1/32 and 999 BPM)
-// Segments one block window can touch: it reaches `late` ≤ SWING 0.75 × a 1/4 grid step + one 1/16 = 1 quarter back
-// and `early` ≤ two 1/16s = 0.5 quarter ahead, so a 1-step pattern's passes (0.25 quarter, RESET PATTERN) give
-// (1 + 0.5 + a block) / 0.25 → 7 boundaries, 8 segments. DRIFT and GROOVE widen it by up to one track step
-// (1 quarter at 1/4) each way: (3 + 0.5 + a block) / 0.25 → 15 boundaries, 16 segments.
-constexpr int kMaxOwnSegments = 16; // lint-ok: see above
+// At 25% beat stretch even a 1/32 may last only 1/32 quarter. Allow the full
+// quarter-note early shift plus offsets, swing and generator movement. Segment
+// scans stay bounded even for one-cell resets on a stretched quarter-note grid.
+constexpr int kMaxOwnPoints = 64; // lint-ok: scan limit
+constexpr int kMaxOwnSegments = 64; // lint-ok: scan limit
 constexpr double kOffsetPpq = model::musictime::kQuartersPerStep / kOffsetsPerStep; // OFF SET unit: 1/48 of a 1/16
 // STEP PROBABILITY's place unit: 1/24 of a 1/16, on which every RATE's points fall (the rolls do not follow OFF SET's).
 constexpr double kChancePpq = model::musictime::kQuartersPerStep / 24.0;
@@ -85,13 +84,13 @@ void Sequencer::captureCycles(const BlockContext& ctx, const BlockBuffers::Timin
             if (source != 0 && pattern != nullptr)
                 if (const auto* selected = installed(w.scene, source - 1))
                 {
-                    auto grid = selected->grids[t];
+                    auto grid = rateGrid(selected->grids[t], t, w.scene, source - 1);
                     grid.period = model::trackloop::resetQuarters(pattern->reset, pattern->length);
                     return gridCycle(grid, segmentsOf(grid, pattern->reset, w.start, origin), std::max(at, origin));
                 }
-            if (ownGrid(pattern, static_cast<int>(t)))
+            if (pattern && (ownGrid(pattern, static_cast<int>(t)) || (stretchMask(w) & (1u << t))))
             {
-                const auto& grid = pattern->grids[t];
+                const auto grid = rateGrid(pattern->grids[t], t, w.scene, w.pattern);
                 return gridCycle(grid, segmentsOf(grid, pattern->reset, w.start, w.origin), at);
             }
             return at == from ? straight : patternCycle(at);
@@ -108,7 +107,7 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources,
 {
     namespace tl = model::trackloop;
     const unsigned gen = genVoice_[static_cast<std::size_t>(w.scene)];
-    for (unsigned tracks = (pd.ownGridMask & (pd.tracksWithSteps | pd.clipTracks | gen)) | sources; tracks != 0; tracks &= tracks - 1)
+    for (unsigned tracks = ((pd.ownGridMask | stretchMask(w)) & (pd.tracksWithSteps | pd.clipTracks | gen)) | sources; tracks != 0; tracks &= tracks - 1)
     {
         const int t = std::countr_zero(tracks);
         const auto ti = static_cast<std::size_t>(t);
@@ -124,7 +123,7 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources,
             const PatternData* sp = installed(w.scene, src_[ti] - 1);
             if (sp == nullptr || (((sp->tracksWithSteps | sp->clipTracks) & track) == 0 && (gen & track) == 0))
                 continue;
-            auto g = sp->grids[ti];
+            auto g = rateGrid(sp->grids[ti], ti, w.scene, src_[ti] - 1);
             g.period = tl::resetQuarters(pd.reset, pd.length);
             g.points = tl::pointsIn(g.period, g.step);
             const double from = srcOrigin_[ti];
@@ -132,7 +131,7 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources,
                              b, false, mfxOff(w.scene, src_[ti] - 1, t), router, frameEnd);
             continue;
         }
-        const auto& g = pd.grids[ti];
+        const auto g = rateGrid(pd.grids[ti], ti, w.scene, w.pattern);
         const auto seg = segmentsOf(g, pd.reset, w.start, w.origin);
         until = emitGrid(w, pd, t, g, seg.base, seg.period, w.origin, a, b, current, mfxOff(w.scene, w.pattern, t),
                          router, frameEnd);
@@ -407,7 +406,7 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
                           std::uint8_t origin, RecordPitch pitch) noexcept
 {
     const auto ti = static_cast<std::size_t>(track & kTrackMask);
-    const auto& g = pd.grids[ti];
+    const auto g = rateGrid(pd.grids[ti], ti, w.scene, w.pattern);
     if (g.step <= 0.0 || g.length < 1)
         return -1;
     const auto seg = segmentsOf(g, pd.reset, w.start, w.origin);

@@ -1385,3 +1385,19 @@ TEST_CASE("model codec: plug-in motion lanes leave the app's own lanes' bytes al
     CHECK(back == expected);
     CHECK(report.warnings.empty());
 }
+
+TEST_CASE("Project saves the whole grid groove independently for each MIDI effect", "[services][codec][midifx]")
+{
+    auto p = model::newProject();
+    auto& slot = p->scenes[0].tracks[5].midiFx[2];
+    slot.type = 17;
+    slot.values[0] = 1;
+    slot.groove[0] = 4;
+    slot.groove[61] = -17;
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    REQUIRE(back);
+    CHECK(report.warnings.empty());
+    CHECK(back->scenes[0].tracks[5].midiFx[2] == slot);
+    CHECK(back->scenes[0].tracks[5].midiFx[0].groove[61] == 0);
+}

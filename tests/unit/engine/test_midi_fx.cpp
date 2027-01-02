@@ -125,15 +125,15 @@ struct Rig
 };
 } // namespace
 
-TEST_CASE("MIDI FX definitions: eight types, defaults inside their ranges, stored numbers fixed", "[midifx]")
+TEST_CASE("MIDI FX definitions: extended types, defaults inside their ranges, stored numbers fixed", "[midifx]")
 {
-    REQUIRE(fxp::all().size() == 8);
+    REQUIRE(fxp::all().size() == 17);
     CHECK(fxp::def(fxp::Type::Gate)->name == "GATE");
     CHECK(fxp::def(4)->name == "NOTE ECHO");
     CHECK(fxp::def(4)->rowName == "ECHO");
     CHECK(fxp::def(5)->treeName == "Arp");
     CHECK(fxp::def(0) == nullptr);
-    CHECK(fxp::def(9) == nullptr);
+    CHECK(fxp::def(18) == nullptr);
     CHECK(fxp::byTreeName("Ratchet")->type == fxp::Type::Ratchet);
     for (const auto& d : fxp::all())
         for (int k = 0; k < d.count; ++k)
@@ -662,4 +662,297 @@ TEST_CASE("MIDI FX: queued echoes age off route and follow a live exchange until
     CHECK(r.stage->routed() == 0);
     r.steps(8.0);
     CHECK(r.ons().size() == 2);
+}
+
+TEST_CASE("Extended MIDI effects keep releases, time and pitch", "[midifx]")
+{
+    using T = fxp::Type;
+    Rig r;
+    SECTION("Harmonizer and stack release every live voice even after a parameter edit")
+    {
+        for (auto type : {T::Harmonize, T::Stack})
+        {
+            Rig chord;
+            chord.slot(0, type);
+            chord.on(0, 60, -1, 999);
+            chord.block();
+            const auto n = chord.out.size();
+            REQUIRE(n == (type == T::Stack ? 2u : 3u));
+            chord.slot(0, T::Pitch);
+            chord.off(kN, 999);
+            chord.block();
+            REQUIRE(chord.out.size() == 2 * n);
+            for (std::size_t i = 0; i < n; ++i)
+                CHECK(std::any_of(chord.out.begin() + static_cast<std::ptrdiff_t>(n), chord.out.end(),
+                                  [&](const Note& a) { return a.e.id == chord.out[i].e.id && a.e.kind == engine::notes::mfx::Off; }));
+        }
+    }
+    SECTION("A short harmony releases inside the same block")
+    {
+        r.slot(0, T::Harmonize);
+        r.on(1, 60, -1, 901);
+        r.off(12, 901);
+        r.block();
+        REQUIRE(r.out.size() == 6);
+        for (std::size_t i = 3; i < r.out.size(); ++i)
+        {
+            CHECK(r.out[i].e.kind == engine::notes::mfx::Off);
+            CHECK(r.out[i].at == 12);
+        }
+    }
+    SECTION("Key quantizer and every second note")
+    {
+        r.slot(0, T::Quantize, {{0,1},{1,1}});
+        r.slot(1, T::Chance, {{0,100},{1,2}});
+        for (int i = 0; i < 3; ++i)
+            r.on(i, 61 + i, 90, 20 + i);
+        r.block();
+        REQUIRE(r.out.size() == 2);
+        CHECK(r.out[0].e.key == 60);
+        CHECK(r.out[1].e.key == 62);
+    }
+    SECTION("Strum delays the higher note across blocks")
+    {
+        r.slot(0, T::Strum, {{0,10}});
+        r.on(0, 67, 44, 42);
+        r.on(0, 60, 44, 43);
+        r.blocks(8);
+        REQUIRE(r.out.size() == 2);
+        CHECK(r.out[0].e.key == 60);
+        CHECK(r.out[1].at == 441);
+    }
+    SECTION("Delay feedback changes interval and note")
+    {
+        r.slot(0, T::Delay, {{0,120},{2,2},{4,2},{6,60}});
+        r.on(0, 60, 50, 9);
+        r.blocks(230);
+        REQUIRE(r.out.size() == 3);
+        CHECK(r.out.back().at == 13781);
+        CHECK(r.out.back().e.key == 64);
+    }
+    SECTION("Play FX scales lengths and the sequencer rate")
+    {
+        r.slot(0, T::Play, {{0,8},{2,75}});
+        r.on(0, 60, 100, 3);
+        r.block();
+        CHECK(r.stage->stretch(0) == 2.0);
+        REQUIRE(r.out.size() == 1);
+        CHECK(r.out[0].e.len == 150);
+    }
+    SECTION("Only the first enabled Play FX stretches a note, even across bypass")
+    {
+        r.slot(0, T::Play, {{0, 8}}); // 200%
+        r.slot(2, T::Play, {{0, 10}, {2, 75}}); // 400% held in reserve, 75% gate active
+        r.on(0, 60, 100, 1);
+        r.block();
+        CHECK(r.stage->stretch(0) == 2.0);
+        REQUIRE(r.out.size() == 1);
+        CHECK(r.out[0].e.len == 150);
+        auto image = r.stage->trackSettings(0, 0);
+        image[0].bypass = true;
+        r.stage->setTrack(0, 0, image);
+        r.on(kN, 60, 100, 2);
+        r.block();
+        CHECK(r.stage->stretch(0) == 4.0);
+        REQUIRE(r.out.size() == 2);
+        CHECK(r.out[1].e.len == 300);
+    }
+    SECTION("Grid offsets are per cell")
+    {
+        r.slot(0, T::Grid);
+        auto image = r.stage->trackSettings(0,0);
+        image[0].groove[0] = 7;
+        r.stage->setTrack(0,0,image);
+        r.on(0,60,100,1);
+        r.on(5513,60,100,2);
+        r.blocks(88);
+        REQUIRE(r.out.size() == 2);
+        CHECK(r.out[0].e.key == 67);
+        CHECK(r.out[1].e.key == 60);
+    }
+    SECTION("Humanize stays inside the selected ranges")
+    {
+        r.slot(0, T::Humanize);
+        r.on(0,60,100,1);
+        r.blocks(8);
+        REQUIRE(r.out.size() == 1);
+        CHECK(r.out.front().at <= 353);
+        CHECK(std::abs(r.out.front().e.vel - 100) <= 10);
+    }
+}
+
+TEST_CASE("Live MIDI FX release every child after the last slot is bypassed", "[midifx][held]")
+{
+    Rig r;
+    r.slot(0, GENERATE(fxp::Type::Harmonize, fxp::Type::Stack));
+    r.on(0, 60, -1, 901);
+    r.block();
+    const auto voices = r.out.size();
+    REQUIRE(voices > 1);
+    auto image = r.stage->trackSettings(0, 0);
+    image[0].bypass = true;
+    r.stage->setTrack(0, 0, image);
+    r.off(kN + 12, 901);
+    r.block();
+    REQUIRE(r.out.size() == 2 * voices);
+    for (std::size_t i = 0; i < voices; ++i)
+        CHECK(std::count_if(r.out.begin(), r.out.end(), [&](const Note& n) {
+            return n.e.kind == engine::notes::mfx::Off && n.e.id == r.out[i].e.id && n.at == kN + 12;
+        }) == 1);
+    r.block();
+    CHECK(r.stage->routed() == 0);
+}
+
+TEST_CASE("Strum keeps a finite gate when key up overtakes an attack in its delivery block", "[midifx][held]")
+{
+    const int ms = GENERATE(1, 2, 10);
+    Rig r;
+    r.slot(0, fxp::Type::Strum, {{0, ms}});
+    r.on(0, 60, -1, 901);
+    r.on(0, 64, -1, 902);
+    const int attack = ms * 44100 / 1000;
+    const int release = attack - 4;
+    r.off(release, 902, 64);
+    r.blocks(attack / kN + 2);
+    REQUIRE(r.out.size() == 2);
+    CHECK(r.out.back().e.key == 64);
+    CHECK(r.out.back().at == attack);
+    CHECK(r.out.back().e.len == release);
+}
+
+TEST_CASE("MIDI FX ARP alternate repeats the endpoints in pitch or arrival order", "[midifx]")
+{
+    const auto played = GENERATE(0, 1);
+    Rig r;
+    r.slot(0, fxp::Type::Arp, {{fxp::arp::Mode, fxp::arp::Alternate}, {fxp::arp::Order, played}});
+    const int len = static_cast<int>(6 * r.sps());
+    r.on(0, 67, len, 10);
+    r.on(0, 60, len, 11);
+    r.on(0, 64, len, 12);
+    r.steps(6);
+    std::vector<int> keys;
+    for (const auto& note : r.ons())
+        keys.push_back(note.e.key);
+    if (played)
+        CHECK(keys == std::vector<int>{67, 60, 64, 64, 60, 67});
+    else
+        CHECK(keys == std::vector<int>{60, 64, 67, 67, 64, 60});
+}
+
+TEST_CASE("MIDI FX Quantizer follows project key and respects snap direction", "[midifx]")
+{
+    const auto mode = GENERATE(0, 1, 2);
+    Rig r;
+    r.slot(0, fxp::Type::Quantize, {{2, mode}});
+    r.stage->setKey(-1, false);
+    r.on(0, 61, 50, 1);
+    r.block();
+    REQUIRE(r.out.size() == 1);
+    CHECK(r.out[0].e.key == 61);
+    r.stage->setKey(0, false);
+    r.on(kN, 61, 50, 2);
+    r.block();
+    REQUIRE(r.out.size() == 2);
+    CHECK(r.out[1].e.key == (mode == 1 ? 62 : 60));
+}
+
+TEST_CASE("MIDI FX Chance handles zero and full probability at EVERY three", "[midifx]")
+{
+    const auto percent = GENERATE(0, 100);
+    Rig r;
+    r.slot(0, fxp::Type::Chance, {{0, percent}, {1, 3}});
+    for (int i = 0; i < 7; ++i)
+        r.on(i, 60 + i, 8, static_cast<std::uint32_t>(100 + i));
+    r.block();
+    std::vector<int> keys;
+    for (const auto& n : r.ons())
+        keys.push_back(n.e.key);
+    if (percent)
+        CHECK(keys == std::vector<int>{60, 63, 66});
+    else
+        CHECK(keys.empty());
+}
+
+TEST_CASE("MIDI FX Strum descending order and velocity ramp", "[midifx]")
+{
+    Rig r;
+    r.slot(0, fxp::Type::Strum, {{0, 10}, {1, 1}, {2, -20}});
+    r.on(0, 60, 50, 1);
+    r.on(0, 67, 50, 2);
+    r.on(0, 64, 50, 3);
+    r.blocks(16);
+    auto notes = r.ons();
+    REQUIRE(notes.size() == 3);
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto& n = notes[static_cast<std::size_t>(i)];
+        CHECK(n.at == 441 * i);
+        CHECK(n.e.vel == 100 - 20 * i);
+    }
+    CHECK(notes[0].e.key == 67);
+    CHECK(notes[1].e.key == 64);
+    CHECK(notes[2].e.key == 60);
+}
+
+TEST_CASE("MIDI FX Humanize timing velocity and duration stay inside the controls", "[midifx]")
+{
+    Rig r;
+    r.slot(0, fxp::Type::Humanize, {{0, 30}, {1, 40}, {2, 50}});
+    for (int i = 0; i < 64; ++i)
+        r.on(1500 * i, 60, 100, static_cast<std::uint32_t>(100 + i));
+    r.blocks(1501);
+    auto notes = r.ons();
+    REQUIRE(notes.size() == 64);
+    for (int i = 0; i < 64; ++i)
+    {
+        const auto& n = notes[static_cast<std::size_t>(i)];
+        CHECK(n.at >= 1500 * i);
+        CHECK(n.at <= 1500 * i + 1323);
+        CHECK(n.e.vel >= 60);
+        CHECK(n.e.vel <= 127);
+        CHECK(n.e.len >= 50);
+        CHECK(n.e.len <= 150);
+    }
+}
+
+TEST_CASE("MIDI FX Unison adds octave and harmony while dropping impossible pitches", "[midifx]")
+{
+    Rig r;
+    r.slot(0, fxp::Type::Stack, {{0, 3}, {1, 1}, {2, -7}, {3, 7}});
+    r.on(0, 60, 100, 20);
+    r.on(1, 126, 100, 21);
+    r.block();
+    std::vector<int> keys;
+    for (const auto& n : r.ons())
+        keys.push_back(n.e.key);
+    std::sort(keys.begin(), keys.end());
+    CHECK(keys == std::vector<int>{53, 60, 60, 60, 67, 72, 119, 126, 126, 126});
+}
+
+TEST_CASE("MIDI FX Harmonizer dry off, two intervals and voice level", "[midifx]")
+{
+    Rig r;
+    r.slot(0, fxp::Type::Harmonize, {{0, 3}, {1, 7}, {2, 0}, {3, 0}, {4, 50}, {5, 0}});
+    r.on(0, 60, 100, 4);
+    r.block();
+    auto notes = r.ons();
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[0].e.key == 63);
+    CHECK(notes[1].e.key == 67);
+    CHECK(notes[0].e.vel == 50);
+    CHECK(notes[1].e.vel == 50);
+}
+
+TEST_CASE("MIDI FX Delay repeat level and gate feedback", "[midifx]")
+{
+    Rig r;
+    r.slot(0, fxp::Type::Delay, {{0, 120}, {1, 127}, {2, 2}, {3, -20}, {4, 0}, {5, -50}});
+    r.on(0, 60, 200, 1);
+    r.steps(3);
+    auto notes = r.ons();
+    REQUIRE(notes.size() == 3);
+    CHECK(notes[1].e.len == 200);
+    CHECK(notes[2].e.len == 100);
+    CHECK(notes[1].e.vel == 100);
+    CHECK(notes[2].e.vel == 80);
 }

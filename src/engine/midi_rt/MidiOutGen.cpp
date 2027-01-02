@@ -71,7 +71,9 @@ std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, co
         if ((i > 0 && offset == 0) || (e.restNotes >> i & 1) != 0)
             continue; // NOTE2–8 OFF, or a note that rests
         const int note = root + offset;
-        if (note >= 0 && note <= 127 && std::find(pitches.begin(), pitches.end(), note) == pitches.end())
+        // Only earlier chord members can already occupy this pitch.
+        const auto end = pitches.begin() + i;
+        if (note >= 0 && note <= 127 && std::find(pitches.begin(), end, note) == end)
             pitches[index] = note;
     }
     return pitches;
@@ -758,7 +760,6 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     const auto& s = tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(e.track & kTracksMask)];
     const bool mono = s.as1Profile && engine_ != nullptr &&
                       engine_->router().settings(scene, e.track).type == model::TrackType::As1;
-    const double framesPerStep = stepFrames(bpm, sampleRate_);
     NotePlay r;
     if (e.chordMember)
     {
@@ -778,11 +779,12 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     const float steps = lockOr(e, LockSlot::MidiLength, strip.length >= 0 ? strip.length : s.length);
     // Rounded down, as the steps' own frames are (Sequencer::framesForGate): one step's note never outlasts the step.
     const double sounds = model::musictime::soundingLength(static_cast<double>(steps), lateOf(e));
-    r.length = std::max<std::int64_t>(1, static_cast<std::int64_t>(sounds * framesPerStep + 1e-6));
+    r.length = std::max<std::int64_t>(1, static_cast<std::int64_t>(sounds * stepFrames(bpm, sampleRate_) + 1e-6));
     if (e.memberLength > 0)
         r.length = e.memberLength;
     r.keys = pitchesOf(e, s, mono);
-    r.own = ownNotes(e, r.velocity, bpm, sampleRate_);
+    if (e.locks)
+        r.own = ownNotes(e, r.velocity, bpm, sampleRate_);
     return r;
 }
 
@@ -816,9 +818,13 @@ notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcep
     const int played = e.memberVelocity > 0 ? e.memberVelocity : e.velocity;
     r.velocity = ! s.velocitySensitive ? 127 : (played > 0 ? played : 100); // lint-ok: full MIDI velocity
     r.keys = pitchesOf(e, s, false);
-    r.own = ownNotes(e, r.velocity, engine_ != nullptr ? engine_->context().bpm : 0.0, sampleRate_);
-    if (! s.velocitySensitive)
-        r.own.velocities = {};
+    // The common unlocked step already has empty per-key overrides.
+    if (e.locks)
+    {
+        r.own = ownNotes(e, r.velocity, engine_ != nullptr ? engine_->context().bpm : 0.0, sampleRate_);
+        if (! s.velocitySensitive)
+            r.own.velocities = {};
+    }
     if (e.memberLength > 0)
         r.own.lengths[0] = e.memberLength;
     r.strum = lockOr(e, LockSlot::Strum, s.strum);

@@ -237,7 +237,7 @@ TEST_CASE("midi fx: the page's rail, the strip's SHIFT layer, FREEZE TO PATTERN 
     fx.shell->state().shift = false;
     fx.settle();
 
-    // SLOT steps the slot; SELECT FX lists NONE and the eight effects, the current one focused.
+    // SLOT steps the slot; SELECT FX lists NONE and all effects, the current one focused.
     fx.tap(rail(0));
     CHECK(fx.sent.back() == "midiFx.select 0 0 0");
     fx.tap(rail(1));
@@ -278,4 +278,30 @@ TEST_CASE("midi fx: the page's rail, the strip's SHIFT layer, FREEZE TO PATTERN 
     fx.message()->press(1);           // OK
     fx.settle();
     CHECK(fx.sent.back() == "midiFx.freeze 1 0 0"); // nothing queued: the shown pattern itself
+}
+
+TEST_CASE("MIDI FX: swipe to the last effect without changing the slot, then tap to assign it", "[snapshot][midi-fx]")
+{
+    MidiFxFixture fx;
+    REQUIRE(fx.shell->open("track.midiFx"));
+    fx.settle();
+    fx.tap(rail(1));
+    REQUIRE(fx.list());
+    CHECK(fx.list()->rowCount() == fxp::kTypes + 1);
+    const auto box = fx.list()->bounds();
+    const auto y = box.bottom() - 24;
+    const auto before = fx.sent.size();
+    for (int i = 0; i < 3; ++i)
+    {
+        fx.touch(600, y, gui::touch::kDown);
+        fx.touch(600, box.y + 80, gui::touch::kDrag);
+        fx.touch(600, box.y + 80, gui::touch::kUp);
+        REQUIRE(fx.list());
+    }
+    CHECK(fx.sent.size() == before);
+    CHECK(fx.list()->firstVisibleRow() > 0);
+    CHECK(fx.drew("GRID GROOVE"));
+    fx.touch(600, y, gui::touch::kDown);
+    fx.touch(600, y, gui::touch::kUp);
+    CHECK(fx.sentAny("midiFx.setType 0 17 0"));
 }

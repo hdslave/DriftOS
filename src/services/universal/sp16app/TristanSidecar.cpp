@@ -805,7 +805,7 @@ int midiFx(const Node* node, model::Track& track)
     {
         const int s = integer(&slot, "index", -1);
         const auto* d = slot.type == "Slot" ? fxp::byTreeName(string(&slot, "type")) : nullptr;
-        if (d == nullptr || s < 0 || s >= model::kMidiFxSlots)
+        if (d == nullptr || d->type > fxp::Type::Chance || s < 0 || s >= model::kMidiFxSlots)
             continue;
         auto& out = track.midiFx[static_cast<std::size_t>(s)];
         out = {};
