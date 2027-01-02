@@ -1123,7 +1123,7 @@ In TRACK MENU tap a slot once for its knobs and again to open the page. Choose *
 
 ## More MIDI effects {midiextra}
 
-Open **SELECT FX** on the [[midifx]] page. Swipe through the list or turn the selector. Tap an effect or push the selector to assign it. Choose NONE to clear a slot.
+Open **SELECT FX** on the [[midifx]] page. Swipe to scroll. Tap an effect to focus it, then tap again to assign it. Or turn the selector and push to confirm. Choose NONE to clear a slot.
 
 ### Pitch and feel
 

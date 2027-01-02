@@ -280,7 +280,7 @@ TEST_CASE("midi fx: the page's rail, the strip's SHIFT layer, FREEZE TO PATTERN 
     CHECK(fx.sent.back() == "midiFx.freeze 1 0 0"); // nothing queued: the shown pattern itself
 }
 
-TEST_CASE("MIDI FX: swipe to the last effect without changing the slot, then tap to assign it", "[snapshot][midi-fx]")
+TEST_CASE("MIDI FX: swipe to the last effect without changing the slot, then focus and confirm it", "[snapshot][midi-fx]")
 {
     MidiFxFixture fx;
     REQUIRE(fx.shell->open("track.midiFx"));
@@ -303,5 +303,13 @@ TEST_CASE("MIDI FX: swipe to the last effect without changing the slot, then tap
     CHECK(fx.drew("GRID GROOVE"));
     fx.touch(600, y, gui::touch::kDown);
     fx.touch(600, y, gui::touch::kUp);
-    CHECK(fx.sentAny("midiFx.setType 0 17 0"));
+    REQUIRE(fx.list());
+    const int grid = static_cast<int>(fxp::Type::Grid);
+    CHECK(fx.list()->focusedItem() == grid);
+    CHECK(fx.sent.size() == before);
+    fx.touch(600, y, gui::touch::kDown);
+    fx.touch(600, y, gui::touch::kUp);
+    CHECK(fx.list() == nullptr);
+    REQUIRE(fx.sent.size() == before + 1);
+    CHECK(fx.sent.back() == "midiFx.setType 0 " + std::to_string(grid) + " 0");
 }

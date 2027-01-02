@@ -1,6 +1,6 @@
 # MIDI effects
 
-On an external MIDI or plug-in track, open a MIDI FX slot and choose **SELECT FX**. Swipe or turn the selector to scroll, then tap a row or push the selector to choose it. The three slots run in order. Hold **SHIFT** for controls beyond the first six. **PATTERN OFF** plays the pattern dry. Recording a live key keeps the original key. On an external MIDI track, **FREEZE TO PATTERN** writes the result to steps.
+On an external MIDI or plug-in track, open a MIDI FX slot and choose **SELECT FX**. Swipe to scroll. Tap a row to focus it, then tap the focused row to assign the effect. You can also turn the selector and push to confirm. The three slots run in order. Hold **SHIFT** for controls beyond the first six. **PATTERN OFF** plays the pattern dry. Recording a live key keeps the original key. On an external MIDI track, **FREEZE TO PATTERN** writes the result to steps.
 
 The first eight IDs from tristantinus’s EMBER16 still select Gate, Velocity, Shift, Note Echo, Arp, Ratchet, Swing and Pitch. IDs 9–13 follow [EMBER16](https://github.com/spember16/ember16/tree/fb681824c1734f67bf81f6d23022cd9b2b51fe81).
 
