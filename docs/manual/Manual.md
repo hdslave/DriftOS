@@ -1065,6 +1065,20 @@ Open CC1 or CC2. A CC is a numbered control message. Choose a number, enable ACT
 
 The MIDI MIXER defaults to CC 7 for volume, 10 for pan and 91 for send. SHIFT edits their assignments or switches them off. A dash means no initial value is sent until edited. Audio sent back to the sampler has its own gain.
 
+## Play a synth with MIDI XY {midixy}
+
+On an **EXTERNAL MIDI** track, open **TRACK MENU > MIDI XY** below the mixer. A drag sends two live controllers. The track pad leaves the shared XY effect alone.
+
+![The finger sends X 87 on CC 85 and Y 91 on CC 86. TOUCH CC is off.](images/midi-xy.png)
+
+1. Enable **NOTE/CC** under MIDI OUT in UTILITY > MIDI. Check the port and match **SEND CH** to your synth. This changes the track's note channel too.
+2. Tap **X CC** and **Y CC**. Choose different controllers the synth accepts. Swipe the list, or hold SHIFT and turn the selector to jump ten rows. Push to confirm. Choose OFF to use just one axis.
+3. Drag right to raise X or up to raise Y. Try **REVERSE** for either direction. Set **TOUCH CC** to a separate switch to send 127 on touch and 0 on lift.
+
+The project remembers the assignments by track number across scenes. Movement stays live. CC1 and CC2 use the same numbered list for their controls.
+
+To send from the shared [[xy]] pad, set **XY MIDI CHANNEL** in MIDI OUT. It starts at OFF and has separate assignments.
+
 ## Connect an external synth {external}
 
 An **EXTERNAL MIDI** track can use a profile made for your instrument and bring its audio back into the same track.
@@ -1859,7 +1873,7 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Browse and preview | [[load]], [[browse]] |
 | Build and edition | [[edition]] |
 | Calibration | [[display]] |
-| CC messages | [[midi]], [[learn]] |
+| CC messages | [[midi]], [[midixy]], [[learn]] |
 | Chain, devices | [[rack]] |
 | Chain, patterns | [[chain]] |
 | Choke groups | [[setting]] |
@@ -1968,5 +1982,5 @@ This manual and the DriftOS imagery follow the repository's AGPL-3.0-only licens
 | Wavetable | [[wave]] |
 | Web Display | [[lan]] |
 | Woggle | [[woggle]] |
-| XY FX | [[xy]], [[marble]] |
+| XY FX | [[xy]], [[marble]], [[midixy]] |
 | Zoom | [[zoom]] |
