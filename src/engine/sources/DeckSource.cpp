@@ -24,14 +24,20 @@ constexpr double kMostOff = 0.1;     // beats: more is a jump, less is pulled in
 constexpr double kMostAtFirst = 0.02; // … when SYNC comes on: whoever presses it wants it on the beat now
 constexpr double kPullSeconds = 1.0; // … in about so long
 constexpr double kMostPull = 0.01;   // of the speed (a sixth of a semitone)
+constexpr double kGridPull = 0.0005; // under one cent while settling a small change to the beat estimate
 // The hand, per output frame
 constexpr double kFollow = 320.0 / base::kEngineRate, kFollowSlow = 70.0 / base::kEngineRate; // without overshoot
 constexpr double kSlowPace = 0.25, kPace = 0.85; // of the song's own speed: the one below, the other above
 constexpr double kRestedPace = 0.85;              // … taken for the first report of a finger that lay still
 constexpr std::int64_t kRestedNs = 100'000'000;
+constexpr std::int64_t kCloseNs = 6'250'000;   // closely spaced live jog reports
+constexpr std::int64_t kRegularNs = 9'000'000; // allow some jitter at 125 reports per second
+constexpr std::int64_t kWheelBlockNs = static_cast<std::int64_t>(kBlockFrames * 1e9 / base::kEngineRate);
+constexpr double kWheelFollow = 280.0 / base::kEngineRate;
+constexpr double kTurnFade = 1.0 / (0.05 * base::kEngineRate);
 constexpr std::int64_t kReportNs = 3'000'000;    // the panel's own rate: closer together they say nothing new
-constexpr std::int64_t kLateNs = 15'000'000;     // a report counts so long after it: about a screen frame, the longest
-                                                 // it can have waited to get here
+// One screen frame plus a panel report, so both ends of a stroke segment have arrived.
+constexpr std::int64_t kLateNs = 21'000'000;
 constexpr double kLateShare = 0.2;               // … but a finger that sets off counts at once, and by so much of the
                                                  // time that passes the later
 constexpr double kMotor = 25.0 / base::kEngineRate; // let go: back at its speed in about 0.1 s
@@ -90,6 +96,8 @@ void fade(float* l, float* r, float from, float slope, int n) noexcept
 DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t frames, double sampleRate,
                        std::shared_ptr<const dsp::SongGrid> grid, std::shared_ptr<const dsp::CueCache> cueCache)
     : window_(std::move(window)), frames_(frames), sampleRate_(std::min(sampleRate, kMaxRate)),
+      still_(kStill * (sampleRate_ / base::kEngineRate)),
+      levelSlope_(1.0 / ((kFullSpeed - kStill) * (sampleRate_ / base::kEngineRate))),
       startFrames_(std::min(static_cast<std::int64_t>(kStartSeconds * sampleRate_), window_->capacity() / 4)),
       perStep_(base::kEngineRate / (sampleRate_ * kFixedOne)),
       shared_(std::move(grid)), cueCache_(std::move(cueCache)),
@@ -102,7 +110,7 @@ DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t fra
     shifter_.reset(static_cast<dsp::stretch::GrainStretcher*>(shifter.release()));
     shifter_->setSpread(true);
     shifter_->prepare(base::kEngineRate, kBlockFrames, 2);
-    reach_ = shifter_->geometry().window * 3 + 8 * kBlockFrames; // (at the highest key; and a block's)
+    reach_ = shifter_->geometry().window * 7 / 2 + 8 * kBlockFrames; // (at the highest key; and a block's)
     for (auto& in : shiftIn_)
         in.resize(static_cast<std::size_t>(shifter_->maxInputFrames())); // rt-ok: as above
     pad_->build(::fx::EffectRegistry::builtin(), fxbank::XyFx::Pad::Deck);
@@ -157,6 +165,21 @@ DeckSource::State DeckSource::state() const noexcept
     return s;
 }
 
+dsp::BeatGrid DeckSource::beatGrid() const noexcept
+{
+    dsp::BeatGrid grid;
+    std::uint32_t seen = 0;
+    if (shownPlaying_.load(std::memory_order_relaxed) && sync_.load(std::memory_order_relaxed) &&
+        shownGrid_.read(grid, seen) && grid.known())
+        return grid;
+    if (shared_)
+    {
+        seen = 0;
+        shared_->read(grid, seen);
+    }
+    return grid;
+}
+
 void DeckSource::setPlaying(bool on) noexcept
 {
     const auto serial = (play_.load(std::memory_order_relaxed) >> 1) + 1;
@@ -179,19 +202,27 @@ void DeckSource::setKey(int semitones) noexcept
     command({Do::Key, semitones});
 }
 
-void DeckSource::grab(bool on) noexcept
+void DeckSource::grab(bool on, Grip grip) noexcept
 {
+    const auto prior = grab_.load(std::memory_order_relaxed);
+    // A quick cut and its lift can arrive in one MIDI batch. Preserve the
+    // counts ahead of the lift. On overflow, fall back to immediate release.
+    if (! on && grip == Grip::Platter && (prior & kPlatter) && reports_.push({0, 0, prior, true}))
+        return;
     if (on)
         drag_.store(0.0, std::memory_order_relaxed);
-    const auto serial = (grab_.load(std::memory_order_relaxed) >> 2) + 1;
-    const bool nudge = nudge_.load(std::memory_order_relaxed);
-    grab_.store(serial << 2 | (nudge ? 2u : 0u) | (on ? 1u : 0u), std::memory_order_release);
+    const auto serial = (prior >> 3) + 1;
+    const bool platter = on && grip == Grip::Platter;
+    const bool nudge = ! platter && nudge_.load(std::memory_order_relaxed);
+    grab_.store(serial << 3 | (platter ? kPlatter : 0u) | (nudge ? 2u : 0u) | (on ? 1u : 0u),
+                std::memory_order_release);
 }
 
-void DeckSource::drag(double frames, std::int64_t timeNs) noexcept
+void DeckSource::drag(double frames, std::int64_t timeNs, midi_rt::SurfaceMotion::Cursor cursor) noexcept
 {
-    (void) reports_.push({frames, timeNs, grab_.load(std::memory_order_relaxed)}); // (full: only this one counts)
+    const bool sent = reports_.push({frames, timeNs, grab_.load(std::memory_order_relaxed), false, cursor});
     drag_.store(frames, std::memory_order_release);
+    missedDrag_.store(! sent, std::memory_order_release);
 }
 
 bool DeckSource::pad(fxbank::XyField field, float value, int b) noexcept
@@ -268,6 +299,7 @@ void DeckSource::halt() noexcept
 {
     rest();
     playing_ = cueing_ = false;
+    launch_ = Launch::Off;
     hand_.held = nudged_.held = false;
     diversion_ = Slip::Off;
     loop_.returning = -1;
@@ -319,12 +351,14 @@ void DeckSource::rest() noexcept
 
 void DeckSource::goTo(std::int64_t frame) noexcept
 {
+    launch_ = Launch::Off;
     if (hand_.on)
         letGo();
     loop_.active = false;
     diversion_ = Slip::Off;
     loop_.returning = chase_ = -1;
     jump_ = frame;
+    chase_ = -1;
     lean_ = 0.0;
 }
 
@@ -342,15 +376,21 @@ void DeckSource::switchTo(bool on) noexcept
         jump_ = frames_ - kernels::indexOf(pos_) < static_cast<std::int64_t>(sampleRate_) ? 0 : kernels::indexOf(pos_);
     if (on && ! playing_)
     {
+        started_ = 0; // a STOP and new PLAY can share a block
         if (hand_.held && hand_.share < 1.0) // NUDGE has placed it: from here on the finger bends its speed
         {
-            nudged_ = {true, drag_.load(std::memory_order_relaxed), 0.0};
+            nudged_ = {true, finger_.target, 0.0};
             letGo();
         }
         align_ = true;
         lean_ = 0.0;
+        // A STOP still fading to its cue can receive PLAY before the fade has ended.
+        const bool fromCue = gain_ == 0.0f || jump_ != kNoCue;
+        launch_ = ! cueing_ && fromCue && diversion_ != Slip::Pause ? Launch::Play : Launch::Off;
     }
     playing_ = on;
+    if (! on)
+        launch_ = Launch::Off;
     if (on)
     {
         returnFrom(Slip::Pause);
@@ -455,7 +495,9 @@ void DeckSource::followLoop() noexcept
 {
     const auto length = loop_.out - loop_.in;
     const auto past = pos_ - loop_.out;
-    relocate(loop_.in + (past < length ? past : past % length));
+    const auto target = loop_.in + (past < length ? past : past % length);
+    wrapped_ += pos_ - target;
+    relocate(target);
 }
 
 void DeckSource::loopCommand(base::LoopAction action, int eighths) noexcept
@@ -566,6 +608,12 @@ void DeckSource::loopCommand(base::LoopAction action, int eighths) noexcept
     if (! validLoop(first, length))
         return;
     rest();
+    // The clock does not loop. A dotted length such as 1.5 beats must come back in phase
+    // every half beat, including when HALVE or DOUBLE changes its length.
+    if (action == Action::Auto)
+        loopUnit_ = (eighths & -eighths) / 8.0;
+    else if (beats > 0 && (action == Action::Half || action == Action::Double))
+        loopUnit_ *= action == Action::Half ? 0.5 : 2.0;
     loopBeats_ = beats;
     loop_.in = first;
     loop_.out = first + length;
@@ -625,6 +673,15 @@ void DeckSource::act(const Command& c) noexcept
     const auto known = [](int i) { return i >= 0 && i < kHotCues; };
     switch (c.what)
     {
+        case Do::Start:
+            cueing_ = false;
+            switchTo(true);
+            break;
+        case Do::Stop:
+            // Stop in one command, even if a held cue, slip or loop was just engaged.
+            playing_ = cueing_ = false;
+            goTo(cue_.load(std::memory_order_relaxed));
+            break;
         case Do::Toggle:
             if (! std::exchange(cueing_, false)) // PLAY while CUE is held keeps it playing
                 switchTo(! playing_);
@@ -720,11 +777,14 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
         returnFrom(Slip::Scratch);
         return;
     }
+    finger_ = {};
+    stroke_ = {};
     if (nudge && playing_ && ! hand_.on)
     {
         nudged_ = {true, 0.0, nudged_.speed};
         return;
     }
+    launch_ = Launch::Off;
     if (std::exchange(loop_.active, false) && ! playing_) // playing, it takes what is heard, and SLIP's song goes on
         returnFrom(Slip::Loop);
     rest();
@@ -740,16 +800,222 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
     if (! hand_.on)
         hand_.place = kernels::fromFixed(pos_);
     hand_.held = true;
-    hand_.origin = hand_.place;
+    hand_.levelSlope = levelSlope_;
     hand_.share = nudge ? kFineShare : 1.0;
     hand_.speed = moving ? kernels::fromFixed(run_) : hand_.on ? hand_.speed : 0.0;
     hand_.level = moving ? gain_ : hand_.on ? hand_.level : 0.0f;
     hand_.on = true;
     cueActive_ = false;
     ended_ = false;
-    finger_ = {};
+    // Leave room to brake. Pulling straight back to the grab frame plays a short
+    // backwards chirp even when the hand has stayed completely still.
+    hand_.origin = std::clamp(hand_.place + hand_.speed / kFollow, 0.0, base::toDouble(frames_));
     finger_.follow = finger_.wanted = kFollow; // it is stopped at once
     finger_.pace = kRestedPace;
+}
+
+// A reversal can only be dated to the gap between opposite counts.
+// Average both directions so the tick alignment at either end cancels.
+void DeckSource::measureStroke(std::int64_t timeNs, double ticks) noexcept
+{
+    auto& f = finger_;
+    auto& s = stroke_;
+    const auto turn = f.timeNs + (timeNs - f.timeNs) / 2;
+    const double dt = base::toDouble(turn - s.lastNs) * 1.0e-9;
+    const double span = std::fabs(f.at - f.reversalAt);
+    const bool inRange = ticks >= 3 && ticks <= 165;
+    const bool repeat = inRange && s.lastNs && dt >= 0.035 && dt <= 0.135 &&
+                        span >= 0.6 * s.span && span <= 1.65 * s.span &&
+                        (s.seconds == 0.0 || (dt >= 0.65 * s.seconds && dt <= 1.5 * s.seconds));
+    // The first push has no preceding reversal. Estimate its duration
+    // only after seeing a real return count with a distinct timestamp.
+    const double moving = base::toDouble(turn - s.firstNs) * 1.0e-9;
+    const bool first = inRange && ! s.lastNs && s.firstNs && timeNs > f.timeNs &&
+                       moving >= 0.026 && moving <= 0.12;
+    if (! repeat && ! first)
+        s = {};
+    else
+    {
+        if (s.seconds == 0.0)
+        {
+            // The first count misses the slow start of the push. Near a
+            // smooth reversal distance grows quadratically with time.
+            s.seconds = first ? std::clamp(moving / (1.0 - 0.35 / std::sqrt(ticks)), 0.04, 0.135) : dt;
+            s.centre = 0.5 * (f.at + f.reversalAt);
+            s.displacement = f.at - s.centre;
+            // The wheel is already on its return. Advance the initial
+            // position and speed together, allowing for the block ramp.
+            const double elapsed = base::toDouble(timeNs - turn) * 1.0e-9 - 0.001;
+            // A short stroke can spend much of a turn on one count.
+            const double limit = first && ticks < 7.0 ? 0.66 : 0.55;
+            const double phase = std::clamp(elapsed * std::numbers::pi / s.seconds, -0.44, limit);
+            s.velocity = -s.displacement * phase * (1.0 - phase * phase / 6.0);
+            s.displacement *= 1.0 - 0.5 * phase * phase;
+            if (first)
+                s.mix = 0.2;
+        }
+        else if (! s.priorNs)
+        {
+            // The first complete interval also measures both endpoints.
+            // Correct the centre without a step in the estimated position.
+            s.seconds = dt;
+            const double shift = 0.5 * (f.at + f.reversalAt) - s.centre;
+            s.centre += shift;
+            s.displacement -= shift;
+        }
+        else
+        {
+            const double half = base::toDouble(turn - s.priorNs) * 0.5e-9;
+            s.seconds += 0.14 * (half - s.seconds);
+        }
+        s.priorNs = s.lastNs;
+        constexpr double blocks = static_cast<double>(base::kEngineRate) / kBlockFrames;
+        s.rate = std::numbers::pi / (blocks * std::clamp(s.seconds, 0.04, 0.135));
+        // Phase lead compensates part of the lag of the average and the
+        // damped spring. Allow for the longer spacing of a 125 Hz port.
+        const bool slowPort = ticks >= 9 && timeNs - f.closeNs >= 2 * kRestedNs &&
+                              f.regularNs && timeNs - f.regularNs < 2 * kRestedNs;
+        const bool sparse = ticks < 7 && s.seconds >= 0.075;
+        // An unconfirmed return gets less time to coast between counts.
+        s.quiet = std::min(first ? 13.0 : 40.0, 8.0 + 2.55 * s.seconds * blocks / ticks);
+        s.lead = s.rate * blocks * (slowPort ? 0.012 : sparse ? 0.0104 : 0.0092);
+    }
+    s.lastNs = turn;
+    s.span = span;
+}
+
+// Estimate motion about the centre of the stroke. Correct the estimate
+// with the measured position at every block so it follows changing speed.
+double DeckSource::followStroke(double mean) noexcept
+{
+    auto& f = finger_;
+    auto& s = stroke_;
+    const double error = mean - s.centre - s.displacement;
+    // Advance by a fraction of a turn. The second term accounts for
+    // deceleration near its ends. Reject most of the tick quantization,
+    // but keep feeding the error back into both the midpoint and motion.
+    const double correction = s.lead * (s.velocity - 0.41 * s.lead * s.displacement) - error;
+    s.centre += s.rate * 0.03 * error;
+    s.displacement += s.rate * (s.velocity + 0.64 * error);
+    s.velocity -= s.rate * s.displacement;
+    if (s.mix < 1.0)
+        s.mix = std::min(1.0, s.mix + (s.priorNs ? 0.055 : 0.24));
+    // Bound the correction even as the timing or width changes.
+    const double limit = 0.55 * s.span;
+    const double aim = mean + s.mix * std::clamp(correction, -limit, limit);
+    // Allow a whole delivery period between counts. If the spring
+    // would coast past the count or start a return without another
+    // report, brake until the next tick. A slow turn can spend tens
+    // of milliseconds on the same tick, so retain its timing for now.
+    const double x = hand_.place - hand_.origin;
+    if (f.age == 1)
+        s.braking = false;
+    // A slower turn spends longer on each count. Limit the time that a
+    // missing report can sustain motion, even on the smallest strokes.
+    if (f.age > 3 && ! s.braking)
+    {
+        const double margin = 1.4 * f.cursor.framesPerCount * std::fabs(f.step);
+        const double rest = x + hand_.speed * (0.002 * base::kEngineRate);
+        const bool coast = (rest - f.at) * f.step > margin;
+        const bool turn = (f.at - aim) * f.step > margin;
+        if (f.age >= s.quiet || (coast && std::fabs(hand_.speed) > 0.4) || (f.age >= 7 && (coast || turn)))
+            s.braking = true;
+    }
+    if (! s.braking)
+        return aim;
+
+    if ((f.age >= 53 || (f.age >= 30 && f.turnLeft == 0)) && hand_.level == 0.0f && std::fabs(hand_.speed) < still_)
+    {
+        // Settle on the actual encoder count only once the pickup is
+        // silent. Don't play the small correction backwards.
+        hand_.place = std::clamp(hand_.origin + f.at, 0.0, base::toDouble(frames_));
+        hand_.speed = 0.0;
+        s = {};
+        return f.at;
+    }
+    // Finish an approaching step. On a longer hold, let the spring
+    // dissipate the remaining speed without pulling back to the count.
+    if (f.age >= 26)
+        return x;
+    if ((f.at - x) * f.step > 0 && hand_.speed * f.step > 0)
+        return f.at;
+    return x - 0.75 * hand_.speed / f.follow;
+}
+
+// A turn ends a measured stroke. Its distance distinguishes a few widely
+// separated encoder ticks from a continuous drag, even near zero velocity.
+void DeckSource::wheelTurn(std::int64_t timeNs) noexcept
+{
+    auto& f = finger_;
+    const double ticks = std::fabs(f.at - f.reversalAt) / f.cursor.framesPerCount;
+    const auto elapsed = timeNs - f.reversalNs;
+    if (f.reversalNs && elapsed > 0 && elapsed <= kRestedNs * 2)
+        f.interval += 0.35 * (base::toDouble(elapsed) * 1.0e-9 - f.interval);
+    else
+        f.interval = 0.1;
+    measureStroke(timeNs, ticks);
+    f.reversalAt = f.at;
+    f.reversalNs = timeNs;
+
+    // At four or fewer ticks, taking out the wait for another report
+    // leaves time for a gentle stop between steps. Repeated quick turns
+    // need a firmer response. Ease back to ordinary tracking by seven ticks.
+    // Keep the full history for the initial push and for any change of pattern.
+    constexpr double perNs = 1.0 / (Finger::kBlocks * static_cast<double>(kWheelBlockNs));
+    if (ticks < 7.0)
+    {
+        const double brisk = std::clamp((0.09 - f.interval) * 30.0, 0.0, 1.0);
+        // While learning the interval, keep the response the hand
+        // already had. A first short pull need not slow down on its return.
+        const double initial = std::min(kWheelFollow, 1.2 * f.wanted);
+        f.turnRate = std::max(initial, (66.0 + 54.0 * brisk) / base::kEngineRate);
+        f.response = -std::min(1.0, (7.0 - ticks) / 3.0);
+        f.recent = -f.response * (0.10 + 0.21 * brisk);
+        f.weight = -f.response * perNs;
+        f.turnDelayNs = static_cast<std::int64_t>((1.0 + f.response) * (4 * kWheelBlockNs));
+    }
+    else
+    {
+        // A regular 125 Hz port has fewer distinct reports to interpolate.
+        // Don't add a further wait for one. Coincident timestamps alone
+        // never qualify a batch for either live response.
+        const auto recent = [timeNs](std::int64_t t) { return t && timeNs >= t && timeNs - t < 2 * kRestedNs; };
+        const bool fast = recent(f.closeNs);
+        const bool regular = ! fast && ticks >= 9.0 && recent(f.regularNs);
+        f.turnRate = 230.0 / base::kEngineRate;
+        f.response = fast ? std::min(1.0, (ticks - 7.0) * 0.5) : 0.0;
+        f.turnDelayNs = regular ? 0 : static_cast<std::int64_t>((4.0 - f.response) * kWheelBlockNs);
+        f.recent = regular ? 0.05 : 0.20 * f.response;
+        f.weight = regular ? 1.2 * perNs : 0.0;
+        if (! regular)
+            f.credit = 0;
+    }
+}
+
+// A slow, steady drag can start with the very same two counts as a quick
+// push. Keep the ordinary smoothing while one speed can explain the reports.
+// Allow one tick for rounding at both ends combined and 1 ms of timing error.
+void DeckSource::followPush(const Report& report) noexcept
+{
+    auto& f = finger_;
+    auto& s = stroke_;
+    constexpr double increment = 0.055;
+    if (f.recent > 0.0)
+    {
+        // Give the newest position more weight gradually, without predicting
+        // motion beyond the last count. wheelTurn replaces this on reversal.
+        f.recent = std::min(0.35, f.recent + increment);
+        return;
+    }
+    const double elapsed = base::toDouble(report.timeNs - s.firstNs) * 1.0e-6;
+    const double tick = f.cursor.framesPerCount;
+    if (elapsed <= 1.0 || tick <= 0.0)
+        return;
+    const double distance = std::fabs(report.frames - s.firstAt);
+    if (s.fastestStart > 0.0 && distance - tick > s.fastestStart * (elapsed + 1.0))
+        f.recent = increment;
+    else if (s.fastestStart == 0.0 || distance + tick < s.fastestStart * (elapsed - 1.0))
+        s.fastestStart = (distance + tick) / (elapsed - 1.0);
 }
 
 void DeckSource::moveFinger(const Report& report) noexcept
@@ -758,53 +1024,293 @@ void DeckSource::moveFinger(const Report& report) noexcept
     const auto since = report.timeNs != 0 && f.timeNs != 0
                            ? report.timeNs - f.timeNs
                            : static_cast<std::int64_t>(f.age * (kBlockFrames * 1e9 / base::kEngineRate));
-    const double frames = static_cast<double>(std::max(since, kReportNs)) * (base::kEngineRate * 1e-9);
-    const double pace = std::fabs(report.frames - f.at) / (frames * sampleRate_ / base::kEngineRate);
-    f.pace += 0.6 * ((since > kRestedNs ? std::max(pace, kRestedPace) : pace) - f.pace);
-    f.wanted = kFollowSlow + (kFollow - kFollowSlow) *
-                                 std::clamp((f.pace - kSlowPace) * (1.0 / (kPace - kSlowPace)), 0.0, 1.0);
-    if (since > kRestedNs) // nothing moves: no need to glide there, and few blocks to a mean are enough to set off
+    const double step = report.frames - f.at;
+    if (! f.timeNs && f.cursor.source)
     {
-        f.follow = f.wanted;
-        f.span = Finger::kAtFirst;
-        f.sum = f.at * f.span;
+        stroke_.firstNs = report.timeNs;
+        stroke_.firstAt = report.frames;
     }
+    // Platter counts already measure distance. Retain the tick filter even
+    // when several MIDI messages share a timestamp in one USB read.
+    if ((grabSeen_ & kPlatter) == 0)
+    {
+        const double frames = static_cast<double>(std::max(since, kReportNs)) * (base::kEngineRate * 1e-9);
+        const double pace = std::fabs(step) / (frames * sampleRate_ / base::kEngineRate);
+        f.pace += 0.6 * ((since > kRestedNs ? std::max(pace, kRestedPace) : pace) - f.pace);
+        f.wanted = kFollowSlow + (kFollow - kFollowSlow) *
+                                     std::clamp((f.pace - kSlowPace) * (1.0 / (kPace - kSlowPace)), 0.0, 1.0);
+        // A smooth turn changes speed continuously. A stepped encoder alternates
+        // between whole tick counts. Only let a sustained run of closely spaced,
+        // smoothly accelerating reports bypass the extra position average. Equal
+        // steps can maintain that confidence but never establish it on their own.
+        // Compare the steps themselves so timestamp jitter cannot disguise equal ticks.
+        const double change = step - f.step;
+        const double normal = sampleRate_ * (kReportNs * 1e-9);
+        const bool steady = report.timeNs != 0 && f.timeNs != 0 && since > 0 && since <= 4'000'000 &&
+                            std::fabs(change - f.change) < 0.095 * normal && (std::fabs(change) > 0.01 || f.steady > 0.8);
+        f.change = change;
+        f.steady += 0.2 * ((steady ? 1.0 : 0.0) - f.steady);
+    }
+    // Slower movements on a coarse strip can spend many reports on one tick.
+    // Match the damping to the interval between ticks, independent of direction.
+    const bool together = (grabSeen_ & kPlatter) && since == 0;
+    if (report.timeNs != 0 && f.timeNs != 0 && (since > 0 || together) && since < kRestedNs)
+    {
+        if (f.cursor.source && since > 0 && since <= kCloseNs)
+        {
+            // Start following on the first pair of close reports. A
+            // one-count tap or a slow port retains its usual response.
+            if (! f.closeNs && ! f.reversalNs)
+            {
+                f.turnLeft = static_cast<int>(0.12 * base::kEngineRate);
+                f.turnDelayNs = 3 * kWheelBlockNs;
+                f.turnRate = kWheelFollow;
+                f.response = 1.0;
+            }
+            f.closeNs = report.timeNs;
+        }
+        else if (f.cursor.source && since > kCloseNs && since <= kRegularNs)
+            f.regularNs = report.timeNs;
+        if (step * f.step < 0.0)
+        {
+            f.turnLeft = static_cast<int>(0.16 * base::kEngineRate);
+            if (f.cursor.source && f.cursor.framesPerCount > 0.0)
+                wheelTurn(report.timeNs);
+        }
+        else if (! f.reversalNs && f.cursor.source && stroke_.firstNs && stroke_.fastestStart >= 0.0 &&
+                 step * f.step > 0.0)
+        {
+            // A batch has no timing information for this estimate.
+            if (together || report.timeNs - stroke_.firstNs > 85'000'000)
+                stroke_.fastestStart = -1.0;
+            else
+                followPush(report);
+        }
+        // One USB read can contain several counts. During a back-and-forth
+        // stroke those counts still give us the speed of the hand. On a
+        // steady drag, smooth the whole batch as a single position.
+        if (! together || f.turnLeft > 0)
+        {
+            f.spacing += 0.06 * (std::clamp(base::toDouble(since) * 1.0e-6, 3.0, 40.0) - f.spacing);
+            f.wanted = std::clamp(655.0 / f.spacing, 40.0, 225.0) / base::kEngineRate;
+        }
+    }
+    f.step = step;
     f.at = report.frames;
     f.timeNs = report.timeNs;
     f.age = 0;
 }
 
-void DeckSource::takeReports(std::int64_t nowNs) noexcept
+void DeckSource::takeReports(std::int64_t nowNs, int frames) noexcept
 {
     auto& f = finger_;
     const double last = drag_.load(std::memory_order_acquire); // before the queue: it is in there too, unless that was full
-    while (reported_ || reports_.pop(report_))
+    bool ahead = false;
+    // Bound both the normal drain and any read-ahead under continuous input.
+    for (std::size_t left = reports_.capacity() + 1; left != 0; --left)
     {
-        reported_ = true;
+        if (! reported_ && ! reports_.pop(report_))
+        {
+            // Peek without consuming the UI's confirmation. Re-check a
+            // future point on the next block so a cancellation wins.
+            if (! f.cursor.source || ! hand_.held || f.lifting || ! nowNs)
+                break;
+            report_.cursor = f.cursor;
+            int delta = 0;
+            if (! f.cursor.source->next(report_.cursor, nowNs, report_.timeNs, delta, report_.lift))
+                break;
+            if (report_.lift)
+            {
+                // The last counts have already passed the same ordering
+                // checks. Use the regular lift below, including its tap guard.
+                if (report_.timeNs <= nowNs)
+                {
+                    f.cursor = report_.cursor;
+                    f.lifting = true;
+                }
+                break;
+            }
+            report_.frames = f.at + delta * f.cursor.framesPerCount;
+            report_.grab = grabSeen_;
+        }
+        else
+            reported_ = true;
         const auto other = static_cast<std::int32_t>(report_.grab - grabSeen_);
         const auto late = nowNs - report_.timeNs;
         const bool timed = other == 0 && nowNs != 0 && report_.timeNs != 0 && late > -kLateNs;
+        if (other == 0 && reported_ && f.cursor.source && report_.cursor.source == f.cursor.source &&
+            static_cast<std::int32_t>(report_.cursor.serial - f.cursor.serial) <= 0)
+        {
+            // The controller frame is catching up. Never play a count twice.
+            reported_ = false;
+            continue;
+        }
+        if (other == 0 && (timed || report_.cursor.source) && report_.frames == f.at && ! report_.lift)
+        {
+            f.cursor = report_.cursor;
+            reported_ = false;
+            continue;
+        }
         if (timed && (f.timeNs == 0 || report_.timeNs - f.timeNs > kRestedNs))
             f.lateNs = std::clamp<std::int64_t>(late, 0, kLateNs);
         if (other > 0 || (timed && late < f.lateNs))
-            break;
+        {
+            // The first reverse count after a gap already establishes
+            // the turn. Keep the normal wait for future reports, lifts,
+            // taps and movements that continue in the same direction.
+            const bool returning = timed && late >= 0 && f.age >= 12 && stroke_.firstNs && ! stroke_.lastNs &&
+                                   ! report_.lift && report_.cursor.source && f.cursor.source == report_.cursor.source &&
+                                   (report_.frames - f.at) * f.step < 0.0 && report_.timeNs > f.timeNs &&
+                                   report_.timeNs - f.timeNs < kRestedNs && std::fabs(f.at) >= 3.0 * f.cursor.framesPerCount;
+            if (! returning)
+            {
+                ahead = true;
+                break;
+            }
+            f.lateNs = 0;
+        }
         if (other == 0)
-            moveFinger(report_);
+        {
+            if (report_.lift)
+                f.lifting = true;
+            else
+            {
+                f.cursor = report_.cursor;
+                moveFinger(report_);
+                if (f.weight > 0 && f.turnLeft > 0 && stroke_.seconds == 0.0)
+                {
+                    // The message can arrive between blocks. Credit only
+                    // the time beyond the history already used for interpolation.
+                    const auto age = std::clamp<std::int64_t>(late - f.lateNs, 0, 4 * kWheelBlockNs);
+                    f.credit += f.step * (base::toDouble(age) * f.weight);
+                }
+            }
+        }
         reported_ = false;
     }
-    if (! hand_.held)
+    if (! hand_.held && ! nudged_.held)
         return;
-    if (! reported_ && f.at != last)
+    // Successful live reports can be ahead of the latest UI position.
+    // Only a lost report should move them back to that position.
+    if (! ahead && f.at != last && (! f.cursor.source || missedDrag_.load(std::memory_order_acquire)))
+    {
+        f.cursor = {};
         moveFinger({last, 0, grabSeen_});
+    }
+    // Give a final count up to four blocks to start the stroke, even on a
+    // tap. A rested wheel can go straight back to the motor.
+    if (f.lifting)
+    {
+        if (f.age >= 4 || f.step == 0.0)
+        {
+            takeGrab(false, false);
+            return;
+        }
+        // An immediate lift can cut the attack short on a paused deck.
+        // Reach unity sooner on this tap, keeping the same silence threshold,
+        // smooth level ramp and motor takeover. A new grab resets the curve.
+        const bool single = f.at == f.step || (f.age == 0 && hand_.speed == 0.0);
+        if (! playing_ && f.cursor.source && ! f.reversalNs && single)
+        {
+            constexpr double tapFull = 0.20;
+            hand_.levelSlope = levelSlope_ * ((kFullSpeed - kStill) / (tapFull - kStill));
+        }
+    }
+    // Reconstruct the measured path at the audio clock. Only a repeated
+    // live stroke can add a phase correction to this position below.
+    f.target = f.at;
+    const auto interval = report_.timeNs - f.timeNs;
+    if (ahead && report_.grab == grabSeen_ && f.timeNs != 0 && interval > 0 && interval <= kLateNs)
+    {
+        const double part = base::toDouble(nowNs - f.lateNs - f.timeNs) / base::toDouble(interval);
+        f.target += (report_.frames - f.at) * std::clamp(part, 0.0, 1.0);
+    }
     f.age = std::min(f.age + 1, 1 << 20);
-    f.lateNs = std::min(f.lateNs + static_cast<std::int64_t>(kLateShare * kBlockFrames * 1e9 / base::kEngineRate), kLateNs);
-    f.sum += f.at;
-    if (f.span < Finger::kBlocks && f.next % Finger::kGrow == 0)
-        ++f.span;
+    // The live wheel needs only the reporting interval and the device
+    // period for an even drag. Ease into the history selected at each
+    // reversal so shortening it never jumps a whole block at once.
+    constexpr std::int64_t kTurnNs = 19'500'000; // UI-only jog reports
+    if (f.cursor.source && f.timeNs)
+    {
+        const auto delay = f.turnLeft > 0 ? f.turnDelayNs : 8 * kWheelBlockNs;
+        // Once the first reversal has established the moving target,
+        // waiting for an extra tick would hold it back a second time.
+        if (stroke_.seconds > 0.0 && ! stroke_.priorNs)
+            f.lateNs = 0;
+        else if (f.lateNs || stroke_.seconds == 0.0)
+        {
+            const auto goal = stroke_.seconds > 0.0 ? 0 : delay;
+            f.lateNs += std::clamp<std::int64_t>(goal - f.lateNs, -90'000, 90'000);
+        }
+    }
+    else if ((grabSeen_ & kPlatter) && f.lateNs >= kTurnNs)
+        f.lateNs = std::clamp(f.lateNs + (f.turnLeft > 0 ? -30000 : 30000), kTurnNs, kLateNs);
     else
-        f.sum -= f.last[static_cast<std::size_t>((f.next + Finger::kBlocks - f.span) % Finger::kBlocks)];
-    f.last[static_cast<std::size_t>(f.next)] = f.at;
-    f.next = (f.next + 1) % Finger::kBlocks;
+        f.lateNs = std::min(f.lateNs + static_cast<std::int64_t>(kLateShare * kBlockFrames * 1e9 / base::kEngineRate), kLateNs);
+    if (nudged_.held)
+        return;
+    auto& oldest = f.last[static_cast<std::size_t>(f.next)];
+    f.sum += f.target - oldest;
+    oldest = f.target;
+    if (++f.next == Finger::kBlocks)
+        f.next = 0;
+    const double mean = f.sum / Finger::kBlocks;
+    if ((grabSeen_ & kPlatter) == 0)
+        f.direct += 0.12 * (std::clamp((f.steady - 0.8) * 6.0, 0.0, 1.0) - f.direct);
+    // A pad event can split a block. Keep the same ramp across the pieces.
+    double previous = f.aim;
+    // A longer push, a shifting centre or a lost live stream ends the pattern.
+    if (stroke_.lastNs && (! f.cursor.source || (! stroke_.braking && f.turnLeft == 0) || f.age > 55 ||
+                           std::fabs(f.at - f.reversalAt) > 1.65 * stroke_.span ||
+                           (stroke_.seconds > 0.0 && std::fabs(mean - stroke_.centre) > stroke_.span)))
+        stroke_ = {};
+    if (stroke_.seconds > 0.0)
+    {
+        f.credit = 0;
+        f.aim = followStroke(mean);
+        if (stroke_.seconds == 0.0)
+            previous = f.aim;
+    }
+    else if (f.recent > 0 && f.turnLeft > 0 && f.cursor.source)
+    {
+        const double gap = f.target - mean;
+        const double share = std::min(1.0, f.turnLeft * kTurnFade);
+        double advance = f.recent * gap;
+        if (! f.reversalNs)
+        {
+            // Use the opening half of the 120 ms turn. Ease back into
+            // the full history over 32 ms as the hand approaches the end.
+            constexpr double remaining = 0.060 * base::kEngineRate;
+            constexpr double fade = 0.032 * base::kEngineRate;
+            advance *= std::clamp((f.turnLeft - remaining) / fade, 0.0, 1.0);
+        }
+        if (f.weight > 0)
+        {
+            // Time already spent waiting for a block matters most on
+            // sparse counts. Limit the total correction to the known gap.
+            const double room = gap - advance;
+            f.credit = std::clamp(f.credit, std::min(0.0, room), std::max(0.0, room));
+            advance += f.credit;
+            f.credit *= 8.0 / 9.0;
+        }
+        f.aim = mean + share * advance;
+    }
+    else
+    {
+        f.credit = 0;
+        f.aim = mean + f.direct * (f.target - mean);
+    }
+    f.atPiece = f.timeNs != 0 ? previous : f.aim;
+    const double distance = f.aim - f.atPiece;
+    f.slope = frames == kBlockFrames ? distance * (1.0 / kBlockFrames) : distance / std::clamp(frames, 1, kBlockFrames);
+    if (f.timeNs != 0 && frames == kBlockFrames)
+    {
+        // The four piece ends sample a ramp at 1/4, 1/2, 3/4 and 1. Centre the
+        // averaged part on its old block time by shifting 3/8 of the mean step
+        // from the oldest weight to the newest. Both weights stay positive.
+        const double span = f.target - f.last[static_cast<std::size_t>(f.next)];
+        f.atPiece += (1.0 - f.direct) * (0.375 / (Finger::kBlocks - 1)) * span;
+    }
 }
 
 // NUDGE: what the finger adds to the song's speed, in song frames per output frame.
@@ -813,7 +1319,7 @@ double DeckSource::bend(double own) noexcept
     auto& n = nudged_;
     if (! n.held && n.speed == 0.0)
         return 0.0;
-    const double ahead = n.held ? drag_.load(std::memory_order_relaxed) - n.drag : 0.0;
+    const double ahead = n.held ? finger_.target - n.drag : 0.0;
     n.speed += (kNudgeFollow * kNudgeFollow * ahead - 2.0 * kNudgeFollow * n.speed) * kBlockFrames;
     n.drag += n.speed * kBlockFrames;
     const double most = kMostBend * own, share = n.speed * kNudgeShare;
@@ -824,13 +1330,30 @@ double DeckSource::bend(double own) noexcept
 
 void DeckSource::takeCommands(const BlockContext& ctx) noexcept
 {
+    // Stopping the clock must not make an unheard, queued deck suddenly audible.
+    if ((launch_ == Launch::Match || launch_ == Launch::Loading) && ! ctx.playing &&
+        (! ctx.deckOnly || ctx.stoppedThisBlock))
+    {
+        if (launch_ == Launch::Loading)
+        {
+            jump_ = launchFrom_;
+            chase_ = -1;
+        }
+        launch_ = Launch::Off;
+        playing_ = false;
+    }
     if (shared_ != nullptr)
     {
         const auto mark = beatOne_.load(std::memory_order_relaxed);
-        if (shared_->read(analysis_, gridSeen_) || mark != beatOneSeen_)
+        // Keep the first usable grid through playback. Chasing each partial scan bends sustained
+        // notes, even with an exact clock. Pausing or explicitly marking beat one takes the latest.
+        const bool hold = playing_ && synced_ && mark == beatOneSeen_;
+        if (shared_->read(analysis_, gridSeen_, hold) || mark != beatOneSeen_)
         {
             const auto previous = grid_;
             grid_ = analysis_.anchored(mark);
+            shownGrid_.publish(analysis_);
+            refining_ = hold && grid_.known() && grid_ != previous;
             beatOneSeen_ = mark;
             // A provisional grid can change after many repeats. Keep the IN point and the beat count.
             if (beatLoop() && grid_.known() && grid_.beat != previous.beat)
@@ -866,21 +1389,108 @@ void DeckSource::takeCommands(const BlockContext& ctx) noexcept
         grabSeen_ = grab;
         takeGrab((grab & 1u) != 0, (grab & 2u) != 0);
     }
-    takeReports(ctx.timeNs);
+    if (hand_.held || nudged_.held || reported_ || reports_.sizeApprox() != 0)
+        takeReports(ctx.timeNs, ctx.frames);
     steer(ctx);
 }
 
 // ---- SYNC ----
 
+bool DeckSource::deckPadHeld() const noexcept
+{
+    return pad_->held() && pad_->engaged();
+}
+
+bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
+{
+    if (! playing_ || cueing_)
+        return false;
+    if (! clock || (! synced_ && ! includeFree))
+        return true;
+    clock->started = started_; // an existing clock can pass to a song still being analysed
+    if (! grid_.known())
+        return true;
+    const bool sync = locked();
+    clock->synced = synced_ && sync;
+    // A free song uses the same conversion for its rate, position and loop distance.
+    const double perFrame = synced_ ? 0.0 : 1.0 / grid_.beat;
+    if (! synced_)
+    {
+        const double bpm = (60.0 * base::kEngineRate * perFrame) * kernels::fromFixed(run_);
+        if (! std::isfinite(bpm) || bpm <= 0)
+            return true;
+        clock->bpm = bpm;
+    }
+    // A seek or a hand on the deck temporarily hides its position. The current leader
+    // can keep time, but a new follower must wait for a playable position.
+    if (waiting_ || launch_ == Launch::Match || hand_.on || jump_ != kNoCue || synced_ != sync)
+        return true;
+    const double position = kernels::fromFixed(pos_);
+    const double quarters = synced_ ? grid_.beatsAt(position) / beats_ : (position - grid_.downbeat) * perFrame;
+    if (std::isfinite(quarters))
+    {
+        // An intro before beat one belongs to the preceding phrase, never a negative locate.
+        constexpr double phrase = dsp::BeatGrid::kBar * base::kBarsPerPattern;
+        clock->ppq = quarters < 0 ? quarters - phrase * std::floor(quarters / phrase) : quarters;
+        clock->songBeat = quarters;
+        if (wrapped_ && ! synced_)
+            clock->wrapped = kernels::fromFixed(wrapped_) * perFrame;
+    }
+    return true;
+}
+
+// Match the counter at the actual PLAY frame. The first deck has already
+// supplied this position to the transport. Only an incoming deck needs to move.
+void DeckSource::matchBar(const BlockContext& ctx, int at) noexcept
+{
+    const double master = ctx.deckBeat() + at * ctx.bpm / (60.0 * base::kEngineRate);
+    const double from = kernels::fromFixed(heading());
+    const double song = grid_.beatsAt(from) / beats_;
+    const double quarter = grid_.beat * beats_;
+    const double first = beatLoop() ? kernels::fromFixed(loop_.in) : 0.0;
+    const double end = beatLoop() ? kernels::fromFixed(loop_.out) : base::toDouble(frames_);
+    // Pick the nearest occurrence. At the file edges the adjacent phrase
+    // may be the only playable one. Preserve the fraction of the beat.
+    const auto nearest = [&](double period) {
+        const double delta = master - song;
+        const double length = period * quarter;
+        double frame = from + (delta - period * std::round(delta / period)) * quarter;
+        if (frame < first && first - frame < 1e-5)
+            frame = first;
+        if (frame < first)
+            frame += length;
+        else if (frame >= end)
+            frame -= length;
+        return frame;
+    };
+    double frame = nearest(launchBars_ * dsp::BeatGrid::kBar);
+    // A short file or a beat loop may have no such bar. Prefer the same
+    // beat in any bar, then the same beat phase within the available audio.
+    if (frame < first || frame >= end)
+        frame = nearest(dsp::BeatGrid::kBar);
+    if (frame < first || frame >= end)
+        frame = nearest(std::min(beatLoop() ? loopUnit_ : 1.0, std::min(1.0, beats_)) / beats_);
+    if (frame < first || frame >= end)
+        return;
+    align_ = false;
+    if (std::abs(frame - from) < 1e-5)
+        return;
+    // Use the existing asynchronous seek. The target advances at the deck
+    // rate during a cold read, so the first audible sample still lines up.
+    launchFrom_ = here();
+    launch_ = Launch::Loading;
+    chase_ = kernels::toFixed(frame);
+    jump_ = kernels::indexOf(chase_);
+}
+
 DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexcept
 {
     Lock lock;
     const double perFrame = ctx.bpm / (60.0 * base::kEngineRate);
-    lock.step = perFrame * grid_.beat * beats_;
-    const double at0 = (ctx.playing ? ctx.ppqStart : ctx.beats) + at * perFrame;
+    const double at0 = ctx.deckBeat() + at * perFrame;
     lock.unit = std::min(1.0, beats_);
     if (beatLoop())
-        lock.unit = std::min(lock.unit, loopBeats_); // HALVE can repeat a subdivision of a beat
+        lock.unit = std::min(lock.unit, loopUnit_);
     const double off = grid_.beatsAt(kernels::fromFixed(pos_)) - at0 * beats_ - lean_;
     lock.off = off - lock.unit * std::round(off / lock.unit);
     return lock;
@@ -933,6 +1543,8 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
     const bool nudged = nudged_.held || extra != 0.0;
     const bool synced = locked();
     const bool first = ! std::exchange(synced_, synced) && synced;
+    if (! synced || first || ! playing_ || align_ || nudged || ctx.locatedThisBlock)
+        refining_ = false;
     if (first)
     {
         lean_ = 0.0;
@@ -941,11 +1553,12 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
     if (synced)
     {
         pickOctave(ctx.bpm, first);
-        const auto lock = lockAt(ctx, 0);
-        step = lock.step;
+        step = ctx.bpm / (60.0 * base::kEngineRate) * grid_.beat * beats_;
         const bool inLoop = beatLoop() && pos_ >= loop_.in && (diversion_ == Slip::Off || diversion_ == Slip::Loop);
-        if (playing_ && (straight() || inLoop) && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
+        if (! ctx.deckClockArmed && playing_ && (straight() || inLoop) && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
         {
+            // A parked or buffering deck needs its rate, but has no audible phase to correct.
+            const auto lock = lockAt(ctx, 0);
             if (nudged && ! align_)
                 lean_ += lock.off; // it stays where the finger leaves it
             else
@@ -958,7 +1571,11 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
                     if (align_)
                         jump_ = kernels::indexOf(pos_); // silent for a moment, then piece() moves it
                     const double pull = lock.off * grid_.beat / (kPullSeconds * sampleRate_);
-                    pulled = -step * std::clamp(pull, -kMostPull, kMostPull);
+                    // Keep the normal response to a large error, a locate or a deliberate re-sync.
+                    if (refining_ && (std::abs(pull) > kMostPull || std::abs(pull) * sampleRate_ < 1.0))
+                        refining_ = false;
+                    const double limit = refining_ ? kGridPull : kMostPull;
+                    pulled = -step * std::clamp(pull, -limit, limit);
                 }
             }
         }
@@ -971,7 +1588,11 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
     const auto rest = target - step_;
     step_ = gain_ == 0.0f || rest / kGlide == 0 ? target : step_ + rest / kGlide;
     pull_ = kernels::toFixed(pulled);
-    run_ = step_ + kernels::toFixed(extra) + pull_;
+    // Keep each block's travel exact, including fractional loops. An even slope
+    // lets us centre the per-sample ramp on run_ without rounding the midpoint.
+    const auto next = step_ + kernels::toFixed(extra) + pull_;
+    glide_ = gain_ == 0.0f ? 0 : ((next - run_) / kBlockFrames) & ~Fixed {1};
+    run_ = next;
 }
 
 // ---- the sound ----
@@ -1028,26 +1649,35 @@ void DeckSource::fetch(std::int64_t first, int n, float* l, float* r) const noex
         std::fill(r + i, r + n, 0.0f);
         return;
     }
-    const auto valid = static_cast<int>(std::clamp<std::int64_t>(window_->end() - first, 0, n));
+    const auto available = window_->end() - first;
+    if (available >= n)
+    {
+        window_->read(first, n, l, r);
+        return;
+    }
+    const auto valid = static_cast<int>(std::max<std::int64_t>(0, available));
     window_->read(first, valid, l, r);
     std::fill(l + valid, l + n, 0.0f);
     std::fill(r + valid, r + n, 0.0f);
 }
 
-void DeckSource::resample(Fixed pos, Fixed step, float* l, float* r, int n, bool quick) noexcept
+void DeckSource::resample(Fixed pos, Fixed step, float* l, float* r, int n, bool quick, Fixed glide) noexcept
 {
-    if (step == kernels::kOne && static_cast<std::uint32_t>(pos) == 0)
+    if (glide == 0 && step == kernels::kOne && static_cast<std::uint32_t>(pos) == 0)
         return fetch(kernels::indexOf(pos), n, l, r);
-    const auto index = kernels::indexOf(pos), last = kernels::indexOf(pos + step * (n - 1));
+    // The increments sum to step * n. The last sample is one final increment short of it.
+    const auto spread = (glide / 2) * (n - 1);
+    const auto index = kernels::indexOf(pos), last = kernels::indexOf(pos + step * (n - 1) - spread);
     const auto first = std::min(index, last) - kTapsBefore;
     const auto need = std::max(index, last) + kTapsAfter - first + 1;
     const auto count = static_cast<int>(std::min<std::int64_t>(need, kScratch));
     fetch(first, count, left_.data(), right_.data());
     const Fixed start = pos - first * kernels::kOne;
-    // A fixed step stays between its endpoints in either direction. Only a capped window
-    // can leave a sinc tap outside the stereo buffers we just filled.
+    // Forward playback stays between its endpoints. The scratch window includes all 16 taps
+    // at both ends unless it was capped. Keep the zero-outside reader for that case.
     if (! quick && need <= kScratch)
-        return kernels::sinc16Stereo(left_.data(), right_.data(), start, step, l, r, n);
+        return kernels::sinc16Deck(left_.data(), right_.data(), kernels::fromFixed(step + std::abs(spread)),
+                                   start, step - spread, glide, l, r, n);
     const float* const src[2] = {left_.data(), right_.data()};
     float* const dst[2] = {l, r};
     (quick ? kernels::hermite4Checked : kernels::sinc16Checked)(src, 2, count, 0, start, step, dst, n);
@@ -1102,7 +1732,7 @@ void DeckSource::readAhead(int n, Fixed pos, const float** in) noexcept
 void DeckSource::copyOut(float* l, float* r, int n) noexcept
 {
     if (shifted_ < 1.0f)
-        resample(pos_, run_, l, r, n);
+        resample(pos_, run_, l, r, n, false, glide_);
     if (key_ == 0 && shifted_ == 0.0f)
     {
         shifting_ = false;
@@ -1147,7 +1777,7 @@ void DeckSource::copyOut(float* l, float* r, int n) noexcept
     if (out[0] == l)
         return;
     if (shifted_ == 1.0f) // (the way back starts with this piece)
-        resample(pos_, run_, l, r, n);
+        resample(pos_, run_, l, r, n, false, glide_);
     const float slope = key_ != 0 ? kSlope : -kSlope;
     blend(l, outL, shifted_, slope, n);
     blend(r, outR, shifted_, slope, n);
@@ -1204,17 +1834,75 @@ struct DeckSource::Motion
 bool DeckSource::moveByHand(float* l, float* r, int n) noexcept
 {
     auto& h = hand_;
-    std::fill_n(l, n, 0.0f);
-    std::fill_n(r, n, 0.0f);
+    // Active pieces overwrite the whole output. Only clear gaps and
+    // silent blocks, including a failed read during a key crossfade.
+    const auto silence = [&] {
+        std::fill_n(l, n, 0.0f);
+        std::fill_n(r, n, 0.0f);
+    };
     if (! window_->ready())
     {
+        silence();
         h.speed = 0.0;
         h.level = 0.0f;
         return false;
     }
     const double own = kernels::fromFixed(step_);
-    const double target = std::clamp(h.origin + finger_.sum / finger_.span * h.share, 0.0,
-                                     base::toDouble(frames_));
+    auto& f = finger_;
+    // A reversal can leave a coarse control on the same tick for several
+    // reports. Keep the averaging, but tighten the spring for the return
+    // stroke and ease it back over the last 50 ms. Never exceed grab speed.
+    const double turnShare = std::min(1.0, f.turnLeft * kTurnFade);
+    f.turnLeft = std::max(0, f.turnLeft - n);
+    double wanted = f.turnRate;
+    double damping = 2.0;
+    // Keep the spring ramp across the pieces, including on the first
+    // stroke before there is a measured turn.
+    if (stroke_.seconds > 0.0)
+    {
+        wanted = 310.0 / base::kEngineRate;
+        if (stroke_.braking && f.age >= 40)
+            damping = 3.0;
+    }
+    else
+    {
+        const double response = f.cursor.source ? f.response * turnShare : 0.0;
+        if (response == 0 && f.weight > 0 && turnShare > 0 && f.cursor.source)
+        {
+            // The slower port needs a smoother spring between its reports.
+            wanted = std::min(kFollow, f.wanted + turnShare * (0.3 * f.wanted + 9.0 / base::kEngineRate));
+            damping -= 0.55 * turnShare * std::clamp(2.5 - f.age * (kBlockFrames * wanted), 0.0, 1.0);
+        }
+        else if (std::fabs(response) < 1.0)
+        {
+            const double extra = f.cursor.source
+                ? std::clamp(f.wanted - 48.0 / base::kEngineRate, 3.0 / base::kEngineRate, 28.0 / base::kEngineRate) : 0.0;
+            const double follow = std::min(kFollow, f.wanted * (1.0 + 0.2 * turnShare) + extra * turnShare);
+            wanted = follow + f.direct * (kFollow - follow);
+            if ((grabSeen_ & kPlatter) && f.turnLeft > 0)
+            {
+                const double age = f.age * (kBlockFrames * wanted);
+                damping -= 0.5 * turnShare * std::clamp(2.5 - age, 0.0, 1.0);
+                const double mix = std::fabs(response);
+                wanted += mix * (f.turnRate - wanted);
+                damping += mix * (2.0 - damping);
+            }
+        }
+        if (response > 0.0 && f.reversalNs)
+        {
+            // The latest position carries more of the turn. Soften the spring
+            // between reports and return to critical damping on a stop.
+            damping -= 0.30 * response * std::clamp(5.0 - f.age * (kBlockFrames * wanted), 0.0, 1.0);
+        }
+        else if (response < 0.0)
+        {
+            // A small amount of drag between sparse counts limits pitch
+            // ripple. Settle at critical damping when the counts stop.
+            const double age = f.age * (kBlockFrames * wanted);
+            const double drag = std::clamp(age - 0.5, 0.0, 1.0) * std::clamp(2.1 - age, 0.0, 1.0);
+            damping += response * (0.6 * std::clamp(5.0 - age, 0.0, 1.0) - 0.15 * drag);
+        }
+    }
     const auto end = base::toDouble(window_->end() - (window_->finished() ? 0 : kAround[kHalvings]));
     Motion m;
     m.frames = n;
@@ -1228,8 +1916,10 @@ bool DeckSource::moveByHand(float* l, float* r, int n) noexcept
         double speed = was;
         if (h.held)
         {
-            const double w = finger_.follow += (finger_.wanted - finger_.follow) * 0.05;
-            speed += (w * w * (target - from) - 2.0 * w * was) * length;
+            const double w = f.follow += (wanted - f.follow) * 0.05;
+            f.atPiece += f.slope * length;
+            const double aim = std::clamp(h.origin + f.atPiece * h.share, 0.0, base::toDouble(frames_));
+            speed += (w * w * (aim - from) - damping * w * was) * length;
         }
         else
             speed += ((playing_ ? own : 0.0) - was) * kMotor * length;
@@ -1254,6 +1944,8 @@ bool DeckSource::moveByHand(float* l, float* r, int n) noexcept
         m.speed[static_cast<std::size_t>(m.pieces)] = h.speed = speed;
     }
     const bool sounds = soundOf(m, l, r);
+    if (! sounds)
+        silence();
     if (! h.held && (playing_ ? std::fabs(own - h.speed) < 0.003 * own || h.place >= end : h.level == 0.0f))
     {
         h.level = playing_ && h.place < end ? 1.0f : 0.0f; // (full from kFullSpeed on)
@@ -1269,8 +1961,7 @@ bool DeckSource::moveByHand(float* l, float* r, int n) noexcept
 bool DeckSource::soundOf(const Motion& m, float* l, float* r) noexcept
 {
     auto& h = hand_;
-    const double rate = sampleRate_ / base::kEngineRate, still = kStill * rate, slope = 1.0 / ((kFullSpeed - kStill) * rate);
-    if (m.fastest <= still && h.level == 0.0f)
+    if (m.fastest <= still_ && h.level == 0.0f)
         return false;
     const int halvings = m.fastest > 6.0 ? 3 : m.fastest > 3.0 ? 2 : m.fastest > 1.5 ? 1 : 0;
     const int around = kAround[static_cast<std::size_t>(halvings)];
@@ -1282,8 +1973,10 @@ bool DeckSource::soundOf(const Motion& m, float* l, float* r) noexcept
     {
         const auto back = std::min(static_cast<std::int64_t>(kBackSeconds * sampleRate_), window_->capacity() / 4);
         window_->want(std::max<std::int64_t>(0, first - back));
+        // Roll back the whole motion. A refill by the next block should
+        // continue the stroke without a false start from zero speed.
         h.place = m.place[0];
-        h.speed = 0.0;
+        h.speed = m.speed[0];
         h.level = 0.0f;
         return false;
     }
@@ -1297,35 +1990,72 @@ bool DeckSource::soundOf(const Motion& m, float* l, float* r) noexcept
         before = (before + kernels::kHalveDelay) * 0.5;
         scale *= 0.5;
     }
-    const float* const src[2] = {left_.data(), right_.data()};
-    for (int i = 0; i < m.pieces; ++i)
-    {
+    const auto render = [&](int i, int length) {
         const auto k = static_cast<std::size_t>(i);
-        const int at = i * Motion::kPiece, length = m.length(i);
+        const int at = i * Motion::kPiece;
         const double speed = m.speed[k], next = m.speed[k + 1];
-        const auto swell = leaves ? 0.0f : static_cast<float>(std::clamp((std::fabs(next) - still) * slope, 0.0, 1.0));
+        const auto swell = leaves ? 0.0f : static_cast<float>(std::clamp((std::fabs(next) - still_) * h.levelSlope, 0.0, 1.0));
         const float level = swell * swell * (3.0f - 2.0f * swell); // round at both ends: a turn makes no tick
         if (level == 0.0f && h.level == 0.0f)
-            continue;
+        {
+            std::fill_n(l + at, length, 0.0f);
+            std::fill_n(r + at, length, 0.0f);
+            return;
+        }
         const double bend = (next - speed) * (length == Motion::kPiece ? 1.0 / Motion::kPiece : 1.0 / length);
         float* const dst[2] = {l + at, r + at};
-        kernels::sinc16Glide(src, m.fastest * scale,
-                             kernels::toFixed((m.place[k] - base::toDouble(first)) * scale - before),
-                             kernels::toFixed((speed + 0.5 * bend) * scale), kernels::toFixed(bend * scale), dst, length);
+        kernels::sinc16Deck(left_.data(), right_.data(), m.fastest * scale,
+                           kernels::toFixed((m.place[k] - base::toDouble(first)) * scale - before),
+                           kernels::toFixed((speed + 0.5 * bend) * scale), kernels::toFixed(bend * scale),
+                           dst[0], dst[1], length);
+        // Full level is common even in a short cut. Both ends at unity
+        // leave the samples from the resampler exactly as they are.
+        if (level == 1.0f && h.level == 1.0f)
+            return;
         const float change = (level - h.level) * (length == Motion::kPiece ? 1.0f / Motion::kPiece : 1.0f / static_cast<float>(length));
-        for (int j = 0; j < length; ++j)
+        float gain = h.level;
+        // Keep the scalar addition order when applying four gains at a time.
+        using base::simd::F32x4;
+        int j = 0;
+        for (; j + 4 <= length; j += 4)
         {
-            h.level += change;
-            dst[0][j] *= h.level;
-            dst[1][j] *= h.level;
+            const float a = gain + change, b = a + change, c = b + change;
+            gain = c + change;
+            const auto env = F32x4::set(a, b, c, gain);
+            (F32x4::load(dst[0] + j) * env).store(dst[0] + j);
+            (F32x4::load(dst[1] + j) * env).store(dst[1] + j);
+        }
+        for (; j < length; ++j)
+        {
+            gain += change;
+            dst[0][j] *= gain;
+            dst[1][j] *= gain;
         }
         h.level = level;
-    }
+    };
+    // Most blocks consist entirely of full pieces. Only the last
+    // piece of a split block needs a variable-length pitch and gain ramp.
+    const int full = m.frames / Motion::kPiece;
+    for (int i = 0; i < full; ++i)
+        render(i, Motion::kPiece);
+    if (full < m.pieces)
+        render(full, m.length(full));
     return true;
 }
 
 bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int& n) noexcept
 {
+    // Capture BAR MODE and SYNC START before a decoder wait or a STOP fade.
+    if (launch_ == Launch::Play && (ctx.playing || ctx.deckOnly))
+    {
+        launchBars_ = ctx.deckStartBars;
+        const bool bar = ctx.internalDeckClock && launchBars_ > 0 && sync_.load(std::memory_order_relaxed) &&
+                         quantize_.load(std::memory_order_relaxed) && (! loop_.active || beatLoop());
+        launch_ = bar ? Launch::Match : Launch::Off;
+    }
+    if (gain_ == 0.0f && launch_ == Launch::Match && playing_ && synced_ && ctx.internalDeckClock &&
+        quantize_.load(std::memory_order_relaxed) && (! loop_.active || beatLoop()) && here() < frames_)
+        matchBar(ctx, at);
     if (gain_ == 0.0f && jump_ != kNoCue)
     {
         jump_ = here(); // (it may have run on)
@@ -1364,6 +2094,13 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     {
         shifting_ = false;
         shifted_ = key_ != 0 ? 1.0f : 0.0f;
+        // Start on the next block with the sequencer, at the actual cue. Do this only after
+        // prebuffering, before either the free clock or the resampler can move the playhead.
+        if (ctx.deckClockArmed && playing_ && ! cueing_ && index < frames_ &&
+            (synced_ || (ctx.pluginClockArmed && grid_.known())))
+            return false;
+        if (launch_ != Launch::Off)
+            launch_ = Launch::Off;
         if (align_ && playing_ && beatLoop() && pos_ >= loop_.in && locked())
         {
             const auto place = placeInLoop(lockAt(ctx, at));
@@ -1381,7 +2118,9 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
             locked())
         {
             const auto lock = lockAt(ctx, at);
-            double place = kernels::fromFixed(pos_) - lock.off * grid_.beat;
+            const double adjust = lock.off * grid_.beat;
+            // A rounding error at frame zero must not select the following beat.
+            double place = kernels::fromFixed(pos_) - (std::abs(adjust) < 1e-6 ? 0.0 : adjust);
             const auto from = [&] { return std::max<std::int64_t>(0, static_cast<std::int64_t>(place) - kTapsBefore); };
             if (cueActive_)
             {
@@ -1497,6 +2236,7 @@ bool DeckSource::render(const BlockContext& ctx, float* l, float* r) noexcept
 {
     if (errorFrames_ > 0 && (errorFrames_ -= ctx.frames) <= 0)
         loop_.error = base::LoopError::None;
+    wrapped_ = 0;
     takeCommands(ctx);
     const auto from = here();
     const int frames = std::min(ctx.frames, kBlockFrames);
@@ -1523,6 +2263,12 @@ bool DeckSource::render(const BlockContext& ctx, float* l, float* r) noexcept
         }
         if (loop_.active && jump_ == kNoCue && pos_ >= loop_.out)
             followLoop();
+        // A full block has no gap to clear and no further pieces.
+        if (n == frames)
+        {
+            sounds = wrote;
+            break;
+        }
         if (wrote && ! sounds)
         {
             std::fill(l, l + at, 0.0f);
@@ -1539,8 +2285,18 @@ bool DeckSource::render(const BlockContext& ctx, float* l, float* r) noexcept
     while (next < hitCount_) // (a block shorter than their frames)
         act(hits_[static_cast<std::size_t>(next++)]);
     hitCount_ = 0;
+    if (! playing_ || cueing_)
+        started_ = 0;
+    else if (! started_)
+        started_ = ctx.blockIndex + 1;
     sounds = playPad(ctx, from, l, r, sounds);
     publish();
+    // The adaptive split can assign the next block to a different worker after the join.
+    // Only the render ends move. The controller thread still owns the other four ends.
+    commands_.releaseConsumer();
+    reports_.releaseConsumer();
+    padFields_.releaseConsumer();
+    marks_.releaseProducer();
     return sounds;
 }
 
@@ -1560,24 +2316,29 @@ bool DeckSource::playPad(const BlockContext& ctx, std::int64_t from, float* l, f
             std::fill(l, l + kBlockFrames, 0.0f);
             std::fill(r, r + kBlockFrames, 0.0f);
         }
-        // Its delays and loops keep to the song's beats once they are known, else to DriftOS's.
-        padBlock_ = ctx;
-        if (grid_.known())
+        // An idle pad still records the song for the next roll. Only
+        // a playing or newly engaged effect reads its transport and triggers.
+        if (busy)
         {
-            constexpr double kAhead = 4096.0; // whole bars: a song's first downbeat may come late
-            padBlock_.bpm = kernels::fromFixed(step_) * base::kEngineRate * 60.0 / grid_.beat;
-            padBlock_.playing = playing_ && ! hand_.on;
-            padBlock_.ppqStart = grid_.beatsAt(base::toDouble(from)) + kAhead;
-            padBlock_.ppqEnd = padBlock_.ppqStart;
-            if (padBlock_.playing)
-                padBlock_.ppqEnd += padBlock_.bpm * kBlockFrames / (60.0 * base::kEngineRate);
+            // Its delays and loops keep to the song's beats once they are known, else to DriftOS's.
+            padBlock_ = ctx;
+            if (grid_.known())
+            {
+                constexpr double kAhead = 4096.0; // whole bars: a song's first downbeat may come late
+                padBlock_.bpm = kernels::fromFixed(step_) * base::kEngineRate * 60.0 / grid_.beat;
+                padBlock_.playing = playing_ && ! hand_.on;
+                padBlock_.ppqStart = grid_.beatsAt(base::toDouble(from)) + kAhead;
+                padBlock_.ppqEnd = padBlock_.ppqStart;
+                if (padBlock_.playing)
+                    padBlock_.ppqEnd += padBlock_.bpm * kBlockFrames / (60.0 * base::kEngineRate);
+            }
+            padContext_.sampleRate = base::kEngineRate;
+            padContext_.bpm = padBlock_.bpm;
+            padContext_.transportRunning = padBlock_.playing;
+            padContext_.ppqStart = padBlock_.ppqStart;
+            padContext_.triggerOffset.fill(-1);
+            padContext_.blockIndex = ctx.blockIndex;
         }
-        padContext_.sampleRate = base::kEngineRate;
-        padContext_.bpm = padBlock_.bpm;
-        padContext_.transportRunning = padBlock_.playing;
-        padContext_.ppqStart = padBlock_.ppqStart;
-        padContext_.triggerOffset.fill(-1);
-        padContext_.blockIndex = ctx.blockIndex;
         pad_->process(l, r);
         sounds = true;
     }
@@ -1601,7 +2362,7 @@ void DeckSource::publish() noexcept
     shownError_.store(loop_.error, kNow);
     shownPlaying_.store(playing_, kNow);
     shownCueing_.store(cueing_, kNow);
-    shownWaiting_.store(hand_.on ? ! window_->ready() : waiting_, kNow);
+    shownWaiting_.store(hand_.on ? ! window_->ready() : waiting_ || (playing_ && launch_ == Launch::Match), kNow);
     shownHeld_.store(hand_.on, kNow);
     const auto speed = [this](Fixed step) { return static_cast<float>(base::toDouble(step) * perStep_); };
     shownSpeed_.store(speed(step_), kNow);

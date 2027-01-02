@@ -80,7 +80,7 @@ protected:
 private:
     static constexpr int kAttackTile = 128;
     // A grain's parts. Not every one is needed for each.
-    enum class Part { Place, Bass, BassCheck, Region, Coarse, Pick, Fine, Add };
+    enum class Part { Place, Bass, BassFine, BassCheck, Region, Coarse, Pick, Fine, Add };
     static constexpr int kCoarseRun = 16; // candidates in one of the coarse parts
     static constexpr int stepFor(int tier) noexcept { return tier <= 0 ? 4 : 8; }
     static int searchRadius(int hop, int tier) noexcept { return tier <= 0 ? hop / 2 : hop / 4; }
@@ -92,7 +92,9 @@ private:
     void scanTo(std::int64_t end, std::int64_t center, int hop) noexcept;
     void scanTile(float peak, const float* l, const float* r, std::int64_t at, std::int64_t center, int hop) noexcept;
     float threshold() const noexcept { return 3.0f * std::max(prevEdge_, olderEdge_) + 1.0e-6f; }
-    bool findBass(std::int64_t nominal, bool single, float energy, std::int64_t& found) noexcept;
+    static constexpr int kBassStep = 16;
+    Part findBass(std::int64_t nominal, bool single, float energy, std::int64_t& found) noexcept;
+    void refineBass() noexcept;
     bool isBass(std::int64_t found, bool single, float energy) noexcept;
     bool place(std::int64_t anaStart, int anaHop) noexcept; // true: actual_ is yet to be searched for
     wsola::Scratch scratch() noexcept;

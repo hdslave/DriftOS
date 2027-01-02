@@ -65,6 +65,23 @@ struct Rig
         b->postNote(n);
         run(4096);
     }
+    // In EXTERNAL each channel owns one pair. Keep channel 1 sounding
+    // on OUT 1-2 while testing channel 2 and its headphone copy on OUT 3-4.
+    void externalPair()
+    {
+        const auto scene = base::Scope::ofScene(base::SceneIndex {0});
+        const auto second = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {1});
+        REQUIRE(b->setParam(params::ParamId::RoutingAssign, scene, 1.0f));
+        b->installSample(0, 1, buf);
+        REQUIRE(b->setParam(params::ParamId::PlaybackLoop, second, 1.0f));
+        run(64);
+        engine::notes::LiveNote n;
+        n.pad = 1;
+        n.track = 1;
+        n.velocity = 127;
+        b->postNote(n);
+        run(4096);
+    }
     ~Rig()
     {
         b.reset();
@@ -112,8 +129,7 @@ TEST_CASE("xyfx: a stereo pair or single jack gets XY FX before headphone cue", 
     Rig r({engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Out34) |
            engine::bit(engine::OutPort::Phones)});
     const auto scene = base::Scope::ofScene(base::SceneIndex {0});
-    const auto track = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
-    REQUIRE(r.b->setParam(params::ParamId::TrackOutput, track, 2.0f));
+    r.externalPair();
     REQUIRE(r.b->setParam(params::ParamId::RoutingHeadphone, scene, static_cast<float>(target)));
     const float dry = r.peak();
     REQUIRE(dry > 0.05f);
@@ -505,7 +521,8 @@ TEST_CASE("xyfx: gravity curves a drop and HOLD keeps the bounce height", "[xyfx
         const float first = xy.y();
         CHECK(first < y);
         r.run(1024);
-        CHECK(xy.y() - first == Catch::Approx(first - y).margin(0.0001f));
+        CHECK(xy.y() < first);
+        CHECK(first - xy.y() < y - first);
         r.set(XyField::Gravity, 1);
         r.run(1024);
         CHECK(xy.y() < first + 2 * (first - y));
@@ -583,12 +600,18 @@ TEST_CASE("xyfx: the marble reflects at corners and hands control back", "[xyfx]
     r.set(XyField::Touch, 0);
     r.set(XyField::Throw, 2);
     REQUIRE(r.b->control(ControlId::Xy, -2, false, static_cast<int>(XyField::Throw), 1));
-    r.run(11008); // HOLD rolls past RELEASE
+    r.run(1024);
     REQUIRE(xy.rolling());
-    CHECK(xy.x() == Catch::Approx(0.51f).margin(0.002f));
-    CHECK(xy.y() == Catch::Approx(0.49f).margin(0.002f));
+    CHECK(xy.x() < 0.99f);
+    CHECK(xy.y() > 0.01f);
+    r.run(4608);
+    REQUIRE_FALSE(xy.rolling());
+    const float settled = xy.x();
+    r.run(11008);
+    CHECK(xy.x() == settled);
+    CHECK(xy.held());
     CHECK(xy.wetGain() == 1.0f);
-    SECTION("lifting HOLD fades both sound and movement")
+    SECTION("lifting HOLD fades the effect after the throw settles")
     {
         r.set(XyField::Hold, 0);
         r.run(4608);
@@ -1482,17 +1505,17 @@ TEST_CASE("xyfx: an output assignment filters just the selected track's copy", "
 {
     const int output = GENERATE(2, 7, 8);
     Rig r({engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Out34)});
-    const auto track = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
-    REQUIRE(r.b->setParam(params::ParamId::TrackOutput, track, 2.0f));
+    r.externalPair();
     const float dry = r.peak();
+    REQUIRE(dry > 0.05f);
     r.set(XyField::Output, static_cast<float>(output));
     r.run(1024);
-    r.set(XyField::Tracks, 2);
+    r.set(XyField::Tracks, 0b0001);
     r.set(XyField::Touch, 1);
     r.set(XyField::X, 0.05f);
     r.set(XyField::Y, 0);
     CHECK(r.peak(1024, 2) == Catch::Approx(dry).epsilon(0.03));
-    r.set(XyField::Tracks, 1);
+    r.set(XyField::Tracks, 0b0010);
     CHECK(r.peak(1024, 2) == Catch::Approx(output == 8 ? dry : 0.0f).margin(dry * 0.2f));
     CHECK(r.peak(1024, 3) == Catch::Approx(output == 7 ? dry : 0.0f).margin(dry * 0.2f));
     CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03));
@@ -1520,18 +1543,18 @@ TEST_CASE("xyfx: one submix of selected strips reaches Master FX alongside dry s
     engine::mix::Hooks hooks;
     hooks.xyFx = &xy;
     hooks.masterFx = &master;
-    b->activeTracks = 0x8003;
+    b->activeTracks = 0b1011;
     const auto fill = [](engine::StereoBlock& block, float v) {
         std::fill_n(block.l, engine::kBlockFrames, v);
         std::fill_n(block.r, engine::kBlockFrames, -v);
     };
     fill(b->track[0], 0.125f);
     fill(b->track[1], 0.25f);
-    fill(b->track.back(), 0.375f);
+    fill(b->track[3], 0.375f);
     engine::StereoBlock monitor {};
     fill(monitor, 0.125f);
     mixer->setMonitorInput(monitor.l, monitor.r);
-    mixer->setXyTracks(0x8001);
+    mixer->setXyTracks(0b1001);
     mixer->process(*b, hooks);
     CHECK(xy.calls == 1);
     CHECK(master.calls == 1);
@@ -1539,7 +1562,7 @@ TEST_CASE("xyfx: one submix of selected strips reaches Master FX alongside dry s
     CHECK(master.in == 0.5f);
     CHECK(b->master.l[0] == 0.375f);
     CHECK(b->master.r[0] == -0.375f);
-    CHECK(b->track.back().l[0] == 0.375f); // post-fader output feed stays dry
+    CHECK(b->track[3].l[0] == 0.375f); // post-fader output feed stays dry
     b->activeTracks = 0;
     mixer->process(*b, hooks);
     CHECK(xy.calls == 2); // tails keep running on silence

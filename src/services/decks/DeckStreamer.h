@@ -7,7 +7,8 @@
 //
 // A song's picture for the screen (dsp/SongPeaks.h) comes from the same thread: from what it decodes for the window, so
 // the part around the playhead is there at once, and from a second reader that goes through the whole file once
-// (SongListener). That one reads only in a pass in which no window took anything. It finds the song's beats too
+// (SongListener). A short first pass for the beat grid may share the paced budget once all players have enough
+// audio. The rest waits for a pass in which no window took anything. It finds the song's beats too
 // (SongBeats.h). A song whose picture and beats are known from before (SongStore.h) is given them (restore) and is not
 // read through again.
 //
@@ -35,7 +36,6 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -51,7 +51,8 @@ public:
     // `whole`: reads the same song once more, for its picture and beats (null: only what the window decodes).
     SongFeed(std::unique_ptr<SongReader> reader, std::shared_ptr<dsp::SongWindow> window,
              std::unique_ptr<SongListener> whole = {})
-        : reader_(std::move(reader)), window_(std::move(window)), whole_(std::move(whole)),
+        : reader_(std::move(reader)), window_(std::move(window)), safeFrames_(reserveFrames()),
+          whole_(std::move(whole)),
           peaks_(reader_->frames(), SongScan::framesPerColumn(reader_->frames(), reader_->sampleRate())),
           grid_(std::make_shared<dsp::SongGrid>()),
           beats_(*grid_, peaks_.count(), peaks_.framesPerColumn(), reader_->sampleRate()),
@@ -75,6 +76,12 @@ public:
     bool ample() const noexcept { return window_->ahead() >= window_->capacity() / 2; } // it can wait
     // Reads a chunk for the picture. False: nothing is left to read.
     bool picture() noexcept;
+    // Scheduler thread only. Keep the first grid estimate bounded even for music without a steady beat.
+    bool needsIntro() const noexcept { return whole_ && scanned_ < static_cast<std::int64_t>(12 * sampleRate()); }
+    bool buffered() const noexcept
+    {
+        return over_ || window_->playableAhead() >= 3 * safeFrames_ || window_->ahead() >= window_->capacity() / 4 * 3;
+    }
     // Message thread: updates the desired main CUE (slot 0) and hot cues (slots 1..16) to pre-warm into CueCache.
     void setCues(std::int64_t mainCue, const std::array<std::int64_t, base::kPads>& hotCues) noexcept;
     // StreamScheduler thread only (single writer to CueCache): decodes one chunk toward the next uncached cue slot.
@@ -97,6 +104,7 @@ public:
     }
     // The whole song has been read: its picture and its beats stay as they are.
     bool analysed() const noexcept { return analysed_.load(std::memory_order_acquire); }
+    SongMarkers markers() const noexcept { return analysed() ? beats_.markers() : SongMarkers {}; }
     // … or could not be, because the file could not: a pulled stick.
     bool cutOff() const noexcept { return cutOff_.load(std::memory_order_relaxed); }
     // The file could not be read on (a pulled stick, a damaged file): the song ends where the window does.
@@ -107,6 +115,7 @@ public:
 private:
     std::unique_ptr<SongReader> reader_; // the streamer's thread, once added
     std::shared_ptr<dsp::SongWindow> window_;
+    const std::int64_t safeFrames_;
     std::unique_ptr<SongListener> whole_; // null once it is through
     std::shared_ptr<dsp::CueCache> cueCache_ = std::make_shared<dsp::CueCache>();
     std::mutex cueMutex_;
@@ -127,9 +136,10 @@ private:
     SongBeats beats_;
     SongScan windowScan_, wholeScan_;
     // The least audio ahead of the playhead before a feed is served without a pause.
-    std::int64_t safe() const noexcept;
+    std::int64_t reserveFrames() const noexcept;
 
     std::vector<std::int16_t> chunk_;
+    std::int64_t scanned_ = 0; // frames heard in order by the background reader
     std::int64_t held_ = 0; // frames in chunk_, not in the window yet while read_
     bool read_ = false;
     bool over_ = false; // nothing comes after what the window has
@@ -140,7 +150,7 @@ class DeckStreamer final : public services::library::StreamScheduler::Client
 {
 public:
     static constexpr std::int64_t kLookNs = 10'000'000; // between looks for a request while there is nothing to do
-    static constexpr double kSafeSeconds = 1.0; // of audio ahead of a playhead (SongFeed::safe)
+    static constexpr double kSafeSeconds = 1.0; // of audio ahead of a playhead (SongFeed::reserveFrames)
     static constexpr float kBusyLoad = 0.7f;    // of the audio thread's time: longer rests from there on
 
     // Shares an existing StreamScheduler (no extra thread spawned).
@@ -177,5 +187,9 @@ private:
     std::uint32_t seen_ = 0;
     std::size_t urgentCursor_ = 0;
     std::size_t aheadCursor_ = 0;
+    std::size_t cueCursor_ = 0;
+    std::size_t pictureCursor_ = 0;
+    unsigned aheadChunks_ = 0;
+    bool pictureChunk(bool introOnly) noexcept;
 };
 } // namespace services::decks

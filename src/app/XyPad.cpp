@@ -365,8 +365,11 @@ void XyPad::reload()
         if (kKeys[i].saved && (home_.output || ! kKeys[i].output))
         {
             auto& now = values_[static_cast<std::size_t>(i)];
-            const float v =
-                specs[static_cast<std::size_t>(i)].clamp(parsed(home_.text(kKeys[i].name), kKeys[i].def));
+            const auto saved = parsed(home_.text(kKeys[i].name), kKeys[i].def);
+            // Older masks can include silent tracks. Drop only those bits.
+            const auto mapped = i == keyAt("tracks") && saved > 0
+                ? static_cast<float>(base::xy::selection(static_cast<int>(std::min(saved, 65535.0f)))) : saved;
+            const float v = specs[static_cast<std::size_t>(i)].clamp(mapped);
             if (std::exchange(now, v) != v && posted_)
                 post(i);
         }

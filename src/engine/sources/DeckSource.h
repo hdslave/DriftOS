@@ -13,13 +13,16 @@
 //           while CUE is held; PLAY meanwhile keeps it playing.
 //   hot cue an empty one is set here; a set one is played from at once.
 //   SYNC    the song's beats (dsp/SongGrid.h) run at DriftOS's tempo, or at half or twice it if that is closer, and on
-//           its beats: those of the transport, or while it stands still a beat that both decks share. A start or a
-//           jump moves by up to half a beat to meet them, small errors are pulled in over about a second.
+//           its beats. The first synced player starts the internal sequencer at its own grid position.
+//           Later players can move by up to half a beat to join it. While playing, wait for the final analysis
+//           before replacing a provisional grid. Small grid corrections settle with less than a cent of bend.
 //   hand    the song follows a finger: grab, drag, let go (it takes its speed up again, or runs out when paused).
 //   NUDGE   the finger bends the speed instead, as the rim of a jog wheel does: a drag forwards is a little faster for
 //           as long as it moves, one backwards slower, and the song never stops. Over a whole drag it has moved by a
 //           kNudgeShare of what it would have in a hand. With SYNC on, the beat it is left on is kept until the next
 //           start, jump or SYNC. Paused, the drag places the song, kFineShare as far as a hand would.
+//   jump    by whole beats, inside the file: the song keeps its place in the beat, also where a nudge has left it. A
+//           decoded place is joined like a loop's end. Elsewhere the song goes on unheard until it is decoded there.
 //   key     moves the pitch alone (dsp/stretch); costs nothing at 0.
 //   loop    between two places, set by hand or so many beats long from the nearest beat on (LoopAction). It joins its end
 //           to its beginning over kJoin frames without losing any. Half, twice and a grid that is still being found keep
@@ -36,6 +39,7 @@
 // Lifetime: created on a worker or the message thread with one reference; installInto() gives the engine another.
 #pragma once
 
+#include "base/Compiler.h"
 #include "base/DeckLoop.h"
 #include "base/Limits.h"
 #include "base/rt/SpscQueue.h"
@@ -44,6 +48,7 @@
 #include "dsp/SongWindow.h"
 #include "engine/Block.h"
 #include "engine/BlockContext.h"
+#include "engine/midi_rt/SurfaceMotion.h"
 #include "engine/sources/InstrumentSource.h"
 #include "engine/voice/InterpKernels.h"
 #include "fx/EffectBase.h"
@@ -74,7 +79,7 @@ class DeckSource final : public InstrumentSource
 {
 public:
     static constexpr double kMaxTempo = 50.0; // percent, both ways
-    static constexpr int kMaxKey = 12;        // semitones, both ways
+    static constexpr int kMaxKey = base::kPads - 1; // semitones, both ways; SCALE's pads reach 11 of them
     static constexpr double kMaxRate = 192000.0;
     static constexpr int kFadeFrames = 256;        // 5.8 ms
     static constexpr double kStartSeconds = 0.25;  // decoded ahead before it (re)starts
@@ -100,7 +105,7 @@ public:
     {
         bool playing = false; // PLAY is on (also while it waits)
         bool cueing = false;  // … only as long as CUE is held
-        bool waiting = false; // silent until the song is decoded there
+        bool waiting = false; // silent until the audio is ready or the cued beat arrives
         bool held = false;    // a hand is on it
         std::int64_t position = 0; // the file's frames
         std::int64_t cue = 0;
@@ -113,7 +118,11 @@ public:
         std::uint32_t marbleSteps = 0;
     };
     State state() const noexcept;
+    dsp::BeatGrid beatGrid() const noexcept; // the player's estimate before SET 1, for the waveform and beat lights
     void setPlaying(bool on) noexcept;
+    // In BAR mode with SYNC and QUANTIZE, PLAY joins a running internal sequencer at the same
+    // point in the bar as the cue. A press up to 25 ms late catches the current beat.
+    void transport(bool play) noexcept { command({play ? Do::Start : Do::Stop}); }
     void seek(std::int64_t frame) noexcept;
     void setTempo(double percent) noexcept; // −kMaxTempo … kMaxTempo, 0 = as recorded; not heard while SYNC leads
     void setSync(bool on) noexcept { sync_.store(on, std::memory_order_relaxed); }
@@ -124,8 +133,10 @@ public:
     // CUE's and the hot cues' places as the project has them; the player sets its own at once and tells (nextMark).
     void setCuePoint(std::int64_t frame) noexcept { cue_.store(frame, std::memory_order_relaxed); }
     void setHotCue(int i, std::int64_t frame) noexcept { hot_[static_cast<std::size_t>(i)].store(frame); }
+    void togglePlay() noexcept { command({Do::Toggle}); }
     void cue(bool down) noexcept { command({down ? Do::CueDown : Do::CueUp}); }
     void hotCue(int i) noexcept { command({Do::HotCue, i}); }
+    void holdHotCue(int i, bool down) noexcept { command({down ? Do::HoldHotCue : Do::EndHotCue, i}); }
     void loop(base::LoopAction action, int eighths = 0) noexcept
     {
         command({Do::Loop, eighths, 0, action});
@@ -139,10 +150,13 @@ public:
     bool nextMark(Mark& out) noexcept { return marks_.pop(out); }
     // The finger. drag: the song's frames since the grab, below 0 backwards. The grab decides between the hand and NUDGE.
     void setNudge(bool on) noexcept { nudge_.store(on, std::memory_order_relaxed); }
-    void grab(bool on) noexcept;
+    // A touched platter reports relative encoder counts. Its normal lift follows
+    // the last count. A plain grab(false) always cancels immediately.
+    enum class Grip { Panel, Platter };
+    void grab(bool on, Grip grip = Grip::Panel) noexcept;
     // … timeNs: when the finger was there, monotonic (0: now). Reports reach the player a screen frame at a time: with
     // their times it follows the finger's own movement, always as much later, and not those steps.
-    void drag(double frames, std::int64_t timeNs = 0) noexcept;
+    void drag(double frames, std::int64_t timeNs = 0, midi_rt::SurfaceMotion::Cursor cursor = {}) noexcept;
     // A field of the XY pad (engine/fx/XyFx.h). False: the queue is full (send everything again).
     bool pad(fxbank::XyField field, float value, int b = 0) noexcept;
     std::int64_t frames() const noexcept { return frames_; }
@@ -154,6 +168,8 @@ public:
     void transportStopped(bool all) noexcept override; // … and so STOP ends it. A loop stays set
     bool render(const BlockContext&, float* l, float* r) noexcept override;
     bool sounding() const noexcept override;
+    bool deckPlaying(DeckClock* clock, bool includeFree) const noexcept override;
+    bool deckPadHeld() const noexcept override;
     void drop(const BlockContext&) noexcept override;
     const void* library() const noexcept override { return this; } // two decks may be split over the audio cores
 
@@ -171,7 +187,7 @@ private:
     static_assert(kScratch > kMaxStep * kBlockFrames + voice::kernels::kSincTaps + 4);
     static constexpr int kHits = 8; // pad hits in one block
 
-    enum class Do : std::uint8_t { Toggle, CueDown, CueUp, HotCue, HoldHotCue, EndHotCue, RecallHotCue, ClearHotCue, Key, Loop, Jump };
+    enum class Do : std::uint8_t { Start, Stop, Toggle, CueDown, CueUp, HotCue, HoldHotCue, EndHotCue, RecallHotCue, ClearHotCue, Key, Loop, Jump };
     struct Command
     {
         Do what = Do::Toggle;
@@ -189,10 +205,11 @@ private:
     {
         bool held = false;   // the finger is down
         bool on = false;     // it moves the song, or has let go and the song is not back at its speed
+        float level = 0;
+        double levelSlope = 0; // held through the coast after release
         double origin = 0;   // the song's frame at the grab
         double share = 1;    // of the drag
         double place = 0, speed = 0; // song frames, and those per output frame
-        float level = 0;
     };
     // Where the finger was at a time, and which grab it belongs to.
     struct Report
@@ -200,19 +217,49 @@ private:
         double frames = 0;
         std::int64_t timeNs = 0;
         std::uint32_t grab = 0;
+        bool lift = false;
+        midi_rt::SurfaceMotion::Cursor cursor {};
+    };
+    // Repeated platter motion measured in song frames. The rate
+    // is in radians per engine block. Velocity uses the same phase units.
+    struct Stroke
+    {
+        std::int64_t firstNs = 0; // first count after the grab
+        double firstAt = 0, fastestStart = 0; // first count and upper bound on steady travel in frames per ms
+        std::int64_t lastNs = 0, priorNs = 0;
+        double span = 0, seconds = 0;
+        double centre = 0, displacement = 0, velocity = 0;
+        double rate = 0, lead = 0, mix = 0;
+        double quiet = 0; // blocks without a new encoder count before braking
+        bool braking = false;
     };
     // Its movement as the reports tell it, their steps smoothed: the mean of the last blocks, then the hand's own weight.
     struct Finger
     {
-        static constexpr int kBlocks = 16; // 23 ms, hardly longer than a screen frame
-        static constexpr int kAtFirst = 6, kGrow = 3; // … fewer when it sets off, one more every third block
+        static constexpr int kBlocks = 11; // 16 ms to smooth single-pixel steps
+        bool lifting = false;             // finish the last platter motion before motor takeover
+        midi_rt::SurfaceMotion::Cursor cursor {};
         double at = 0;                     // song frames since the grab
+        double target = 0;                 // between reports at the audio clock
+        double spacing = 3.0;              // ms between distinct timed positions
         double sum = 0;                    // … of the last blocks
+        int turnLeft = 0;                  // frames of closer tracking after reversing
+        // Live jog only. Choose one response for a stroke, never from the
+        // instantaneous count rate as the hand slows through the turn.
+        std::int64_t closeNs = 0, regularNs = 0, reversalNs = 0;
+        std::int64_t turnDelayNs = 0; // history to retain through the turn
+        double recent = 0;              // share of the latest measured position during a turn
+        double credit = 0, weight = 0; // early part of a tick already spent waiting for audio
+        double reversalAt = 0, interval = 0.1; // song frames, seconds between reversals
+        double response = 0, turnRate = 0;     // negative for sparse ticks, positive for dense
+        double step = 0, change = 0;       // signed report step and its last change
+        double steady = 0, direct = 0;     // confidence in the reports, and the share without averaging
+        double aim = 0, atPiece = 0, slope = 0; // interpolated across the audio block
         std::array<double, kBlocks> last {};
-        int next = 0, span = kBlocks;
+        int next = 0;
+        int age = 0;                       // blocks since the last report
         std::int64_t timeNs = 0;           // of the last report
         std::int64_t lateNs = 0;           // a report counts so long after its time
-        int age = 0;                       // blocks since then
         double pace = 0;                   // song frames per output frame
         double follow = 0, wanted = 0;     // how closely the song follows: less so when slow, a report is a long step then
     };
@@ -224,7 +271,21 @@ private:
     };
 
     ~DeckSource() override;
-    void command(Command c) noexcept { commands_.push(c); }
+    // Message thread only. Reserve the release of each accepted hold in the same FIFO.
+    // Even if a burst fills the rest, neither preview nor slip can be left latched.
+    void command(Command c) noexcept
+    {
+        const bool cue = c.what == Do::CueDown || (cueHeld_ && c.what != Do::CueUp);
+        const bool hot = c.what == Do::HoldHotCue || (hotHeld_ && c.what != Do::EndHotCue);
+        const std::size_t reserved = static_cast<std::size_t>(cue) + static_cast<std::size_t>(hot);
+        if (reserved && commands_.sizeApprox() >= commands_.capacity() - reserved)
+            return;
+        if (commands_.push(c))
+        {
+            cueHeld_ = cue;
+            hotHeld_ = hot;
+        }
+    }
     void takeCommands(const BlockContext&) noexcept;
     void takeGrab(bool on, bool nudge) noexcept;
     double bend(double own) noexcept;
@@ -254,7 +315,6 @@ private:
     bool locked() const noexcept { return sync_.load(std::memory_order_relaxed) && grid_.known(); }
     struct Lock
     {
-        double step = 1;  // the song's frames per output frame
         double off = 0;   // beats the song is ahead of DriftOS's (and of where a nudge left it)
         double unit = 1;  // … within half of so many
     };
@@ -264,6 +324,7 @@ private:
         return ! loop_.active && (diversion_ == Slip::Off || diversion_ == Slip::Hot);
     }
     Fixed placeInLoop(const Lock&) const noexcept;
+    void matchBar(const BlockContext&, int at) noexcept;
     void alignLoop(const Lock&) noexcept;
     Lock lockAt(const BlockContext&, int at) const noexcept;
     void pickOctave(double bpm, bool afresh) noexcept;
@@ -272,8 +333,12 @@ private:
     bool piece(const BlockContext&, int at, float* l, float* r, int& n) noexcept;
     bool scratch(float* l, float* r, int n) noexcept;
     bool moveByHand(float* l, float* r, int n) noexcept;
-    void takeReports(std::int64_t nowNs) noexcept;
+    void takeReports(std::int64_t nowNs, int frames) noexcept;
     void moveFinger(const Report&) noexcept;
+    void followPush(const Report&) noexcept;
+    void wheelTurn(std::int64_t timeNs) noexcept;
+    void measureStroke(std::int64_t timeNs, double ticks) noexcept;
+    double followStroke(double mean) noexcept;
     struct Motion; // … of a block, in pieces
     bool soundOf(const Motion&, float* l, float* r) noexcept;
     void letGo() noexcept;
@@ -282,16 +347,18 @@ private:
     void leave() noexcept;
     void goOver(float* const* to, int n) noexcept;
     void fetch(std::int64_t first, int n, float* l, float* r) const noexcept; // silence after the last decoded frame
-    void resample(Fixed pos, Fixed step, float* l, float* r, int n, bool quick = false) noexcept;
+    void resample(Fixed pos, Fixed step, float* l, float* r, int n, bool quick = false, Fixed glide = 0) noexcept;
     bool playPad(const BlockContext&, std::int64_t from, float* l, float* r, bool sounds) noexcept;
     void publish() noexcept;
 
     const std::shared_ptr<dsp::SongWindow> window_;
     const std::int64_t frames_;
     const double sampleRate_;
+    const double still_, levelSlope_; // scratch level curve at this song rate
     const std::int64_t startFrames_;
     const double perStep_; // of the song's own speed
     const std::shared_ptr<const dsp::SongGrid> shared_;
+    dsp::SongGrid shownGrid_;
     const std::shared_ptr<const dsp::CueCache> cueCache_;
     mutable std::atomic<int> refs_ {1};
 
@@ -301,10 +368,13 @@ private:
     std::atomic<std::uint32_t> seekSerial_ {0};
     std::atomic<float> tempo_ {0.0f};
     std::atomic<bool> sync_ {false}, quantize_ {true}, nudge_ {false}, followStop_ {true};
-    std::atomic<std::uint32_t> grab_ {0}; // a serial number << 2 | NUDGE << 1 | on
+    static constexpr std::uint32_t kPlatter = 4u;
+    std::atomic<std::uint32_t> grab_ {0}; // serial << 3 | platter << 2 | NUDGE << 1 | on
     std::atomic<double> drag_ {0.0}; // the last report's
+    std::atomic<bool> missedDrag_ {false}; // full queue, use the last absolute position
     base::rt::SpscQueue<Report, 128> reports_;
     // … in order
+    bool cueHeld_ = false, hotHeld_ = false; // producer's outstanding releases
     base::rt::SpscQueue<Command, 32> commands_;
     base::rt::SpscQueue<PadField, 512> padFields_;
     // both write; the project's answer follows the audio thread's own
@@ -334,7 +404,13 @@ private:
     bool cueActive_ = false; // playing from dsp::CueCache while SongWindow refills
     bool ended_ = false;  // it stopped by itself, at the last decoded frame
     bool align_ = false;  // SYNC: move to the beat as soon as it is silent
+    enum class Launch : std::uint8_t { Off, Play, Match, Loading };
+    Launch launch_ = Launch::Off; // only PLAY matches the bar, never a seek, CUE or recovery
+    int launchBars_ = 0;
+    std::int64_t launchFrom_ = 0; // before a cold start, in case the clock stops while loading
+    std::uint64_t started_ = 0; // one-based block of the current run, excluding CUE
     bool synced_ = false; // … was on in the last block
+    bool refining_ = false; // applying a small phase change from a revised grid
     double lean_ = 0;     // … beats a nudge has left the song ahead
     double beats_ = 1;    // … the song's for one of DriftOS's: 1, or a half, 2 …
     float gain_ = 0.0f;
@@ -342,10 +418,13 @@ private:
     Fixed chase_ = -1; // … or from here: it goes on, unheard, until the song is decoded there (−1: it waits)
     Fixed pos_ = 0, step_; // step_: the song's own speed
     Fixed run_;            // … with the nudge's and the pull to the beat
+    Fixed glide_ = 0;      // change of speed per output frame around that mean
     Fixed pull_ = 0;       // … of it, the pull's
     // Loop and slip are transports on the same file. The inaudible playhead needs no samples.
     base::DeckLoop<Fixed> loop_;
+    Fixed wrapped_ = 0; // file frames crossed by loop joins in the last block
     double loopBeats_ = 0; // zero for marks off the beat, otherwise the loop's duration even after grid refinement
+    double loopUnit_ = 1; // largest power of two that divides the beat count, including dotted loops
     Slip diversion_ = Slip::Off;
     int heldCue_ = -1; // the hot cue of Slip::Hot, whose release brings the song back
     int errorFrames_ = 0;
@@ -359,7 +438,8 @@ private:
     Nudge nudged_;
     std::array<Command, kHits> hits_ {};
     int hitCount_ = 0;
-    alignas(16) std::array<float, kScratch> left_ {}, right_ {};
+    // Keep each channel on a cache line boundary even when the report queue grows.
+    alignas(kCacheLine) std::array<float, kScratch> left_ {}, right_ {};
 
     // the key
     int key_ = 0;
@@ -380,5 +460,6 @@ private:
     std::unique_ptr<fxbank::XyFx> pad_;
     ::fx::ProcessContext padContext_ {};
     BlockContext padBlock_ {};
+    Stroke stroke_;
 };
 } // namespace engine::sources

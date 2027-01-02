@@ -77,6 +77,11 @@ enum class AudioContainer : std::uint8_t
     Mp3
 };
 
+constexpr bool compressedContainer(AudioContainer type) noexcept
+{
+    return type != AudioContainer::Wav && type != AudioContainer::Aiff;
+}
+
 enum class PcmEncoding : std::uint8_t
 {
     U8,

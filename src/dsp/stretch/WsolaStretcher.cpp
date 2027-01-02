@@ -374,7 +374,7 @@ const float* WsolaStretcher::readMid(std::int64_t start, int n, float* mid) noex
 // A sub-bass cycle can be much longer than the usual search window. Match smooth
 // continuations against the history already in the ring. Require agreement in both
 // level and shape, so the wider search cannot pull in a different note or a loud hit.
-bool WsolaStretcher::findBass(std::int64_t nominal, bool single, float energy, std::int64_t& found) noexcept
+WsolaStretcher::Part WsolaStretcher::findBass(std::int64_t nominal, bool single, float energy, std::int64_t& found) noexcept
 {
     const int h = geometry().hop;
     const float* t = tmpl_.data();
@@ -384,17 +384,20 @@ bool WsolaStretcher::findBass(std::int64_t nominal, bool single, float energy, s
         const float d = t[i] - t[i - 1];
         slope += d * d;
     }
-    if (slope > energy * 0.0002f)
-        return false;
+    // On a full deck mix, upper partials of an otherwise repeating low note can
+    // dominate the derivative. Allow a wider search, still verified at full rate.
+    const bool bright = slope > energy * 0.0002f;
+    if (bright && (! spreads() || slope > energy * 0.003f))
+        return Part::Region;
 
     // One hop of lookahead plus five hops of history covers a 16 Hz period at 48 kHz.
     // Stop at the last transient. A new attack in the lookahead keeps the usual search.
     const auto first = std::max(nominal - 5 * h, attack_ + kAttackTile);
     const auto last = nominal + h;
-    constexpr int step = 16;
+    constexpr int step = kBassStep;
     const int count = static_cast<int>((last - first) / step);
     if (count < 1)
-        return false;
+        return Part::Region;
     const auto sample = [&](std::int64_t pos) {
         if (single)
             return coreSample(1, pos);
@@ -447,8 +450,48 @@ bool WsolaStretcher::findBass(std::int64_t nominal, bool single, float energy, s
         if (left + right > 0.0)
             chosen += std::llround(0.5 * step * (left - right) / (left + right));
     }
+    if (bright)
+    {
+        // Constrain all 16 candidates to the same retained interval. Leave the
+        // normal search at full resolution if a bright match fails verification.
+        found = std::clamp(chosen - step / 2, first, last - step + 1);
+        return Part::BassFine;
+    }
     found = chosen;
-    return true;
+    step_ = stepFor(1); // a smooth waveform admits the coarser fallback search
+    return Part::BassCheck;
+}
+
+// Refine a decimated match in a separate slice of the deck's work. Probe every
+// sixteenth sample at four offsets together, then verify the winner in isBass().
+void WsolaStretcher::refineBass() noexcept
+{
+    using base::simd::F32x4;
+    const int h = geometry().hop;
+    const auto start = bass_;
+    float* r = frame_.data();
+    if (cancelled_)
+        readCore(1, start, h, r);
+    else
+        readMid(start, h, r);
+    float best = energyOfTmpl_;
+    for (int off = 0; off < kBassStep; off += 4)
+    {
+        auto sum = F32x4::zero();
+        for (int i = 0; i < h; i += kBassStep)
+        {
+            const auto d = F32x4::load(r + i + off) - F32x4::splat(tmpl_[static_cast<std::size_t>(i)]);
+            sum = sum + d * d;
+        }
+        float lanes[4];
+        sum.store(lanes);
+        for (int i = 0; i < 4; ++i)
+            if (lanes[i] < best)
+            {
+                best = lanes[i];
+                bass_ = start + off + i;
+            }
+    }
 }
 
 // Check the full waveform before accepting any sparsely sampled match.
@@ -536,7 +579,9 @@ bool WsolaStretcher::place(std::int64_t anaStart, int anaHop) noexcept
         energyOfTmpl_ = k::dot(t, t, overlap);
         // The mid can vanish in wide stereo. Use the same channel for both sides of
         // the correlation when that happens. Both output channels retain one offset.
-        cancelled_ = channels() == 2 && energyOfTmpl_ < 0.01f * k::dot(right, right, overlap);
+        // On a deck the low end can cancel while a centred treble line remains.
+        const float minimumMid = spreads() ? 0.5f : 0.01f;
+        cancelled_ = channels() == 2 && energyOfTmpl_ < minimumMid * k::dot(right, right, overlap);
         if (cancelled_)
         {
             std::copy_n(right, overlap, t);
@@ -587,12 +632,13 @@ int WsolaStretcher::synthesisePart(int part, std::int64_t anaStart, int anaHop) 
             next_ = place(anaStart, anaHop) ? Part::Bass : Part::Add;
             break;
         case Part::Bass:
-            next_ = findBass(anaStart, cancelled_, energyOfTmpl_, bass_) ? Part::BassCheck : Part::Region;
+            next_ = findBass(anaStart, cancelled_, energyOfTmpl_, bass_);
+            break;
+        case Part::BassFine:
+            refineBass();
+            next_ = Part::BassCheck;
             break;
         case Part::BassCheck:
-            // If the full waveform rejects this low-frequency match, its slow slope
-            // admits the coarser first pass. The final pass still visits every sample.
-            step_ = stepFor(1);
             next_ = Part::Region;
             if (isBass(bass_, cancelled_, energyOfTmpl_))
             {
@@ -658,6 +704,7 @@ int WsolaStretcher::workOf(Part part) const noexcept
     {
         case Part::Place: return placeWork(runsIn() && ! startPlaced_);
         case Part::Bass: return 10;
+        case Part::BassFine: return 16;
         case Part::BassCheck: return 12;
         case Part::Region: return 33;
         case Part::Coarse: return 14;
@@ -676,8 +723,9 @@ int WsolaStretcher::workFrom(Part part, int step) const noexcept
     switch (part)
     {
         case Part::Place: return workOf(part) + workFrom(Part::Bass, step);
-        case Part::Bass: return workOf(part) + workFrom(Part::Region, step);
-        case Part::BassCheck: return workOf(part) + workFrom(Part::Region, stepFor(1));
+        case Part::Bass: return workOf(part) + workFrom(Part::BassFine, step);
+        case Part::BassFine: return workOf(part) + workFrom(Part::BassCheck, step);
+        case Part::BassCheck: return workOf(part) + workFrom(Part::Region, step);
         case Part::Region: return workOf(part) + runs(candidates()) + workFrom(Part::Pick, step);
         case Part::Coarse: return runs(candidates() - searched_) + workFrom(Part::Pick, step);
         case Part::Pick: return workOf(part) + workFrom(Part::Fine, step);

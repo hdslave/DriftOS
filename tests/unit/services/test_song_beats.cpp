@@ -132,6 +132,7 @@ Music play(const Groove& g, double bpm, double start, double seconds)
 struct Heard
 {
     dsp::BeatGrid grid;
+    services::decks::SongMarkers markers;
     double firstAnswer = 0; // seconds of the song it had heard then
     int answers = 0;
 };
@@ -160,6 +161,8 @@ Heard listen(const Music& m)
         scan.finish();
     }
     grid.read(h.grid, seen);
+    beats.release();
+    h.markers = beats.markers();
     return h;
 }
 
@@ -278,6 +281,24 @@ TEST_CASE("song beats: tempo, beats and downbeats of a whole song", "[services][
         }
         check(m, 117.3, 0.3);
     }
+}
+
+TEST_CASE("song beats: the playing deck can wait for the end of the scan", "[services][deck][beats][driftmix]")
+{
+    dsp::SongGrid grid;
+    SongBeats beats(grid, 6000, 441, kRate);
+    for (int i = 0; i < 6000; ++i)
+        beats.add({i % 50 == 0 ? 1.0f : 0.0f, 0, 0});
+
+    std::uint32_t seen = 0;
+    dsp::BeatGrid g;
+    CHECK_FALSE(grid.read(g, seen, true));
+    REQUIRE(grid.read(g, seen));
+    REQUIRE(g.known());
+    beats.finish();
+    REQUIRE(grid.read(g, seen, true));
+    CHECK(g.bpm(kRate) == Catch::Approx(120.0).margin(0.02));
+    CHECK_FALSE(grid.read(g, seen));
 }
 
 TEST_CASE("song beats: a song cut a little late, and one with a damaged frame", "[services][deck][beats]")
@@ -415,4 +436,209 @@ TEST_CASE("SongBeats: incremental binning matches final grid on a steady long tr
     const auto full = listen(m);
     REQUIRE(full.grid.known());
     CHECK(full.grid.bpm(kRate) == Catch::Approx(120.0).margin(0.5));
+}
+
+
+TEST_CASE("song beats: a cut can begin on any beat of a four-beat bar", "[services][deck][beats][driftmix]")
+{
+    for (int pickup = 0; pickup < 4; ++pickup)
+    {
+        CAPTURE(pickup);
+        Music m(72);
+        for (int n = 0; n < 144; ++n)
+        {
+            const double t = 0.025 + 0.5 * n;
+            const int phrase = (n + 16 - pickup) % 32;
+            m.kick(t, 0.7);
+            if (phrase % 2 != 0)
+                m.clap(t);
+            m.hat(t + 0.25);
+            if (phrase < 16)
+                m.note(t + 0.22, 0.24, 82, 0.25);
+        }
+        check(m, 120, 0.025 + 0.5 * pickup);
+    }
+}
+
+TEST_CASE("song beats: cue the first audible bar and a sustained full beat", "[services][deck][beats][driftmix]")
+{
+    constexpr double start = 4.31;
+    Music m(40);
+    for (int i = 0; i < 70; ++i)
+    {
+        const double t = start + i * 0.5;
+        m.note(t, 0.17, 600, 0.09);
+        if (i >= 16)
+            m.kick(t, i % 4 == 0 ? 0.8 : 0.6);
+        if (i >= 16 && i % 2 == 1)
+            m.clap(t);
+    }
+    m.kick(0.31); // one stray hit, then silence
+    const auto h = listen(m);
+    REQUIRE(h.grid.bpm(kRate) == Catch::Approx(120).margin(0.03));
+    CHECK(h.markers.first / kRate == Catch::Approx(start).margin(0.012));
+    CHECK(h.markers.full / kRate == Catch::Approx(start + 8).margin(0.012));
+    for (auto frame : {h.markers.first, h.markers.full})
+        CHECK(std::abs(std::remainder(h.grid.beatsAt(static_cast<double>(frame)), 4.0)) < 0.0001);
+}
+
+TEST_CASE("song beats: a quiet rhythmic intro can start after several bars of hiss", "[services][deck][beats][driftmix]")
+{
+    constexpr int width = 368, columns = 5400;
+    constexpr double start = 7.31;
+    for (const int intro : {0, 4, 8, 24})
+    {
+        CAPTURE(intro);
+        dsp::SongGrid grid;
+        SongBeats beats(grid, columns, width, kRate);
+        std::mt19937 gen(77);
+        const auto noise = [&] { return 0.008f * static_cast<float>(gen()) / static_cast<float>(gen.max()) - 0.004f; };
+        for (int i = 0; i < columns; ++i)
+        {
+            const double at = (i * width / kRate - start) * 2;
+            const int n = static_cast<int>(std::floor(at));
+            const double phase = at - n;
+            const auto tick = n < 0 ? 0.0f : 0.035f * static_cast<float>(std::exp(-18 * phase));
+            const auto hat = n < 0 ? 0.0f : 0.04f * static_cast<float>(std::exp(-32 * std::fmod(phase + 0.5, 1.0)));
+            const auto kick = n < intro ? 0.0f : (n % 4 == 0 ? 0.52f : 0.37f) * static_cast<float>(std::exp(-9 * phase));
+            beats.add({0.07f + kick + noise(), 0.25f + tick + noise(), 0.3f + hat + noise()});
+        }
+        beats.finish();
+        dsp::BeatGrid g;
+        std::uint32_t seen = 0;
+        REQUIRE(grid.read(g, seen));
+        REQUIRE(g.bpm(kRate) == Catch::Approx(120).margin(0.03));
+        CHECK(beats.markers().first / kRate == Catch::Approx(start).margin(0.02));
+        if (intro)
+            CHECK(beats.markers().full / kRate == Catch::Approx(start + intro * 0.5).margin(0.02));
+        else
+            CHECK(beats.markers().full == -1);
+    }
+}
+
+TEST_CASE("song beats: the full beat can enter over a kick already playing", "[services][deck][beats][driftmix]")
+{
+    Music m(36);
+    for (int i = 0; i < 70; ++i)
+    {
+        const double t = 0.29 + i * 0.5;
+        m.kick(t, i % 4 == 0 ? 0.7 : 0.5);
+        if (i >= 8)
+            m.hat(t + 0.25, 0.08); // offbeat alone does not make the full beat
+        if (i >= 24 && i % 2 == 1)
+            m.clap(t, 0.55);
+    }
+    const auto h = listen(m);
+    REQUIRE(h.grid.known());
+    CHECK(h.markers.first / kRate == Catch::Approx(0.29).margin(0.012));
+    CHECK(h.markers.full / kRate == Catch::Approx(12.29).margin(0.012));
+}
+
+TEST_CASE("song beats: a single accent and a breakdown do not create a second cue", "[services][deck][beats][driftmix]")
+{
+    Music m(45);
+    for (int i = 0; i < 89; ++i)
+    {
+        if (i >= 40 && i < 56)
+            continue;
+        const double t = i * 0.5;
+        m.kick(t, i == 16 ? 1.0 : 0.36);
+        if (i % 2 == 1)
+            m.clap(t);
+    }
+    const auto h = listen(m);
+    REQUIRE(h.grid.known());
+    CHECK(h.markers.first >= 0);
+    CHECK(h.markers.first < kRate * 0.012);
+    CHECK(h.markers.full == -1);
+    CHECK(listen(Music(8)).markers == services::decks::SongMarkers {});
+}
+
+TEST_CASE("song beats: a noisy backbeat preserves the tempo and the first kick", "[services][deck][beats][driftmix]")
+{
+    constexpr int width = 368, columns = static_cast<int>(55 * kRate / width);
+    const auto checkBeat = [](double start, double bpm, unsigned seed) {
+        CAPTURE(start, bpm, seed);
+        dsp::SongGrid grid;
+        SongBeats beats(grid, columns, width, kRate);
+        std::mt19937 gen(seed);
+        const auto noise = [&] { return static_cast<float>(gen()) * (2.0f / 4294967296.0f) - 1.0f; };
+        for (int i = 0; i < columns; ++i)
+        {
+            const double at = (i * width / kRate - start) * bpm / 60;
+            const int n = static_cast<int>(std::floor(at));
+            const auto kick = n < 0 ? 0.0f : (n % 4 == 0 ? 1.0f : 0.74f) * static_cast<float>(std::exp(-14 * (at - n)));
+            const auto clap = n % 2 == 1 ? static_cast<float>(std::exp(-19 * (at - n))) : 0.0f;
+            const auto hat = n < 0 ? 0.0f : static_cast<float>(std::exp(-24 * std::fmod(at + 0.5, 1.0)));
+            beats.add({0.16f + 0.12f * kick + 0.022f * noise(), 0.36f + 0.065f * clap + 0.051f * noise(),
+                       0.33f + 0.085f * hat + 0.055f * noise()});
+        }
+        beats.finish();
+        dsp::BeatGrid g;
+        std::uint32_t seen = 0;
+        REQUIRE(grid.read(g, seen));
+        CHECK(g.bpm(kRate) == Catch::Approx(bpm).margin(0.03));
+        CHECK(std::abs(std::remainder(g.beatsAt(start * kRate), 4.0)) * g.beat / kRate < 0.012);
+        CHECK(beats.markers().first / kRate == Catch::Approx(start).margin(0.012));
+        CHECK(beats.markers().full == -1);
+    };
+    checkBeat(0.315, 146.0, 2); // a backbeat can suggest half tempo
+    checkBeat(4.35, 120.0, 4);  // a bar of hiss must not become an intro
+}
+
+TEST_CASE("song beats: loud mids and noisy offbeats leave the kick and its accent intact", "[services][deck][beats][driftmix]")
+{
+    constexpr int columns = 7200, width = 368;
+    constexpr double start = 1.42;
+    for (double bpm : {94.0, 98.0, 102.0, 120.0, 128.0, 134.0, 146.0})
+    {
+        CAPTURE(bpm);
+        dsp::SongGrid grid;
+        SongBeats beats(grid, columns, width, kRate);
+        std::mt19937 gen(5);
+        const auto noise = [&] { return std::uniform_real_distribution<float>(-1, 1)(gen); };
+        for (int i = 0; i < columns; ++i)
+        {
+            const double at = (i * width / kRate - start) * bpm / 60;
+            const int n = static_cast<int>(std::floor(at));
+            const auto kick = n < 0 ? 0.0f : (n % 4 == 0 ? 0.066f : 0.046f) * static_cast<float>(std::exp(-14 * (at - n)));
+            const auto hat = n < 0 ? 0.0f : 0.09f * static_cast<float>(std::exp(-24 * std::fmod(at + 0.5, 1.0)));
+            beats.add({0.09f + kick + 0.005f * noise(), 0.46f + 0.013f * noise(), 0.37f + hat + 0.027f * noise()});
+        }
+        CHECK(beats.markers() == services::decks::SongMarkers {});
+        beats.finish();
+        dsp::BeatGrid g;
+        std::uint32_t serial = 0;
+        REQUIRE(grid.read(g, serial));
+        REQUIRE(g.bpm(kRate) == Catch::Approx(bpm).margin(0.03));
+        CHECK(g.downbeat / kRate == Catch::Approx(start).margin(0.012));
+        CHECK(beats.markers().first / kRate == Catch::Approx(start).margin(0.012));
+        CHECK(beats.markers().full == -1);
+    }
+}
+
+TEST_CASE("song beats: a quiet change of bass places beat one after a two-beat pickup", "[services][deck][beats][driftmix]")
+{
+    // A steady kick and identical backbeats leave 1 and 3 ambiguous. Every 16 beats the bass changes.
+    constexpr int columns = 8500, width = 368;
+    dsp::SongGrid grid;
+    SongBeats detector(grid, columns, width, kRate);
+    for (int i = 0; i < columns; ++i)
+    {
+        const double pulse = i * width / (kRate * 0.5) - 0.05;
+        const auto beat = static_cast<int>(std::floor(pulse));
+        const double phase = pulse - beat;
+        const double kick = 0.68 * std::exp(-10 * phase);
+        const double clap = (beat + 30) % 2 != 0 ? 0.3 * std::exp(-11 * phase) : 0;
+        const double hat = 0.14 * std::exp(-18 * std::fmod(phase + 0.5, 1.0));
+        const double bass = (beat + 30) % 32 < 16 ? 0.1824 : 0.12;
+        detector.add({static_cast<float>(kick + bass), static_cast<float>(0.4 * kick + clap),
+                      static_cast<float>(hat + 0.25 * clap)});
+    }
+    detector.finish();
+    dsp::BeatGrid g;
+    std::uint32_t seen = 0;
+    REQUIRE(grid.read(g, seen));
+    REQUIRE(g.bpm(kRate) == Catch::Approx(120).margin(0.02));
+    CHECK(g.downbeat / kRate == Catch::Approx(1.025).margin(0.012));
 }

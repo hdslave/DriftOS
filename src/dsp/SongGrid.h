@@ -35,21 +35,23 @@ struct BeatGrid
 class SongGrid
 {
 public:
-    void publish(const BeatGrid& g) noexcept
+    enum class Stage { Estimate, Final };
+    void publish(const BeatGrid& g, Stage stage = Stage::Final) noexcept
     {
-        const auto serial = serial_.load(std::memory_order_relaxed);
-        serial_.store(serial + 1, std::memory_order_relaxed); // odd: being written
+        const auto serial = serial_.load(std::memory_order_relaxed) & ~kEstimate;
+        serial_.store(serial | kWriting, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
         beat_.store(g.beat, std::memory_order_relaxed);
         downbeat_.store(g.downbeat, std::memory_order_relaxed);
-        serial_.store(serial + 2, std::memory_order_release);
+        serial_.store((serial + 4) | (stage == Stage::Estimate ? kEstimate : 0u), std::memory_order_release);
     }
     // The latest one into `out` when it is another than the one `seen` stands for. False: nothing new, or it is being
     // written this moment (ask again later); `out` and `seen` stay.
-    bool read(BeatGrid& out, std::uint32_t& seen) const noexcept
+    // A playing deck can hold its estimate. Leave newer estimates unread so a pause can take the latest one.
+    bool read(BeatGrid& out, std::uint32_t& seen, bool finalOnly = false) const noexcept
     {
         const auto serial = serial_.load(std::memory_order_acquire);
-        if (serial == seen || (serial & 1u) != 0)
+        if (serial == seen || (serial & (finalOnly ? kWriting | kEstimate : kWriting)) != 0)
             return false;
         BeatGrid g;
         g.beat = beat_.load(std::memory_order_relaxed);
@@ -63,7 +65,10 @@ public:
     }
 
 private:
-    static_assert(std::atomic<double>::is_always_lock_free);
+    // Count publications in the high 30 bits. A held deck can skip every partial result
+    // with the same single load as an unchanged grid, even on a long background scan.
+    static constexpr std::uint32_t kWriting = 1, kEstimate = 2;
+    static_assert(std::atomic<double>::is_always_lock_free && std::atomic<std::uint32_t>::is_always_lock_free);
     std::atomic<std::uint32_t> serial_ {0};
     std::atomic<double> beat_ {0}, downbeat_ {0};
 };

@@ -108,14 +108,17 @@ void linearChecked(const float* const* src, int channels, std::int64_t srcFrames
 void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames, int pad, Fixed pos, Fixed step,
                    float* const* dst, int frames) noexcept;
 
-// Fixed step, stereo only. The deck has already fetched every tap from index - 7 through
-// index + 8 at both ends of the run, including any zero padding at the file edges.
+// Stereo at a fixed step. The caller supplies all taps from index - 7 through index + 8 for every output frame.
 void sinc16Stereo(const float* left, const float* right, Fixed pos, Fixed step, float* l, float* r, int frames) noexcept;
 
 // The same kernel for a hand on a song: the step itself moves, by `bend` a frame, so a change of speed has no stairs in
 // it. Two channels, every tap must be readable; `rate` picks the cutoff (the fastest it gets).
 void sinc16Glide(const float* const* src, double rate, Fixed pos, Fixed step, Fixed bend, float* const* dst,
                  int frames) noexcept;
+
+// Positive frame count, all taps readable. Finer filter spacing for deck tempo, keys and hand motion.
+void sinc16Deck(const float* left, const float* right, double rate, Fixed pos, Fixed step, Fixed bend,
+                float* l, float* r, int frames) noexcept;
 
 // Half as many frames in place, what they cannot hold filtered out (a half-band low-pass): x[k] is then what lay at
 // 2k + kHalveDelay. Gives their number; up to kHalveSpare floats after the last one are read and written.

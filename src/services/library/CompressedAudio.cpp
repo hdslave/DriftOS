@@ -23,11 +23,15 @@ class Flac final : public CompressedAudio
 public:
     Flac(ByteSource& source, std::int64_t start) : cursor_{source, start}
     {
-        stream_ = drflac_open(Cursor::read, seekFlac, Cursor::tell<drflac_int64>, &cursor_, nullptr);
+        cursor_.remaining = Cursor::kFlacBlock;
+        stream_ = drflac_open(Cursor::read, seekFlac, Cursor::tell<drflac_int64>, &cursor_,
+                              Cursor::allocations<drflac_allocation_callbacks, Cursor::kFlacBlock>());
     }
+    bool broken() const noexcept override { return cursor_.broken; }
     bool seek(std::int64_t frame) noexcept override
     {
-        return frame >= 0 && drflac_seek_to_pcm_frame(stream_, static_cast<drflac_uint64>(frame));
+        cursor_.remaining = Cursor::kSeek;
+        return frame >= 0 && drflac_seek_to_pcm_frame(stream_, static_cast<drflac_uint64>(frame)) && ! cursor_.broken;
     }
     ~Flac() override
     {
@@ -55,10 +59,13 @@ public:
             while (const auto got = read(kCountBlockFrames, nullptr))
                 info_.frames += got;
         }
-        return ! countFrames || info_.frames > 0;
+        return ! cursor_.broken && (! countFrames || info_.frames > 0);
     }
     std::int64_t read(std::int64_t frames, float* interleaved) noexcept override
     {
+        if (frames <= 0 || cursor_.broken)
+            return 0;
+        cursor_.remaining = Cursor::kFlacBlock;
         return static_cast<std::int64_t>(drflac_read_pcm_frames_f32(stream_, static_cast<drflac_uint64>(frames), interleaved));
     }
 
@@ -72,14 +79,17 @@ class Mp3 final : public CompressedAudio
 public:
     Mp3(ByteSource& source, std::int64_t start) : cursor_{source, start}
     {
-        ready_ = drmp3_init(&stream_, Cursor::read, seekMp3, Cursor::tell<drmp3_int64>, nullptr, &cursor_, nullptr) != 0;
+        ready_ = drmp3_init(&stream_, Cursor::read, seekMp3, Cursor::tell<drmp3_int64>, nullptr, &cursor_,
+                            Cursor::allocations<drmp3_allocation_callbacks, Cursor::kMp3Block>()) != 0;
     }
+    bool broken() const noexcept override { return cursor_.broken; }
     bool seek(std::int64_t frame) noexcept override
     {
-        if (frame < 0)
+        if (frame < 0 || cursor_.broken)
             return false;
         if (! indexed_)
         {
+            cursor_.remaining = 2 * static_cast<std::uint64_t>(cursor_.size()) + Cursor::kMp3Block;
             // Reverse walks backwards in blocks. Avoid decoding from the start for each block.
             auto count = static_cast<drmp3_uint32>(points_.size());
             if (! drmp3_calculate_seek_points(&stream_, &count, points_.data()) ||
@@ -87,7 +97,8 @@ public:
                 return false;
             indexed_ = true;
         }
-        return drmp3_seek_to_pcm_frame(&stream_, static_cast<drmp3_uint64>(frame));
+        cursor_.remaining = Cursor::kSeek;
+        return drmp3_seek_to_pcm_frame(&stream_, static_cast<drmp3_uint64>(frame)) && ! cursor_.broken;
     }
     ~Mp3() override
     {
@@ -109,15 +120,29 @@ public:
         if (stream_.totalPCMFrameCount != DRMP3_UINT64_MAX &&
             stream_.totalPCMFrameCount / kMostPerByte > static_cast<drmp3_uint64>(cursor_.source.size()))
             stream_.totalPCMFrameCount = DRMP3_UINT64_MAX;
-        const auto frames = countFrames ? drmp3_get_pcm_frame_count(&stream_) : 0;
+        // A song without a duration tag needs one linear pass.
+        cursor_.remaining = static_cast<std::uint64_t>(cursor_.size()) + Cursor::kMp3Block;
+        // A tagged length is already in memory. Preview can check for an early
+        // end without the full scan that an untagged song would need.
+        const auto frames = countFrames || stream_.totalPCMFrameCount != DRMP3_UINT64_MAX
+                                ? drmp3_get_pcm_frame_count(&stream_) : 0;
         if (frames > static_cast<drmp3_uint64>(std::numeric_limits<std::int64_t>::max()))
             return false;
         info_.frames = static_cast<std::int64_t>(frames);
-        return ! countFrames || info_.frames > 0;
+        return ! cursor_.broken && (! countFrames || info_.frames > 0);
     }
     std::int64_t read(std::int64_t frames, float* interleaved) noexcept override
     {
-        return static_cast<std::int64_t>(drmp3_read_pcm_frames_f32(&stream_, static_cast<drmp3_uint64>(frames), interleaved));
+        if (frames <= 0 || cursor_.broken)
+            return 0;
+        cursor_.remaining = Cursor::kMp3Block;
+        const auto got = drmp3_read_pcm_frames_f32(&stream_, static_cast<drmp3_uint64>(frames), interleaved);
+        if (got && (stream_.mp3FrameChannels != stream_.channels || stream_.mp3FrameSampleRate != stream_.sampleRate))
+        {
+            cursor_.broken = true;
+            return 0;
+        }
+        return static_cast<std::int64_t>(got);
     }
 
 private:
@@ -130,7 +155,8 @@ private:
 } // namespace
 
 base::Result<std::unique_ptr<CompressedAudio>> CompressedAudio::open(ByteSource& source, AudioContainer type,
-                                                                    bool countFrames, std::int64_t dataOffset)
+                                                                    bool countFrames, std::int64_t dataOffset,
+                                                                    const AudioFileInfo* /*known*/)
 {
     if (dataOffset < 0 || dataOffset >= source.size())
         return base::Result<std::unique_ptr<CompressedAudio>>::failure("Invalid audio offset");

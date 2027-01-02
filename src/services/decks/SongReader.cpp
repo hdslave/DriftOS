@@ -19,11 +19,6 @@ namespace lib = services::library;
 
 namespace
 {
-bool isCompressed(lib::AudioContainer c) noexcept
-{
-    return c == lib::AudioContainer::Flac || c == lib::AudioContainer::Mp3;
-}
-
 std::int16_t toInt16(float v) noexcept // (added first, the half is there for all: a conversion cuts towards zero)
 {
     return static_cast<std::int16_t>(static_cast<int>(std::clamp(v * 32768.0f, -32768.0f, 32767.0f) + 32768.5f) - 32768);
@@ -43,14 +38,14 @@ Result<std::unique_ptr<SongReader>> SongReader::open(const std::filesystem::path
 Result<std::unique_ptr<SongReader>> SongReader::open(std::unique_ptr<lib::ByteSource> source)
 {
     using R = Result<std::unique_ptr<SongReader>>;
+    if (! source)
+        return R::failure("No audio source");
     auto probed = lib::probeAudio(*source);
     if (! probed)
         return probed.error();
     const auto& info = probed.value();
-    if (info.frames <= 0 || info.channels < 1)
-        return R::failure("The file has no audio");
-    if (! (info.sampleRate >= 1000.0 && info.sampleRate <= kMaxRate))
-        return R::failure("Its sample rate is not supported", "a deck plays files up to 192 kHz");
+    if (info.truncated)
+        return R::failure("Incomplete audio file");
     return make(std::move(source), info, true);
 }
 
@@ -58,6 +53,16 @@ Result<std::unique_ptr<SongReader>> SongReader::openAgain(std::unique_ptr<lib::B
                                                           const lib::AudioFileInfo& info)
 {
     return make(std::move(source), info, false);
+}
+
+std::shared_ptr<const Mp3Index> SongReader::mp3Index() const
+{
+    return codec_ ? codec_->mp3Index() : nullptr;
+}
+
+bool SongReader::restoreMp3Index(const Mp3Index& index)
+{
+    return codec_ && codec_->restoreMp3Index(index);
 }
 
 std::unique_ptr<SongReader> SongReader::cueReader() const
@@ -76,29 +81,46 @@ Result<std::unique_ptr<SongReader>> SongReader::make(std::shared_ptr<lib::ByteSo
                                                      const lib::AudioFileInfo& info, bool seeks)
 {
     using R = Result<std::unique_ptr<SongReader>>;
+    // A secondary reader can be opening a changed file. Validate its layout before
+    // sizing scratch or handing an old location to a new decoder.
+    if (! source || info.frames <= 0 || info.channels < 1 || info.channels > lib::kMaxFileChannels)
+        return R::failure("The file has no usable audio");
+    if (! (info.sampleRate >= 1000.0 && info.sampleRate <= kMaxRate))
+        return R::failure("Its sample rate is not supported", "a deck plays files up to 192 kHz");
+    if (info.dataOffset < 0 || info.dataOffset >= source->size() || info.bytesPerFrame <= 0 ||
+        info.bytesPerFrame != info.channels * lib::bytesPerSample(info.encoding) ||
+        (! lib::compressedContainer(info.container) && info.frames > (source->size() - info.dataOffset) / info.bytesPerFrame))
+        return R::failure("Incomplete audio data");
     std::unique_ptr<SongReader> song(new SongReader);
     song->info_ = info;
     song->source_ = std::move(source);
-    if (isCompressed(info.container) && (song->codec_ = SongCodec::open(*song->source_, info)) != nullptr)
+    if ((info.container == lib::AudioContainer::Flac || info.container == lib::AudioContainer::Mp3) && info.channels <= 2)
     {
+        song->codec_ = SongCodec::open(*song->source_, info);
+        if (! song->codec_)
+            return R::failure("Cannot open compressed audio");
         if (seeks && ! song->codec_->seek(0)) // an MP3's seek table is built here
             return R::failure("Cannot read compressed audio");
         return song;
     }
-    song->plain_ = ! isCompressed(info.container) && info.encoding == lib::PcmEncoding::S16 && ! info.bigEndian &&
+    song->plain_ = ! lib::compressedContainer(info.container) && info.encoding == lib::PcmEncoding::S16 && ! info.bigEndian &&
                    info.channels <= 2;
     if (song->plain_)
         return song;
-    if (isCompressed(info.container))
+    if (lib::compressedContainer(info.container))
     {
-        auto reader = lib::CompressedAudio::open(*song->source_, info.container, false, info.dataOffset);
+        auto reader = lib::CompressedAudio::open(*song->source_, info.container, false, info.dataOffset, &info);
         if (! reader)
             return reader.error();
+        if (reader.value()->info().channels != info.channels || reader.value()->info().sampleRate != info.sampleRate)
+            return R::failure("Song format changed");
         song->compressed_ = std::move(reader.value());
         if (seeks && ! song->compressed_->seek(0))
             return R::failure("Cannot read compressed audio");
     }
     song->raw_.resize(static_cast<std::size_t>(kPieceFrames * info.bytesPerFrame) / sizeof(float) + 1);
+    if (song->compressed_ && info.channels <= 2)
+        return song; // already interleaved floats, no planar scratch
     song->left_.resize(static_cast<std::size_t>(kPieceFrames));
     song->right_.resize(static_cast<std::size_t>(kPieceFrames));
     return song;
@@ -130,6 +152,8 @@ std::int64_t SongReader::read(std::int64_t n, std::int16_t* stereo) noexcept
         done += got;
         at_ += got;
         store::Pace::point(static_cast<std::size_t>(got) * 2 * sizeof(std::int16_t));
+        if (short_) // A partial PCM block must not tie up the streamer with tiny retries.
+            break;
     }
     return done;
 }
@@ -138,8 +162,7 @@ bool SongReader::broken() const noexcept
 {
     if (codec_ != nullptr)
         return codec_->broken();
-    // (of more than two channels: it may as well be damaged)
-    return compressed_ != nullptr ? static_cast<double>(info_.frames - at_) > info_.sampleRate : short_;
+    return compressed_ != nullptr ? compressed_->broken() : short_;
 }
 
 std::int64_t SongReader::readFrames(std::int64_t n, void* to) noexcept
@@ -167,6 +190,15 @@ std::int64_t SongReader::readConverted(std::int64_t n, std::int16_t* stereo) noe
     const auto got = compressed_ != nullptr ? compressed_->read(n, raw_.data()) : readFrames(n, bytes);
     if (got <= 0)
         return got;
+    if (compressed_ && info_.channels <= 2)
+    {
+        if (info_.channels == 2)
+            std::transform(raw_.data(), raw_.data() + 2 * got, stereo, toInt16);
+        else
+            for (std::int64_t i = 0; i < got; ++i)
+                stereo[2 * i] = stereo[2 * i + 1] = toInt16(raw_[static_cast<std::size_t>(i)]);
+        return got;
+    }
     float* const out[2] = {left_.data(), right_.data()};
     lib::convertPcm(bytes, info_.encoding, info_.bigEndian, info_.channels, got, out, channels);
     const float* r = channels > 1 ? right_.data() : left_.data();

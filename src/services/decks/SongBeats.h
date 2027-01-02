@@ -1,6 +1,6 @@
 // Finds a DECK track's tempo, beats and downbeats (dsp/SongGrid.h) from the band levels its picture is made of
 // (SongScan), a column at a time while the song is read in the background. The first answer comes after kFirstSeconds of
-// the song, a better one each time it has heard a third more, the last at the end.
+// the song, updates after a third more (half past the first minute with a pulse) and at the end.
 //
 // It takes the song to keep one tempo and to have four beats in a bar, as most music for DJs does:
 //   1. every column gives the rise of each band's level (the hits);
@@ -11,16 +11,15 @@
 //   4. the song is laid over one bar of each tempo that this may stand for, kMinBpm … kMaxBpm. Every place in it is
 //      judged by how far what is heard on the sixteenths from there on is what drums play in a bar. The best one tells
 //      the tempo from its double and its half, the beat from what lies between, and mostly the bar's first beat;
-//   5. for that last one it also counts where parts of the song begin.
+//   5. for that last one it also counts where parts of the song begin. Only the final answer places the cues.
 // A song whose rises do not repeat, or whose beats drift apart from one steady tempo, gets no grid.
 //
-// It is made to be cheap: a column costs some 800 instructions, an answer after five minutes of music some seven
-// million: ten to twenty milliseconds of the SP-16, in pieces of 0.3 with rests between them (Pace). The song's answers
-// come to a twentieth of what reading an MP3 for them takes at most.
+// The worker paces the analysis in small pieces so it can refill the players between them.
 // One thread; no allocation after the constructor, and nothing is freed before release().
 #pragma once
 
 #include "dsp/SongGrid.h"
+#include "services/decks/SongMarkers.h"
 
 #include <array>
 #include <cstddef>
@@ -41,7 +40,13 @@ public:
         float low = 0, mid = 0, high = 0;
     };
 
-    SongBeats(dsp::SongGrid& grid, std::int64_t columns, std::int64_t framesPerColumn, double sampleRate);
+    enum class Mode { Grid, TempoOnly };
+    SongBeats(dsp::SongGrid& grid, std::int64_t columns, std::int64_t framesPerColumn, double sampleRate,
+              Mode mode = Mode::Grid);
+    // Browser excerpt only. Zero unless there is a regular train of isolated attacks.
+    double isolatedBpm() const noexcept;
+
+    SongMarkers markers() const noexcept { return markers_; } // after finish(), survives release()
 
     void add(const Levels& column) noexcept; // the song's columns in order, from its first one
     void finish() noexcept;                  // no more come
@@ -50,6 +55,7 @@ public:
 private:
     static constexpr int kLags = 512;
     static constexpr int kBarBins = 192; // a bar's: 48 a beat, 12 a sixteenth
+    static constexpr int kPerBeat = kBarBins / dsp::BeatGrid::kBar;
     static constexpr int kMostTried = 5;  // tempos
     static constexpr std::size_t kParts = 3; // of the spectrum: at the beat, its half and its quarter
     static constexpr std::size_t kBlock = 128, kMostBlocks = 640; // columns added up for the spectrum
@@ -70,6 +76,13 @@ private:
     struct alignas(16) Beat
     {
         std::array<float, 4> rise {}, level {};
+        bool attackAbove(float fraction) const noexcept
+        {
+            for (std::size_t k = 0; k < 3; ++k)
+                if (rise[k] > fraction * level[k] + 0.0001f)
+                    return true;
+            return false;
+        }
     };
 
     void answer() noexcept;
@@ -93,11 +106,21 @@ private:
     };
     Found barOf(double beat) noexcept; // of that beat's length and its multiples the one that makes a bar
     void lay() noexcept;               // the song over the first tried_ of bars_
-    void judge(const Bar& bar, float& best, int& at) noexcept;
+    struct BarScore
+    {
+        float rhythm = -1e9f, best = -1e9f; // before and after rewarding repeated midrange attacks
+        int bin = 0;
+        std::array<float, 4> looks {};
+    };
+    BarScore judge(const Bar& bar) noexcept;
     double place(const Bar& bar, int near) const noexcept;
-    int partsBegin(const Found& bar) noexcept; // beats from there to where bars begin by all that was heard, −3 … 3
+    int partsBegin(const Found& bar) noexcept; // whole beats from there to the chosen bar origin
+    int introStart(int start, int full, double first, double beat) const noexcept;
+    void findMarkers(int downbeat, double first, double beat) noexcept;
 
     dsp::SongGrid& grid_;
+    SongMarkers markers_;
+    const Mode mode_;
     const std::int64_t framesPerColumn_;
     const double perSecond_; // columns
     std::vector<Column> columns_;
@@ -106,6 +129,7 @@ private:
     bool over_ = false;
     std::array<float, 3> last_ {};
     float mean_ = 0;
+    double lastFirst_ = 0; // first downbeat of the previous provisional answer, in beats
     double latest_ = 0; // the last answer's columns a beat
     int firstLag_ = 0, lastLag_ = 0; // the ones coarse() asks for, a multiple of four each
     float energy_ = 0; // of the rises

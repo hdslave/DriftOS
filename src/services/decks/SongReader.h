@@ -1,10 +1,7 @@
-// One song file for a DECK track, read a piece at a time: WAV, AIFF, FLAC and MP3 as 16-bit stereo at the file's own
-// rate (mono on both sides, more channels mixed down as convertPcm does). Nothing is decoded ahead or kept, so an hour
-// costs as little memory as a minute; services/decks/DeckStreamer reads ahead of the playhead.
-//
-// open() reads the headers, counts the frames of an MP3 that does not say how many it has, and builds an MP3's seek
-// table, so that a later seek costs the same anywhere in the song. A worker thread does that (it may read the whole
-// file); afterwards one thread at a time uses the reader.
+// One song file for a DECK track, read a piece at a time: PCM and compressed audio as 16-bit stereo at the file's own
+// rate (mono on both sides, more channels mixed down as convertPcm does). A worker reads the headers and builds seek
+// tables for MP3 and raw AAC where needed. Decoded audio stays bounded to the current blocks.
+// DeckStreamer reads ahead of the playhead. One thread at a time uses the reader.
 #pragma once
 
 #include "base/Result.h"
@@ -24,6 +21,7 @@ class CompressedAudio;
 namespace services::decks
 {
 class SongCodec;
+class Mp3Index;
 
 class SongReader
 {
@@ -39,6 +37,9 @@ public:
     // A separate cursor on the same random-access source, driven serially with this one.
     // Cue preparation must never probe or re-index an entire file on the shared refill thread.
     std::unique_ptr<SongReader> cueReader() const;
+    // Worker only. Restore only after the caller has verified the song identity.
+    std::shared_ptr<const Mp3Index> mp3Index() const;
+    bool restoreMp3Index(const Mp3Index& index);
     ~SongReader();
     SongReader(const SongReader&) = delete;
     SongReader& operator= (const SongReader&) = delete;
