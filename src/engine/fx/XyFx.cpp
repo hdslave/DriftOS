@@ -7,8 +7,10 @@
 #include "dsp/Interp.h"
 #include "dsp/kernels/xy_limiter_kernels.h"
 #include "engine/fx/FxModel.h"
+#include "engine/fx/XyFilter.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/Knobs.h"
+#include "fx/effects/Effects.h"
 
 #include <algorithm>
 #include <cmath>
@@ -103,6 +105,17 @@ void XyFx::build(const ::fx::EffectRegistry& registry, Pad pad)
             if (! e.second.empty())
                 add(1, e.second);
         }
+    // Keep the registered filter's controls, shell and switching behaviour.
+    // Only XY creates the sweep filter. The slot registry stays untouched.
+    static const auto padFilter = [] {
+        auto d = ::fx::effects::kMultiModeFilterEffect;
+        d.create = &::fx::make<XyFilter>;
+        d.shell.wetHighPass = false; // XyFilter does the same 10 Hz stage in its stereo loop
+        return d;
+    }();
+    for (auto& d : types[0])
+        if (pad == Pad::Master && d->id == padFilter.id && d->create == ::fx::effects::kMultiModeFilterEffect.create)
+            d = &padFilter;
     for (int kind = 0; kind < 2; ++kind)
         procs_[kind].build(::fx::SlotKind::Master, types[kind]);
     // One effect's Master defaults and options into d, its knobs from `base` and its options from `optBase`.

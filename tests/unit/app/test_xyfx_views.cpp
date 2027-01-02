@@ -248,6 +248,24 @@ TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with
     const int n = view->format(0, 0, 0.566f, buf, sizeof buf); // the filter's Master default cutoff ≈ 1 kHz
     CHECK(std::string(buf, static_cast<std::size_t>(n)).find("Hz") != std::string::npos);
 
+    const auto resonance = [&](int effect) {
+        const int q = view->format(effect, 2, 1.0f, buf, sizeof buf);
+        return std::string(buf, static_cast<std::size_t>(q));
+    };
+    v.set("xy.x", 0, 0.5f);
+    for (int effect : {0, 10, 11})
+        CHECK(resonance(effect) == "1.5");
+    v.set("xy.x", 0, 1.0f);
+    CHECK(resonance(0) == "0.9");
+    v.set("xy.xParam", 0, 2.0f);
+    v.set("xy.yParam", 0, 0.0f);
+    v.set("xy.y", 0, 0.5f);
+    CHECK(resonance(0) == "1.5");
+    v.set("xy.y", 0, 0.0f);
+    CHECK(resonance(0) == "0.9");
+    view->setOption(0, 0, 2);
+    CHECK(resonance(0) == "1.6"); // band-pass
+
     // DELAY SYNC ON: the delay's TIME reads in beats (the delay's own table).
     REQUIRE(view->setOption);
     view->setOption(1, 0, 1); // DELAY: SYNC ON
