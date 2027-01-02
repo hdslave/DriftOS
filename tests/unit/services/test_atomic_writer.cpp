@@ -1202,21 +1202,30 @@ TEST_CASE("store: the previous version is deleted only when the project has all 
             writeText(rest / "old" / std::to_string(i % 7) / (std::to_string(i) + ".wav"), "x");
         AtomicWriter::recover(bundle);
     }
-    SECTION("some of it cannot be deleted")
-    {
-        if (::geteuid() == 0)
-            SKIP("folder permissions do not stop root");
-        const auto backup = AtomicWriter::backupOf(bundle);
-        writeText(rest / "old" / "x.wav", "x");
-        fs::permissions(rest / "old", fs::perms::owner_read | fs::perms::owner_exec);
-        AtomicWriter::recover(bundle);
-        checkWhole(bundle, 2);
-        CHECK_FALSE(fs::exists(rest));
-        CHECK_FALSE(fs::exists(bundle / AtomicWriter::kMoving));
-        REQUIRE(fs::exists(backup / "old" / "x.wav"));
-        fs::permissions(backup / "old", fs::perms::owner_all);
-        AtomicWriter::recover(bundle);
-    }
+    checkWhole(bundle, 2);
+    CHECK_FALSE(fs::exists(bundle / AtomicWriter::kMoving));
+    CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+}
+
+// In its own case: skipping a section can leave the outer assertions running without any section's recovery.
+TEST_CASE("store: an undeletable previous version becomes a backup until recovery can remove it", "[services][store]")
+{
+    if (::geteuid() == 0)
+        SKIP("folder permissions do not stop root");
+    const auto dir = scratch("in-place-rest-locked");
+    const auto bundle = bundleWithSamples(dir), rest = AtomicWriter::restOf(bundle);
+    REQUIRE_FALSE(saveInPlace(2, bundle, Step::Move, Fault::Crash, kNew).ok());
+    REQUIRE(fs::exists(rest));
+    const auto backup = AtomicWriter::backupOf(bundle);
+    writeText(rest / "old" / "x.wav", "x");
+    fs::permissions(rest / "old", fs::perms::owner_read | fs::perms::owner_exec);
+    AtomicWriter::recover(bundle);
+    checkWhole(bundle, 2);
+    CHECK_FALSE(fs::exists(rest));
+    CHECK_FALSE(fs::exists(bundle / AtomicWriter::kMoving));
+    REQUIRE(fs::exists(backup / "old" / "x.wav"));
+    fs::permissions(backup / "old", fs::perms::owner_all);
+    AtomicWriter::recover(bundle);
     checkWhole(bundle, 2);
     CHECK_FALSE(fs::exists(bundle / AtomicWriter::kMoving));
     CHECK(leftovers(dir, "Song.sixteen", true) == 0);
