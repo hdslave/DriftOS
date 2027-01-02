@@ -86,7 +86,7 @@ int roundInt(float v) noexcept
 }
 } // namespace
 
-void XyFx::build(const ::fx::EffectRegistry& registry)
+void XyFx::build(const ::fx::EffectRegistry& registry, Pad pad)
 {
     // Only the XY effects get an instance (the unit's memory): processor 0 holds the effects' (and the pairs' first)
     // Master types, processor 1 the pairs' second effects'.
@@ -113,7 +113,9 @@ void XyFx::build(const ::fx::EffectRegistry& registry)
             return t;
         for (const auto& p : set->params)
             if (p.k >= 0 && p.k < base::kKnobs)
-                d.knobs[base + p.k] = ::fx::defaultFor(p, ::fx::kSlotMaster);
+                d.knobs[base + p.k] = pad == Pad::Master && id == "phaser" && p.key == "rate"
+                                         ? ::fx::valueOfStep(50, p.free) // 0.50 Hz, unless an axis controls RATE
+                                         : ::fx::defaultFor(p, ::fx::kSlotMaster);
         const auto* desc = types[kind][static_cast<std::size_t>(t)];
         for (const auto& o : set->options)
         {
