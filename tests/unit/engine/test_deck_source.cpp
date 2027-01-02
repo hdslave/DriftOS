@@ -1247,6 +1247,33 @@ TEST_CASE("deck: with the key moved the song stays at its playhead when the spee
     }
 }
 
+TEST_CASE("deck: XY uses the master pad's Velvet response and releases to dry", "[engine][deck][xyfx]")
+{
+    using engine::fxbank::XyField;
+    Song song(200000, 44100, tone(1000));
+    Player player(song);
+    song.deck->setPlaying(true);
+    (void) player.run(100);
+    const float dry = peak(player.run(20));
+    REQUIRE(dry > 0.4f);
+    REQUIRE(song.deck->pad(XyField::Effect, static_cast<float>(engine::fxbank::xyIndexOf("FILTER"))));
+    song.deck->pad(XyField::Mix, 100);
+    song.deck->pad(XyField::X, static_cast<float>(std::log(50.0) / std::log(1000.0)));
+    song.deck->pad(XyField::Y, 1.0f);
+    song.deck->pad(XyField::Touch, 1);
+    for (int slope : {0, 1})
+    {
+        song.deck->pad(XyField::Option, static_cast<float>(slope), 1);
+        (void) player.run(100);
+        REQUIRE(song.deck->state().padActive);
+        CHECK(peak(player.run(20)) / dry == Catch::Approx(slope == 0 ? 1.02862 : 0.97076).margin(0.003));
+    }
+    song.deck->pad(XyField::Touch, 0);
+    (void) player.run(200);
+    CHECK_FALSE(song.deck->state().padActive);
+    CHECK(peak(player.run(20)) == Catch::Approx(dry).margin(0.001));
+}
+
 TEST_CASE("deck: its XY pad plays the song only while it is touched", "[engine][deck][xy]")
 {
     using engine::fxbank::XyField;

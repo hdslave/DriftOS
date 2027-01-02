@@ -542,13 +542,13 @@ int XyPad::format(int effect, int k, float v, char* buf, int n) const
     if (id.empty())
         return std::snprintf(buf, size, "--");
     const int kk = second ? k - base::kKnobs : k;
-    if (home_.output && id == "filter" && kk == 3)
+    if (id == "filter" && kk == 3)
     {
         // Like the slot display, show time per decade of cutoff.
         const double seconds = engine::fxbank::XyFilter::glideSeconds(v);
         return std::snprintf(buf, size, "%ld ms", std::lround(1000.0 * seconds / 3.0));
     }
-    if (home_.output && id == "filter" && kk == 2)
+    if (id == "filter" && kk == 2)
     {
         // Velvet's Q depends on the selected type and cutoff. X wins when
         // both axes select cutoff, as in XyFx::pushXY.

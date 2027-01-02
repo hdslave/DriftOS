@@ -114,7 +114,7 @@ void XyFx::build(const ::fx::EffectRegistry& registry, Pad pad)
         return d;
     }();
     for (auto& d : types[0])
-        if (pad == Pad::Master && d->id == padFilter.id && d->create == ::fx::effects::kMultiModeFilterEffect.create)
+        if (d->id == padFilter.id && d->create == ::fx::effects::kMultiModeFilterEffect.create)
             d = &padFilter;
     for (int kind = 0; kind < 2; ++kind)
         procs_[kind].build(::fx::SlotKind::Master, types[kind]);

@@ -1,4 +1,4 @@
-// Velvet, the master XY pad's filter. Slot and deck filters keep their own sound.
+// Velvet for master and deck XY pads. Effect slots keep their own filter.
 #pragma once
 
 #include "base/simd/StereoPair.h"

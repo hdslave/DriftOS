@@ -1169,11 +1169,10 @@ struct XyDirect
     double phase = 0.0;
     double step;
 
-    using Pad = engine::fxbank::XyFx::Pad;
-    explicit XyDirect(double rate = 48000.0, double hz = 100.0, Pad pad = Pad::Master)
+    explicit XyDirect(double rate = 48000.0, double hz = 100.0)
         : step(2.0 * 3.141592653589793 * hz / rate)
     {
-        xy.build(::fx::EffectRegistry::builtin(), pad);
+        xy.build(::fx::EffectRegistry::builtin());
         xy.prepare(rate, engine::kBlockFrames);
         ctx.sampleRate = rate;
         ctx.bpm = 120.0;
@@ -1243,15 +1242,6 @@ TEST_CASE("xyfx: resonance has headroom before the limiter on both slopes", "[xy
                 d.settled(0.7f);
                 CHECK(d.xy.limiterGain() == 1.0f);
             }
-}
-
-TEST_CASE("xyfx: the deck keeps the original filter resonance", "[xyfx][filter]")
-{
-    XyDirect d(48000.0, 1000.0, XyDirect::Pad::Deck);
-    d.xy.onField(XyField::X, static_cast<float>(std::log(50.0) / std::log(1000.0)));
-    d.xy.onField(XyField::Y, 1.0f);
-    d.xy.onField(XyField::Limiter, 0);
-    CHECK(d.settled(0.2f, 160) == Catch::Approx(2.0).margin(0.02));
 }
 
 TEST_CASE("xyfx: both open ends return to unity even at maximum resonance", "[xyfx][filter]")
