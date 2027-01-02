@@ -8,7 +8,7 @@
 namespace base::xy
 {
 inline constexpr int kOutput = -1, kGroupA = -2, kGroupB = -3;
-inline constexpr int kAllTracks = (1 << kTracks) - 1;
+inline constexpr int kAllTracks = (1 << kPlaybackTracks) - 1;
 constexpr int selection(int value) noexcept
 {
     return value < 0 ? value : value & kAllTracks;

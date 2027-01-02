@@ -68,5 +68,7 @@ void rampAdvance(const Ramp4& s, float* accOut, int n) noexcept;
 // Inspect one engine block without writing healthy samples. Returns the number of repaired channel samples.
 // When requested, also return the peaks of the repaired block in the same pass on healthy input.
 unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks = nullptr) noexcept;
+// The strip feeds recursive filters and a sum-of-squares meter. Reject magnitudes that can overflow them too.
+unsigned guardStrip(float* left, float* right, StereoMeter* peaks = nullptr) noexcept;
 StereoMeter meter(const float* l, const float* r, int n, bool sumSquares = true) noexcept;
 } // namespace engine::mix::kernels
