@@ -328,23 +328,26 @@ TEST_CASE("External MIDI has a playable XY page below its compact mixer", "[snap
     REQUIRE(fx.column(1).spec);
     fx.send(hal::Control::Knob2, Kind::Turn, 1);
     CHECK(fx.values.get("midi.out.padX", 0) == 86);
+    CHECK(fx.drew("USE DIFFERENT CC NUMBERS"));
     CHECK(fx.values.get("midi.out.padX", 1) == 85);
     CHECK(fx.values.get("midi.out.xyX", 0) == 85);
     fx.touch(32, 164, gui::touch::kDown);
-    CHECK(fx.drew("PAD ACTIVE"));
+    CHECK(fx.drew("USE DIFFERENT CC NUMBERS"));
     fx.touch(820, 620, gui::touch::kDrag);
     CHECK(fx.sentAny("midi.xy 0 127 0"));
     fx.touch(820, 620, gui::touch::kUp);
-    CHECK(fx.drew("PAD IDLE"));
+    CHECK(fx.drew("USE DIFFERENT CC NUMBERS"));
     CHECK(fx.sentAny("midi.xy -1 0 0"));
     fx.tap({848, 307, 416, 76});
     REQUIRE(fx.list() != nullptr);
     fx.send(hal::Control::Selector, Kind::Turn, -1);
     fx.send(hal::Control::SelectorPush, Kind::Press);
     CHECK(fx.values.get("midi.out.padX", 0) == 85);
+    CHECK(fx.drew("PAD IDLE"));
 
     fx.values.set("track.type", 1, 2);
     fx.touch(240, 260, gui::touch::kDown);
+    CHECK(fx.drew("PAD ACTIVE"));
     fx.sent.clear();
     fx.shell->selectTrack(2);
     fx.settle();

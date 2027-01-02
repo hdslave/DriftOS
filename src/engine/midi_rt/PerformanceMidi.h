@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 
 namespace engine::midi_rt
@@ -80,9 +79,11 @@ private:
         for (unsigned axis = 0; axis < 2; ++axis)
         {
             const int cc = map[1 + axis];
-            if (cc < 0 || cc == map[3]) // a continuous value must never overwrite the touch switch
+            // One writer per CC. A touch switch wins, then X, then Y.
+            if (cc < 0 || cc == map[3] || (axis == 1 && cc == map[1]))
                 continue;
-            int value = static_cast<int>(std::lround(std::clamp(axis == 0 ? x : y, 0.0f, 1.0f) * 127.0f));
+            const float position = std::clamp(axis == 0 ? x : y, 0.0f, 1.0f);
+            int value = static_cast<int>(position * 127.0f + 0.5f);
             if (map[4] & (1 << axis))
                 value = 127 - value;
             if (last[axis] != value)
@@ -111,7 +112,8 @@ struct TrackPad
         const bool down = track > 0 && track <= base::kTracks && channel > 0 && channel <= base::kMidiChannels;
         if (down)
             midi.map = {channel, xCc, yCc, touchCc, reverse};
-        midi.process(ports, down, x / 127.0f, y / 127.0f, frames, interval, send);
+        constexpr float scale = 1.0f / 127.0f;
+        midi.process(ports, down, x * scale, y * scale, frames, interval, send);
     }
 };
 } // namespace engine::midi_rt

@@ -118,3 +118,19 @@ TEST_CASE("XY flushes the last quick movement before lift and protects the touch
     pad.process(1, false, 0, 0, 64, 480, send);
     CHECK(sent == std::vector<std::pair<int, int>>{{86, 127}, {74, 0}, {74, 127}, {86, 0}});
 }
+
+TEST_CASE("A duplicated axis has a single writer across the full MIDI range", "[midi][xy]")
+{
+    using namespace engine::midi_rt;
+    XyMidi pad;
+    TrackPad touch {1, 0, 0, 74, 74, -1};
+    std::vector<int> sent;
+    for (int x = 0; x < 128; ++x)
+    {
+        touch.x = static_cast<std::uint8_t>(x);
+        touch.y = static_cast<std::uint8_t>(127 - x);
+        touch.process(pad, 1, 1, 64, 64, [&](auto, int, int, int value) { sent.push_back(value); });
+        REQUIRE(sent.size() == static_cast<std::size_t>(x + 1));
+        CHECK(sent.back() == x);
+    }
+}

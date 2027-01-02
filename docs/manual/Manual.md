@@ -1077,7 +1077,7 @@ On an **EXTERNAL MIDI** track, open **TRACK MENU > MIDI XY** below the mixer. A 
 
 The project remembers the assignments by track number across scenes. Movement stays live. CC1 and CC2 use the same numbered list for their controls.
 
-To send from the shared [[xy]] pad, set **XY MIDI CHANNEL** in MIDI OUT. It starts at OFF and has separate assignments.
+To send from the shared XY FX pad, set **XY MIDI CHANNEL** in MIDI OUT. It starts at OFF and has separate assignments. See [[xy]].
 
 ## Connect an external synth {external}
 

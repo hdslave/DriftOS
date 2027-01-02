@@ -18,7 +18,6 @@ void MidiStage::performanceOut(const BlockContext& ctx, std::uint32_t ports) noe
         return;
     if (loadingPrograms_ || !out_[static_cast<unsigned>(Enable::NoteCc)])
         ports = 0;
-    const auto& xy = engine_->xyFx();
     const auto sender = [this](const XyMidi& source) {
         return [this, &source](std::uint32_t mask, int channel, int cc, int value) {
             if (value || cc != source.sent[3])
@@ -32,7 +31,13 @@ void MidiStage::performanceOut(const BlockContext& ctx, std::uint32_t ports) noe
         };
     };
     const int interval = static_cast<int>(ctx.sampleRate / 100.0);
-    xyMidi_.process(ports, xy.held() || xy.engaged(), xy.x(), xy.y(), ctx.frames, interval, sender(xyMidi_));
+    if (xyMidi_.map[0] || xyMidi_.held)
+    {
+        const auto& xy = engine_->xyFx();
+        xyMidi_.process(ports, xy.held() || xy.engaged(), xy.x(), xy.y(), ctx.frames, interval, sender(xyMidi_));
+    }
+    if (!trackPad_.track && !padMidi_.held)
+        return;
     const int track = trackPad_.track - 1;
     const int scene = engine_->router().scene();
     const bool valid = track >= 0 && track < base::kTracks && scene == trackPad_.scene &&

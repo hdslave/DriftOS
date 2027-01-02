@@ -45,6 +45,9 @@ public:
         const auto& p = ctx.palette;
         const auto ink = padInk(*host_, host_->state().selectedTrack);
         const auto active = enabled();
+        const auto xCc = static_cast<int>(read(1)), yCc = static_cast<int>(read(2)), touchCc = static_cast<int>(read(3));
+        const bool duplicate = (xCc >= 0 && (xCc == yCc || xCc == touchCc)) || (yCc >= 0 && yCc == touchCc);
+        const bool unassigned = xCc < 0 && yCc < 0 && touchCc < 0;
         const auto reverse = static_cast<int>(read(4));
         const auto xx = (reverse & 1) ? 127 - x_ : x_;
         const auto yy = (reverse & 2) ? 127 - y_ : y_;
@@ -67,7 +70,7 @@ public:
 
         const auto axis = [&](float x, float y, int i, int value) {
             char text[48];
-            const int cc = static_cast<int>(read(i));
+            const int cc = i == 1 ? xCc : yCc;
             const char axisName = i == 1 ? 'X' : 'Y';
             if (cc < 0)
                 std::snprintf(text, sizeof text, "%c    OFF", axisName);
@@ -83,10 +86,12 @@ public:
         axis(nearBottomRight ? left : right, pad.bottom() - 24, 1, xx);
 
         dl.fill({848, 152, 416, 64}, p.surface1, tokens::radiusM);
-        dl.fill({870, 178, 12, 12}, !active ? p.warn : held_ ? ink : p.text3, 6);
-        dl.text(898, 186, Align::Left, TextStyleId::BodyStrong, active ? p.text1 : p.warn,
-                !active ? "NOTE/CC OUTPUT OFF" : held_ ? "PAD ACTIVE" : "PAD IDLE");
-        if (active)
+        const bool ready = active && !duplicate && !unassigned;
+        dl.fill({870, 178, 12, 12}, !ready ? p.warn : held_ ? ink : p.text3, 6);
+        dl.text(898, 186, Align::Left, TextStyleId::BodyStrong, ready ? p.text1 : p.warn,
+                !active ? "NOTE/CC OUTPUT OFF" : duplicate ? "USE DIFFERENT CC NUMBERS" :
+                unassigned ? "ALL CONTROLLERS OFF" : held_ ? "PAD ACTIVE" : "PAD IDLE");
+        if (ready)
             dl.text(1240, 186, Align::Right, TextStyleId::Title, ink, "MIDI OUT");
         for (int i = 0; i < count; ++i)
         {
