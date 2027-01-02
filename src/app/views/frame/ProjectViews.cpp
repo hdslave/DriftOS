@@ -168,7 +168,7 @@ public:
     {
         recoverSticks();
         tidyImported();
-        return scanProjects(doc_.projectFolders(), doc_.place().inside(), stockVolumes(), sort);
+        return scanProjects(doc_.projectFolders(), doc_.place().inside(), doc_.place().session(), stockVolumes(), sort);
     }
 
     void requestList(ProjectSort sort, bool scenes, Listed done) override
@@ -189,10 +189,12 @@ public:
         // the platform's volume list, or a screen that may have closed by the time it finishes.
         auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
         samples_->workers().run([rows, sort, scenes, folders = scenes ? sceneFolders() : doc_.projectFolders(),
-                                 inside = doc_.place().inside(), volumes = stockVolumes()] {
+                                 inside = doc_.place().inside(), session = doc_.place().session(),
+                                 volumes = stockVolumes()] {
             try
             {
-                rows->emplace(scenes ? scanScenes(folders, volumes) : scanProjects(folders, inside, volumes, sort));
+                rows->emplace(scenes ? scanScenes(folders, volumes)
+                                     : scanProjects(folders, inside, session, volumes, sort));
             }
             catch (...)
             {
@@ -208,10 +210,20 @@ public:
         });
     }
 
-    // `folders`: Document::projectFolders(). `inside`: SavePlace::inside().
+    // The session's own folders (including the bound data folder) are scanned before onUsb skips duplicate paths.
+    // Only a USB start gives those folders a stick label. SAVE TO can point at a different disk.
     static std::vector<ProjectEntry> scanProjects(const std::vector<fs::path>& folders, const fs::path& inside,
-                                                  const std::vector<hal::Volume>& volumes, ProjectSort sort)
+                                                  const fs::path& session, const std::vector<hal::Volume>& volumes,
+                                                  ProjectSort sort)
     {
+        std::string bootStickLabel;
+        if (! session.empty() && session != inside)
+        {
+            const auto stick = std::ranges::find_if(volumes, [&](const auto& v) {
+                return v.removable && fs::path(v.mountPoint).lexically_normal() == session;
+            });
+            bootStickLabel = stick == volumes.end() ? "USB" : volumeDisplayLabel(*stick);
+        }
         std::vector<ProjectEntry> out;
         std::set<fs::path> listed;
         for (const auto& local : folders)
@@ -219,6 +231,7 @@ public:
             if (! listed.insert(local.lexically_normal()).second)
                 continue;
             const bool internal = ! inside.empty() && local.parent_path().parent_path() == inside;
+            const auto label = internal ? std::string_view {} : std::string_view(bootStickLabel);
             for (auto& info : pj::list(local))
             {
                 ProjectEntry e;
@@ -226,6 +239,7 @@ public:
                 e.sequence = info.modifiedSeconds;
                 e.scenes = info.scenesWithContent;
                 e.path = info.path.string();
+                e.bootStickLabel = label;
                 if (info.v1)
                 {
                     e.v1 = true;
@@ -238,7 +252,10 @@ public:
                 out.push_back(std::move(e));
             }
             for (auto& pkg : packages(local))
+            {
+                pkg.bootStickLabel = label;
                 out.push_back(std::move(pkg)); // OPEN imports a package as a new project
+            }
         }
         for (auto& usb : onUsb(volumes, listed))
             out.push_back(std::move(usb)); // native USB bundles open and save in place

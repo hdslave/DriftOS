@@ -101,11 +101,6 @@ void exportSceneWithProgress(ScreenHost& host, const std::string& name, int scen
 
 void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool reverse)
 {
-    const auto location = [](const ProjectEntry& entry) -> std::string_view {
-        if (! entry.external && ! entry.v1)
-            return "Internal";
-        return entry.location.empty() ? std::string_view("USB") : std::string_view(entry.location);
-    };
     std::sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) {
         if (sort == ProjectSort::Sequence && a.sequence != b.sequence)
             return reverse ? a.sequence < b.sequence : a.sequence > b.sequence;
@@ -122,7 +117,7 @@ void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool revers
             return reverse ? a.scenes < b.scenes : a.scenes > b.scenes;
         }
         if (sort == ProjectSort::Location)
-            if (const int order = base::compareNatural(location(a), location(b)))
+            if (const int order = base::compareNatural(a.locationLabel(), b.locationLabel()))
                 return reverse ? order > 0 : order < 0;
         if (const int order = base::compareNatural(a.name, b.name))
             return sort == ProjectSort::Name && reverse ? order > 0 : order < 0;

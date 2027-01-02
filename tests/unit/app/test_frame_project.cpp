@@ -11,6 +11,7 @@
 #include "edit/Commands.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
+#include "gui/render/DrawList.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/project/ProjectSource.h"
 #include "model/Project.h"
@@ -1058,7 +1059,9 @@ TEST_CASE("Frame area: the boot stick's folders are listed once, whatever their 
     {
         CAPTURE(name);
         REQUIRE(std::ranges::count(rows, name, &gui::screens::ProjectEntry::name) == 1);
-        CHECK_FALSE(std::ranges::find(rows, name, &gui::screens::ProjectEntry::name)->external); // DriftOS's own
+        const auto row = std::ranges::find(rows, name, &gui::screens::ProjectEntry::name);
+        CHECK_FALSE(row->external); // DriftOS's own
+        CHECK(row->locationLabel() == "STICK 1");
     }
     CHECK(rig.src->scenePacks().size() == 1);
     std::string error;
@@ -1291,6 +1294,37 @@ struct ProjectDialogHost final : gui::ScreenHost
     gui::DialogRequest dialog;
 };
 } // namespace
+
+TEST_CASE("Frame area: OPEN shows the boot stick after SAVE TO USB", "[usb-project]")
+{
+    const auto stick = scratch("open-usb-location") / "sda1";
+    fs::create_directories(stick);
+    UsbRig rig("open-usb-data", {stick}, false, {}, stick);
+    std::string error;
+    REQUIRE(rig.save("Live Set", error));
+    REQUIRE(fs::is_regular_file(stick / kSamplerProjects / "Live Set.sixteen" / "manifest.cbor"));
+
+    ProjectDialogHost host(rig.router);
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerProject(screens, bodies);
+    const auto* screen = screens.find("project.open");
+    REQUIRE(screen);
+    const auto body = bodies.find(screen->bodyComponent)(*screen, {.host = &host});
+    gui::FocusState focus;
+    gui::TextMeasure measure;
+    const gui::tokens::Palette palette {};
+    gui::DrawList draw;
+    body->build(draw, {palette, measure, 0.0, focus});
+    const auto shows = [&](std::string_view text) {
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
+        });
+    };
+    CHECK(shows("Live Set"));
+    CHECK(shows("USB"));
+    CHECK_FALSE(shows("Internal"));
+}
 
 TEST_CASE("Frame area: an export is done once the project it came from can come back", "[cut-off]")
 {

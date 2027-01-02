@@ -34,6 +34,16 @@ struct ProjectEntry
     std::array<std::uint64_t, 3> volumeId {}; // USB volume identity at scan time
     std::string mount {}; // the removable volume it is on: native projects and scene packages
     std::string seen {};  // a native project on a removable volume: what was there at scan time (app::Document::seenAt)
+    // The boot stick stays mounted. Its projects are local for file operations, but still live on USB.
+    std::string bootStickLabel {};
+
+    bool hasLocationBadge() const { return external || v1 || ! bootStickLabel.empty(); }
+    std::string_view locationLabel() const
+    {
+        if (! external && ! v1)
+            return bootStickLabel.empty() ? std::string_view("Internal") : std::string_view(bootStickLabel);
+        return location.empty() ? std::string_view("USB") : std::string_view(location);
+    }
 };
 
 enum class ProjectSort : std::uint8_t
