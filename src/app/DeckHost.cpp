@@ -65,13 +65,7 @@ DeckHost::~DeckHost()
 {
     alive_.reset();
     for (auto& deck : decks_)
-    {
-        if ((deck->unsaved > 0 || deck->owed) && songs_ != nullptr) // no worker may come to it any more
-            (void) songs_->write(deck->kept, deck->data, &deck->feed->peaks(), songs_->turn());
-        deck->unsaved = 0;
-        deck->owed = false;
         close(*deck);
-    }
 }
 
 void DeckHost::Release::operator() (Player* p) const noexcept
@@ -117,9 +111,18 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
         {
             out.data = std::move(*known);
             out.known = true;
-            if (out.data.analysed && out.data.framesPerColumn == feed.peaks().framesPerColumn() &&
-                songs->readWave(out.id, feed.peaksToRestore()))
+            out.restoredPicture = out.data.framesPerColumn == feed.peaks().framesPerColumn() &&
+                                  songs->readWave(out.id, feed.peaksToRestore());
+            if (out.restoredPicture && out.data.analysed)
                 feed.restore(out.data.grid);
+        }
+        // Validate and prefill the first chunk on the loader before publishing the player.
+        feed.serve();
+        if (feed.failed() || feed.window().ahead() < std::min(feed.frames(), decks::SongFeed::kChunkFrames))
+        {
+            out.feed.reset();
+            out.error = {"Cannot decode the start of this song"};
+            return;
         }
         out.data.frames = feed.frames();
         out.data.sampleRate = feed.sampleRate();
@@ -186,6 +189,7 @@ void DeckHost::opened(Deck& deck, Opened result)
     deck.feed = std::move(result.feed);
     deck.player = std::move(result.player);
     deck.data = std::move(result.data);
+    deck.restoredPicture = result.restoredPicture;
     deck.kept = std::move(result.id);
     if (const auto* ref = bus_.project().sample(deck.song)) // now: its project may be gone when it is kept
     {
@@ -242,8 +246,6 @@ void DeckHost::latestCues(std::string_view song, decks::SongData& data) const
 // The engine keeps its own reference until the player's places are given back (follow, install).
 void DeckHost::close(Deck& deck)
 {
-    if (deck.unsaved > 0 || deck.owed)
-        keep(deck);
     if (deck.player != nullptr)
     {
         deck.player->setPlaying(false);
@@ -251,7 +253,21 @@ void DeckHost::close(Deck& deck)
     }
     deck.padTouched = deck.again = false;
     if (deck.feed != nullptr)
+    {
         streamer_->remove(deck.feed.get());
+        captureAnalysis(deck);
+        if (! deck.data.analysed && ! deck.restoredPicture &&
+            deck.feed->peaks().known() == deck.feed->peaks().count())
+            deck.unsaved = 1;
+        if (deck.unsaved > 0 || deck.owed)
+        {
+            if (alive_)
+                keep(deck);
+            else if (songs_)
+                (void) songs_->write(deck.kept, deck.data, deck.restoredPicture ? nullptr : &deck.feed->peaks(),
+                                     songs_->turn());
+        }
+    }
     deck.feed.reset();
     deck.pad.reset();
     deck.player.reset();
@@ -277,6 +293,18 @@ void DeckHost::reopen(Deck& deck)
     start(deck);
 }
 
+void DeckHost::captureAnalysis(Deck& deck)
+{
+    if (! deck.data.analysed && deck.feed->analysed())
+    {
+        std::uint32_t seen = 0;
+        deck.data.grid = {};
+        (void) deck.feed->grid()->read(deck.data.grid, seen);
+        deck.data.analysed = true;
+        deck.unsaved = kKeepAfter;
+    }
+}
+
 void DeckHost::keep(Deck& deck)
 {
     deck.unsaved = 0;
@@ -290,8 +318,9 @@ void DeckHost::keep(Deck& deck)
     }
     auto lost = std::make_shared<bool>(false);
     workers_.run(
-        [songs = songs_, song = deck.kept, data = deck.data, feed = deck.feed, turn = songs_->turn(), lost] {
-            if (const auto done = songs->write(song, data, &feed->peaks(), turn); ! done)
+        [songs = songs_, song = deck.kept, data = deck.data, feed = deck.restoredPicture ? Feed {} : deck.feed,
+         turn = songs_->turn(), lost] {
+            if (const auto done = songs->write(song, data, feed ? &feed->peaks() : nullptr, turn); ! done)
             {
                 APP_LOG_WARN("decks", "song data: %s (%s)", done.error().message.c_str(), done.error().detail.c_str());
                 *lost = true;
@@ -579,14 +608,7 @@ void DeckHost::follow(int scene, int queued)
             followTrack(*deck);
         else if (deck->padTouched)
             setTouch(*deck, false);
-        if (! deck->data.analysed && deck->feed->analysed())
-        {
-            std::uint32_t seen = 0;
-            deck->data.grid = {};
-            (void) deck->feed->grid()->read(deck->data.grid, seen);
-            deck->data.analysed = true;
-            deck->unsaved = kKeepAfter;
-        }
+        captureAnalysis(*deck);
         if (deck->unsaved > 0 && --deck->unsaved == 0)
             keep(*deck);
     }
@@ -742,8 +764,7 @@ DeckStatus DeckHost::status(int scene, int track) const
         out.key = state.key;
         out.peaks = &deck->feed->peaks();
         out.analysed = deck->feed->analysed() || deck->feed->cutOff();
-        std::uint32_t seen = 0;
-        (void) deck->feed->grid()->read(out.grid, seen);
+        out.grid = deck->player->beatGrid();
         out.markedBar = deck->data.beatOne >= 0;
         out.grid = out.grid.anchored(deck->data.beatOne);
         if (deck->feed->failed())

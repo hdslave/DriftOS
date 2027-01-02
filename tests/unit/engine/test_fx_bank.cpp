@@ -1117,7 +1117,7 @@ TEST_CASE("fx.bank: SEND and MASTER run their devices in the order set, as if th
     CHECK(apart(moved, still) < 1e-4f);
 }
 
-TEST_CASE("fx.bank: a move on a sounding bus fades out, changes over and fades in; it adds no step",
+TEST_CASE("fx.bank: a bus reorder preserves the main signal while fading the effects",
           "[fx][bank][bus-order]")
 {
     const bool send = GENERATE(true, false);
@@ -1139,7 +1139,10 @@ TEST_CASE("fx.bank: a move on a sounding bus fades out, changes over and fades i
     run.blocks(20);
     const float level = peakOf(run.out, move - 10 * N, move);
     const auto fade = static_cast<std::size_t>(dsp::muteFadeSamples(44100.0));
-    CHECK(peakOf(run.out, move + fade, move + 3 * N) == 0.0f); // closed until the block ends, then open again
+    if (send)
+        CHECK(peakOf(run.out, move + fade, move + 3 * N) == 0.0f);
+    else
+        CHECK(peakOf(run.out, move + fade, move + 3 * N) > 0.05f);
     CHECK(peakOf(run.out, move + 3 * N + fade, move + 20 * N) > 0.2f * level);
     run.blocks(100);
     // No sample steps further from the last than the louder of the two orders does on its own.
@@ -1202,7 +1205,8 @@ TEST_CASE("fx.bank: a full chain's fade is no steeper than one device's", "[fx][
     run.order(base::kDefaultSendOrder, kMasterSwapped);
     run.blocks(20);
     const auto fade = static_cast<std::size_t>(dsp::muteFadeSamples(44100.0));
-    REQUIRE(peakOf(run.out, move + fade, move + 3 * N) == 0.0f);
+    for (auto i = move; i < run.out.size(); ++i)
+        REQUIRE(run.out[i] == Catch::Approx(0.4f * std::sin(0.03f * static_cast<float>(i))).margin(0.00001f));
     // How sharply the wave bends from one sample to the next. A straight fade starts with a bend of level / fade, and
     // one for each input and the output would start with seven times that.
     float bend = 0;

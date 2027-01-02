@@ -117,7 +117,7 @@ constexpr RectF kSequence{32, 448, 1016, 88}, kGenerate{1056, 448, 192, 88};
 constexpr RectF kSequenceMidiFx{32, 448, 436, 88}, kGenerateMidiFx{476, 448, 160, 88};
 constexpr int kMidiFxSlots = params::midifx::kSlots;
 // Controls are derived from the same rectangles for touch, focus and drawing.
-constexpr RectF kExternalSequence {32, 448, 480, 88}, kExternalGenerate {520, 448, 192, 88};
+constexpr RectF kExternalSequence {32, 448, 480, 88};
 constexpr RectF kSynthPreset {156, 168, 284, 32};
 // Four devices fit the card (8 lpx inside its edges; three on the EXTERNAL MIDI row, midiCardRect). Only the top-left grip starts a reorder.
 constexpr float kChipWidth = 118, kChipHeight = ModuleCard::kThumbH, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
@@ -235,6 +235,12 @@ constexpr float kMixerW = 112, kMixerFreed = 160 - kMixerW;
 constexpr float kMidiMixerW = 160, kMidiGap = 8;
 constexpr RectF kMidiLfoColumn {kSequenceRow.x + kSequenceRow.w - kMidiMixerW, kSequenceRow.y, kMidiMixerW, kSequenceRow.h};
 constexpr RectF kMidiMixerColumn {kMidiLfoColumn.x - kMidiGap - kMidiMixerW, kSequenceRow.y, kMidiMixerW, kSequenceRow.h};
+
+// Leave GENERATE all the space up to the three equal-width MIDI FX buttons.
+constexpr float kGenerateX = kExternalSequence.x + kExternalSequence.w + kMidiGap;
+constexpr RectF kExternalGenerate {kGenerateX, kSequenceRow.y,
+                                   kSequenceRow.x + kSequenceRow.w - kMidiFxSlots * (kMidiMixerW + kMidiGap) - kGenerateX,
+                                   kSequenceRow.h};
 
 // Keep card indices stable when AUDIO IN changes. Only an audio return has a DEVICE CHAIN.
 // The four CC cards fill the space between NOTE and the mixer when AUDIO IN is off.
@@ -1620,14 +1626,9 @@ private:
     }
     RectF midiFxTile(int slot) const noexcept
     {
-        if (mode_ == kExternalMidi)
-        {
-            const auto r = slot == 0 ? kExternalGenerate : slot == 1 ? kMidiMixerColumn : kMidiLfoColumn;
-            return {slot == 0 ? r.right() + kMidiGap : r.x, kSequenceRow.y, r.w, kSequenceRow.h};
-        }
-        const auto gen = kGenerateMidiFx;
+        const auto gen = mode_ == kExternalMidi ? kExternalGenerate : kGenerateMidiFx;
         const float pitch = (kSequenceRow.right() - gen.right()) / kMidiFxSlots;
-        return {gen.right() + 8 + pitch * static_cast<float>(slot), gen.y, pitch - 8, gen.h};
+        return {gen.right() + kMidiGap + pitch * static_cast<float>(slot), gen.y, pitch - kMidiGap, gen.h};
     }
 
     // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in

@@ -7,8 +7,10 @@
 #include "dsp/Interp.h"
 #include "dsp/kernels/xy_limiter_kernels.h"
 #include "engine/fx/FxModel.h"
+#include "engine/fx/XyFilter.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/Knobs.h"
+#include "fx/effects/Effects.h"
 
 #include <algorithm>
 #include <cmath>
@@ -103,6 +105,17 @@ void XyFx::build(const ::fx::EffectRegistry& registry)
             if (! e.second.empty())
                 add(1, e.second);
         }
+    // Keep the registered filter's controls, shell and switching behaviour.
+    // Only XY creates the sweep filter. The slot registry stays untouched.
+    static const auto padFilter = [] {
+        auto d = ::fx::effects::kMultiModeFilterEffect;
+        d.create = &::fx::make<XyFilter>;
+        d.shell.wetHighPass = false; // XyFilter does the same 10 Hz stage in its stereo loop
+        return d;
+    }();
+    for (auto& d : types[0])
+        if (d->id == padFilter.id && d->create == ::fx::effects::kMultiModeFilterEffect.create)
+            d = &padFilter;
     for (int kind = 0; kind < 2; ++kind)
         procs_[kind].build(::fx::SlotKind::Master, types[kind]);
     // One effect's Master defaults and options into d, its knobs from `base` and its options from `optBase`.
@@ -386,6 +399,7 @@ void XyFx::onField(XyField field, float value, int b) noexcept
             const auto next = marble_ ? base::xy::gravity(value) : Gravity::Off;
             if (rolling_ && next != gravity_)
             {
+                coast_ = 1.0f;
                 if (next == Gravity::Zero)
                 {
                     // Keep the actual speed of a throw already slowing through RELEASE.
@@ -412,6 +426,7 @@ void XyFx::onField(XyField field, float value, int b) noexcept
             if (marble_ && ! hardStopping_ && ! touch_ && ! stripTouch_ && routedOutput_ == output_ &&
                 routedTracks_ != 0 && mix_ > 0.0f && std::isfinite(value))
             {
+                coast_ = 1.0f;
                 (b == 0 ? dx_ : dy_) = std::clamp(value, -5.0f, 5.0f);
                 rolling_ = dx_ != 0.0f || dy_ != 0.0f || (gravity_ == Gravity::On && y_ > 0.0f);
                 if (gravity_ == Gravity::On)
@@ -708,12 +723,23 @@ void XyFx::setLaunchGain(float gain) noexcept
 
 void XyFx::roll() noexcept
 {
-    // The wet envelope is also the velocity envelope. Turning RELEASE mid-throw
-    // changes the slope of both. HOLD and ZERO both preserve speed at the walls.
+    // With gravity OFF, HOLD latches the effect but the throw still loses
+    // speed over RELEASE. Scale the actual velocity so changing gravity or
+    // lifting HOLD halfway through cannot restore the original launch speed.
     const bool held = latched() || gravity_ == Gravity::Zero;
+    if (held && gravity_ == Gravity::Off)
+    {
+        const float next = coast_ - releaseStep_ * kBlockFrames;
+        if (next <= 0.0f)
+            return catchMarble();
+        const float ratio = next / coast_;
+        dx_ *= ratio;
+        dy_ *= ratio;
+        coast_ = next;
+    }
     const float oldX = x_, oldY = y_;
     const float dt = held || launchGain_ == 0.0f ? blockSeconds_ : gain_ * releaseSeconds_;
-    const float bounce = held ? 1.0f : 0.91f;
+    const float bounce = held && gravity_ != Gravity::Off ? 1.0f : 0.91f;
     const auto advance = [dt, bounce](float& position, float& velocity) {
         position += velocity * dt;
         if (position < 0.0f || position > 1.0f)

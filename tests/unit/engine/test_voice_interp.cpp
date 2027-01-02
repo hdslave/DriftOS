@@ -506,6 +506,74 @@ TEST_CASE("voice.sinc16: a complete deck window matches the checked reader in ei
                 }
 }
 
+
+TEST_CASE("voice.sinc16: stereo preserves every table phase and its nearest fractional neighbours",
+          "[voice][interp][sinc]")
+{
+    constexpr int n = 1024, frames = 64;
+    constexpr auto phase = k::kOne / 256;
+    const auto l = noise(n, 73), r = noise(n, 91);
+    const float* src[] = {l.data(), r.data()};
+    float left[frames], right[frames], mono[frames];
+    float* stereo[] = {left, right};
+    float* reference[] = {mono};
+
+    // Visit each row in all five cutoff bands. A single low bit in either the starting
+    // position or the increment requires interpolation, even when the first frame lands on a row.
+    for (int stride : {240, 264, 384, 576, 768})
+        for (int direction : {-1, 1})
+            for (int adjacent : {0, -1, 1})
+                for (int offset = 0; offset < 256; ++offset)
+                {
+                    const auto start = 512 * k::kOne + offset * phase + (offset % 2 ? adjacent : 0);
+                    const auto step = direction * stride * phase + (offset % 2 ? 0 : adjacent);
+                    k::sinc16Checked(src, 2, n, 0, start, step, stereo, frames);
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        k::sinc16Checked(src + c, 1, n, 0, start, step, reference, frames);
+                        if (std::memcmp(stereo[c], mono, sizeof mono) != 0)
+                        {
+                            CAPTURE(stride, direction, adjacent, offset, c);
+                            FAIL("stereo and mono sinc samples differ");
+                        }
+                    }
+                }
+    SUCCEED();
+}
+
+TEST_CASE("voice.sinc16: a deck window sounds identical to two checked channels at independent tempos",
+          "[voice][interp][sinc]")
+{
+    // Give each run exactly its first and last taps. Include odd lengths from short
+    // reads, the 64-frame mixer block and the longer input runs for key shifting.
+    constexpr int guard = 1;
+    constexpr int after = k::kSincTaps / 2, before = after - 1;
+    for (double bpm : {117.0, 122.0, 125.5, 129.0, 128.0, 120.0})
+        for (double rate : {44100.0, 48000.0})
+            for (int direction : {-1, 1})
+                for (int frames : {1, 2, 3, 4, 5, 63, 64, 65, 127, 128})
+                {
+                    const auto step = direction * k::toFixed((rate / 44100.0) * (120.0 / bpm));
+                    const auto offset = frames % 2 == 0 ? k::Fixed {0} : k::toFixed(0.731);
+                    const auto delta = step * (frames - 1);
+                    const auto start = before * k::kOne + offset - std::min<k::Fixed>(delta, 0);
+                    const int n = static_cast<int>(k::indexOf(std::max(start, start + delta))) + after + 1;
+                    const auto left = noise(n, 19), right = noise(n, 57);
+                    const float* src[] = {left.data(), right.data()};
+                    const auto size = static_cast<std::size_t>(frames + 2 * guard);
+                    std::vector<float> l(size, -2.0f), r(size, -2.0f), ref(size, -2.0f);
+                    float* mono[] = {ref.data() + guard};
+                    k::sinc16Stereo(src[0], src[1], start, step, l.data() + guard, r.data() + guard, frames);
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        k::sinc16Checked(src + c, 1, n, 0, start, step, mono, frames);
+                        const auto& output = c == 0 ? l : r;
+                        CAPTURE(bpm, rate, direction, frames, c);
+                        CHECK(std::memcmp(output.data(), ref.data(), size * sizeof(float)) == 0);
+                    }
+                }
+}
+
 TEST_CASE("voice.sinc16: a step that glides, without a bend the same as ever", "[voice][interp][sinc]")
 {
     const int n = 4096, frames = 64;

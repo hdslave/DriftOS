@@ -1,5 +1,6 @@
 #include "services/decks/SongStore.h"
 
+#include "services/decks/SongAnalysis.h"
 #include "services/decks/SongReader.h"
 #include "services/store/AtomicWriter.h"
 
@@ -19,9 +20,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr std::string_view kFirstLine = "driftos-song 1"; // another analysis is another number
 constexpr std::string_view kAnyVersion = "driftos-song ";
-constexpr std::string_view kWave = "DWV1";
 constexpr std::size_t kMostText = 64 * 1024;
 
 std::string slurp(const fs::path& file, std::size_t most)
@@ -139,7 +138,7 @@ std::optional<SongData> SongStore::read(std::string_view song) const
     const bool beats = std::isfinite(d.grid.beat) && std::isfinite(d.grid.downbeat) &&
                        (d.grid.beat == 0 || (d.grid.beat > 0.1 * d.sampleRate && d.grid.beat < 4.0 * d.sampleRate)) &&
                        std::fabs(d.grid.downbeat) <= static_cast<double>(d.frames);
-    if (first != kFirstLine || ! beats || d.framesPerColumn <= 0)
+    if (first != analysis::kFirstLine || ! beats || d.framesPerColumn <= 0)
     {
         d.analysed = false; // to be found again; the cues stay
         d.grid = {};
@@ -152,17 +151,7 @@ bool SongStore::readWave(std::string_view song, dsp::SongPeaks& peaks) const
     const auto path = file(song, ".wave");
     if (path.empty())
         return false;
-    const auto size = kWave.size() + static_cast<std::size_t>(3 * peaks.count());
-    const auto bytes = slurp(path, size);
-    if (bytes.size() != size || ! bytes.starts_with(kWave))
-        return false;
-    const auto at = [&bytes](std::size_t i) { return static_cast<std::uint8_t>(bytes[i]); };
-    for (std::int64_t c = 0; c < peaks.count(); ++c)
-    {
-        const auto i = kWave.size() + static_cast<std::size_t>(3 * c);
-        peaks.set(c, {at(i), at(i + 1), at(i + 2)});
-    }
-    return true;
+    return analysis::restore(slurp(path, analysis::payload(peaks) + sizeof(std::uint64_t)), peaks);
 }
 
 base::Result<void> SongStore::write(std::string_view song, const SongData& given, const dsp::SongPeaks* peaks,
@@ -195,19 +184,12 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         data.framesPerColumn = now->framesPerColumn;
         peaks = nullptr;
     }
-    const auto size = kWave.size() + static_cast<std::size_t>(peaks != nullptr ? 3 * peaks->count() : 0);
-    const bool same = now && now->analysed && now->framesPerColumn == data.framesPerColumn &&
-                      fs::file_size(wave, ec) == size && ! ec;
-    if (data.analysed && peaks != nullptr && ! same) // before the text that says it is there
+    const auto size = peaks ? analysis::payload(*peaks) : 0;
+    const bool same = now && now->frames == data.frames && now->framesPerColumn == data.framesPerColumn &&
+                      peaks && analysis::validWave(slurp(wave, size + sizeof(std::uint64_t)), size);
+    if (peaks && ! same && (data.analysed || (peaks->count() > 0 && peaks->known() == peaks->count())))
     {
-        std::string bytes(kWave);
-        bytes.reserve(size);
-        for (std::int64_t c = 0; c < peaks->count(); ++c)
-        {
-            const auto word = peaks->columns()[c].load(std::memory_order_relaxed);
-            for (const int shift : {0, 8, 16})
-                bytes.push_back(static_cast<char>(word >> shift & 0xffu));
-        }
+        const auto bytes = analysis::encode(*peaks);
         if (auto r = store::AtomicWriter::writeFileAtomically(wave, bytes); ! r)
             return r;
     }
@@ -216,8 +198,8 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
                   "frames %lld\nrate %.17g\nanalysed %d\nbeats %.17g %.17g\ncolumn %lld\ncue %lld\n",
                   static_cast<long long>(data.frames), data.sampleRate, data.analysed ? 1 : 0, data.grid.beat,
                   data.grid.downbeat, static_cast<long long>(data.framesPerColumn), static_cast<long long>(data.cue));
-    std::string text = std::string(kFirstLine) + "\nname " + oneLine(data.name) + "\npath " + oneLine(data.path) +
-                       "\n" + numbers;
+    std::string text = std::string(analysis::kFirstLine) + "\nname " + oneLine(data.name) + "\npath " +
+                       oneLine(data.path) + "\n" + numbers;
     if (data.beatOne >= 0)
         text += "beat-one " + std::to_string(data.beatOne) + "\n";
     for (std::size_t i = 0; i < data.hotCues.size(); ++i)

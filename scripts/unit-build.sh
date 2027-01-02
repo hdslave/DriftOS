@@ -24,4 +24,16 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
   trap "chown -R \$HOST_UID:\$HOST_GID build/unit-armel deliverables 2>/dev/null || true; chown \$HOST_UID:\$HOST_GID build 2>/dev/null || true" EXIT
   cmake --preset unit-armel >/dev/null
   cmake --build --preset unit-armel -- $JOBS
-  sh toolchain/check-glibc.sh build/unit-armel/src/app/driftos'
+  sh toolchain/check-glibc.sh build/unit-armel/src/app/driftos
+  # Keep a development build usable while a host change is under review.
+  # Bind the shared revision to this stripped binary, outside the stick package.
+  if ! audio=$(python3 -B tools/lint/check_audio_sync.py --id DriftOS .); then
+    audio=unverified
+  fi
+  echo "Shared audio $audio"
+  # Keep the EXIT trap in /w so it can return the outputs to the host user.
+  (
+    cd deliverables/unit-armel
+    { echo "# Shared audio $audio"; sha256sum driftos; } > driftos.audio.tmp
+    mv driftos.audio.tmp driftos.audio
+  )'

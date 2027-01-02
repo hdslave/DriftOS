@@ -275,6 +275,7 @@ private:
     base::xy::Gravity gravity_ = base::xy::Gravity::Off;
     bool marble_ = false, rolling_ = false;
     float dx_ = 0.0f, dy_ = 0.0f, floorSpeed_ = 0.0f; // pad spans per second
+    float coast_ = 1.0f; // remaining motion with HOLD and gravity OFF
     float blockSeconds_ = 0.0f, launchGain_ = 1.0f, releaseSeconds_ = 0.0f;
     std::uint32_t marbleSteps_ = 0;
     bool touch_ = false, stripTouch_ = false, hold_ = false, latched_ = false, strip_ = false;

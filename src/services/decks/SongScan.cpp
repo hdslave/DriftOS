@@ -98,7 +98,17 @@ std::int64_t SongScan::framesPerColumn(std::int64_t frames, double sampleRate) n
 }
 
 SongScan::SongScan(dsp::SongPeaks& peaks, double sampleRate, SongBeats* beats) noexcept
-    : peaks_(peaks), beats_(beats), step_(framesPerSample(sampleRate)), perColumn_(peaks.framesPerColumn() / step_),
+    : SongScan(&peaks, sampleRate, beats, peaks.framesPerColumn())
+{
+}
+
+SongScan::SongScan(SongBeats& beats, double sampleRate, std::int64_t framesPerColumn) noexcept
+    : SongScan(nullptr, sampleRate, &beats, framesPerColumn)
+{
+}
+
+SongScan::SongScan(dsp::SongPeaks* peaks, double sampleRate, SongBeats* beats, std::int64_t width) noexcept
+    : peaks_(peaks), beats_(beats), step_(framesPerSample(sampleRate)), perColumn_(width / step_),
       scale_(1.0f / (32768.0f * 2.0f * static_cast<float>(step_))), lows_(poleOf(kLowHz, sampleRate / step_)),
       highs_(poleOf(kHighHz, sampleRate / step_))
 {
@@ -185,8 +195,8 @@ void SongScan::finish() noexcept
 
 void SongScan::write() noexcept
 {
-    if (! std::exchange(warming_, false))
-        peaks_.set(column_, {byteOf(horizontalMax(low_)), byteOf(horizontalMax(mid_)), byteOf(horizontalMax(high_))});
+    if (peaks_ && ! std::exchange(warming_, false))
+        peaks_->set(column_, {byteOf(horizontalMax(low_)), byteOf(horizontalMax(mid_)), byteOf(horizontalMax(high_))});
     if (beats_ != nullptr)
     {
         const float per = 1.0f / static_cast<float>(inColumn_);
@@ -196,10 +206,20 @@ void SongScan::write() noexcept
     lowSum_ = midSum_ = highSum_ = F32x4::zero();
     ++column_;
     inColumn_ = 0;
-    low_ = low_ * kHold, mid_ = mid_ * kHold, high_ = high_ * kHold;
+    if (peaks_)
+        low_ = low_ * kHold, mid_ = mid_ * kHold, high_ = high_ * kHold;
 }
 
 void SongScan::listen(const float* samples, std::int64_t n) noexcept
+{
+    if (peaks_)
+        listenBlocks<true>(samples, n);
+    else
+        listenBlocks<false>(samples, n);
+}
+
+template<bool Picture>
+void SongScan::listenBlocks(const float* samples, std::int64_t n) noexcept
 {
     while (n > 0)
     {
@@ -211,9 +231,12 @@ void SongScan::listen(const float* samples, std::int64_t n) noexcept
             const auto x = F32x4::load(samples + i);
             const auto l = lows(x), below = highs(x);
             const auto m = below - l, h = x - below;
-            low = max(low, abs(l));
-            mid = max(mid, abs(m));
-            high = max(high, abs(h));
+            if constexpr (Picture)
+            {
+                low = max(low, abs(l));
+                mid = max(mid, abs(m));
+                high = max(high, abs(h));
+            }
             lowSum = lowSum + l * l;
             midSum = midSum + m * m;
             highSum = highSum + h * h;

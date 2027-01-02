@@ -142,13 +142,39 @@ struct MidiFxFixture
 
 constexpr gui::RectF tile(int slot) noexcept
 {
-    return slot == 0 ? gui::RectF {720, 448, 192, 88} : gui::RectF {slot == 1 ? 920.0f : 1088.0f, 448, 160, 88};
+    return {752 + 168 * static_cast<float>(slot), 448, 160, 88};
 }
 gui::RectF rail(int i)
 {
     return gui::layout::railItem(i, true);
 }
 } // namespace
+
+TEST_CASE("midi fx: EXTERNAL MIDI gives GENERATE the space left of three equal tiles", "[snapshot][midi-fx]")
+{
+    MidiFxFixture fx;
+    const auto scope = fx.shell->state().trackScope();
+    fx.values.set("track.type", scope, GENERATE(2.0f, 3.0f)); // MIDI and AS-1
+    fx.values.set("track.synthInput", scope, GENERATE(0.0f, 1.0f));
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    const auto buttonAt = [&](gui::RectF r) {
+        return std::ranges::any_of(fx.dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.x == r.x && c.rect.y == r.y &&
+                   c.rect.w == r.w && c.rect.h == r.h;
+        });
+    };
+    CHECK(buttonAt({520, 448, 224, 88}));
+    for (int i = 0; i < 3; ++i)
+        CHECK(buttonAt(tile(i)));
+
+    fx.tap({720, 448, 24, 88}); // space formerly occupied by the left edge of MIDI FX1
+    REQUIRE(fx.shell->current().id == "track.generate");
+    fx.send(hal::Control::Back, Kind::Press);
+    REQUIRE(fx.shell->current().id == "track.menu");
+    fx.tap({752, 448, 16, 88});
+    CHECK(fx.shell->strip().model().tab == "MIDI FX1 : ARP");
+}
 
 TEST_CASE("midi fx: the TRACK MENU tiles bind the slot's values, open its page, toggle BYPASS", "[snapshot][midi-fx]")
 {

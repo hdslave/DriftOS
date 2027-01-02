@@ -259,12 +259,12 @@ constexpr auto kShiftedInfinity = 0xff000000u; // float infinity with the sign s
 
 // Keep the repair loop and its fallback meter out of the steady-state scan.
 // Otherwise ARMv7 saves the address of every group for the unlikely second pass.
-APP_COLD APP_NOINLINE unsigned repairInvalid(float* left, float* right, StereoMeter* peaks) noexcept
+APP_COLD APP_NOINLINE unsigned repairInvalid(float* left, float* right, StereoMeter* peaks, std::uint32_t limit) noexcept
 {
     unsigned count = 0;
     for (auto* channel : {left, right})
         for (int i = 0; i < base::kBlockFrames; ++i)
-            if ((std::bit_cast<std::uint32_t>(channel[i]) << 1) >= kShiftedInfinity)
+            if ((std::bit_cast<std::uint32_t>(channel[i]) << 1) >= limit)
             {
                 channel[i] = 0.0f;
                 ++count;
@@ -273,12 +273,11 @@ APP_COLD APP_NOINLINE unsigned repairInvalid(float* left, float* right, StereoMe
         *peaks = meter(left, right, base::kBlockFrames, false);
     return count;
 }
-} // namespace
 
-unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
+unsigned guardBlock(float* left, float* right, StereoMeter* peaks, std::uint32_t limit) noexcept
 {
     // Removing the sign orders IEEE-754 magnitudes as unsigned integers. This reduces to
-    // vector shifts and maxima, with one test per stereo block and no writes on finite input.
+    // vector shifts and maxima, with one test per stereo block and no writes on healthy input.
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
     // Each load of eight feeds two independent peak reductions on Cortex-A9.
     static_assert(base::kBlockFrames % 8 == 0);
@@ -306,7 +305,7 @@ unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
     }
     const auto largest = std::max(largestL, largestR);
 #endif
-    if (largest < kShiftedInfinity)
+    if (largest < limit)
     {
         if (peaks != nullptr)
         {
@@ -326,6 +325,20 @@ unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
         }
         return 0;
     }
-    return repairInvalid(left, right, peaks);
+    return repairInvalid(left, right, peaks, limit);
+}
+} // namespace
+
+unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
+{
+    return guardBlock(left, right, peaks, kShiftedInfinity);
+}
+
+unsigned guardStrip(float* left, float* right, StereoMeter* peaks) noexcept
+{
+    // Even finite insert output near FLT_MAX can poison a filter indefinitely. At 2^60,
+    // 64 squared samples sum to 2^126, below the float limit. This leaves normal boosts untouched.
+    constexpr auto limit = std::bit_cast<std::uint32_t>(0x1p60f) << 1;
+    return guardBlock(left, right, peaks, limit);
 }
 } // namespace engine::mix::kernels

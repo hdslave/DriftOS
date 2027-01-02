@@ -111,6 +111,48 @@ TEST_CASE("song store: only a song's id names a file, and a damaged one reads as
     CHECK(store.read(kSong)->beatOne == -1);
 }
 
+TEST_CASE("song store: reuse a previous picture while replacing its grid and preserving cues",
+          "[services][deck][store]")
+{
+    const auto path = folder("replace-grid");
+    SongStore store(path);
+    fs::create_directories(path);
+    std::ofstream(path / "00ab34.song") << "driftos-song 1\nframes 441000\nrate 44100\nanalysed 1\n"
+                                           "beats 22050 3\ncolumn 367\ncue 50\nhotcue 2 60\nbeat-one 70\n";
+    const auto old = store.read(kSong);
+    REQUIRE(old);
+    CHECK_FALSE(old->analysed);
+    CHECK_FALSE(old->grid.known());
+    CHECK(old->cue == 50);
+    CHECK(old->hotCues[2] == 60);
+    CHECK(old->beatOne == 70);
+
+    dsp::SongPeaks peaks(441000, 367), picture(441000, 367);
+    const auto wave = path / "00ab34.wave";
+    std::ofstream(wave, std::ios::binary) << "DWV1" << std::string(static_cast<std::size_t>(3 * peaks.count()), 'a');
+    REQUIRE(store.readWave(kSong, picture));
+    CHECK(picture.known() == picture.count());
+    fs::resize_file(wave, 4);
+    paint(peaks);
+    REQUIRE(store.write(kSong, *old, &peaks, store.turn()));
+    REQUIRE(store.readWave(kSong, picture));
+    CHECK_FALSE(store.read(kSong)->analysed);
+    {
+        std::fstream damage(wave, std::ios::binary | std::ios::in | std::ios::out);
+        damage.seekp(6);
+        damage.put('x');
+    }
+    dsp::SongPeaks blank(441000, 367);
+    CHECK_FALSE(store.readWave(kSong, blank));
+    CHECK(blank.known() == 0);
+    auto updated = *old;
+    updated.analysed = true;
+    updated.grid = {21000, 12};
+    REQUIRE(store.write(kSong, updated, &peaks, store.turn()));
+    REQUIRE(store.readWave(kSong, blank));
+    CHECK(store.read(kSong) == updated);
+}
+
 TEST_CASE("song store: the latest data stays, and the list names and removes songs", "[services][deck][store]")
 {
     SongStore store(folder("list"));

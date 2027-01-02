@@ -23,6 +23,9 @@ public:
     // `beats` (optional) hears every column; such a scan takes the song in order, from its start.
     SongScan(dsp::SongPeaks& peaks, double sampleRate, SongBeats* beats = nullptr) noexcept;
 
+    // Browser tempo analysis only needs the RMS envelope, without a waveform buffer.
+    SongScan(SongBeats& beats, double sampleRate, std::int64_t framesPerColumn) noexcept;
+
     // How many frames a column of such a song has.
     static std::int64_t framesPerColumn(std::int64_t frames, double sampleRate) noexcept;
 
@@ -54,7 +57,11 @@ private:
     void listen(const float* samples, std::int64_t n) noexcept; // whole groups
     void write() noexcept;
 
-    dsp::SongPeaks& peaks_;
+    template<bool Picture>
+    void listenBlocks(const float* samples, std::int64_t n) noexcept;
+    SongScan(dsp::SongPeaks*, double sampleRate, SongBeats*, std::int64_t framesPerColumn) noexcept;
+
+    dsp::SongPeaks* const peaks_;
     SongBeats* const beats_;
     const int step_;
     const std::int64_t perColumn_; // samples

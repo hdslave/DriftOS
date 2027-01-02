@@ -111,6 +111,17 @@ template <int Lane> APP_ALWAYS_INLINE F32x2 mulLane(F32x2 a, F32x4 b) noexcept
 #endif
 }
 
+// As for four lanes, ARMv7 VMLA keeps the two roundings of a separate multiply and add.
+template <int Lane> APP_ALWAYS_INLINE F32x2 plusLane(F32x2 sum, F32x2 a, F32x4 b) noexcept
+{
+    static_assert(Lane >= 0 && Lane < 4);
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    return {vmla_lane_f32(sum.v, a.v, Lane < 2 ? vget_low_f32(b.v) : vget_high_f32(b.v), Lane & 1)};
+#else
+    return sum + mulLane<Lane>(a, b);
+#endif
+}
+
 // Two F32x2 as the low (lanes 0, 1) and high (lanes 2, 3) halves of one F32x4, and back.
 APP_ALWAYS_INLINE F32x4 join(F32x2 low, F32x2 high) noexcept
 {

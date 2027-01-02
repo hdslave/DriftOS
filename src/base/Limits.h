@@ -8,6 +8,7 @@ namespace base
 {
 inline constexpr int kScenes = 16;            // BM: 16 scenes per project
 inline constexpr int kTracks = 16;            // BM: 16 tracks per scene
+inline constexpr int kPlaybackTracks = kTracks; // live strips backed by the engine
 inline constexpr int kPatterns = 16;          // A: 16 patterns per scene (stock files store 4 PatternData nodes)
 inline constexpr int kStepsPerBar = 16;
 inline constexpr int kBarsPerPattern = 8;
@@ -24,6 +25,7 @@ inline constexpr int kEffectTelemetry = 8; // four dynamic gain changes and four
 inline constexpr int kLegacyInsertsPerTrack = 3; // fixed front-panel MIDI CC aliases
 inline constexpr int kInsertsPerTrack = 6;       // stable device addresses inside a track rack
 inline constexpr int kPads = 16;
+inline constexpr int kDeckKeyRange = 12; // semitones either side of the recorded key
 inline constexpr int kMidiChannels = 16;
 inline constexpr int kMidiNotesPerStep = 8;   // NOTE + NOTE2..8
 inline constexpr int kArrangerRows = 999;     // A: arranger rows

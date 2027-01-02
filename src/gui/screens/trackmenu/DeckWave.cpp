@@ -194,7 +194,7 @@ void DeckWave::loop(DrawList& dl, const UiContext& ctx, const DeckView& v, std::
         if (l.returning >= 0)
             line(l.returning, p.accent);
     };
-    part(near_, [&](double t) { return picture_->pixelOf(v, t); });
+    part(near_, [&](double t) { return picture_->pixelOf(t); });
     part(whole_, [&](double t) { return std::round(std::min(t / v.length, 1.0) * (width_ - 1)); });
 }
 
@@ -211,7 +211,7 @@ void DeckWave::marks(DrawList& dl, const UiContext& ctx, const DeckView& v) cons
             const double t = v.downbeat + static_cast<double>(n) * v.beat;
             if (t > left + span + v.beat)
                 break;
-            const auto x = picture_->pixelOf(v, t);
+            const auto x = picture_->pixelOf(t);
             if (x < 0 || x >= width_ || t < 0 || t > v.length)
                 continue;
             const bool bar = n % 4 == 0;
@@ -225,7 +225,7 @@ void DeckWave::marks(DrawList& dl, const UiContext& ctx, const DeckView& v) cons
         if (t < 0)
             return;
         constexpr float w = 22, h = 20;
-        if (const auto x = picture_->pixelOf(v, t); x > -14 && x < width_)
+        if (const auto x = picture_->pixelOf(t); x > -14 && x < width_)
         {
             const float at = near_.x + static_cast<float>(x) * px, from = std::max(at, near_.x);
             if (x >= 0)

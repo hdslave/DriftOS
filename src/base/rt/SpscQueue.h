@@ -52,6 +52,19 @@ public:
         return true;
     }
 
+    // Consumer only. The producer cannot reuse this slot until pop releases it.
+    bool peek(T& out) noexcept
+    {
+#if APP_RT_CHECKS
+        checkOwner(consumer_, "peek");
+#endif
+        const auto tail = tail_.load(std::memory_order_relaxed);
+        if (tail == head_.load(std::memory_order_acquire))
+            return false;
+        out = slots_[tail & (Capacity - 1)];
+        return true;
+    }
+
     // Consumer thread only.
     bool pop(T& out) noexcept
     {
@@ -79,12 +92,26 @@ public:
         return head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_acquire);
     }
 
-    void releaseOwnership() noexcept
+    // Release only the side that is changing hands. The caller must synchronize with the next
+    // owner (e.g. a worker join). The opposite endpoint can stay live and keeps its owner check.
+    void releaseProducer() noexcept
     {
 #if APP_RT_CHECKS
         producer_.store(nullptr);
+#endif
+    }
+
+    void releaseConsumer() noexcept
+    {
+#if APP_RT_CHECKS
         consumer_.store(nullptr);
 #endif
+    }
+
+    void releaseOwnership() noexcept
+    {
+        releaseProducer();
+        releaseConsumer();
     }
 
 private:

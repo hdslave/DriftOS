@@ -628,7 +628,7 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
             else
             {
                 tap = blk;
-                kernels::clearNonFinite(tap.l, tap.r);
+                kernels::guardStrip(tap.l, tap.r);
             }
         }
         // Silent or fully muted: nothing reaches the buses, the ramps advance exactly as if they had run.
