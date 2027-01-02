@@ -1436,7 +1436,9 @@ TEST_CASE("deck: SYNC START follows the sampler's BAR MODE and can switch to BEA
         rig.run(2);
         return rig.engine.engine().context().deckStartBars;
     };
-    CHECK(update(1000) == 4);
+    CHECK(update(1000) == 8); // BAR MODE defaults to eight bars.
+    values.set("seq.barMode", 0, 0);
+    CHECK(update(1250) == 4);
     values.set("seq.barMode", 0, 1);
     CHECK(update(1500) == 8);
     values.set("deck.syncStart", 0, 1);
